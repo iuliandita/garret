@@ -31,15 +31,12 @@
       "source_sha256": "333ffbcffc866024853c22c180773aabb5dd19cd77e5c39488d3552ba89386b6"
     },
     "encryption": {
-      "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",
-      "docs": {
-        "README.md": "a9166d1cd9577a3d9d40d7518e312dacd52d3c94ad8584c7674f4e53588c8310",
-        "docs/COMPATIBILITY.md": "cfbc53477ce2a2b20e4505c269bb604f77575f5d32f13f1817882ff12ea1203a"
-      },
-      "migration": "none: ceiling unchanged, writes refused. Existing schema-17 books remain compatible with previous builds; no upgrade migration runs. Keep closed-book backups with adjacent originals, and restore the complete previous copy for rollback, omitting later edits. Reader-only creation and migration remain at 17; fixture construction stays test-only. Upgrade preparation adds a consent boundary and retains a verified complete rollback bundle before format activation. Production remains at schema 17 with new-node authoring disabled. Activation now migrates 17 to 18 after explicit consent and a verified complete pre-upgrade copy. Read-only opens remain unchanged. Roll back by restoring the retained schema-17 copy as a separate book; later writing is absent. See docs/COMPATIBILITY.md.",
-      "no_impact": "",
-      "note": "Archive contents authenticate to the recovery-key holder only, without sender authentication; the public recipient can create archives restored as separate books. Cleanup keeps retained files until deliberate action.",
-      "source_sha256": "018b75c987f70fce8acd3d8a308614f8a4ea03697501c33911863e38e129edb8"
+      "breaking": "none",
+      "docs": {},
+      "migration": "",
+      "no_impact": "Reviewed the archive and privacy guidance against the Rust dependency lock updates: archive format, key handling, and privacy boundaries are unchanged; serde_json and rustix security fixes and zeroize implementation changes do not require new user instructions.",
+      "note": "Reviewed the archive and privacy guidance against the Rust dependency lock updates: archive format, key handling, and privacy boundaries are unchanged; serde_json and rustix security fixes and zeroize implementation changes do not require new user instructions.",
+      "source_sha256": "c70c6ad38ac8e37e81c2fe4bc6fd80cf4a8af9f79e48a96d33135719f96831fb"
     },
     "maintenance": {
       "breaking": "none",
@@ -50,16 +47,12 @@
       "source_sha256": "5456773f91e4d745efb0e4964ad2412a2aa933dc3b0c0762d2cdfee8a21576eb"
     },
     "native-packaging": {
-      "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",
-      "docs": {
-        "README.md": "a9166d1cd9577a3d9d40d7518e312dacd52d3c94ad8584c7674f4e53588c8310",
-        "docs/COMPATIBILITY.md": "cfbc53477ce2a2b20e4505c269bb604f77575f5d32f13f1817882ff12ea1203a",
-        "docs/RELEASES.md": "bd43e2133e2caf943ac6f7aec134169c153528bb09e0393740c750ec49c16578"
-      },
-      "migration": "Desktop identifier changes leave books, settings, and SQLite schema 17 unchanged. Windows retains its previous WebView2 profile; Android now requires the separate package migration below. macOS starts fresh regenerable caches and native window restore state, leaving old entries untouched. Keep the normal closed-book and profile backup before upgrade; rollback uses the previous package and preserved files. Android migration: update the previous cc.local.app to transfer-capable 0.0.3, export a complete backup copy of each book archive and separate recovery key, install com.usegarret.app alongside it, import and compare manuscripts, notes and pictures before removing the old app. Preferences need resetting; both apps stay independent. Keep exports and old books for rollback; later edits require fresh exports into a compatible build. Retain the signing key and keep increasing version codes during release preparation. none: ceiling unchanged, writes refused. Existing schema-17 books remain compatible with previous builds; no upgrade migration runs. Keep closed-book backups with adjacent originals, and restore the complete previous copy for rollback, omitting later edits. Creation and migration remain at schema 17; no upgrade runs. Schema-18 books retain their version and figure registry. Back up closed databases, originals and profiles; rollback uses a separate complete schema-17 pre-activation copy with the previous package, omitting later writing. See docs/COMPATIBILITY.md. Reader-only creation and migration remain at 17; fixture construction stays test-only. Upgrade preparation adds a consent boundary and retains a verified complete rollback bundle before format activation. Production remains at schema 17 with new-node authoring disabled. Activation now migrates 17 to 18 after explicit consent and a verified complete pre-upgrade copy. Read-only opens remain unchanged. Roll back by restoring the retained schema-17 copy as a separate book; later writing is absent. See docs/COMPATIBILITY.md.",
-      "no_impact": "",
-      "note": "The README, release preparation notes and compatibility guide describe connection hardening, atomic records and retained-stage cleanup. Packaging and supported platforms stay unchanged.",
-      "source_sha256": "2d6431692c89710a05d73c311f61c2afd2f924f846593dd337b1bb542155357a"
+      "breaking": "none",
+      "docs": {},
+      "migration": "",
+      "no_impact": "The Rust dependency lock updates do not change supported platforms, build prerequisites, package layout, or release instructions; native platform verification remains required.",
+      "note": "The Rust dependency lock updates do not change supported platforms, build prerequisites, package layout, or release instructions; native platform verification remains required.",
+      "source_sha256": "306679f813b733e2f1899606716458c92deedb994e36fc46bdbf10ea28fa572e"
     },
     "project-format": {
       "breaking": "none",
