@@ -34,25 +34,25 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Reviewed the archive and privacy guidance against the Rust dependency lock updates: archive format, key handling, and privacy boundaries are unchanged; serde_json and rustix security fixes and zeroize implementation changes do not require new user instructions.",
-      "note": "Reviewed the archive and privacy guidance against the Rust dependency lock updates: archive format, key handling, and privacy boundaries are unchanged; serde_json and rustix security fixes and zeroize implementation changes do not require new user instructions.",
-      "source_sha256": "c70c6ad38ac8e37e81c2fe4bc6fd80cf4a8af9f79e48a96d33135719f96831fb"
+      "no_impact": "The proc-macro2, rustix and cookie lockfile updates do not change the documented archive algorithms, key handling, archive formats or recovery guidance.",
+      "note": "The proc-macro2, rustix and cookie lockfile updates do not change the documented archive algorithms, key handling, archive formats or recovery guidance.",
+      "source_sha256": "34929cd5d9ceca207bd5895814526bd44d5d5a39dc06baf147d59715cb53feb5"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Happy DOM and its registrator are test-only dependencies; the contributor setup and maintenance guidance remain applicable, and no shipped application or package behavior changes.",
-      "note": "Happy DOM and its registrator are test-only dependencies; the contributor setup and maintenance guidance remain applicable, and no shipped application or package behavior changes.",
-      "source_sha256": "bde542b0c45ec66c9b64a8be8f9624b42b22e9fa08db51b23fcc1f947339b63a"
+      "no_impact": "Rust lockfile and workflow action updates leave documented contributor checks and release steps unchanged.",
+      "note": "Rust lockfile and workflow action updates leave documented contributor checks and release steps unchanged.",
+      "source_sha256": "64cf737fa7e7d4b1fc77f67b91730d5301f6fb7aea67d4a64959d1aacece7536"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Rust dependency lock updates do not change supported platforms, build prerequisites, package layout, or release instructions; native platform verification remains required.",
-      "note": "The Rust dependency lock updates do not change supported platforms, build prerequisites, package layout, or release instructions; native platform verification remains required.",
-      "source_sha256": "306679f813b733e2f1899606716458c92deedb994e36fc46bdbf10ea28fa572e"
+      "no_impact": "The Rust lockfile and workflow action updates retain documented package targets, prerequisites, artifact paths and release steps; the platform build checks remain necessary.",
+      "note": "The Rust lockfile and workflow action updates retain documented package targets, prerequisites, artifact paths and release steps; the platform build checks remain necessary.",
+      "source_sha256": "115e76ea281d0213918c584d3647fd81425dd39e544d752dc3ae760aacdbc402"
     },
     "project-format": {
       "breaking": "none",
