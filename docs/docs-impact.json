@@ -42,9 +42,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Rust lockfile and workflow action updates leave documented contributor checks and release steps unchanged.",
-      "note": "Rust lockfile and workflow action updates leave documented contributor checks and release steps unchanged.",
-      "source_sha256": "64cf737fa7e7d4b1fc77f67b91730d5301f6fb7aea67d4a64959d1aacece7536"
+      "no_impact": "Linux staging searches the top-level AppImage bundle directory and excludes bundler tools. Contributor commands, staged artifact names, and release steps stay the same.",
+      "note": "Linux staging searches the top-level AppImage bundle directory and excludes bundler tools. Contributor commands, staged artifact names, and release steps stay the same.",
+      "source_sha256": "a2e2fd84ba75e9e1d157ba44da199e925ded988a57636dd075f38fa406cc155c"
     },
     "native-packaging": {
       "breaking": "none",
