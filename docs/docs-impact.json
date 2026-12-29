@@ -42,17 +42,17 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Tauri CLI update retains contributor commands and explicitly selected release bundle formats. Rust lockfile and workflow action updates leave documented checks and release steps unchanged.",
-      "note": "The Tauri CLI update retains contributor commands and explicitly selected release bundle formats. Rust lockfile and workflow action updates leave documented checks and release steps unchanged.",
-      "source_sha256": "8e97e66dbde6e64e34721efd0bd87b976b5c6efa240b0249f3e75671106ae17e"
+      "no_impact": "Rust lockfile and workflow action updates leave documented contributor checks and release steps unchanged.",
+      "note": "Rust lockfile and workflow action updates leave documented contributor checks and release steps unchanged.",
+      "source_sha256": "64cf737fa7e7d4b1fc77f67b91730d5301f6fb7aea67d4a64959d1aacece7536"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Rust lockfile and Tauri CLI updates preserve documented package targets and platform prerequisites. Release scripts select bundle formats explicitly; Android uses its separately pinned CLI. Workflow action updates retain the same artifact paths, Python version and release steps.",
-      "note": "The Rust lockfile and Tauri CLI updates preserve documented package targets and platform prerequisites. Release scripts select bundle formats explicitly; Android uses its separately pinned CLI. Workflow action updates retain the same artifact paths, Python version and release steps.",
-      "source_sha256": "be1666cc42c8c2679a576ff830c51cc4100d8c2777209bae912345f897a393d8"
+      "no_impact": "The Rust lockfile and workflow action updates retain documented package targets, prerequisites, artifact paths and release steps; the platform build checks remain necessary.",
+      "note": "The Rust lockfile and workflow action updates retain documented package targets, prerequisites, artifact paths and release steps; the platform build checks remain necessary.",
+      "source_sha256": "115e76ea281d0213918c584d3647fd81425dd39e544d752dc3ae760aacdbc402"
     },
     "project-format": {
       "breaking": "none",
