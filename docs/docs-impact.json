@@ -42,9 +42,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Module layout only: the figure image check is shared with the Android library; behavior, formats and documented guidance are unchanged.",
-      "note": "Shared figure image check for the Android library.",
-      "source_sha256": "5456773f91e4d745efb0e4964ad2412a2aa933dc3b0c0762d2cdfee8a21576eb"
+      "no_impact": "Happy DOM and its registrator are test-only dependencies; the contributor setup and maintenance guidance remain applicable, and no shipped application or package behavior changes.",
+      "note": "Happy DOM and its registrator are test-only dependencies; the contributor setup and maintenance guidance remain applicable, and no shipped application or package behavior changes.",
+      "source_sha256": "bde542b0c45ec66c9b64a8be8f9624b42b22e9fa08db51b23fcc1f947339b63a"
     },
     "native-packaging": {
       "breaking": "none",
