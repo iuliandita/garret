@@ -42,9 +42,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Linux staging searches the top-level AppImage bundle directory and excludes bundler tools. Contributor commands, staged artifact names, and release steps stay the same.",
-      "note": "Linux staging searches the top-level AppImage bundle directory and excludes bundler tools. Contributor commands, staged artifact names, and release steps stay the same.",
-      "source_sha256": "a2e2fd84ba75e9e1d157ba44da199e925ded988a57636dd075f38fa406cc155c"
+      "no_impact": "The Linux installer check also rejects the Tauri asset GStreamer plugin. Contributor commands, package contents, and release steps stay the same.",
+      "note": "The Linux installer check also rejects the Tauri asset GStreamer plugin. Contributor commands, package contents, and release steps stay the same.",
+      "source_sha256": "c0a31813d4053ea5e66747169228443289ec3b149522ecca68c07d9f2e59def1"
     },
     "native-packaging": {
       "breaking": "none",

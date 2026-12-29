@@ -14,6 +14,8 @@ required = (
     'usr/share/icons/hicolor/128x128/apps/com.usegarret.app.png',
     'usr/share/metainfo/com.usegarret.app.metainfo.xml',
 )
+# Tauri CLI 2.13 adds this plugin for the asset protocol, which garret does not use.
+unwanted = 'libgsttauriasset.so'
 for extension, command in [('deb', ['dpkg', '-c']), ('rpm', ['rpm', '-qlp']), ('AppImage', None)]:
     package = folder / f'garret-linux-x86_64.{extension}'
     if command:
@@ -27,4 +29,6 @@ for extension, command in [('deb', ['dpkg', '-c']), ('rpm', ['rpm', '-qlp']), ('
     missing = set(required) - paths
     if missing:
         raise SystemExit(f'{package.name}: missing {", ".join(sorted(missing))}')
+    if any(Path(path).name == unwanted for path in paths):
+        raise SystemExit(f'{package.name}: contains {unwanted}, which THIRD-PARTY-NOTICES.md does not cover')
     print(f'{package.name}: required contents present')
