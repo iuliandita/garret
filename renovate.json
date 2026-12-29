@@ -26,6 +26,13 @@
         "lab/**"
       ],
       "enabled": false
+    },
+    {
+      "description": "2.13 adds an unused GStreamer plugin to every deb and rpm and has no option to leave it out (#547).",
+      "matchPackageNames": [
+        "@tauri-apps/cli"
+      ],
+      "allowedVersions": "<2.13.0"
     }
   ]
 }
