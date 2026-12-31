@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Clipboard validation now parses in a detached document with the same supported paste output. Main-window navigation and Android CSP hardening add no editor controls or manuscript changes.",
-      "note": "Clipboard validation now parses in a detached document with the same supported paste output. Main-window navigation and Android CSP hardening add no editor controls or manuscript changes.",
-      "source_sha256": "333ffbcffc866024853c22c180773aabb5dd19cd77e5c39488d3552ba89386b6"
+      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
+      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
+      "source_sha256": "7efb434c32754bef52a5ff189254bdde23371aefa20429c1e649df586252a647"
     },
     "encryption": {
       "breaking": "none",
@@ -40,9 +40,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "note": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "source_sha256": "0c5b883dd3aac501082d7636ee4a49d4ce73036c6fbc3ce6596454f161d4dad0"
+      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
+      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
+      "source_sha256": "462e5c9973977a2020fb5b98fc3cf1b8a4406a27457477a6b57be818fb409b08"
     },
     "native-packaging": {
       "breaking": "none",
@@ -56,9 +56,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "On Windows the import folder refuses names containing a colon, which would name another drive's folder or an alternate stream; the project format, stored books and imports on other platforms are unchanged.",
-      "note": "On Windows the import folder refuses names containing a colon, which would name another drive's folder or an alternate stream; the project format, stored books and imports on other platforms are unchanged.",
-      "source_sha256": "bdaf8a3b183eb85a572019530914bc31b7f83f2ebfc6522933cd436a425bc803"
+      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
+      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
+      "source_sha256": "a3d651708ee5d10f48a3889df6f1cbb0fe49e08adc0427dff992087881adedef"
     },
     "schema": {
       "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",
