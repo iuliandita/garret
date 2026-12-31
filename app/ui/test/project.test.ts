@@ -572,6 +572,182 @@ describe("captured review integration", () => {
     source.value = "existing:3"; source.dispatchEvent(new Event("change"));
   }
 
+  const one = <T extends HTMLElement = HTMLElement>(selector: string): T => {
+    const found = document.querySelector<T>(selector);
+    if (found === null) throw new Error(`nothing matches ${selector}`);
+    return found;
+  };
+  const type = (selector: string, value: string): void => { one<HTMLTextAreaElement>(selector).value = value; };
+  const pressIn = (root: string, label: string): void => {
+    [...one(root).querySelectorAll("button")].find((entry) => entry.textContent === label)!.click();
+  };
+  const openScene = async (mounted: MountedProject, id: string): Promise<void> => {
+    mounted.navigator.selectById(id); mounted.navigator.activate(); await settle();
+  };
+  const comment = (id: number, text: string) => ({ id, item_id: "scene-0", body: text, anchor_from: 1, anchor_to: 6,
+    quote: "alpha", resolved: false, created_at: 1, updated_at: 1 });
+  function gate(): { wait: Promise<void>; open: () => void } {
+    let open!: () => void; const wait = new Promise<void>((resolve) => { open = resolve; }); return { wait, open };
+  }
+
+  test("an open endnote draft counts as work a locked quit would lose", async () => {
+    shell(); const mounted = await mountProject(deps({ invoke: host().invoke }));
+    try {
+      expect(mounted.reviewPending()).toBe(false);
+      mounted.menuActions.editEndnote();
+      expect(mounted.reviewPending()).toBe(true);
+      pressIn("#endnote-editor", "Discard"); await settle();
+    } finally { mounted.destroy(); }
+  });
+
+  test("a scene break goes after the selected passage and keeps its endnote", async () => {
+    shell(); const h = host(); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      mounted.editor.restoreSelection(3, 3); mounted.menuActions.editEndnote();
+      type("#endnote-body", "kept"); pressIn("#endnote-editor", "Save"); await settle();
+      mounted.editor.selectRange(1, 7); mounted.menuActions.insertSceneBreak();
+      await mounted.session!.flushPending();
+      const saved = JSON.parse(h.flushed().at(-1)!.body) as { content: { type: string }[] };
+      expect(JSON.stringify(saved.content[0])).toContain("kept");
+      expect(saved.content.map((node) => node.type)).toEqual(["paragraph", "scene_break", "paragraph"]);
+    } finally { mounted.destroy(); }
+  });
+
+  test("a comment is never saved on a scene its words are not in", async () => {
+    shell(); const h = host({ bodies: { "scene-1": body("omega") } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      mounted.editor.selectRange(1, 6); mounted.menuActions.addComment(); await settle();
+      type("#comments-compose", "change this name");
+      await openScene(mounted, "scene-1");
+      expect(one("#comments-compose-quote").textContent).toContain("no longer in the open scene");
+      one("#comments-add").click(); await settle();
+      expect(h.of("comment_create")).toHaveLength(0);
+      expect(one<HTMLTextAreaElement>("#comments-compose").value).toBe("change this name");
+    } finally { mounted.destroy(); }
+  });
+
+  test("a comment follows its words while it is being saved", async () => {
+    shell(); const h = host(); const held = gate(); let made: Record<string, unknown> | undefined;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "comment_create") {
+        made = { ...comment(42, String(args?.body)), anchor_from: args?.anchorFrom, anchor_to: args?.anchorTo };
+        await held.wait; return made;
+      }
+      if (cmd === "comment_list") return made === undefined ? [] : [made];
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); mounted.editor.selectRange(1, 6); mounted.menuActions.addComment(); await settle();
+      type("#comments-compose", "change this name"); one("#comments-add").click(); await settle();
+      mounted.editor.restoreSelection(1, 1); mounted.editor.typeChar("before ");
+      // Saved while the store has not numbered the note: it owes one more save.
+      await mounted.session!.flushPending();
+      held.open(); await settle();
+      expect(mounted.editor.commentAnchors()).toEqual([{ id: 42, from: 8, to: 13, resolved: false }]);
+      await mounted.session!.flushPending();
+      expect(JSON.stringify(h.flushed().at(-1))).toContain('"from":8');
+    } finally { mounted.destroy(); }
+  });
+
+  test("saving one comment leaves the draft of the next alone", async () => {
+    shell(); const h = host({ comments: { "scene-0": [comment(42, "note"), comment(43, "another")] } }); const held = gate();
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "comment_set_body") { await held.wait; return null; }
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); mounted.menuActions.openComments(); await settle();
+      one('.comment-edit[data-comment-id="42"]').click(); type("#comments-compose", "changed"); one("#comments-add").click();
+      one('.comment-edit[data-comment-id="43"]').click(); type("#comments-compose", "second draft");
+      held.open(); await settle();
+      expect(one<HTMLTextAreaElement>("#comments-compose").value).toBe("second draft");
+    } finally { mounted.destroy(); }
+  });
+
+  test("the watchlist cannot be changed before it has been read", async () => {
+    shell(); const h = host(); const held = gate(); let terms = [{ text: "saved term", mode: "literal" }];
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "craft_watchlist_get") { await held.wait; return terms; }
+      if (cmd === "craft_watchlist_set") { terms = args?.terms as typeof terms; return null; }
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.menuActions.openCraftReports(); await settle(); type("#craft-watch-text", "second");
+      const add = [...document.querySelectorAll("button")].find((entry) => entry.textContent === "Add to watchlist")!;
+      add.click(); await settle();
+      expect(terms).toHaveLength(1);
+      held.open(); await settle(); add.click(); await settle();
+      expect(terms.map((term) => term.text)).toEqual(["saved term", "second"]);
+    } finally { mounted.destroy(); }
+  });
+
+  test("applying a returned review settles an open endnote draft first", async () => {
+    shell(); const r = reviewHost(); let applied = 0;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "review_return_preview") return returnedPreview;
+      if (cmd === "review_return_apply") { applied++; r.docs.set("scene-0", body("accepted")); return { item_id: "scene-0", doc_rev: 8, body: body("accepted") }; }
+      return r.invoke(cmd, args);
+    } }));
+    try {
+      await openTransport(mounted); one("#review-transport-start-return").click(); await settle(); chooseReturnAuthors();
+      mounted.menuActions.editEndnote(); type("#endnote-body", "draft");
+      one("#review-transport-apply").click(); await settle();
+      expect(applied).toBe(0);
+      pressIn("#endnote-editor", "Discard"); await settle(); await settle();
+      expect(applied).toBe(1);
+      expect(mounted.editor.serialize()).toBe(body("accepted"));
+    } finally { mounted.destroy(); }
+  });
+
+  test("an untouched proposal draft starts again from the current scene", async () => {
+    shell(); const r = reviewHost();
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      const answer = await r.invoke(cmd, args);
+      if (cmd === "review_state" && r.docs.get("scene-0") === body("accepted")) (answer as { document: { rev: number } }).document.rev = 8;
+      return answer;
+    } }));
+    try {
+      mounted.menuActions.openReviewProposals(); await settle();
+      const author = one<HTMLSelectElement>("#review-author"); author.value = "3"; author.dispatchEvent(new Event("change"));
+      const view = (at: number): void => { document.querySelectorAll<HTMLButtonElement>("#review-views button")[at]!.click(); };
+      view(1); await settle(); view(0);
+      one('[data-group="7"]').click(); await settle(); one('[data-hunk="10"]').click(); one('[data-decision="accept"]').click();
+      await settle(); await settle(); view(1); await settle();
+      expect(one("#review-draft-editor .ProseMirror").textContent).toBe("accepted");
+    } finally { mounted.destroy(); }
+  });
+
+  for (const [what, note] of [["an endnote", true], ["a blank paragraph", false]] as const) {
+    test(`a copied passage with ${what} pastes whole`, async () => {
+      shell(); const mounted = await mountProject(deps({ invoke: host().invoke }));
+      try {
+        mounted.editor.restoreSelection(3, 3);
+        if (note) {
+          mounted.menuActions.editEndnote(); type("#endnote-body", "my note"); pressIn("#endnote-editor", "Save"); await settle();
+        } else { mounted.editor.splitParagraph(); mounted.editor.splitParagraph(); }
+        const end = note ? 7 : 10; mounted.editor.selectRange(1, end);
+        const copied: Record<string, string> = {};
+        const clip = { clearData: () => undefined, setData: (kind: string, text: string) => { copied[kind] = text; },
+          getData: (kind: string) => copied[kind] ?? "", types: ["text/plain", "text/html"], files: [] };
+        const send = (kind: string): void => {
+          const event = new Event(kind, { bubbles: true, cancelable: true });
+          Object.defineProperty(event, "clipboardData", { value: clip }); one("#editor .ProseMirror").dispatchEvent(event);
+        };
+        send("copy"); mounted.editor.restoreSelection(end, end); send("paste"); await settle();
+        const saved = mounted.editor.serialize();
+        if (note) {
+          expect(saved.match(/my note/g)).toHaveLength(2);
+          expect(new Set([...saved.matchAll(/"id":"([^"]+)"/g)].map((found) => found[1])).size).toBe(2);
+          // Pasting over a note would delete it, and that stays refused.
+          mounted.editor.selectRange(1, end); send("paste"); await settle();
+          expect(mounted.editor.serialize()).toBe(saved);
+        } else expect((JSON.parse(saved) as { content: unknown[] }).content).toHaveLength(5);
+      } finally { mounted.destroy(); }
+    });
+  }
+
   test("returned accept installs only host prose and waits for remapped comments", async () => {
     shell(); const r = reviewHost(); const calls: Call[] = [];
     let releaseComments = (): void => undefined;

@@ -725,7 +725,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (projectDestroyed || itemId !== (session?.activeDocId() ?? activeDocId)) return { state: "missing", data_uri: null };
       return await invoke("figure_preview", { itemId, instanceId, assetId }) as PictureView;
     },
-    onAtomEditRefused: () => raiseNotice(t("document.atoms-read-only")),
+    onAtomEditRefused: () => raiseNotice(t(persistMode === "write" ? "document.atoms-protected" : "document.atoms-read-only")),
     onClipboardRefused: reason => raiseNotice(t(reason === "picture" ? "document.picture-refused" : "document.clipboard-refused")),
     onChange: (change) => {
       // Once per document-changing transaction, same as the word count
@@ -1236,6 +1236,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // Not awaited, for the same reason the count refresh above is not: the
         // prose is what the writer is waiting for.
         void loadComments(itemId);
+        comments?.documentChanged();
         // `replaceDoc` builds a fresh EditorState, so the cast-marks plugin
         // re-inits with an empty names list too - the same defect as the
         // comment anchors above, and without this line every scene switch
@@ -2241,6 +2242,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       anchorOf: (id) => editor.commentAnchors().find((a) => a.id === id),
       quoteAt: (from, to) => editor.textIn(from, to),
       selectionRange: () => editor.selection(),
+      track: (from, to) => editor.trackRange(from, to),
+      adopt: (id, sent, now) => {
+        editor.setCommentAnchors([...editor.commentAnchors(), { id, ...now, resolved: false }]);
+        // The store has the note where it was sent. Positions travel with the
+        // scene, so a note that has moved since makes the scene owe a save.
+        if (sent.from !== now.from || sent.to !== now.to) {
+          theSession.noteChange({ source: "typing", beforeWords: editor.wordCount() });
+        }
+      },
       reveal: (from, to) => {
         const landed = editor.selectRange(from, to);
         // Focus follows the selection: a selection nobody can see the caret in
@@ -2590,7 +2600,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         (await invoke("review_export_save", { token })) as boolean),
       returnPreview: (itemId) => withReviewTransport(itemId, async () =>
         (await invoke("review_return_preview", { generation: deps.generation, itemId })) as ReviewReturnPreview | null),
-      returnApply: (request: ReviewReturnRequest, itemId) => withReviewTransport(itemId, async () => {
+      returnApply: async (request: ReviewReturnRequest, itemId) => {
+       // An open draft belongs to the text this is about to replace. Saving it
+       // moves the revision, and the host then asks for a fresh preview.
+       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new ReviewBusyError(t("history.error.busy"));
+       return withReviewTransport(itemId, async () => {
         const activeTarget = session?.activeDocId() === itemId;
         const result = (await invoke("review_return_apply", { request })) as { item_id: string; doc_rev: number; body: string | null };
         if (projectDestroyed) return;
@@ -2617,7 +2631,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           reviewReconcileFailed = true;
           throw new ReviewAppliedViewError(String(error));
         }
-      }),
+       });
+      },
       cancel: async (token) => { await invoke("review_transport_cancel", { token }); },
       isLocked: () => deps.privacyLocked?.() ?? false,
       onNotice: raiseNotice,
@@ -3177,7 +3192,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
-    reviewPending: () => historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false),
+    reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false),
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;

@@ -101,7 +101,11 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   const tabs = node("div"); tabs.className = "segmented"; tabs.id = "review-views";
   tabs.setAttribute("role", "group"); tabs.setAttribute("aria-label", t("review.views"));
   const proposalsTab = button("review.proposals", () => showDraft(false));
-  const draftTab = button("review.new", () => showDraft(true)); tabs.append(proposalsTab, draftTab);
+  const draftTab = button("review.new", () => {
+    showDraft(true);
+    // The scene may have been typed in since this panel read it.
+    if (!draft.hidden && !draftDirty) void reload();
+  }); tabs.append(proposalsTab, draftTab);
   const transportTab = deps.transport ? button("review.transport.tab", () => showTransport()) : null;
   if (transportTab) { transportTab.id = "review-transport-tab"; tabs.append(transportTab); }
   const proposals = node("div"); proposals.id = "review-proposals";
@@ -217,13 +221,16 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     for (const input of detail.querySelectorAll<HTMLInputElement>("input[data-hunk]")) {
       input.disabled = reviewBlocked || !selected?.hunks.some((hunk) => hunk.id === Number(input.dataset.hunk) && ["pending", "conflicted"].includes(hunk.state));
     }
-    draftStatus.textContent = t(draftDirty ? "review.unsaved" : "review.saved-baseline");
+    draftStatus.textContent = t(!draftDirty ? "review.saved-baseline" : outdated() ? "review.draft-outdated" : "review.unsaved");
   }
+  function outdated(): boolean { return baseline !== null && state !== null && baseline.rev !== state.document.rev; }
   function clearDraft(): void { editor?.destroy(); editor = null; baseline = null; draftDirty = false; mount.replaceChildren(); }
   function clearDrafts(): void { clearDraft(); messageDrafts.clear(); message.value = ""; update(); }
   function showDraft(show: boolean): void {
     if ((mutating && show) || leaving || destroyed || deps.isLocked?.() || transport?.busy()) return;
     if (transport?.hasPreview()) { notice(t("review.transport.cancel-first")); return; }
+    // Nothing was written, so there is nothing to keep but the old text.
+    if (show && editor && !draftDirty && outdated()) clearDraft();
     if (show && !editor) {
       if (!state) return;
       try {
@@ -322,6 +329,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
       if (destroyed || session !== epoch || mine !== reading) return;
       if (loaded.document.item_id !== item || loaded.page.groups.length > 50) throw new Error("Wrong review snapshot");
       state = loaded; paintAuthors(); paintList(); status.textContent = ""; update();
+      if (!draft.hidden && !draftDirty && outdated()) showDraft(true);
       if (selectedId !== undefined) await selectGroup(selectedId);
     } catch { if (!destroyed && session === epoch && mine === reading) notice(t("review.load-failed")); }
   }

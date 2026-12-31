@@ -90,6 +90,7 @@ function inertEditor(): Editor {
     wordAtCaret: () => null,
     redrawSpelling: () => undefined,
     commentAnchors: (): readonly CommentAnchor[] => [],
+    trackRange: () => ({ current: () => null, release: () => undefined }),
     commentsCapped: () => false,
     textIn: () => "",
     selectRange: () => false,
