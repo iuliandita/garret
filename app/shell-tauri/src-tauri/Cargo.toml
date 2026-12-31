@@ -30,7 +30,7 @@ rusqlite = { version = "0.44.0", features = ["bundled", "collation"] }
 # Runtime creation only. Seeded ids stay the fixture's ids verbatim, which is
 # what keeps a seeded project reproducible and diffable.
 uuid = { version = "1", features = ["v7"] }
-sha2 = "=0.10.9"
+sha2 = "=0.11.3"
 quick-xml = "=0.43.0"
 tauri-plugin-dialog = "2.9.0"
 # Salvage's working copy. Already in this crate's build graph as a
