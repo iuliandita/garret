@@ -414,7 +414,7 @@ describe("replaceMatch", () => {
   });
 
   test("returns null and changes nothing when the document holds no occurrence", () => {
-    // False with nothing selected is the "this scene has none" answer, and the
+    // Null is the "this scene has none" answer, and the
     // panel says something different about it than about a first press.
     const { editor, changes } = open(["one two three"]);
     const before = editor.serialize();
