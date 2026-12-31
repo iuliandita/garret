@@ -15,12 +15,12 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "466388b35dee513af7b1e6517f4902d1f21409309cd1e312b0f13783f50e2914"
+      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
+      "source_sha256": "a81adffeea03a02a6f9e01c8b3a78bcbc9926fe67b1792d5b87f228ab5db3306"
     },
     "editor": {
       "breaking": "none",
@@ -32,21 +32,23 @@
     },
     "encryption": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "e8685994fb80878477a69afd6502606f98291fd849f0a1e5b1e7dce22a62e3f1"
+      "docs": {
+        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
+      },
+      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
+      "source_sha256": "0eeaa757f4b201196ca3bfbd059606258d2a653f7be2e75eaa0cbbc77d104327"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "3728d3799fe3a100bf4e85dd5d29a8790ff536e7d7ecd3a092b6b53a961e9394"
+      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
+      "source_sha256": "2d50059c1e4fc3ef6513ca8f09bd342726384ab0022772fd2033d93aa3857a5e"
     },
     "native-packaging": {
       "breaking": "none",
@@ -59,22 +61,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "ab0252421f6d7df1139b476937dae4726f8ff87a21ff76c5cc3a4e73b0c4cae6"
+      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
+      "source_sha256": "c4db2c017868b346f899ac49bba9b1826ddb2d4bcc9178062711112c691bbbc8"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "095f529ec240d747bf34053d4b0155b5d69e996152aa7d2805c084777fd097ca"
+      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
+      "source_sha256": "5ce148302ad114b996dedf8d354d26254de7f212b27026bdee7fd61a371002c8"
     }
   },
   "version": 1
