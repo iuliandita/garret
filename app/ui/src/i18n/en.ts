@@ -1086,6 +1086,7 @@ export const EN = {
   "find.result.label": "{title}, {kind}: {snippet}",
   "find.refuse.no-query": "Type what to look for in the field above, then Replace.",
   "find.replaced.single": "Replaced one occurrence in this scene.",
+  "find.replaced.none-left": "Nothing left to replace in this scene. A match across a paragraph break is left alone.",
   "find.replaced.none": "Nothing replaced. Press Replace again to change the occurrence now selected.",
   "find.replaced.appended": "{said} {summary}",
   "find.replaced.no-occurrences": "No occurrences of \"{query}\" in this scene.",
@@ -2309,7 +2310,8 @@ export const EN = {
   "recovery.name.stale": "Recovery is stale: the last backup attempt failed {when}. The most recent good recovery point on this device is still from {earlier}.",
   "recovery.notice.done": "Recovery point taken on this device.",
   "recovery.notice.failed": "Could not take a recovery point: {error}",
-  "recovery.startup.point": "This book has a same-device recovery point from {when}. It sits beside the book file, so it is lost with the computer. Restoring it adds a NEW book and replaces nothing: open another book and use the recovery list in the book panel, or run `garret restore <point.point> <library-dir>` from a terminal.",
+  "recovery.startup.point": "This book has a same-device recovery point from {when}. It is in the `recovery` folder of garret's own application data, so it is lost with the computer. To restore it, run `garret restore <point.point> <library-dir>` from a terminal. That adds a NEW book and replaces nothing.",
+  "recovery.error.unsaved": "Current edits could not be saved.",
   "recovery.startup.none": "There is no same-device recovery point for this book.",
 
   // ---- switcher.ts: restoring from a recovery point ----------------------

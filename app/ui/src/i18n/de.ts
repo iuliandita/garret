@@ -1060,6 +1060,7 @@ export const DE = {
   "find.result.label": "{title}, {kind}: {snippet}",
   "find.refuse.no-query": "Tippen Sie oben ein, wonach gesucht werden soll, und dann Ersetzen.",
   "find.replaced.single": "Ein Vorkommen in dieser Szene ersetzt.",
+  "find.replaced.none-left": "In dieser Szene gibt es nichts mehr zu ersetzen. Ein Treffer über einen Absatzumbruch hinweg bleibt unangetastet.",
   "find.replaced.none": "Nichts ersetzt. Drücken Sie erneut Ersetzen, um das jetzt markierte Vorkommen zu ändern.",
   "find.replaced.appended": "{said} {summary}",
   "find.replaced.no-occurrences": "Keine Vorkommen von \"{query}\" in dieser Szene.",
@@ -1999,7 +2000,8 @@ export const DE = {
   "recovery.name.stale": "Die Wiederherstellung ist veraltet: Der letzte Sicherungsversuch ist {when} fehlgeschlagen. Der jüngste gute Wiederherstellungspunkt auf diesem Gerät stammt weiterhin von {earlier}.",
   "recovery.notice.done": "Wiederherstellungspunkt auf diesem Gerät angelegt.",
   "recovery.notice.failed": "Es konnte kein Wiederherstellungspunkt angelegt werden: {error}",
-  "recovery.startup.point": "Dieses Buch hat einen Wiederherstellungspunkt von {when} auf demselben Gerät. Er liegt neben der Buchdatei und geht deshalb mit dem Rechner verloren. Ihn wiederherzustellen legt ein NEUES Buch an und ersetzt nichts: Öffnen Sie ein anderes Buch und nutzen Sie die Liste der Wiederherstellungspunkte in der Buchansicht, oder rufen Sie `garret restore <point.point> <library-dir>` in einem Terminal auf.",
+  "recovery.startup.point": "Dieses Buch hat einen Wiederherstellungspunkt von {when} auf demselben Gerät. Er liegt im Ordner `recovery` der Anwendungsdaten von garret und geht deshalb mit dem Rechner verloren. Um ihn wiederherzustellen, rufen Sie `garret restore <point.point> <library-dir>` in einem Terminal auf. Das legt ein NEUES Buch an und ersetzt nichts.",
+  "recovery.error.unsaved": "Die aktuellen Änderungen konnten nicht gespeichert werden.",
   "recovery.startup.none": "Für dieses Buch gibt es auf diesem Gerät keinen Wiederherstellungspunkt.",
 
   // ---- switcher.ts: restoring from a recovery point ----------------------
