@@ -455,7 +455,7 @@ describe("the manual backup a writer asked for", () => {
 describe("the sentence on the screen that explains a failed open", () => {
   test("a verified point is named, with its time and with `on this device`", () => {
     expect(startupRecoverySentence(report(), NOW)).toBe(
-      "This book has a same-device recovery point from 5 minutes ago. It sits beside the book file, so it is lost with the computer. Restoring it adds a NEW book and replaces nothing: open another book and use the recovery list in the book panel, or run `garret restore <point.point> <library-dir>` from a terminal.",
+      "This book has a same-device recovery point from 5 minutes ago. It is in the `recovery` folder of garret's own application data, so it is lost with the computer. To restore it, run `garret restore <point.point> <library-dir>` from a terminal. That adds a NEW book and replaces nothing.",
     );
   });
 

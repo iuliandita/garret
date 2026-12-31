@@ -121,11 +121,11 @@ export function planSelected(
  *
  *  Wrapping, because a writer working down a scene and reaching the end has not
  *  finished with the scene - they have finished with the part after their
- *  caret. Returns null only when the document holds no match at all, so the
- *  caller can tell "nothing here" from "nothing more here", which are different
- *  things to tell someone.
+ *  caret. A match across a paragraph break is passed over: Replace never
+ *  changes one, so selecting it would stop the writer there for good. Returns
+ *  null only when the document holds nothing Replace could change.
  */
 export function nextMatchAfter(doc: PmNode, query: string, pos: number): MatchRange | null {
-  const matches = locateMatches(doc, query);
+  const matches = locateMatches(doc, query).filter((range) => withinOneBlock(doc, range));
   return matches.find((m) => m.from >= pos) ?? matches[0] ?? null;
 }

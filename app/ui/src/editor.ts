@@ -502,7 +502,7 @@ export interface Editor {
    *  Returns whether text was replaced. False with a match still selected is
    *  the ordinary first press; false with nothing selected means the document
    *  holds no occurrence at all. */
-  replaceMatch(query: string, replacement: string): boolean;
+  replaceMatch(query: string, replacement: string): boolean | null;
   /** Replace EVERY occurrence in the open document, in ONE transaction, and
    *  report how many, plus how many were LEFT because they span a paragraph
    *  break (replacing one of those would merge the two blocks - see replace.ts).
@@ -836,7 +836,7 @@ export function createEditor(
       );
       return true;
     },
-    replaceMatch(query: string, replacement: string): boolean {
+    replaceMatch(query: string, replacement: string): boolean | null {
       const { state } = view;
       const hit = planSelected(state.doc, query, {
         from: state.selection.from,
@@ -848,7 +848,7 @@ export function createEditor(
         // changed, which is the honest answer and the one the panel's count
         // depends on.
         const next = nextMatchAfter(state.doc, query, state.selection.from);
-        if (next === null) return false;
+        if (next === null) return null;
         view.dispatch(
           state.tr.setSelection(TextSelection.create(state.doc, next.from, next.to)).scrollIntoView(),
         );
@@ -888,6 +888,8 @@ export function createEditor(
       for (let i = plan.length - 1; i >= 0; i--) {
         const hit = plan[i];
         if (hit === undefined) continue;
+        // Rewriting text with itself would only cost its comments their place.
+        if (state.doc.textBetween(hit.from, hit.to) === replacement) continue;
         tr.replaceWith(
           hit.from,
           hit.to,

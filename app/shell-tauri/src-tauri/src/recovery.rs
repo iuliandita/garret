@@ -2524,6 +2524,16 @@ mod tests {
     }
 
     #[test]
+    fn a_point_taken_after_a_fast_clock_is_corrected_is_kept() {
+        let mut points: Vec<Point> = (0..MAX_POINTS as i64)
+            .map(|i| pt(NOW + 24 * HOUR - i * 60_000, true))
+            .collect();
+        points.push(pt(NOW, true));
+        // The oldest of the points dated ahead goes, not the new one.
+        assert_eq!(prune(NOW, &points, MAX_POINTS), vec![MAX_POINTS - 1]);
+    }
+
+    #[test]
     fn a_point_whose_clock_went_backwards_leaves_the_newest_entry_described() {
         // THE INVARIANT HELD BY COINCIDENCE, not by construction. `counts` ran
         // on the file just written, and that file is the newest entry only

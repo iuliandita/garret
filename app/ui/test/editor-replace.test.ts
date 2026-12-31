@@ -413,13 +413,13 @@ describe("replaceMatch", () => {
     expect(() => editor.selection()).not.toThrow();
   });
 
-  test("returns false and changes nothing when the document holds no occurrence", () => {
-    // False with nothing selected is the "this scene has none" answer, and the
+  test("returns null and changes nothing when the document holds no occurrence", () => {
+    // Null is the "this scene has none" answer, and the
     // panel says something different about it than about a first press.
     const { editor, changes } = open(["one two three"]);
     const before = editor.serialize();
 
-    expect(editor.replaceMatch("zebra", "dog")).toBe(false);
+    expect(editor.replaceMatch("zebra", "dog")).toBeNull();
 
     expect(editor.serialize()).toBe(before);
     expect(changes()).toBe(0);
@@ -429,7 +429,7 @@ describe("replaceMatch", () => {
     const { editor, changes } = open(["one cat two"]);
     const before = editor.selection();
 
-    expect(editor.replaceMatch("", "dog")).toBe(false);
+    expect(editor.replaceMatch("", "dog")).toBeNull();
 
     expect(editor.selection()).toEqual(before);
     expect(changes()).toBe(0);
