@@ -148,6 +148,22 @@ test("leaving the synopsis saves unsaved text and stays open when saving fails",
   }
 });
 
+test("undoing a synopsis change while a background save runs stores what the field shows", async () => {
+  const saved: string[] = []; let release = () => {};
+  const f = fixture({ saveNotes: async (_id, text) => {
+    if (saved.length === 0) await new Promise<void>(resolve => { release = resolve; saved.push(text); });
+    else saved.push(text);
+  } });
+  const dialog = await open(f, f.m.synopsis); const textarea = dialog.querySelector("textarea")!;
+  textarea.value = "changed"; window.dispatchEvent(new Event("mobile-background")); await task();
+  expect(saved).toEqual(["changed"]);
+  textarea.value = "Watch the tide"; f.workspace.back(); await task();
+  expect(dialog.isConnected).toBe(true);
+  release(); await task(); await task();
+  expect(saved).toEqual(["changed", "Watch the tide"]); expect(dialog.isConnected).toBe(false);
+  await finish(f);
+});
+
 test("mobile reference lookup searches aliases and fields and exposes no editing controls", async () => {
   for (const locale of ["en", "de"] as const) {
     const f = fixture({}, locale); const before = f.workspace.editor.serialize(); const dialog = await open(f, f.m.reference);

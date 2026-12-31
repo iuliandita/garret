@@ -1416,6 +1416,48 @@ describe("the sheet is read, the form is Edit", () => {
     expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("first and second");
   });
 
+  test("typing that arrives during a Save survives moving to another member", async () => {
+    for (const back of ["before", "after"]) {
+      const r = rig([member({ id: "a", name: "Ilse" }), member({ id: "b", name: "Zoya" })]);
+      await r.panel.open();
+      entryNamed("Ilse").click();
+      el<HTMLButtonElement>("cast-edit").click();
+      type(el<HTMLTextAreaElement>("cast-summary"), "draft");
+      let release = (): void => {};
+      r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdSave;
+      el<HTMLButtonElement>("cast-save").click();
+      type(el<HTMLTextAreaElement>("cast-summary"), "draft plus new");
+      entryNamed("Zoya").click();
+      if (back === "before") entryNamed("Ilse").click();
+      release();
+      await settle();
+      if (back === "after") {
+        expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("");
+        entryNamed("Ilse").click();
+      }
+      expect(r.saves.at(-1)!.summary).toBe("draft");
+      expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("draft plus new");
+      r.panel.destroy();
+      r.container.remove();
+      rigs.length = 0;
+    }
+  });
+
+  test("Cancel during a Save shows what was saved", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "draft");
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdSave;
+    el<HTMLButtonElement>("cast-save").click();
+    el<HTMLButtonElement>("cast-cancel").click();
+    release();
+    await settle();
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("draft");
+  });
+
   test("a failed Save stays in Edit with the writing still in the form", async () => {
     const r = rig([member({ id: "a", name: "Ilse" })]);
     r.fail.save = true;

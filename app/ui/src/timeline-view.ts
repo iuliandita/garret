@@ -40,6 +40,7 @@ import {
   branchTracks,
   calendarDate,
   collapse,
+  MAX_PX_PER_UNIT,
   commitTrackName,
   cull,
   EVENT_MAX_WIDTH_PX,
@@ -587,6 +588,14 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (session.targetBranchId !== session.originBranchId) {
       steps.push({ kind: "set", entity: "event", id: session.event.id, field: "branch", value: session.targetBranchId });
     }
+    // The whole event moves: an end left behind would change its length, or
+    // land before its start.
+    if (session.event.until !== null) {
+      steps.push({
+        kind: "set", entity: "event", id: session.event.id, field: "until",
+        value: session.event.until + session.snappedAt - session.event.at,
+      });
+    }
     doEntry(steps);
   }
 
@@ -948,6 +957,12 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function zoomOnDot(dot: HTMLButtonElement, events: readonly TimelineEvent[]): void {
+    // Events at the same moment stay together at every zoom, so the dot offers
+    // them instead.
+    if (collapse(events, { ...view, pxPerUnit: MAX_PX_PER_UNIT }, MIN_GAP_PX).length === 1) {
+      openDotMenu(dot, events);
+      return;
+    }
     const layer = dot.closest<HTMLElement>(".timeline-lane-events");
     const rect = layer?.getBoundingClientRect();
     const anchor = dot.closest<HTMLElement>(".tl-dot-anchor");
@@ -1251,13 +1266,32 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     trackContextMenu.close,
   );
 
+  let dotMenuOpener: HTMLButtonElement | null = null;
+  const dotMenu = createMenuPanel({ id: "timeline-dot-menu" });
+  document.body.append(dotMenu.element);
+  dotMenu.element.style.position = "fixed";
+  const unsubscribeDotMenuOutside = closeOnOutsideClick(dotMenu.element, dotMenu.isOpen, dotMenu.close);
+
+  function openDotMenu(dot: HTMLButtonElement, events: readonly TimelineEvent[]): void {
+    dotMenuOpener = dot;
+    dotMenu.paint(events.map((ev) => ({
+      id: `timeline-dot-event-${ev.id}`,
+      label: () => ev.title,
+      opensDialog: true,
+      run: () => openCard(ev, "read", dot),
+    })), plural("timeline.dot.count", events.length));
+    const at = dot.getBoundingClientRect();
+    placeMenuAt(dotMenu.element, at.left, at.bottom);
+    dotMenu.focusItem(0);
+  }
+
   const onMenuKeyDown = (event: KeyboardEvent): void => {
     if (isCompositionKey(event)) return;
-    const menu = [trackKindMenu, castMemberMenu, trackContextMenu].find((candidate) => candidate.isOpen());
+    const menu = [trackKindMenu, castMemberMenu, trackContextMenu, dotMenu].find((candidate) => candidate.isOpen());
     if (menu === undefined) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      const opener = menu === trackContextMenu ? trackContextOpener : null;
+      const opener = menu === trackContextMenu ? trackContextOpener : menu === dotMenu ? dotMenuOpener : null;
       menu.close();
       (opener?.isConnected ? opener : lanes.hidden ? emptyAddTrack : lanes).focus();
       return;
@@ -1828,6 +1862,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       trackKindMenu.destroy();
       castMemberMenu.destroy();
       trackContextMenu.destroy();
+      dotMenu.destroy();
+      unsubscribeDotMenuOutside();
       unsubscribeTrackKindOutside();
       unsubscribeCastMemberOutside();
       unsubscribeTrackContextOutside();
@@ -1847,6 +1883,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         trackKindMenu.close();
         castMemberMenu.close();
         trackContextMenu.close();
+        dotMenu.close();
       }
     },
     focus() {

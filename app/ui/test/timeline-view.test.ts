@@ -1239,6 +1239,49 @@ describe("mountTimeline", () => {
       m.destroy();
     });
 
+    test("dragging an event with an end moves both dates in one undo entry", () => {
+      const body = JSON.parse(dragBody());
+      body.events[0].until = 12;
+      const { mount: m, dirty } = mount(JSON.stringify(body));
+      const btn = container.querySelector<HTMLButtonElement>(".tl-event")!;
+      stubCapture(btn);
+      const x = 500 + 5 * m.view().pxPerUnit;
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 500, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+      const dates = () => { const ev = JSON.parse(dirty.at(-1)!).events[0]; return [ev.at, ev.until]; };
+      expect(dates()).toEqual([15, 17]);
+      container.querySelector<HTMLElement>("#timeline-view")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+      expect(dates()).toEqual([10, 12]);
+      m.destroy();
+    });
+
+    test("events at the same moment are offered by their dot", () => {
+      const body = JSON.parse(dragBody());
+      body.events[0].tracks = ["t1"];
+      body.events.push({ ...body.events[0], id: "v2", title: "Storm" });
+      const { mount: m } = mount(JSON.stringify(body));
+      const before = m.view().pxPerUnit;
+      const dot = container.querySelector<HTMLButtonElement>(".tl-dot")!;
+      const menu = document.getElementById("timeline-dot-menu")!;
+      dot.focus();
+      dot.click();
+      expect(m.view().pxPerUnit).toBe(before);
+      expect([...menu.querySelectorAll("button")].map((item) => item.textContent)).toEqual(["Meeting", "Storm"]);
+      expect(menu.contains(document.activeElement)).toBe(true);
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(menu.hidden).toBe(true);
+      expect(document.activeElement).toBe(dot);
+      dot.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      menu.querySelectorAll("button")[1]!.click();
+      const card = container.querySelector<HTMLElement>(".timeline-card") ?? document.querySelector<HTMLElement>("#timeline-card");
+      expect(card?.hidden).toBe(false);
+      expect(card?.textContent).toContain("Storm");
+      m.destroy();
+      expect(document.getElementById("timeline-dot-menu")).toBeNull();
+    });
+
     // RIG-FOUND: the flag that swallows the browser's click after a drag
     // stayed set when that click never came (the commit re-rendered the
     // lanes), and the next real press on ANOTHER event opened no card.

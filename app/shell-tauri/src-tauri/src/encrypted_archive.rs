@@ -662,7 +662,12 @@ pub fn create_from_project(source: &Path, dest: &Path, key: &Identity, data_home
 #[cfg(not(target_os = "android"))]
 pub fn verify(cipher: &Path, key: &Identity, data_home: &Path) -> Result<(), String> {
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
-    let result = extract_verified_bundle(cipher, key, temp.path()).map(|_| ());
+    // An archive can be intact and still hold a document restore refuses.
+    let result = extract_verified_bundle(cipher, key, temp.path()).and_then(|bundle| {
+        Store::open_readonly(&backup_bundle::db_path(&bundle))
+            .and_then(|store| store.validate_retained_formats())
+            .map_err(|e| format!("the archive is intact, but this version of garret cannot restore it: {e}"))
+    });
     finish_stage(temp, result)
 }
 
@@ -712,6 +717,29 @@ mod tests {
         fs::create_dir(&pictures).unwrap();
         fs::write(pictures.join("face.png"), include_bytes!("../fixtures/two-halves.png")).unwrap();
         db
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn verification_says_when_an_intact_archive_cannot_be_restored() {
+        let root = tempfile::tempdir().unwrap();
+        let db = project(root.path());
+        let key = Identity::generate();
+        let good = root.path().join("good.age");
+        create_from_project(&db, &good, &key, root.path()).unwrap();
+        verify(&good, &key, root.path()).unwrap();
+
+        let store = Store::open(&db).unwrap();
+        let timeline = store.item_create(None, crate::store::TIMELINE_TYPE, "Timeline").unwrap();
+        drop(store);
+        rusqlite::Connection::open(&db).unwrap()
+            .execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&timeline.id]).unwrap();
+        let damaged = root.path().join("damaged.age");
+        create_from_project(&db, &damaged, &key, root.path()).unwrap();
+        let library = root.path().join("library");
+        assert!(restore(&damaged, &key, &library, "book", 1, root.path()).is_err());
+        let error = verify(&damaged, &key, root.path()).unwrap_err();
+        assert!(error.contains("intact, but this version of garret cannot restore it"), "{error}");
     }
 
     /// The other tests write and read with the same age version, so only a
