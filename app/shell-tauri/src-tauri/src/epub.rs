@@ -206,7 +206,13 @@ pub fn document_xhtml(body: &str) -> Option<String> {
 fn append_inline(node: &serde_json::Value, out: &mut String) {
     if node.get("type").and_then(|t| t.as_str()) == Some("text") {
         if let Some(text) = node.get("text").and_then(|t| t.as_str()) {
-            out.push_str(&wrap_marks(&xml_escape(text), node));
+            // A line break inside the text ends its paragraph, so the marks
+            // close and reopen around it instead of spanning two elements.
+            let lines: Vec<String> = text
+                .split('\n')
+                .map(|line| if line.is_empty() { String::new() } else { wrap_marks(&xml_escape(line), node) })
+                .collect();
+            out.push_str(&lines.join("\n"));
         }
         return;
     }
@@ -920,6 +926,17 @@ mod tests {
             assert_eq!(read[n].0, entry.name);
             assert_eq!(read[n].1, entry.bytes);
         }
+    }
+
+    #[test]
+    fn a_formatted_line_break_keeps_its_marks_inside_each_paragraph() {
+        let body = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+            {"type":"text","text":"One\nTwo\n","marks":[{"type":"em"},{"type":"strong"}]},
+            {"type":"text","text":"three"}]}]}"#;
+        assert_eq!(
+            document_xhtml(body).unwrap(),
+            "<strong><em>One</em></strong>\n<strong><em>Two</em></strong>\nthree"
+        );
     }
 
     #[test]

@@ -15,11 +15,11 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "22bb29b6a20679444c75142d559b9ccd85147528fbf381f9d40b6b7fb32144c8"
+        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
       },
-      "migration": "Older profiles and books stay compatible: stored hashes keep the same lowercase SHA-256 form. Back up before an upgrade as usual; migration steps are unchanged, and rollback to the previous package needs no conversion.",
+      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "sha2 0.11 with one shared hex helper; stored hashes, archives and migration steps are unchanged.",
+      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
       "source_sha256": "466388b35dee513af7b1e6517f4902d1f21409309cd1e312b0f13783f50e2914"
     },
     "editor": {
@@ -40,11 +40,13 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "45867ce5475345e832045806a73340a0cb16a7a5f81a2b7aee53cb6c069d28da"
+      "docs": {
+        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+      },
+      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
+      "source_sha256": "3728d3799fe3a100bf4e85dd5d29a8790ff536e7d7ecd3a092b6b53a961e9394"
     },
     "native-packaging": {
       "breaking": "none",
@@ -56,20 +58,22 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "202fd4c193f7c036692541f6b3664119e5aed2e50e2763aacfa8b820dd498f97"
+      "docs": {
+        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+      },
+      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
+      "source_sha256": "ab0252421f6d7df1139b476937dae4726f8ff87a21ff76c5cc3a4e73b0c4cae6"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "22bb29b6a20679444c75142d559b9ccd85147528fbf381f9d40b6b7fb32144c8"
+        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
       },
-      "migration": "Older profiles and books stay compatible: stored hashes keep the same lowercase SHA-256 form. Back up before an upgrade as usual; migration steps are unchanged, and rollback to the previous package needs no conversion.",
+      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "sha2 0.11 with one shared hex helper; stored hashes and migration steps are unchanged, and the copy check of the profile move is now described.",
+      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
       "source_sha256": "095f529ec240d747bf34053d4b0155b5d69e996152aa7d2805c084777fd097ca"
     }
   },

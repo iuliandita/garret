@@ -1756,7 +1756,8 @@ pub struct MirrorFile {
 /// document's metadata and which are its prose, so any answer would be a guess
 /// about the writer's file.
 pub fn read_file(source: &str) -> Result<MirrorFile, String> {
-    let mut lines = source.lines();
+    // An outside editor may have added a byte order mark.
+    let mut lines = source.strip_prefix('\u{feff}').unwrap_or(source).lines();
     match lines.next() {
         Some(first) if first.trim_end() == "---" => {}
         _ => return Err("the file does not open with a front-matter fence".to_string()),
