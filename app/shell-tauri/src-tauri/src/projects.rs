@@ -1164,6 +1164,19 @@ fn create_book_with(
     create_book_with_cleanup(dir, name, before_create, fill, tempfile::TempDir::close)
 }
 
+/// A picture or research folder already under a book's name. It belongs to some
+/// other book, or is all that is left of one, and a new book must not adopt it.
+fn originals_present(path: &Path) -> std::io::Result<bool> {
+    for folder in [crate::pictures::dir_for(path), crate::research::dir_for(path)] {
+        match fs::symlink_metadata(folder) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
 fn create_book_with_cleanup(
     dir: &Path,
     name: &str,
@@ -1185,12 +1198,9 @@ fn create_book_with_cleanup(
     // and choose another name instead of adopting or deleting those originals.
     let mut ordinal = 1u64;
     loop {
-        let pictures_present = match fs::symlink_metadata(crate::pictures::dir_for(&path)) {
-            Ok(_) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(format!("{}: cannot check originals: {error}", path.display())),
-        };
-        if !path.exists() && !pictures_present { break; }
+        let originals = originals_present(&path)
+            .map_err(|error| format!("{}: cannot check originals: {error}", path.display()))?;
+        if !path.exists() && !originals { break; }
         ordinal = ordinal.checked_add(1).ok_or("project name suffix exhausted")?;
         path = dir.join(format!("{slug}-{ordinal}.db"));
     }
@@ -1426,6 +1436,10 @@ fn restore_point_impl(
                 continue;
             }
             Err(e) => return Err(format!("{}: {e}", candidate.display())),
+        }
+        if originals_present(&candidate).map_err(|e| format!("{}: {e}", candidate.display()))? {
+            ordinal += 1;
+            continue;
         }
         match crate::private_fs::file_options()
             .write(true)
@@ -3565,6 +3579,25 @@ mod tests {
         assert!(move_target(&book, b.path())
             .unwrap_err()
             .contains("pictures folder"));
+    }
+
+    #[test]
+    fn a_new_or_restored_book_never_takes_over_another_books_originals() {
+        for folder in [crate::pictures::dir_for as fn(&Path) -> PathBuf, crate::research::dir_for] {
+            let dir = tempdir().unwrap();
+            let library = dir.path().join("library");
+            let left = folder(&library.join("harbour.db"));
+            fs::create_dir_all(&left).unwrap();
+            fs::write(left.join("original"), b"left by another book").unwrap();
+            let made = create_in(&library, "Harbour").unwrap();
+            assert!(made.path.ends_with("harbour-2.db"), "{}", made.path);
+
+            let recovered = folder(&library.join(format!("{}.db", restored_stem("harbour", 1))));
+            fs::create_dir(&recovered).unwrap();
+            let restored = restore_point_into(Path::new(&made.path), &library, "harbour", 1).unwrap();
+            assert!(!folder(Path::new(&restored.path)).exists(), "{}", restored.path);
+            assert_eq!(fs::read(left.join("original")).unwrap(), b"left by another book");
+        }
     }
 
     #[test]

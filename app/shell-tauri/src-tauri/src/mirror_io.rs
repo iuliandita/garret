@@ -261,6 +261,17 @@ pub(crate) fn remove(root: &Path, relative: &str, directory: bool) -> io::Result
     parent.remove(name, directory)
 }
 
+/// Rename within one directory. The caller has checked that `to` is free.
+pub(crate) fn rename(root: &Path, from: &str, to: &str) -> io::Result<()> {
+    let (directory, name) = parent(root, from, false)?;
+    let (_, new_name) = parent(root, to, false)?;
+    #[cfg(unix)]
+    rustix::fs::renameat(&directory.handle, name, &directory.handle, new_name)?;
+    #[cfg(not(unix))]
+    fs::rename(directory.path.join(name), directory.path.join(new_name))?;
+    Ok(())
+}
+
 pub(crate) fn atomic(root: &Path, relative: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
     let (directory, name) = parent(root, relative, false)?;
     if !crate::protection::mirror_path_safe(temp) || temp.contains('/') {

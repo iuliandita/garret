@@ -53,6 +53,9 @@ export interface MirrorChangeRow {
    *  carried them and taking it cannot bring them back. Said on the row, above
    *  the control -- a notice afterwards would be an apology. */
   readonly store_underlined: number;
+  /** Hash of the file these words were read from, sent back with an
+   *  acceptance so the host can refuse one the folder has since outrun. */
+  readonly file_hash: string | null;
 }
 
 /** The host's `AcceptOutcome`. */
@@ -106,10 +109,11 @@ export interface MirrorChangesDeps {
   drain(): Promise<void>;
   /** Hold editing and conflicting document actions through reconciliation. */
   withOperation?(operation: () => Promise<void>): Promise<void>;
-  /** The host's `mirror_accept`. IDS AND NOTHING ELSE: no body, no path, no
-   *  revision crosses this boundary, so nothing the page holds can decide what
-   *  is written -- only which of the rows the host derived is taken. */
-  accept(ids: readonly string[]): Promise<MirrorAcceptOutcome>;
+  /** The host's `mirror_accept`. IDS, AND THE HASH OF EACH FILE AS SHOWN: no
+   *  body, no path, no revision crosses this boundary, so nothing the page
+   *  holds can decide what is written -- only which of the rows the host
+   *  derived is taken. A hash can only make the host refuse. */
+  accept(ids: readonly string[], seen: Readonly<Record<string, string>>): Promise<MirrorAcceptOutcome>;
   /** What an accepted change obliges the page to do. THE FOURTH `replaceDoc`
    *  PATH hangs off this: the host has rewritten a body and moved its revision,
    *  so the open scene, its notes and every figure that describes it are stale.
@@ -411,18 +415,23 @@ export function createMirrorChanges(deps: MirrorChangesDeps): MirrorChanges {
    *  painted would show the writer a change they have just resolved and offer
    *  to resolve it a second time.
    *
-   *  A REFUSAL LEAVES THE ROWS EXACTLY WHERE THEY ARE. The host refuses the
-   *  whole batch or none of it, so the panel is still describing the truth. */
+   *  A REFUSAL TAKES NOTHING. The host refuses the whole batch or none of it.
+   *  The rows are read again all the same: one reason to refuse is that a file
+   *  has changed since it was shown, and the writer has to see the newer one. */
   async function take(ids: readonly string[]): Promise<void> {
     if (destroyed || ids.length === 0 || actionPending) return;
     const labels = new Map(currentRows.map((row) => [row.id, rowLabel(row)]));
+    const seen: Record<string, string> = {};
+    for (const row of currentRows) {
+      if (ids.includes(row.id) && row.file_hash !== null) seen[row.id] = row.file_hash;
+    }
     actionPending = true;
     let committed = false;
     try {
       const operation = async (): Promise<void> => {
         await deps.drain();
         if (destroyed) return;
-        const outcome = await deps.accept(ids);
+        const outcome = await deps.accept(ids, seen);
         committed = true;
         if (destroyed) return;
         // Reconcile before reading the change set again: the host has moved
@@ -446,7 +455,11 @@ export function createMirrorChanges(deps: MirrorChangesDeps): MirrorChanges {
       if (deps.withOperation) await deps.withOperation(operation);
       else await operation();
     } catch (err) {
-      if (!destroyed) deps.onNotice(t(committed ? "mirror.changes.accept.reconcile.error" : "mirror.changes.accept.error", { error: String(err) }));
+      if (!destroyed) {
+        deps.onNotice(t(committed ? "mirror.changes.accept.reconcile.error" : "mirror.changes.accept.error", { error: String(err) }));
+        // The failure is already reported; a second one here would hide it.
+        if (!committed) await refresh().catch(() => {});
+      }
     } finally {
       actionPending = false;
     }
