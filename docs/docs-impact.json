@@ -15,66 +15,68 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "466388b35dee513af7b1e6517f4902d1f21409309cd1e312b0f13783f50e2914"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "1be48acf88b0edc30720795af6c7493ff4bea5b49f1959b5e3e156779096dcf9"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
-      "note": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
-      "source_sha256": "5d8f77464f7934505183fd61d47d823e98a134531d65a2d2cdd98d74b79f1cac"
+      "docs": {
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
+      },
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "6c6ff37310696b74814e975a2cfc65ccd2e914c4ef6e1c1af252f3ac4ba151ea"
     },
     "encryption": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "e8685994fb80878477a69afd6502606f98291fd849f0a1e5b1e7dce22a62e3f1"
+      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
+      "note": "Test-only page policy probe; no shipped behavior or format changes.",
+      "source_sha256": "0963f69f37881488dcdf00b28c18d181e077920e52fd5f64b96770df80db23a1"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "3728d3799fe3a100bf4e85dd5d29a8790ff536e7d7ecd3a092b6b53a961e9394"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "a16ccf1df17e4b3f5cbab37132adcf65c05ad034b0595e77c9cf76fb6f01cf04"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "0c18bcc17ca5f8f010d69287aceaa887d5a2a306135c2c5b70da5e81c24ca9c6"
+      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
+      "note": "Test-only page policy probe; no shipped behavior or format changes.",
+      "source_sha256": "45543c5791b84975db201ef7e3b07d8db104548219d14ae33deeca5cc179cbf3"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "ab0252421f6d7df1139b476937dae4726f8ff87a21ff76c5cc3a4e73b0c4cae6"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "92767982051409836e657c7ed811137775477fecd7dcb55543dbe2399cce303a"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "095f529ec240d747bf34053d4b0155b5d69e996152aa7d2805c084777fd097ca"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "7bd3882ee6e32c33a1f553eed7db60f97426eb1dbb33c954b3b578eccfc06a1f"
     }
   },
   "version": 1

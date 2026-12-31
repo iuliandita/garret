@@ -436,6 +436,12 @@ Book-wide replacement with an empty value removes the matched text runs and
 keeps empty paragraphs readable. Scenes containing empty text runs left by
 0.0.3 reopen automatically: the editor normalizes them on load, without changing
 the stored body until the next save. This requires no schema migration.
+Matches that already equal the replacement are not counted, and a scene where
+nothing changes keeps its comment positions.
+
+If the computer's clock ran ahead and was corrected, recovery points and scene
+versions dated in the future stay listed, but they are the first to go when the
+retention limits are reached. New ones are kept and dated normally.
 
 New desktop books can start as a novel, short fiction, nonfiction, or collection. The
 optional `project.preset` metadata key adds no schema migration: a missing or

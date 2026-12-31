@@ -15,7 +15,8 @@ if [[ ${1:-} == --inside ]]; then
   shift
   for fixture in "$@"; do
     phase "test process starting: $fixture"
-    "$binary" --ignored --exact --nocapture --test-threads=1 "printer::tests::$fixture"
+    [[ $fixture == *::* ]] || fixture="printer::tests::$fixture"
+    "$binary" --ignored --exact --nocapture --test-threads=1 "$fixture"
     phase "test process exited: $fixture"
   done
   phase "before xvfb-run shutdown"
@@ -44,7 +45,8 @@ fi
 if [[ $# == 0 ]]; then
   set -- rich_paragraphs_keep_text_and_marks_and_oversized_headings_refuse \
     notes_figures_and_plates_decode_before_layout_and_print_intact \
-    typed_dashes_stay_on_one_line_and_page
+    typed_dashes_stay_on_one_line_and_page \
+    csp_probe::tests::webkit_enforces_the_page_policy
 fi
 diagnostics=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/garret-proof.XXXXXX")
 export GARRET_PROOF_PHASE_LOG="$diagnostics/phases.log"
