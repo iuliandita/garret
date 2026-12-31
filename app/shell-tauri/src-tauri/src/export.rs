@@ -251,7 +251,15 @@ fn wrap_marks(text: &str, node: &serde_json::Value, underlined: &mut u64) -> Str
         (false, true) => "*",
         (false, false) => return text.to_string(),
     };
-    format!("{delimiter}{text}{delimiter}")
+    // A delimiter beside a space is literal text to a Markdown reader, so the
+    // outer spaces go outside and a run of only spaces carries no marks.
+    let core = text.trim();
+    if core.is_empty() {
+        return text.to_string();
+    }
+    let start = text.len() - text.trim_start().len();
+    let (before, after) = (&text[..start], &text[start + core.len()..]);
+    format!("{before}{delimiter}{core}{delimiter}{after}")
 }
 
 /// The heading level the generated table of contents is given: the same level
@@ -611,7 +619,15 @@ pub(crate) fn heading_title(title: &str) -> String {
         .chars()
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
         .collect();
-    escape(&one_line, false)
+    let mut out = escape(&one_line, false);
+    // A last run of `#` after a space would read back as the optional closing
+    // sequence and vanish from the title.
+    let closing = out.trim_end().trim_end_matches('#').len();
+    let before = &out[..closing];
+    if out[closing..].starts_with('#') && (before.is_empty() || before.ends_with(char::is_whitespace)) {
+        out.insert(closing, '\\');
+    }
+    out
 }
 
 /// The rendered bytes as text.
@@ -1069,6 +1085,20 @@ mod tests {
             document_markdown(&doc.to_string()).unwrap(),
             "plain *italic* and **bold**"
         );
+    }
+
+    #[test]
+    fn spaces_at_the_edge_of_a_mark_stay_outside_it() {
+        let body = |nodes: Vec<serde_json::Value>| {
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": nodes}]}).to_string()
+        };
+        for (nodes, expected) in [
+            (vec![text_node("quite ", &["em"]), text_node("certain", &[])], "*quite* certain"),
+            (vec![text_node("so", &[]), text_node(" very", &["strong"])], "so **very**"),
+            (vec![text_node("a", &[]), text_node(" ", &["em"]), text_node("b", &[])], "a b"),
+        ] {
+            assert_eq!(document_markdown(&body(nodes)).unwrap(), expected);
+        }
     }
 
     #[test]

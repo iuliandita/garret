@@ -528,6 +528,9 @@ pub(crate) fn read_package(source: &str, stem: &str, root: &std::path::Path) -> 
 }
 
 pub(crate) fn parse_with(source: &str, stem: &str, mut read: impl FnMut(&[String]) -> Result<Option<String>, String>) -> Result<Imported, String> {
+    // Some Windows editors start a file with a byte order mark, which would
+    // hide the first heading.
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let mut sections = sections(source);
     let derived_contents = drop_generated_contents(&mut sections);
     let levels: Vec<usize> = sections
@@ -1153,6 +1156,24 @@ mod tests {
             once, twice,
             "\n--- first ---\n{once}\n--- second ---\n{twice}"
         );
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_hide_the_first_heading() {
+        let source = "# Winter Harbour\n\n## Arrival\n\nIt rained.\n";
+        let out = parse(&format!("\u{feff}{source}"), "draft");
+        assert_eq!(out.name, "Winter Harbour");
+        assert_eq!(out, parse(source, "draft"));
+    }
+
+    #[test]
+    fn a_title_ending_in_hashes_survives_the_round_trip() {
+        for title in ["Room #", "Room ##", "###", "Take 5 # #", "C#"] {
+            let raw = crate::export::heading_title(title);
+            let line = format!("## {raw}");
+            let (_, text) = heading(&line).unwrap();
+            assert_eq!(title_text(text), title, "{line}");
+        }
     }
 
     #[test]

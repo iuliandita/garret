@@ -478,6 +478,9 @@ fn resolve_heading(style_id: Option<&str>, own_outline: Option<u32>, styles: &St
 
 // ------------------------------------------------------------- run content
 
+/// Word stores this as an element of its own rather than as text.
+const NO_BREAK_HYPHEN: char = '\u{2011}';
+
 /// Text and manual line breaks share the editor's supported text-node shape.
 /// A break carries its run's marks just like the surrounding text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -505,7 +508,8 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
             "del" | "moveFrom" | "Fallback" | "footnoteRef" | "endnoteRef" => {},
             "drawing" | "pict" => result.drawings = true,
             "t" => result.body.extend(children.iter().filter_map(text_of)),
-            "br" => result.body.push('\n'),
+            "br" | "cr" => result.body.push('\n'),
+            "noBreakHyphen" => result.body.push(NO_BREAK_HYPHEN),
             "tab" if !result.body.is_empty() => result.body.push(' '),
             "tab" => {},
             "p" => {
@@ -619,7 +623,7 @@ fn text_of(node: &Node) -> Option<&str> {
 }
 
 /// A whole paragraph's content, walked once: runs (their marks and their
-/// `w:t`/`w:br`/`w:tab`), transparent wrappers (`w:hyperlink`,
+/// `w:t`/`w:br`/`w:cr`/`w:tab`/`w:noBreakHyphen`), transparent wrappers (`w:hyperlink`,
 /// `w:fldSimple`, `w:ins`, and anything this walker does not name, on
 /// decision 2's rule), and the LOSS elements, counted where they are
 /// actually met -- `w:drawing`/`w:pict`/`w:footnoteReference`/
@@ -656,7 +660,14 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                                 out.push(RunOut { note: None, text, strong, em, underline });
                             }
                         }
-                        "br" => out.push(RunOut {
+                        "noBreakHyphen" => out.push(RunOut {
+                            note: None,
+                            text: NO_BREAK_HYPHEN.to_string(),
+                            strong,
+                            em,
+                            underline,
+                        }),
+                        "br" | "cr" => out.push(RunOut {
                             note: None,
                             text: "\n".to_string(),
                             strong,
@@ -1026,15 +1037,18 @@ fn build_items(sections: Vec<DocxSection>, stem: &str) -> (String, Vec<import::I
                 // words -- and losing it would silently drop text that was
                 // never inside any chapter to begin with.
                 let title_text = s.heading_text.unwrap_or_default();
-                if name.is_none() {
+                let names_book = name.is_none();
+                if names_book {
                     name = Some(title_text.clone());
                 }
-                if let Some(body) = body_of(&s.paragraphs) {
+                let body = body_of(&s.paragraphs);
+                // A later title, often a subtitle, has nowhere else to go.
+                if body.is_some() || (!names_book && !title_text.is_empty()) {
                     items.push(import::ImportedItem {
                         parent: None,
-                        item_type: "scene",
+                        item_type: import::type_for(body.is_some(), 0),
                         title: title_text,
-                        body: Some(body),
+                        body,
                     });
                 }
             }
@@ -1689,6 +1703,51 @@ mod tests {
         let out = parse(&bytes, "stem").unwrap();
         assert_eq!(out.imported.name, "My Novel");
         assert_eq!(titles(&out.imported), vec![("Chapter One", None, "scene")]);
+    }
+
+    #[test]
+    fn a_second_title_without_prose_stays_in_the_outline() {
+        let bytes = package(
+            &doc(
+                r#"<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Winter Harbour</w:t></w:r></w:p>
+                   <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>A Novel in Letters</w:t></w:r></w:p>
+                   <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Arrival</w:t></w:r></w:p>
+                   <w:p><w:r><w:t>prose</w:t></w:r></w:p>"#,
+            ),
+            Some(&styles_xml(&[("Title", "Title", None), ("Heading1", "heading 1", None)])),
+        );
+        let out = parse(&bytes, "stem").unwrap();
+        assert_eq!(out.imported.name, "Winter Harbour");
+        assert_eq!(
+            titles(&out.imported),
+            vec![("A Novel in Letters", None, "part"), ("Arrival", None, "scene")]
+        );
+    }
+
+    #[test]
+    fn hyphens_and_returns_stored_as_elements_keep_words_apart() {
+        let bytes = package(
+            &doc(
+                r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>Scene</w:t></w:r></w:p>
+                   <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>mother</w:t><w:noBreakHyphen/><w:t>in</w:t><w:noBreakHyphen/><w:t>law</w:t></w:r>
+                     <w:r><w:t>First</w:t><w:cr/><w:t>Second</w:t></w:r></w:p>"#,
+            ),
+            None,
+        );
+        let out = parse(&bytes, "stem").unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body["content"][0]["content"],
+            json!([
+                {"type": "text", "text": "mother\u{2011}in\u{2011}law", "marks": [{"type": "em"}]},
+                {"type": "text", "text": "First\nSecond"}
+            ])
+        );
+        let mut note = NoteBody { body: String::new(), formatted: false, drawings: false, paragraphs: 0 };
+        let nodes = build_tree("<w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t><w:cr/><w:t>end</w:t></w:r></w:p>").unwrap();
+        flatten_note(&nodes, &mut note);
+        assert_eq!(note.body, "co\u{2011}op\nend");
     }
 
     /// NO `Title` STYLE AT ALL, and the document opens with a LONE
