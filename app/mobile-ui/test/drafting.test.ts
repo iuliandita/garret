@@ -130,6 +130,24 @@ test("mobile synopsis shares the desktop field and preserves failed-save drafts 
   }
 });
 
+test("leaving the synopsis saves unsaved text and stays open when saving fails", async () => {
+  for (const locale of ["en", "de"] as const) {
+    let fail = true; const saved: unknown[] = [];
+    const f = fixture({ saveNotes: async (...args) => { saved.push(args); if (fail) throw new Error("disk full"); } }, locale);
+    const dialog = await open(f, f.m.synopsis); const textarea = dialog.querySelector("textarea")!;
+    textarea.value = "Before the storm"; textarea.dispatchEvent(new Event("input"));
+    expect(dialog.textContent).toContain(f.m.unsaved);
+    f.workspace.back(); await ready(f.mount);
+    expect(dialog.isConnected).toBe(true); expect(textarea.value).toBe("Before the storm");
+    expect(dialog.querySelector<HTMLElement>("[role=alert]")!.hidden).toBe(false);
+    fail = false; window.dispatchEvent(new Event("mobile-background")); await task();
+    expect(saved).toHaveLength(2); expect(dialog.textContent).toContain(f.m.saved);
+    textarea.value = "After the storm"; click(dialog, f.m.close); await task(); await task();
+    expect(dialog.isConnected).toBe(false); expect(saved.at(-1)).toEqual(["a", "After the storm"]);
+    await finish(f);
+  }
+});
+
 test("mobile reference lookup searches aliases and fields and exposes no editing controls", async () => {
   for (const locale of ["en", "de"] as const) {
     const f = fixture({}, locale); const before = f.workspace.editor.serialize(); const dialog = await open(f, f.m.reference);

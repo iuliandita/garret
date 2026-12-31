@@ -40,6 +40,7 @@ export function createDraftingTools(opts: Options) {
   const m = mobileMessages(opts.locale);
   let active: HTMLDialogElement | undefined;
   let pending = false;
+  let unsaved: (() => (() => Promise<void>) | null) | undefined;
   let size = opts.textSize;
   const applySize = () => opts.root.style.setProperty("--prose-size", `${size}px`);
   applySize();
@@ -50,14 +51,20 @@ export function createDraftingTools(opts: Options) {
     dialog.setAttribute("aria-label", title); dialog.dataset.sceneId = id;
     const header = node("header"); const content = node("div"); content.className = "mobile-drafting-content";
     const error = node("p"); error.setAttribute("role", "alert"); error.hidden = true;
-    const close = () => { if (!pending) { dialog.close(); finish(); } };
+    const close = () => {
+      if (pending) return;
+      const save = unsaved?.();
+      if (!save) { dialog.close(); finish(); return; }
+      // Leaving keeps the text. A failed save keeps the dialog open with it.
+      run(async () => { await save(); pending = false; close(); });
+    };
     const dismiss = button(m.close, close);
     header.append(node("h2", title), dismiss); dialog.append(header, error, content);
     opts.root.querySelector<HTMLDialogElement>(".mobile-outline[open]")?.close();
     opts.lock(true); opts.root.append(dialog); active = dialog;
     function finish() {
       if (active !== dialog) return;
-      active = undefined;
+      active = undefined; unsaved = undefined;
       const workspaceError = dialog.querySelector<HTMLElement>(".mobile-error");
       if (workspaceError) opts.root.querySelector("header")!.after(workspaceError);
       dialog.remove(); opts.lock(false);
@@ -186,10 +193,15 @@ export function createDraftingTools(opts: Options) {
     const id = opts.activeId(); const notes = await opts.host.notes(id);
     const input = node("textarea"); input.value = notes?.body ?? ""; input.rows = 8;
     const status = node("p"); status.setAttribute("role", "status");
-    content.append(node("p", m.synopsisHint), field(m.synopsisField, input), button(m.saveAction, () => run(async () => {
-      await opts.host.saveNotes(id, input.value); status.textContent = m.saved;
-    })), status);
-    input.addEventListener("input", () => { status.textContent = m.pending; });
+    let kept = input.value;
+    const save = async () => {
+      const text = input.value;
+      await opts.host.saveNotes(id, text); kept = text;
+      if (input.value === text) status.textContent = m.saved;
+    };
+    unsaved = () => input.value === kept ? null : save;
+    content.append(node("p", m.synopsisHint), field(m.synopsisField, input), button(m.saveAction, () => run(save)), status);
+    input.addEventListener("input", () => { status.textContent = m.unsaved; });
   });
   add(m.reference, async content => {
     const reference = await opts.host.reference(); const input = node("input"); input.type = "search";
@@ -234,5 +246,9 @@ export function createDraftingTools(opts: Options) {
     });
     content.append(node("p", m.textSizeHint), field(m.textSize, input), value, error);
   });
-  return { back() { if (!active) return false; if (!pending) active.querySelector<HTMLButtonElement>("header button")!.click(); return true; } };
+  return { background() {
+    const save = pending ? null : unsaved?.();
+    // The dialog stays open with the text, so closing it reports a failure.
+    if (save) void save().catch(() => undefined);
+  }, back() { if (!active) return false; if (!pending) active.querySelector<HTMLButtonElement>("header button")!.click(); return true; } };
 }
