@@ -157,12 +157,24 @@ def tap_text(nodes: list[ET.Element], *texts: str, out: Path,
         nodes = hierarchy(out, f"scroll-{time.monotonic_ns()}-{attempt + 1}")
 
 
-def tap_editable(nodes: list[ET.Element], *, last: bool = False) -> None:
+def wait_input(out: Path) -> None:
+    """Wait for focus and the keyboard; keys sent before that are lost."""
+    wait_nodes(out, "input-focus", lambda found: any(
+        node.get("class") == "android.widget.EditText" and node.get("focused") == "true" for node in found), 45)
+    deadline = time.monotonic() + 45
+    while "mInputShown=true" not in adb("shell", "dumpsys", "input_method"):
+        if time.monotonic() > deadline:
+            raise RuntimeError("the keyboard did not open for the focused field")
+        time.sleep(1)
+
+
+def tap_editable(nodes: list[ET.Element], *, out: Path, last: bool = False) -> None:
     editable = [node for node in nodes if node.attrib.get("class") == "android.widget.EditText"
                 and node.attrib.get("enabled") != "false"]
     if len(editable) != 1 and not (last and editable):
         raise RuntimeError(f"expected one editable field, found {len(editable)}; inspect saved hierarchy")
     tap_node(editable[-1] if last else editable[0])
+    wait_input(out)
 
 
 def type_token(token: str) -> None:
@@ -287,6 +299,7 @@ def reader_smoke(out: Path, source: Path, steps: list[str]) -> None:
     screenshot(out, "reader18-displayed")
     steps.append("native endnote body, loaded figure and caption displayed; scene-break screenshot captured")
     tap_text(nodes, "After break", out=out)
+    wait_input(out)
     # Android MOVE_HOME selects a safe prose position without touching an atom.
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_HOME")
     type_token("ReaderEdit18")
@@ -318,7 +331,7 @@ def schema17_smoke(out: Path, source: Path, steps: list[str]) -> None:
     nodes = checkpoint(out, "schema17-library", "Harbour")
     tap_text(nodes, "Harbour Imported copy", "Harbour Importierte Kopie", out=out)
     nodes = checkpoint(out, "schema17-prose", "The tide waited.")
-    tap_editable(nodes)
+    tap_editable(nodes, out=out)
     adb("shell", "input", "keyevent", "KEYCODE_MOVE_HOME")
     type_token("PhoneEdit17")
     checkpoint(out, "schema17-edited", "PhoneEdit17")
@@ -439,14 +452,13 @@ def main() -> int:
                 result["status"] = "PASS"
                 return 0
 
-            tap_editable(nodes)
+            tap_editable(nodes, out=out)
             type_token(book)
-            # Typing can still be arriving when the field first shows text.
             nodes = checkpoint(out, "02-book-title", book)
             tap_text(nodes, "Create book", "Buch erstellen", out=out)
             nodes = checkpoint(out, "03-created-book", "Outline", "Gliederung")
             steps.append("book created and opened")
-            tap_editable(nodes)
+            tap_editable(nodes, out=out)
             type_token(first)
             checkpoint(out, "04-first-text", first)
             checkpoint(out, "05-first-saved", "Saved on this device", "Auf diesem Gerät gespeichert")
@@ -455,13 +467,13 @@ def main() -> int:
             nodes = hierarchy(out, "06-before-outline")
             tap_text(nodes, "Outline", "Gliederung", out=out)
             nodes = checkpoint(out, "07-outline", "Add scene", "Szene hinzufügen")
-            tap_editable(nodes, last=True)
+            tap_editable(nodes, out=out, last=True)
             type_token(second_title)
             nodes = checkpoint(out, "08-scene-title", second_title)
             tap_text(nodes, "Add scene", "Szene hinzufügen", out=out)
             nodes = checkpoint(out, "09-created-scene", second_title)
             steps.append("second scene created and selected")
-            tap_editable(nodes)
+            tap_editable(nodes, out=out)
             type_token(second)
             checkpoint(out, "10-second-text", second)
             checkpoint(out, "11-second-saved", "Saved on this device", "Auf diesem Gerät gespeichert")
