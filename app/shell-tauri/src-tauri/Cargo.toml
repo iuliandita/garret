@@ -32,7 +32,7 @@ rusqlite = { version = "0.40.1", features = ["bundled", "collation"] }
 uuid = { version = "1", features = ["v7"] }
 sha2 = "=0.10.9"
 quick-xml = "=0.41.0"
-tauri-plugin-dialog = "2.7.2"
+tauri-plugin-dialog = "2.9.0"
 # Salvage's working copy. Already in this crate's build graph as a
 # dev-dependency; promoted rather than added, because salvage must never let
 # SQLite touch the writer's file and a temp directory with RAII cleanup is the
@@ -60,14 +60,14 @@ dirs = "6.0"
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # The native refusal is shown before Tauri or a manuscript is opened.
 # This version is already locked through tauri-plugin-dialog.
-rfd = { version = "0.16.0", default-features = false }
+rfd = { version = "0.18.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Safe MoveFileExW wrapper; exclusive moves never copy or replace.
 renamore = { version = "=0.3.2", default-features = false, features = ["always-supported"] }
-webview2-com = "=0.38.2"
+webview2-com = "=0.39.1"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
-windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [target.'cfg(unix)'.dependencies]
 # Unix socket peer credentials; already present in the locked dependency graph.
@@ -87,19 +87,19 @@ rustix = { version = "1.1.4", default-features = false, features = ["process", "
 # is one blocking read on its own thread and owns no async runtime.
 inotify = { version = "0.11.5", default-features = false }
 # Spell checking, and nothing else. Tauri already depends on this exact crate
-# and feature (tauri-runtime-wry pins `=2.0` with `v2_40`), so naming it here
+# and feature (through tauri-runtime-wry, with `v2_40`), so naming it here
 # unifies to the same compilation unit rather than adding one - and it is the
 # only way to reach WebKitWebContext, which owns the setting.
-webkit2gtk = { version = "2", features = ["v2_40"] }
-# 044's proof render, and nothing else. NEITHER IS A NEW PACKAGE: `gtk` 0.18 is
+webkit2gtk = { version = "3", features = ["v2_40"] }
+# 044's proof render, and nothing else. NEITHER IS A NEW PACKAGE: `gtk` 0.19 is
 # already in this crate's lock under `webkit2gtk` (whose print API takes
 # `gtk::PageSetup` and `gtk::PrintSettings`) and `javascriptcore-rs` under
 # `tauri`, so naming them here unifies to the same compilation unit rather than
 # adding one -- the argument this crate already made for `webkit2gtk` itself.
 # `gtk` is what states a sheet size and asks for the file print backend;
 # `javascriptcore-rs` is the type `evaluate_javascript` answers with.
-gtk = "0.18"
-javascriptcore-rs = "1.1"
+gtk = "0.19"
+javascriptcore-rs = "2"
 
 [[bin]]
 name = "garret"
