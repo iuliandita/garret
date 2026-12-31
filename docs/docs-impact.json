@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "note": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "source_sha256": "662d6aba67276217d6ebc2769818c81f7cf8a213be192f6d467e7595e55eb376"
+      "no_impact": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
+      "note": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
+      "source_sha256": "5d8f77464f7934505183fd61d47d823e98a134531d65a2d2cdd98d74b79f1cac"
     },
     "encryption": {
       "breaking": "none",
