@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "note": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "source_sha256": "662d6aba67276217d6ebc2769818c81f7cf8a213be192f6d467e7595e55eb376"
+      "no_impact": "Trash, bible restore, timeline, cast and daily goal fixes; the documented steps are unchanged.",
+      "note": "Trash, bible restore, timeline, cast and daily goal fixes; the documented steps are unchanged.",
+      "source_sha256": "14a933b7710facd35b3a815be9bed89a4f56d83be500482c9e24fd49e05eabce"
     },
     "encryption": {
       "breaking": "none",
