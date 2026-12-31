@@ -181,8 +181,8 @@ separate processes under the same X display, with a 420-second
 supervisor deadline, including compilation and startup. At that deadline the
 supervisor saves live process/thread wait channels and attempts kernel stacks, then
 attempts native backtraces with GDB before sending TERM. Debugger collection
-has a 20-second total budget; five seconds after TERM, remaining processes
-receive KILL, followed by at most five seconds to reap the child. INT and TERM
+has a 20-second total budget; processes that
+outlast TERM by five seconds receive KILL, followed by at most five seconds to reap the child. INT and TERM
 also trigger bounded process-group cleanup. The deadline returns status 124 even if the child exits while
 being inspected. CI enables ptrace on its disposable runner for native stacks;
 kernel stack permission errors are recorded when the kernel requires privileges.
@@ -258,7 +258,8 @@ Other bundler failures stop immediately. Signing, content verification and
 release eligibility checks still apply.
 
 After publishing, dispatch the "Package smoke" workflow with the release tag. It
-downloads each published installer, checks it against `SHA256SUMS`, installs it
+first verifies the signature on `SHA256SUMS` with the committed release key, then
+downloads each published installer, checks it against that manifest, installs it
 as a user would and launches it: deb on Ubuntu 24.04 and 26.04, rpm on Fedora,
 AppImage and the tar.gz on Ubuntu, the dmg on macOS Apple Silicon and Intel, the
 setup executable on Windows x64 and Windows on ARM, and the APK on an x86_64

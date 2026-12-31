@@ -345,7 +345,14 @@ class ReleaseTests(unittest.TestCase):
         release.require_published_signer(result.stdout, primary)
         signer = next(line.split()[2] for line in result.stdout.splitlines() if "VALIDSIG" in line)
         self.assertNotEqual(signer, primary)
+        public = subprocess.run(["gpg", "--batch", "--no-options", "--armor", "--export"], env=source_env,
+                                capture_output=True, text=True, check=True).stdout
+        (self.root / "docs").mkdir()
+        (self.root / "docs/release-signing-key.asc").write_text(public)
+        release.verify_manifest(out)
         (out / "SHA256SUMS").write_text("tampered manifest\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.verify_manifest(out)
         self.assertNotEqual(subprocess.run(verify, env=verify_env, capture_output=True).returncode, 0)
 
     @unittest.skipUnless(shutil.which("gpg"), "GPG is not installed")

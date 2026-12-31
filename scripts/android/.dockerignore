@@ -1,2 +1,4 @@
 *
 !Dockerfile
+!tauri-cli/
+!tauri-cli/package*.json

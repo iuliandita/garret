@@ -56,6 +56,12 @@ the step verifies the signature and requires gpg to report the published
 fingerprint as the signer's primary key; any other key fails publication and
 removes the signature file.
 
+On a tag, `android-sign` also enters this environment. It takes the unsigned APK
+from the `android` job and signs it on a separate runner, so no app build code
+runs beside `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. Store both
+as environment secrets, not repository secrets. Other runs use a disposable key
+and no environment.
+
 Three jobs share the finalized asset set as a workflow artifact, each with only
 the permissions it needs:
 
@@ -65,7 +71,8 @@ the permissions it needs:
   access, and no secrets.
 - `publish` has repository write access to create the release, and no secrets
   or OIDC access. It rechecks the exact asset inventory and checksums before
-  uploading.
+  uploading, and that the tag still points at the built commit before creating
+  and before publishing the release.
 
 ## Planned Windows signing
 

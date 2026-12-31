@@ -33,7 +33,9 @@ RUN curl --fail --location --retry 3 https://github.com/oven-sh/bun/releases/dow
  && unzip -q /tmp/bun.zip -d /tmp \
  && install /tmp/bun-linux-x64/bun /usr/local/bin/bun \
  && rm -r /tmp/bun.zip /tmp/bun-linux-x64
-RUN npm install --global --ignore-scripts @tauri-apps/cli@2.11.5
+COPY tauri-cli/ /opt/tauri-cli/
+RUN npm ci --ignore-scripts --prefix /opt/tauri-cli \
+ && ln -s /opt/tauri-cli/node_modules/.bin/tauri /usr/local/bin/tauri
 RUN useradd --create-home --uid 1000 builder
 
 # Tauri's generated Android project currently compiles against API 36.

@@ -106,7 +106,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Type-check only. The full APK build runs in the Alpha builds workflow.
+  # Type-check and plain JVM tests only. The full APK build runs in the Alpha builds workflow.
   android-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -135,3 +135,8 @@ jobs:
           # Tauri requires the configured interface folder to exist.
           mkdir -p ../../mobile-ui/dist
           cargo check --locked --lib --target aarch64-linux-android
+      - name: Android transfer lifecycle tests
+        run: |
+          kotlinc scripts/android/TransferLifecycle.kt scripts/android/TransferLifecycleTest.kt \
+            -include-runtime -d "$RUNNER_TEMP/transfer-lifecycle.jar"
+          java -jar "$RUNNER_TEMP/transfer-lifecycle.jar"

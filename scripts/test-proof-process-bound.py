@@ -31,6 +31,13 @@ if len(sys.argv) > 1 and sys.argv[1] == "--child":
         time.sleep(1)
 
 
+if len(sys.argv) > 1 and sys.argv[1] == "--leave-descendant":
+    if os.fork() == 0:
+        while True:
+            time.sleep(1)
+    sys.exit(0)
+
+
 with tempfile.TemporaryDirectory() as temporary:
     directory = Path(temporary)
     environment = dict(os.environ, GARRET_PROOF_PHASE_LOG=str(directory / "phases.log"))
@@ -59,6 +66,16 @@ with tempfile.TemporaryDirectory() as temporary:
         env=environment, timeout=10,
     )
     assert result.returncode == 7, result
+    started = time.monotonic()
+    result = subprocess.run(
+        [sys.executable, str(bound), "30", temporary,
+         sys.executable, __file__, "--leave-descendant"],
+        env=environment, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result
+    assert "stopping processes the child left behind" in result.stderr, result.stderr
+    # The leftover honors TERM, so the five-second KILL grace must not be spent.
+    assert time.monotonic() - started < 4, "cleanup waited after the group was gone"
     for number in (signal.SIGINT, signal.SIGTERM):
         (directory / "descendant-pid").unlink()
         (directory / "term-received").unlink()
@@ -83,4 +100,4 @@ with tempfile.TemporaryDirectory() as temporary:
                 if supervisor.poll() is None:
                     supervisor.send_signal(signal.SIGTERM)
                     supervisor.wait(timeout=15)
-    print("Proof supervisor: live diagnostics, TERM flush, deadline, interruption and exit status passed.")
+    print("Proof supervisor: live diagnostics, TERM flush, leftover cleanup, deadline, interruption and exit status passed.")

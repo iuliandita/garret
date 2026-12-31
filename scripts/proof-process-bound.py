@@ -24,6 +24,44 @@ def phase(message: str) -> None:
         log.write(line)
 
 
+def group_alive(group: int) -> bool:
+    """True while any member still runs; a zombie waiting to be reaped does not count."""
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            if os.getpgid(int(process.name)) != group:
+                continue
+            # The state follows the parenthesized name, which may contain spaces.
+            if (process / "stat").read_text().rpartition(")")[2].split()[0] not in "ZX":
+                return True
+        except (OSError, ProcessLookupError):
+            continue
+    return False
+
+
+def stop_group(child: subprocess.Popen) -> None:
+    """TERM what is left of the group, then KILL whatever outlasts five seconds."""
+    # Once the child is reaped and its group is empty, the ID may be reused.
+    if child.returncode is not None and not group_alive(child.pid):
+        return
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    deadline = time.monotonic() + 5
+    while group_alive(child.pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    try:
+        child.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        phase("proof child did not reap after KILL")
+
+
 def snapshot(group: int, directory: Path) -> None:
     phase("outer deadline reached; collecting live process diagnostics before TERM")
     members = []
@@ -76,38 +114,22 @@ def main() -> int:
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
     phase(f"outer supervisor started child pid={child.pid}")
-    terminate = False
     try:
         try:
             returncode = child.wait(timeout=float(seconds))
             phase(f"outer supervisor child exited status={returncode}")
+            if group_alive(child.pid):
+                phase("outer supervisor stopping processes the child left behind")
             return returncode if returncode >= 0 else 128 - returncode
         except subprocess.TimeoutExpired:
-            terminate = True
             snapshot(child.pid, Path(directory))
             phase("outer supervisor deadline failure status=124")
             return 124
     except Interrupted as error:
-        terminate = True
         phase(f"outer supervisor interrupted signal={error.number}")
         return 128 + error.number
     finally:
-        if terminate:
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)
-            signal.signal(signal.SIGINT, signal.SIG_IGN)
-            try:
-                os.killpg(child.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            time.sleep(5)
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                phase("proof child did not reap after KILL")
+        stop_group(child)
 
 
 if __name__ == "__main__":

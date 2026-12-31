@@ -198,14 +198,41 @@ jobs:
         with:
           bun-version: '1.4.4'
       - run: bun install --frozen-lockfile
-      - name: Set runner signing directory
-        run: echo "ANDROID_SIGNING_DIR=$RUNNER_TEMP/android-signing" >> "$GITHUB_ENV"
       - name: Build Android toolchain
         run: docker build -t garret-android -f scripts/android/Dockerfile scripts/android
       - name: Build and check unsigned APK
         env:
           ANDROID_UNSIGNED: '1'
         run: bash scripts/package-android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-unsigned
+          path: app/dist-android/${{ github.sha }}/unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  # Build code never shares a machine with the retained key. Only tagged builds
+  # enter the tag-restricted environment; the rest sign with a disposable key.
+  android-sign:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15.3'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-unsigned
+          path: app/dist-android/${{ github.sha }}
+      - name: Set runner signing directory
+        run: echo "ANDROID_SIGNING_DIR=$RUNNER_TEMP/android-signing" >> "$GITHUB_ENV"
+      - name: Build Android toolchain
+        run: docker build -t garret-android -f scripts/android/Dockerfile scripts/android
       - name: Restore retained Android signing identity
         if: github.event_name == 'push'
         env:
@@ -249,7 +276,7 @@ jobs:
 
   sign:
     if: github.event_name == 'push'
-    needs: [prepare, desktop, android]
+    needs: [prepare, desktop, android-sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -364,6 +391,11 @@ jobs:
           the Android info ZIP contains instructions and build details. The phone app has fewer
           features than the desktop app and does not sync books automatically.
           NOTES
+          # A tag moved after the build must not publish these files under its name.
+          require_tag() {
+            test "$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)" = "$GITHUB_SHA" ||
+              { echo "$TAG no longer points at the commit that was built." >&2; exit 1; }
+          }
           args=()
           assets=(garret-* SHA256SUMS)
           if [ "$ALLOW_UNSIGNED_RELEASE" = true ]; then args+=(--allow-unsigned); fi
@@ -377,6 +409,7 @@ jobs:
           # A rerun may complete an interrupted draft, but never replaces a published release.
           releases=$(gh api "repos/$REPO/releases" --paginate --slurp)
           existing=$(printf '%s' "$releases" | jq -r --arg tag "$TAG" 'flatten | map(select(.tag_name == $tag)) | if length == 0 then "absent" else .[0].draft end')
+          require_tag
           if [ "$existing" = absent ]; then
             gh release create "$TAG" --repo "$REPO" --verify-tag --draft --prerelease \
               --title "garret $VERSION (alpha)" --notes-file release-notes.md
@@ -387,4 +420,5 @@ jobs:
           gh release view "$TAG" --repo "$REPO" --json assets | python3 ../../../scripts/release.py verify-remote-assets "${args[@]}"
           gh release upload "$TAG" --repo "$REPO" --clobber "${assets[@]}"
           gh release view "$TAG" --repo "$REPO" --json assets | python3 ../../../scripts/release.py verify-remote-assets --complete "${args[@]}"
+          require_tag
           gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease --latest=false

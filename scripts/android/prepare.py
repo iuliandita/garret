@@ -57,6 +57,15 @@ for icon in sorted(launchers.glob("mipmap-*/*.png")):
         raise SystemExit(f"generated Android resources have no {icon.parent.name}/{icon.name}")
     shutil.copyfile(icon, target)
 
+# The generated wrapper downloads Gradle without checking it.
+wrapper = android / "gradle/wrapper/gradle-wrapper.properties"
+wrapper_text = wrapper.read_text()
+if "gradle-8.14.3-bin.zip" not in wrapper_text:
+    raise SystemExit("generated Gradle version changed; update the pinned checksum")
+if "distributionSha256Sum=" not in wrapper_text:
+    wrapper.write_text(wrapper_text.rstrip("\n") + "\ndistributionSha256Sum="
+                       "bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531\n")
+
 properties = android / "gradle.properties"
 lines = properties.read_text().splitlines()
 settings = {"org.gradle.workers.max": "8", "org.gradle.parallel": "false", "org.gradle.daemon": "false"}
