@@ -40,9 +40,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "source_sha256": "7be1fa9fe53a9982c9855a341b1b0525985b0d8e8a4083bd1c5b3afb7b27db4b"
+      "no_impact": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "note": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "source_sha256": "d1603f0845b596d713967d956bf99be0c3ba1dead23eed3700301ec0fbfbfae1"
     },
     "native-packaging": {
       "breaking": "none",
