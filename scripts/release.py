@@ -239,6 +239,19 @@ def sign_manifest(allow_unsigned: bool = False) -> None:
                 print("::warning::Could not stop the temporary GPG agent.", file=sys.stderr)
 
 
+def verify_manifest(folder: Path) -> None:
+    """Check a downloaded SHA256SUMS against the public key committed in docs/."""
+    fingerprint = published_fingerprint()
+    with tempfile.TemporaryDirectory(prefix="release-gnupg-") as home:
+        env = {**os.environ, "GNUPGHOME": home}
+        command = ["gpg", "--batch", "--no-tty", "--no-options"]
+        subprocess.run([*command, "--import", str(ROOT / "docs/release-signing-key.asc")], env=env, check=True)
+        status = subprocess.run(
+            [*command, "--status-fd", "1", "--verify", str(folder / "SHA256SUMS.asc"), str(folder / "SHA256SUMS")],
+            env=env, text=True, stdout=subprocess.PIPE, check=True).stdout
+    require_published_signer(status, fingerprint)
+
+
 def verify_remote_assets(names: set[str], complete: bool = False, allow_unsigned: bool = False) -> None:
     folder = ROOT / "app/dist-release/downloads"
     expected = download_names() | {"SHA256SUMS", "SHA256SUMS.asc"}
@@ -255,6 +268,7 @@ def main() -> None:
     commands.add_parser("verify-downloads")
     commands.add_parser("manifest")
     commands.add_parser("sign-manifest").add_argument("--allow-unsigned", action="store_true")
+    commands.add_parser("verify-manifest").add_argument("folder", type=Path)
     remote = commands.add_parser("verify-remote-assets")
     remote.add_argument("--complete", action="store_true")
     remote.add_argument("--allow-unsigned", action="store_true")
@@ -273,6 +287,8 @@ def main() -> None:
             write_manifest()
         elif args.command == "sign-manifest":
             sign_manifest(args.allow_unsigned)
+        elif args.command == "verify-manifest":
+            verify_manifest(args.folder)
         elif args.command == "set-version":
             set_version(args.version)
         else:

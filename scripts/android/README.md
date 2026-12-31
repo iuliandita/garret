@@ -163,15 +163,17 @@ not reset the version-code sequence. This change does not bump either value.
 The same retained signing key is used for both package IDs. Native update and
 file-provider round trips require their own runtime checks.
 
-The builder also pins Bun 1.4.2 and Node 26.11.1 with archive checksums. The
+The builder also pins Bun 1.4.2 and Node 26.11.1 with archive checksums, the
+Tauri CLI through `tauri-cli/package-lock.json`, and Gradle by its distribution
+checksum. Debian and Android SDK packages are not pinned by digest. The
 shared `scripts/android/build-release` installs the frozen Bun lockfile inside
 the container, remaps Rust/C/C++ source paths, fixes locale/timezone and derives
 `SOURCE_DATE_EPOCH` from the source commit. Generated Gradle archives use stable
 ordering and timestamps. `ANDROID_UNSIGNED=1 scripts/package-android` builds
 without opening signing material. After that succeeds, run
 `ANDROID_SIGN_ONLY=1 scripts/package-android` to sign the existing unsigned APK
-for the same revision without rebuilding dependencies. CI restores its retained
-key only between these two steps. The two modes are mutually exclusive.
+for the same revision without rebuilding dependencies. CI runs the two steps in
+separate jobs and gives the retained key only to the second. The two modes are mutually exclusive.
 `ANDROID_BUILD_ROOT` changes the container
 source path for independent reproducibility checks. See the
 [F-Droid draft and submission checklist](../../fastlane/fdroid/README.md).

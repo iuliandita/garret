@@ -9,6 +9,7 @@
     "dependencies"
   ],
   "osvVulnerabilityAlerts": true,
+  "minimumReleaseAge": "7 days",
   "vulnerabilityAlerts": {
     "labels": [
       "security"
@@ -24,6 +25,13 @@
     {
       "matchFileNames": [
         "lab/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Checked by build-release and tied to the generated Android project; update by hand.",
+      "matchFileNames": [
+        "scripts/android/tauri-cli/**"
       ],
       "enabled": false
     },

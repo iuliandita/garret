@@ -140,7 +140,8 @@ one directory, then run:
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum -c SHA256SUMS
 gh attestation verify <file> --repo iuliandita/garret \
-  --signer-workflow iuliandita/garret/.github/workflows/release.yml
+  --signer-workflow iuliandita/garret/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 ```
 
 If you downloaded only the files for your platform, check those present with:

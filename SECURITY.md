@@ -50,15 +50,16 @@ fingerprint above, then run:
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum -c SHA256SUMS
 gh attestation verify <file> --repo iuliandita/garret \
-  --signer-workflow iuliandita/garret/.github/workflows/release.yml
+  --signer-workflow iuliandita/garret/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 ```
 
 For a platform-specific subset, run `sha256sum -c --ignore-missing SHA256SUMS`,
 or `shasum -a 256 -c --ignore-missing SHA256SUMS` on macOS. These commands skip
 missing files; confirm that every intended download reports `OK`.
 
-Replace `<file>` with each file to verify its repository provenance, including
-`SHA256SUMS` and `SHA256SUMS.asc`. The manifest covers every packaged asset and
+Replace `<version>` with the release you downloaded, and `<file>` with each file
+to verify its repository provenance, including `SHA256SUMS` and `SHA256SUMS.asc`. The manifest covers every packaged asset and
 checksum sidecar, excluding itself and its detached signature. All listed files
 must be present for the complete checksum check. A valid checksum alone does
 not authenticate a publisher. A provenance attestation identifies the workflow
