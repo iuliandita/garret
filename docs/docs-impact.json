@@ -16,8 +16,8 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "age 0.13 keeps reading and writing the same binary age v1 X25519 archives; files were exchanged with age 0.12.1 in both directions and a stored 0.12.1 file is now a regression test. Recovery guidance is unchanged.",
-      "note": "age 0.13 keeps reading and writing the same binary age v1 X25519 archives; files were exchanged with age 0.12.1 in both directions and a stored 0.12.1 file is now a regression test. Recovery guidance is unchanged.",
+      "no_impact": "This branch's history includes the age 0.13 update already merged in #554; the Tauri and GTK move itself touches no backup, archive or recovery code.",
+      "note": "This branch's history includes the age 0.13 update already merged in #554; the Tauri and GTK move itself touches no backup, archive or recovery code.",
       "source_sha256": "7d7b55e43e7329ac6bb6748fdc3d315221dc0cfc05d40535cd02c43a3c6e57e7"
     },
     "editor": {
@@ -32,25 +32,25 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "age 0.13 keeps reading and writing the same binary age v1 X25519 archives; files were exchanged with age 0.12.1 in both directions and a stored 0.12.1 file is now a regression test. Recovery guidance is unchanged.",
-      "note": "age 0.13 keeps reading and writing the same binary age v1 X25519 archives; files were exchanged with age 0.12.1 in both directions and a stored 0.12.1 file is now a regression test. Recovery guidance is unchanged.",
-      "source_sha256": "6a9e7965c7438a9d4ab8e941b698183b9fb5d75fafa5b9e946794c1979444869"
+      "no_impact": "The Tauri and GTK dependency move leaves the age archive format, key handling, privacy lock promises and recovery guidance unchanged.",
+      "note": "The Tauri and GTK dependency move leaves the age archive format, key handling, privacy lock promises and recovery guidance unchanged.",
+      "source_sha256": "d48ea92fc479a477c0f0d2602cf04eb4e055534bc73a23735224aed532e4bbe3"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The archive code gains only a stored-file regression test for age 0.13; contributor checks and release steps are unchanged.",
-      "note": "The archive code gains only a stored-file regression test for age 0.13; contributor checks and release steps are unchanged.",
-      "source_sha256": "c9499a19bf756379d10d8f3739591409ae7aeb9ee85db2071978a6f7da3a7020"
+      "no_impact": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
+      "note": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
+      "source_sha256": "0c5b883dd3aac501082d7636ee4a49d4ce73036c6fbc3ce6596454f161d4dad0"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The age 0.13 lockfile update keeps supported platforms, build prerequisites, package layout and release steps unchanged.",
-      "note": "The age 0.13 lockfile update keeps supported platforms, build prerequisites, package layout and release steps unchanged.",
-      "source_sha256": "d1a6b05ab4d39b63e83e3aa4abfde915d79bd31a2c618ae8a6a3453c7e017987"
+      "no_impact": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
+      "note": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
+      "source_sha256": "cbbe55e1b3218fdf3fdac60a1d8714c2fccda1dbac9b4f8a1fbfb005db3f1caf"
     },
     "project-format": {
       "breaking": "none",

@@ -110,6 +110,7 @@ fn inhibit(connection: &gio::DBusConnection, owner: &str) -> Option<gio::UnixFDL
         )
         .ok()?;
     let (handle,) = reply.get::<(Handle,)>()?;
+    let fds = fds?;
     valid_handle(handle.0, fds.peek_fds().len()).then_some(fds)
 }
 
@@ -594,15 +595,15 @@ mod tests {
             context.with_thread_default(|| {
                 let xml = "<node><interface name='org.freedesktop.login1.Manager'><method name='Inhibit'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='h' direction='out'/></method></interface></node>";
                 let node = gio::DBusNodeInfo::for_xml(xml).unwrap();
-                let registration = server.register_object(PATH, &node.lookup_interface(MANAGER).unwrap(),
-                    move |_, _, _, _, method, args, invocation| {
+                let registration = server.register_object(PATH, &node.lookup_interface(MANAGER).unwrap())
+                    .method_call(move |_, _, _, _, method, args, invocation| {
                         let valid = method == "Inhibit" && args.get::<(String, String, String, String)>()
                             .is_some_and(|(what, who, why, mode)| what == "sleep" && !who.is_empty() && !why.is_empty() && mode == "delay");
                         calls_tx.send(valid).unwrap();
                         let file = std::fs::File::open("/dev/null").unwrap();
                         let fds = gio::UnixFDList::from_array([file]);
                         invocation.return_value_with_unix_fd_list(Some(&(Handle(0),).to_variant()), Some(&fds));
-                    }, |_, _, _, _, _| false.to_variant(), |_, _, _, _, _, _| false).unwrap();
+                    }).build().unwrap();
                 let main_loop = glib::MainLoop::new(Some(&context), false);
                 ready_tx.send(main_loop.clone()).unwrap();
                 main_loop.run();
