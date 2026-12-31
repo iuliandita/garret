@@ -16,9 +16,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "This branch's history includes the age 0.13 update already merged in #554; the Tauri and GTK move itself touches no backup, archive or recovery code.",
-      "note": "This branch's history includes the age 0.13 update already merged in #554; the Tauri and GTK move itself touches no backup, archive or recovery code.",
-      "source_sha256": "7d7b55e43e7329ac6bb6748fdc3d315221dc0cfc05d40535cd02c43a3c6e57e7"
+      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "source_sha256": "cfcf3d3dbe73fdcd067e7ee53ca4fc80d6fc0eab2abc2d417d1a8103cad248a5"
     },
     "editor": {
       "breaking": "none",
@@ -32,35 +32,33 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Tauri and GTK dependency move leaves the age archive format, key handling, privacy lock promises and recovery guidance unchanged.",
-      "note": "The Tauri and GTK dependency move leaves the age archive format, key handling, privacy lock promises and recovery guidance unchanged.",
-      "source_sha256": "d48ea92fc479a477c0f0d2602cf04eb4e055534bc73a23735224aed532e4bbe3"
+      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "source_sha256": "ad3d8e2e930bcdbf6fd63505c143c6198808bc310b8e5edf0097bf4d0f5a9a3e"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
-      "note": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
-      "source_sha256": "16569a538556616fbbc9bb5208d90b3dca0d438270b8344fa0bb6f9c7a8e5bcb"
+      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "source_sha256": "e45225fd9a533eb1f7e492309acf6262a4ff413ff7aae07900c97991fefa39e5"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {
-        "scripts/android/README.md": "276a94f647b2bf0685365e82b6a71b19cd315a4ae1dfcb5532d4fd17110bb92a"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "Record the Bun 1.4.4 pin of the Android builder; Python 3.15 and the Pages action leave packages, prerequisites and release steps unchanged.",
-      "source_sha256": "9fa26f7a3f6f7886ed7697508cbae5d703438e6fcc24001e874203bd2513ccac"
+      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "source_sha256": "568e0dc5c4acb093edb56f16bb25fad75cf3ccd31c07561fa6bb7c0d4f7dd434"
     },
     "project-format": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "source_sha256": "a3d651708ee5d10f48a3889df6f1cbb0fe49e08adc0427dff992087881adedef"
+      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "source_sha256": "fa8b8528ad16c654d8db111809a47edd26f1340e92821de4106be9601422ff92"
     },
     "schema": {
       "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",

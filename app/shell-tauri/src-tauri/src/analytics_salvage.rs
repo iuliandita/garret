@@ -85,8 +85,7 @@ pub(super) fn recover(
         };
         let columns: Vec<String> = stmt
             .column_names()
-            .iter()
-            .map(|name| (*name).into())
+            .map(String::from)
             .collect();
         let mut recovered = Vec::new();
         for rowid in ids {
