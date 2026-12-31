@@ -72,7 +72,7 @@ const PAGE_MAX_UM: i64 = 1_000_000;
 
 /// The body fonts this application offers.
 ///
-/// Crimson Pro is bundled for proofs; other faces depend on the renderer.
+/// All of them ship with it; `shipped_faces` holds the files.
 pub const CRIMSON_PRO: &str = "Crimson Pro";
 
 pub const FONTS: [&str; 5] = [
@@ -82,6 +82,33 @@ pub const FONTS: [&str; 5] = [
     "Libre Baskerville",
     "Source Serif 4",
 ];
+
+/// Regular, italic, bold and bold italic of a face this application ships.
+macro_rules! faces {
+    ($stem:literal) => {
+        Some([
+            ("normal", "400", include_bytes!(concat!($stem, "-Regular.woff2")).as_slice()),
+            ("italic", "400", include_bytes!(concat!($stem, "-Italic.woff2")).as_slice()),
+            ("normal", "700", include_bytes!(concat!($stem, "-Bold.woff2")).as_slice()),
+            ("italic", "700", include_bytes!(concat!($stem, "-BoldItalic.woff2")).as_slice()),
+        ])
+    };
+}
+
+pub type Faces = [(&'static str, &'static str, &'static [u8]); 4];
+
+/// The files behind each name in `FONTS`, or None for a stored name
+/// this build does not offer.
+pub fn shipped_faces(font: &str) -> Option<Faces> {
+    match font {
+        CRIMSON_PRO => faces!("../../../ui/fonts/CrimsonPro"),
+        "Crimson Text" => faces!("../../../ui/fonts/CrimsonText"),
+        "EB Garamond" => faces!("../../../ui/fonts/EBGaramond"),
+        "Libre Baskerville" => faces!("../../../ui/fonts/LibreBaskerville"),
+        "Source Serif 4" => faces!("../../../ui/fonts/SourceSerif4"),
+        _ => None,
+    }
+}
 
 /// A page size this application offers by name.
 ///
