@@ -118,7 +118,7 @@ pub(crate) struct ReviewPlan {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::hex::encode(Sha256::digest(bytes))
 }
 fn json_hash(value: &impl Serialize) -> Result<String, String> {
     Ok(hash(&serde_json::to_vec(value).map_err(|e| e.to_string())?))

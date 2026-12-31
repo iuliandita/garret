@@ -237,7 +237,7 @@ pub(crate) fn fingerprint(path: &Path, limit: u64) -> Result<(u64, String), Stri
             .ok_or("transfer_too_large")?;
         hash.update(&buffer[..n]);
     }
-    Ok((bytes, format!("{:x}", hash.finalize())))
+    Ok((bytes, crate::hex::encode(hash.finalize())))
 }
 
 pub(crate) fn snapshot(database: &Path, store: &Store, stage: &Path) -> Result<PathBuf, String> {

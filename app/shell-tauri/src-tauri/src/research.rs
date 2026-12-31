@@ -82,7 +82,7 @@ fn digest_file(path: &Path, max: u64) -> Result<(u64, String), String> {
         }
         digest.update(&buffer[..n]);
     }
-    Ok((bytes, format!("{:x}", digest.finalize())))
+    Ok((bytes, crate::hex::encode(digest.finalize())))
 }
 
 pub fn verify_original(project_db: &Path, hash: &str, expected_bytes: u64) -> Result<(), String> {
@@ -130,7 +130,7 @@ pub fn copy_checked(
             digest.update(&buffer[..n]);
         }
         if let Some((hash, expected_bytes)) = expected {
-            if bytes != expected_bytes || format!("{:x}", digest.finalize()) != hash {
+            if bytes != expected_bytes || crate::hex::encode(digest.finalize()) != hash {
                 return Err("research original differs from its recorded hash or size".into());
             }
         }
@@ -189,7 +189,7 @@ pub fn import_copy(
             return Err("empty research files are not imported".into());
         }
         staged.sync_all().map_err(|e| e.to_string())?;
-        let hash = format!("{:x}", digest.finalize());
+        let hash = crate::hex::encode(digest.finalize());
         let destination = path_for(project_db, &hash)?;
         match fs::hard_link(&stage, &destination) {
             Ok(()) => {}
@@ -253,7 +253,7 @@ pub fn save_copy(
             digest.update(&buffer[..n]);
             output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
         }
-        if copied != bytes || format!("{:x}", digest.finalize()) != hash {
+        if copied != bytes || crate::hex::encode(digest.finalize()) != hash {
             return Err("research original changed during copy".into());
         }
         output.sync_all().map_err(|e| e.to_string())?;
@@ -295,7 +295,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let db = root.path().join("book.db");
         let original = b"field notes";
-        let hash = format!("{:x}", Sha256::digest(original));
+        let hash = crate::hex::encode(Sha256::digest(original));
         private_dir(&dir_for(&db)).unwrap();
         fs::write(path_for(&db, &hash).unwrap(), original).unwrap();
         let destination = root.path().join("exported.txt");

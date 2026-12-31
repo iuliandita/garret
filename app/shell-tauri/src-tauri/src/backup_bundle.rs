@@ -370,7 +370,7 @@ fn copy_research(from: &Path, to: &Path) -> Result<Asset, String> {
         return Err("research original changed during copy".into());
     }
     Ok(Asset { name: to.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        bytes, hash: format!("{:x}", digest.finalize()) })
+        bytes, hash: crate::hex::encode(digest.finalize()) })
 }
 
 fn hash_research(path: &Path) -> Result<(u64, String), String> {
@@ -386,7 +386,7 @@ fn hash_research(path: &Path) -> Result<(u64, String), String> {
         if bytes > crate::store::knowledge::MAX_RESOURCE_BYTES { return Err("research file too large".into()); }
         digest.update(&buffer[..n]);
     }
-    Ok((bytes, format!("{:x}", digest.finalize())))
+    Ok((bytes, crate::hex::encode(digest.finalize())))
 }
 
 fn hash_db(path: &Path) -> Result<String, String> {

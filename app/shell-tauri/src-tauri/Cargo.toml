@@ -30,7 +30,7 @@ rusqlite = { version = "0.44.0", features = ["bundled", "collation"] }
 # Runtime creation only. Seeded ids stay the fixture's ids verbatim, which is
 # what keeps a seeded project reproducible and diffable.
 uuid = { version = "1", features = ["v7"] }
-sha2 = "=0.10.9"
+sha2 = "=0.11.3"
 quick-xml = "=0.43.0"
 tauri-plugin-dialog = "2.9.0"
 # Salvage's working copy. Already in this crate's build graph as a
@@ -55,7 +55,7 @@ fs2 = "=0.4.3"
 # Already present in the locked graph under tauri's own dependencies; named
 # directly rather than relied on transitively, since this host code now calls
 # it on its own account.
-dirs = "6.0"
+dirs = "7.0"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # The native refusal is shown before Tauri or a manuscript is opened.

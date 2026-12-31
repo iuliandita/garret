@@ -64,7 +64,7 @@ fn bytes(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn digest(body: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(body))
+    crate::hex::encode(Sha256::digest(body))
 }
 
 fn write_new(path: &Path, body: &[u8]) -> Result<(), String> {
@@ -849,7 +849,7 @@ fn file_digest(path: &Path) -> Result<String, String> {
         }
         hash.update(&buffer[..length]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(crate::hex::encode(hash.finalize()))
 }
 
 #[cfg(any(windows, test))]

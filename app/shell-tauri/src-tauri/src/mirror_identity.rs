@@ -220,7 +220,7 @@ struct Record {
 
 fn manifest_digest(manifest: &crate::recovery::Manifest<mirror::MirrorEntry>) -> Option<String> {
     let bytes = serde_json::to_vec(manifest).ok()?;
-    Some(format!("{:x}", Sha256::digest(bytes)))
+    Some(crate::hex::encode(Sha256::digest(bytes)))
 }
 
 /// The report is deliberately a class and location, never a copied vault name.

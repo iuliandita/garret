@@ -170,7 +170,7 @@ fn same_byte_cast_and_cover_removal_preserves_independent_figure_bytes() {
     fs::write(&source, b"source replaced").unwrap();
     for asset in &f.assets {
         assert_eq!(fs::read(dir.join(&asset.stored_name)).unwrap(), PNG);
-        assert_eq!(asset.sha256, format!("{:x}", Sha256::digest(PNG)));
+        assert_eq!(asset.sha256, crate::hex::encode(Sha256::digest(PNG)));
         assert_eq!(asset.orientation, 1);
         assert_eq!((asset.width_px, asset.height_px), (6, 4));
         assert_eq!(asset.mime, "image/png");

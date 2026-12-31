@@ -611,7 +611,7 @@ pub fn slugify(name: &str) -> Option<String> {
         return None;
     }
     let digest = Sha256::digest(title.as_bytes());
-    Some(format!("book-{:x}", digest)[..37].to_string())
+    Some(format!("book-{}", crate::hex::encode(digest))[..37].to_string())
 }
 
 fn trim_hyphens(s: &mut String) {
