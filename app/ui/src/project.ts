@@ -1140,14 +1140,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // SWALLOWS ITS OWN FAILURE with a banner and no throw: a scene whose notes
     // could not be read is still a scene the writer can write in, and turning a
     // comment listing into a failed document open would be the larger loss.
+    let commentRead = 0;
     loadComments = async (itemId: string): Promise<void> => {
-      if (invoke === undefined) return;
+      if (invoke === undefined) {
+        // No store, so no notes: nothing to keep edits for.
+        editor.setCommentAnchors([]);
+        return;
+      }
+      const mine = ++commentRead;
       try {
         const listed = (await invoke("comment_list", { itemId })) as CommentRow[];
         // The document may have moved on while this was in flight. Anchors for
         // the wrong scene would underline whatever prose happens to sit at
         // those positions, which is the one failure this feature must not have.
-        if (projectDestroyed || session?.activeDocId() !== itemId) return;
+        // Nor may an older read land after a restore asked for a newer one.
+        if (projectDestroyed || mine !== commentRead || session?.activeDocId() !== itemId) return;
         editor.setCommentAnchors(
           listed.map((row) => ({
             id: row.id,
@@ -1157,6 +1164,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           })),
         );
         updateSceneNotes(itemId, listed);
+        // Typing during the read may already be saved without its notes, which
+        // were not known then. Save once more so the store gets the positions.
+        const placed = new Map(editor.commentAnchors().map((anchor) => [anchor.id, anchor]));
+        const moved = listed.some((row) => {
+          const anchor = placed.get(row.id);
+          return anchor !== undefined && (anchor.from !== row.anchor_from || anchor.to !== row.anchor_to);
+        });
+        if (moved && persistMode === "write") {
+          session.noteChange({ source: "typing", beforeWords: editor.wordCount() });
+        }
       } catch (err: unknown) {
         if (!projectDestroyed) raiseNotice(t("comments.error.read", { error: String(err) }));
       }

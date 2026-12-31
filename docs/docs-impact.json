@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "8d74a4eaa9b013b423114bd298bbb5f88f1a5672b6b4d30d88079650effae0f7"
+      "no_impact": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
+      "note": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
+      "source_sha256": "662d6aba67276217d6ebc2769818c81f7cf8a213be192f6d467e7595e55eb376"
     },
     "encryption": {
       "breaking": "none",

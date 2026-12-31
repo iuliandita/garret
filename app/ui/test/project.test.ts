@@ -2959,6 +2959,30 @@ describe("comments reach the editor and the flush", () => {
     mounted.destroy();
   });
 
+  test("typing saved before the notes arrive is saved again with their moved positions", async () => {
+    shell();
+    const h = host({ comments: { "scene-0": [noteRow] } });
+    const release: { fn: (() => void) | null } = { fn: null };
+    const held = new Promise<void>((resolve) => { release.fn = resolve; });
+    const invoke = async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
+      if (cmd === "comment_list") await held;
+      return h.invoke(cmd, args);
+    };
+    const mounted = await mountProject(deps({ invoke }));
+    await settle();
+
+    mounted.editor.selectRange(1, 1);
+    mounted.editor.typeChar("x");
+    await mounted.session!.flushPending();
+    expect(h.flushed().at(-1)?.comments).toBeUndefined();
+
+    release.fn?.();
+    await settle();
+    await mounted.session!.flushPending();
+    expect(h.flushed().at(-1)?.comments).toEqual([{ id: 7, from: 2, to: 5 }]);
+    mounted.destroy();
+  });
+
   test("opening another scene reads that scene's notes", async () => {
     shell();
     const h = host();
