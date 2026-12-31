@@ -442,8 +442,9 @@ export interface Editor {
    *  fires. A note is not an edit.
    *
    *  Called on every document open and after every create or resolve. Positions
-   *  arriving here describe the document as the store holds it, so nothing is
-   *  mapped and any earlier cap is cleared. */
+   *  arriving here describe the document as the store last held it. Edits made
+   *  since are applied to them, and a note already tracked keeps its live
+   *  position. Any earlier cap is cleared. */
   setCommentAnchors(anchors: readonly CommentAnchor[]): void;
   /** Replace which names the cast-marks plugin looks for. Sent as transaction
    *  META for the identical reason `setCommentAnchors` is: plugin state may

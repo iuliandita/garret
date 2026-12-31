@@ -26,35 +26,33 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "8d74a4eaa9b013b423114bd298bbb5f88f1a5672b6b4d30d88079650effae0f7"
+      "no_impact": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
+      "note": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
+      "source_sha256": "662d6aba67276217d6ebc2769818c81f7cf8a213be192f6d467e7595e55eb376"
     },
     "encryption": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "e8685994fb80878477a69afd6502606f98291fd849f0a1e5b1e7dce22a62e3f1"
+      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
+      "note": "Test-only page policy probe; no shipped behavior or format changes.",
+      "source_sha256": "0963f69f37881488dcdf00b28c18d181e077920e52fd5f64b96770df80db23a1"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
-      },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
-      "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "3728d3799fe3a100bf4e85dd5d29a8790ff536e7d7ecd3a092b6b53a961e9394"
+      "docs": {},
+      "migration": "",
+      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
+      "note": "Test-only page policy probe; no shipped behavior or format changes.",
+      "source_sha256": "a9fd1c1d74f74e3764530bfa0fd5e8ca02f5825878ab6884fe108104bec727cf"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "0c18bcc17ca5f8f010d69287aceaa887d5a2a306135c2c5b70da5e81c24ca9c6"
+      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
+      "note": "Test-only page policy probe; no shipped behavior or format changes.",
+      "source_sha256": "45543c5791b84975db201ef7e3b07d8db104548219d14ae33deeca5cc179cbf3"
     },
     "project-format": {
       "breaking": "none",

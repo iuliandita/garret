@@ -85,6 +85,35 @@ describe("anchors through a real transaction", () => {
     editor.destroy();
   });
 
+  test("typing before the first list arrives still leaves each note on its passage", () => {
+    const editor = createEditor(document.createElement("div"), input, { onChange: () => undefined });
+    editor.selectRange(1, 1);
+    editor.typeChar("Z");
+    editor.typeChar("Y");
+    editor.setCommentAnchors([{ id: 1, from: 7, to: 11, resolved: false }]);
+
+    const anchor = editor.commentAnchors()[0]!;
+    expect(editor.textIn(anchor.from, anchor.to)).toBe("beta");
+    editor.destroy();
+  });
+
+  test("a later list from the store does not undo unsaved movement", () => {
+    const { editor } = editorWith([{ id: 1, from: 7, to: 11 }]);
+    editor.selectRange(1, 1);
+    editor.typeChar("Z");
+    // What a resolve reads back before the keystroke above is saved.
+    editor.setCommentAnchors([
+      { id: 1, from: 7, to: 11, resolved: true },
+      { id: 2, from: 1, to: 2, resolved: false },
+    ]);
+
+    const [known, added] = editor.commentAnchors();
+    expect(editor.textIn(known!.from, known!.to)).toBe("beta");
+    expect(known!.resolved).toBe(true);
+    expect(added!.from).toBe(1);
+    editor.destroy();
+  });
+
   test("a fresh list clears an earlier cap", () => {
     // Positions arriving from the store describe the document as it now is, so
     // there is nothing stale left to refuse.
