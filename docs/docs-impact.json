@@ -34,25 +34,27 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep the archive container, age encryption, key handling and recovery guidance unchanged.",
-      "note": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep the archive container, age encryption, key handling and recovery guidance unchanged.",
+      "no_impact": "This branch's history includes the Rust lockfile updates already merged in #551; the Android type-check itself touches no archive, key handling or recovery code.",
+      "note": "This branch's history includes the Rust lockfile updates already merged in #551; the Android type-check itself touches no archive, key handling or recovery code.",
       "source_sha256": "439b0d53ca484ad5a9c8d8cc5076ba4e9219d0a618a60b11582e178318998bb7"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/MAINTENANCE.md": "bb7a3b21130059c2df7d5a549735f12cb1a7e5627183e70b120c96298ff91a4b"
+      },
       "migration": "",
-      "no_impact": "The Linux installer check also rejects the Tauri asset GStreamer plugin. Contributor commands, package contents, and release steps stay the same.",
-      "note": "The Linux installer check also rejects the Tauri asset GStreamer plugin. Contributor commands, package contents, and release steps stay the same.",
-      "source_sha256": "c0a31813d4053ea5e66747169228443289ec3b149522ecca68c07d9f2e59def1"
+      "no_impact": "",
+      "note": "Document the Android library type-check job, the Rust version it uses and what it leaves to the package build.",
+      "source_sha256": "d4f27ce65cb79259252cacbdfcae15bbf31042dd6a8b9eaa5e8d58af21363069"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep supported platforms, build prerequisites, package layout and release steps unchanged.",
-      "note": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep supported platforms, build prerequisites, package layout and release steps unchanged.",
-      "source_sha256": "1ea5e85efbbd6c167ac713116abc0f0e7c6c6cd7a2d1a2fe127ef1d65a0c11c0"
+      "no_impact": "The four Rust lockfile updates and the added Android library type-check keep package targets, prerequisites, artifact layout and release steps unchanged.",
+      "note": "The four Rust lockfile updates and the added Android library type-check keep package targets, prerequisites, artifact layout and release steps unchanged.",
+      "source_sha256": "d60cf33be94e37a400b1ca1a6fffeafc49bcc87412680672aae6309be6804acd"
     },
     "project-format": {
       "breaking": "none",

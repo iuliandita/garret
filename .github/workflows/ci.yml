@@ -105,3 +105,33 @@ jobs:
           path: ${{ steps.paginator.outputs.diagnostics }}/*.log
           if-no-files-found: error
           retention-days: 14
+
+  # Type-check only. The full APK build runs in the Alpha builds workflow.
+  android-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_BUILD_JOBS: 8
+      RUST_TOOLCHAIN: '1.98.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust with the Android target
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target aarch64-linux-android
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/shell-tauri/src-tauri
+          key: android-check
+      - name: Check the Android library
+        working-directory: app/shell-tauri/src-tauri
+        run: |
+          # Bundled SQLite is C, so its build script needs the NDK compiler.
+          ndk="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$ndk/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$ndk/llvm-ar"
+          # Tauri requires the configured interface folder to exist.
+          mkdir -p ../../mobile-ui/dist
+          cargo check --locked --lib --target aarch64-linux-android
