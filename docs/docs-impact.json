@@ -42,7 +42,7 @@
       "migration": "",
       "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
       "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "36559a7de09ffca8c2af06ae3b7cecf9a4c69cc4edd9da7730242601fcae7454"
+      "source_sha256": "913d4398633cb2b92ee04843e156cff862ee45e950d8e2a99d9784a2fe3f3a2e"
     },
     "native-packaging": {
       "breaking": "none",
@@ -52,7 +52,7 @@
       "migration": "",
       "no_impact": "",
       "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "a746f87559b2beb3607411ac6bcc8bc3a0249ebb1ebad0f5d6a70446da110c38"
+      "source_sha256": "013fc3ec62fc3ad093c8c9e7fab828e90ba6c4df511547ad84b54d18ea153f2b"
     },
     "project-format": {
       "breaking": "none",
