@@ -536,6 +536,8 @@ the existing folders and counts of books found on disk in English or German, wit
 explanation when books cannot be counted. Missing paths on disconnected storage
 still stop migration; only missing paths whose nearest resolvable ancestor is
 temporary qualify. Temporary storage must not contain the home or profile folder.
+Where Windows has to copy the profile, the SHA-256 of every copied file is compared
+with its original; a difference stops the move and keeps both folders.
 A completed Windows migration is never set aside again. Keep both folders and
 request recovery help at the address shown. When the newer folder does not exist,
 the message names only the older folder and asks you to keep that folder.
