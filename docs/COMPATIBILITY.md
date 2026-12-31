@@ -247,6 +247,17 @@ the book. Import creates a separate current-format
 book. Back up closed books and adjacent originals; rollback uses the previous
 package with a separate complete pre-upgrade copy.
 
+After release 0.0.12, DOCX import reads UTF-8 and UTF-16 parts and refuses other
+encodings and packages without a document body, instead of making an empty book.
+Where Word stores one piece of content in several versions, one is imported. A
+numbered list that matches the later headings but carries a note is kept as
+prose. Headings after a second title stay in file order. Markdown import takes
+the book name from the first heading only when that is also the single top one;
+otherwise the file name is used and every heading stays. The CLI JSON result
+adds `derived_contents`, the heading of a generated contents page left out, and
+always prints the full path of the new book. Books imported earlier do not
+change; import the file again to get text an older version left out.
+
 Prepared DOCX publication uses the shared plan for native endnotes, scoped
 numbering, inline pictures, captions, alternative text, and scene breaks. Legacy
 DOCX bytes remain unchanged. Existing schema-18 books can publish these nodes;
