@@ -702,7 +702,7 @@ pub fn scan(dir: &std::path::Path, entries: &[MirrorEntry]) -> ScanReport {
         }
     }
 
-    walk_for_unmatched(dir, dir, &known, &mut report.unmatched);
+    walk_for_unmatched(dir, &known, &mut report.unmatched);
     report.unmatched.sort();
     report
 }
@@ -1106,23 +1106,19 @@ pub fn watch_dirs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         .map(|(path, _)| dir.join(path)).collect()
 }
 
-/// Depth-first walk collecting files the manifest never wrote.
+/// Collect the files under `root` that the manifest never wrote.
 ///
 /// SKIPS `manifest.json`, which the application writes into the mirror
 /// directory itself -- without that it would report its own bookkeeping as the
 /// writer's stray file on every open.
 fn walk_for_unmatched(
     root: &std::path::Path,
-    _dir: &std::path::Path,
     known: &std::collections::HashSet<&str>,
     out: &mut Vec<String>,
 ) {
     let Ok(entries) = io::walk(root) else { return; };
     for (rel, directory) in entries {
         if directory { continue; }
-        // Both application-owned names. The tmp one matters because a crash
-        // mid-write leaves it behind, and without this the writer would be told
-        // about the application's own debris on every open, forever.
         // Three application-owned names. The tmp one matters because a crash
         // mid-write leaves it behind; the preserved side of a conflict matters
         // because the mirror wrote it itself, and reporting it as the writer's

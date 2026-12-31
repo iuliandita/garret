@@ -1476,6 +1476,7 @@ export const DE = {
   "preflight.surfaces.nothing": "In dieser Bibliothek gibt es kein anderes Pseudonym, mit dem dieses Buch verglichen werden könnte, es wurde also nichts verglichen. Das ist nicht dasselbe, wie nichts zu finden.",
   "preflight.surface.project_name": "der Name des Buches",
   "preflight.surface.item_title": "die Titel in der Gliederung",
+  "preflight.surface.story_author": "Autoren der Geschichten",
   "preflight.surface.document_body": "die Prosa",
   "preflight.surface.revision_pass_name": "Namen der Überarbeitungsgänge",
   "preflight.surface.revision_pass_purpose": "Zwecke der Überarbeitungsgänge",

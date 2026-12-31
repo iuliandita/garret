@@ -149,6 +149,12 @@ fn verified_original(path: &Path, asset: &FigureAsset) -> Result<Vec<u8>, String
     Ok(data)
 }
 
+/// Original hash to the hash of its published copy, so a preview reads each
+/// figure once to find its images instead of once per image. Both sides name
+/// bytes, so an entry is never stale; `archive_image` still verifies the file.
+static PUBLISHED_HASHES: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 /// Resolve a publication hash against registered originals, outside the store
 /// lock. The native registry supplies every filename; the key never becomes a path.
 pub(crate) fn archive_asset(records: &[FigureAsset], db: &Path, key: &str) -> Result<FigureAsset, String> {
@@ -159,10 +165,15 @@ pub(crate) fn archive_asset(records: &[FigureAsset], db: &Path, key: &str) -> Re
     }
     let format = [pictures::Format::Png, pictures::Format::Jpeg].into_iter()
         .find(|format| format.extension() == ext).ok_or_else(malformed)?;
+    let mut published = PUBLISHED_HASHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     for record in records.iter().filter(|record| record.mime == format.mime()) {
-        let copy = verified_original(&pictures::dir_for(db).join(&record.stored_name), record)
-            .and_then(|bytes| crate::publication_plan::image_metadata::sanitize(&bytes));
-        if copy.is_ok_and(|bytes| format!("{:x}", Sha256::digest(&bytes)) == sha) { return Ok(record.clone()); }
+        if !published.contains_key(&record.sha256) {
+            let copy = verified_original(&pictures::dir_for(db).join(&record.stored_name), record)
+                .and_then(|bytes| crate::publication_plan::image_metadata::sanitize(&bytes));
+            let Ok(bytes) = copy else { continue };
+            published.insert(record.sha256.clone(), format!("{:x}", Sha256::digest(&bytes)));
+        }
+        if published.get(&record.sha256).is_some_and(|hash| hash == sha) { return Ok(record.clone()); }
     }
     Err("unregistered figure image".into())
 }
