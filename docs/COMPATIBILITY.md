@@ -390,6 +390,24 @@ reduce or move the external file before reviewing it again. These checks do
 not change the book schema or valid mirror format. Complete backups and
 separate-copy rollback instructions still apply.
 
+On Windows, file and folder names in the readable folder leave out the
+characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a
+title. The next update renames files written under an older name. A title with a
+colon may have left an empty file without an extension; it can be deleted.
+Titles inside the book do not change, and other systems keep their names.
+
+Photos that a camera stored sideways are shown and exported upright. EPUB and
+PDF receive a turned copy when the picture is a PNG, Word receives one for JPEG
+photos too, as a PNG of at most 2400 pixels on its longest side. The original
+stays unchanged in the book. A small preview made by an older version may stay
+sideways; choose the picture again to refresh it.
+
+Reviewed Word files with changes next to repeated words now put each change
+where the reviewer made it. If the changes cannot be combined into the text the
+reviewer saw, the import is refused and the scene stays as it was. The name
+check before an export finds a pen name whether an accent was typed as one
+character or two, so a book that passed before can report a finding now.
+
 The default `garret search book.db QUERY --json` result adds a `locators` array
 to each hit, retaining the existing keys. Each locator contains `field`,
 `item_id`, `instance_id`, `from`, and `to`. Consumers that require an exact key

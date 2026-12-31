@@ -1635,6 +1635,7 @@ export const EN = {
   // THE SENTENCE THE DESIGN FIXES. It says what was compared and what was
   // looked at, and it claims nothing beyond that.
   "preflight.surfaces.claim": "No occurrence of a known other-identity name was found in the surfaces listed. A name this library has never been told about, an initialism, a misspelling or an allusion is invisible to this check, and no check that never leaves this machine can see one.",
+  "preflight.surfaces.found": "Known pen names were found; they are in the findings above. A name this library has never been told about, an initialism, a misspelling or an allusion is invisible to this check.",
   "preflight.surfaces.nothing": "There is no other pen name in this library to compare this book against, so nothing was compared. That is not the same as finding nothing.",
   "preflight.surface.project_name": "the book\u2019s name",
   "preflight.surface.item_title": "the titles in the outline",

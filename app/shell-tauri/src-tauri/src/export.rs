@@ -365,10 +365,10 @@ pub fn contents_of(book: &Book) -> Vec<TocEntry> {
             if run_index == 1 && !book.lists(id) { continue; }
             out.push(TocEntry {
                 id: id.clone(),
-                title: if book.publication.is_some() {
+                title: {
                     let title = title.replace(['\r', '\n'], " ");
                     book.byline(id).map(|author| format!("{title} ({author})")).unwrap_or(title)
-                } else { heading_title(title) },
+                },
                 level: if run_index == 1 && book.publication.is_some_and(|p| p.contents.is_some()) {
                     CONTENTS_LEVEL
                 } else { heading_level(*depth) },
@@ -392,7 +392,7 @@ pub fn contents_of(book: &Book) -> Vec<TocEntry> {
 /// Two spaces per level, which is the column a parent's `- ` marker opens its
 /// content at, so a nested entry is a nested list item and not an indented code
 /// block.
-fn contents_block(entries: &[TocEntry], plain_titles: bool) -> String {
+fn contents_block(entries: &[TocEntry]) -> String {
     let mut out = String::new();
     for entry in entries {
         if !out.is_empty() {
@@ -404,7 +404,7 @@ fn contents_block(entries: &[TocEntry], plain_titles: bool) -> String {
         // `trim_end` for the reason a heading is trimmed: an item with an empty
         // title would otherwise leave a trailing space, which is a CommonMark
         // hard break and markup nobody asked for.
-        out.push_str(format!("- {}", if plain_titles { escape(&entry.title, false) } else { entry.title.clone() }).trim_end());
+        out.push_str(format!("- {}", heading_title(&entry.title)).trim_end());
     }
     out
 }
@@ -455,7 +455,7 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
             )
             .trim_end(),
         );
-        push_block(&mut out, &contents_block(&contents, book.publication.is_some()));
+        push_block(&mut out, &contents_block(&contents));
     }
     for (run_index, run) in book.runs().into_iter().enumerate() {
         for (id, title, depth) in run {

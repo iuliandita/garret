@@ -1476,6 +1476,7 @@ export const DE = {
   "preflight.surfaces.checked": "In diesem Buch geprüft",
   "preflight.surfaces.unchecked": "Nicht geprüft",
   "preflight.surfaces.claim": "In den aufgeführten Flächen wurde kein Vorkommen eines bekannten fremden Pseudonyms gefunden. Ein Name, von dem diese Bibliothek nie erfahren hat, eine Abkürzung, ein Schreibfehler oder eine Anspielung ist für diese Prüfung unsichtbar, und keine Prüfung, die diesen Rechner nie verlässt, kann so etwas sehen.",
+  "preflight.surfaces.found": "Es wurden bekannte Pseudonyme gefunden; sie stehen oben unter „Befunde“. Ein Name, von dem diese Bibliothek nie erfahren hat, eine Abkürzung, ein Schreibfehler oder eine Anspielung ist für diese Prüfung unsichtbar.",
   "preflight.surfaces.nothing": "In dieser Bibliothek gibt es kein anderes Pseudonym, mit dem dieses Buch verglichen werden könnte, es wurde also nichts verglichen. Das ist nicht dasselbe, wie nichts zu finden.",
   "preflight.surface.project_name": "der Name des Buches",
   "preflight.surface.item_title": "die Titel in der Gliederung",

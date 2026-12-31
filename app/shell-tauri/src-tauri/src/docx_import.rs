@@ -1256,7 +1256,7 @@ mod tests {
         ]}]}).to_string())));
         let scopes = crate::publication_plan::Scopes {
             by_item: HashMap::from([("a".into(), 0), ("b".into(), 1)]),
-            rows: vec![crate::publication_plan::Scope { label: "One".into(), end: "a".into() }, crate::publication_plan::Scope { label: "Two".into(), end: "b".into() }],
+            rows: vec![crate::publication_plan::Scope { label: "One".into(), end: "a".into(), owner: None }, crate::publication_plan::Scope { label: "Two".into(), end: "b".into(), owner: None }],
         };
         let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
         let bytes = crate::docx::render_planned(&book, &bodies, "en", Some(&plan)).unwrap().bytes;

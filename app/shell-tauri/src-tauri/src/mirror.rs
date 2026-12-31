@@ -33,6 +33,11 @@ fn is_bidi_control(ch: char) -> bool {
 /// "Untitled" would put a word in the file that the manuscript does not
 /// contain.
 pub fn segment(title: &str) -> String {
+    segment_for(title, cfg!(windows))
+}
+
+/// `windows` is a parameter so the Windows rule is tested on every platform.
+fn segment_for(title: &str, windows: bool) -> String {
     let mut out = String::new();
     let mut pending_gap = false;
     for ch in title.chars() {
@@ -47,7 +52,7 @@ pub fn segment(title: &str) -> String {
             pending_gap = !out.is_empty();
             continue;
         }
-        if is_removed(ch) {
+        if is_removed(ch) || (windows && matches!(ch, '\\' | ':' | '?' | '*' | '"' | '<' | '>' | '|')) {
             continue;
         }
         if std::mem::take(&mut pending_gap) {
@@ -58,7 +63,9 @@ pub fn segment(title: &str) -> String {
     truncate_on_boundary(&mut out, SEGMENT_MAX);
     // The cap can land immediately after a gap hyphen, which would leave a name
     // ending in `-`. `projects::slugify` trims twice for the same reason.
-    while out.ends_with('-') {
+    // Windows drops trailing dots from a folder name, so the recorded path would
+    // no longer match the folder.
+    while out.ends_with('-') || (windows && out.ends_with('.')) {
         out.pop();
     }
     out
@@ -5909,6 +5916,22 @@ mod tests {
         // truncates a path at the syscall boundary.
         assert_eq!(segment("a/b"), "ab");
         assert_eq!(segment("a\0b"), "ab");
+    }
+
+    #[test]
+    fn names_windows_refuses_are_cleaned_only_there() {
+        for (title, windows) in [
+            ("Who is there?", "Who-is-there"),
+            ("Part 1: Dawn", "Part-1-Dawn"),
+            (r#"a\b*c"d<e>f|g"#, "abcdefg"),
+            ("And then...", "And-then"),
+            ("Well - ...", "Well"),
+            ("St. Ives", "St.-Ives"),
+        ] {
+            assert_eq!(segment_for(title, true), windows);
+        }
+        assert_eq!(segment_for("Who is there?", false), "Who-is-there?");
+        assert_eq!(segment_for("And then...", false), "And-then...");
     }
 
     #[test]
