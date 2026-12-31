@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "8d74a4eaa9b013b423114bd298bbb5f88f1a5672b6b4d30d88079650effae0f7"
+      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "source_sha256": "4649c8501279e5ea419e203e2623e2d220a4bd1a2482ab1e922874f0bd48edcd"
     },
     "encryption": {
       "breaking": "none",
@@ -40,13 +40,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
-      },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
-      "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "3728d3799fe3a100bf4e85dd5d29a8790ff536e7d7ecd3a092b6b53a961e9394"
+      "docs": {},
+      "migration": "",
+      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "source_sha256": "9d5be79ee55d66d18e2ae792ce782045033b9f286103f498262c08791cc4909c"
     },
     "native-packaging": {
       "breaking": "none",
