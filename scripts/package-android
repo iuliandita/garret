@@ -105,6 +105,11 @@ signer=(docker run --rm --network none --cpus "$cpus" --user "$(id -u):$(id -g)"
       -alias preview -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=garret preview"
   fi
   tools=/opt/android-sdk/build-tools/36.0.0
+  # A dependency can merge its own permissions into the manifest.
+  permissions=$("$tools/aapt2" dump permissions "$1/unsigned.apk")
+  case "$permissions" in
+    *android.permission.INTERNET*) echo "the APK asks for network access" >&2; exit 1 ;;
+  esac
   "$tools/zipalign" -P 16 -f 4 "$1/unsigned.apk" "$1/aligned.apk"
   "$tools/apksigner" sign --ks /signing/preview.jks \
     --ks-pass env:APK_SIGNING_PASSWORD --key-pass env:APK_SIGNING_PASSWORD \

@@ -29,6 +29,10 @@ for provider in application.findall("provider"):
     if provider.get(f"{{{namespace}}}name") == "androidx.core.content.FileProvider":
         application.remove(provider)
 (main / "res/xml/file_paths.xml").unlink(missing_ok=True)
+# The page is served from the APK, so the app asks for no network access.
+for permission in tree.getroot().findall("uses-permission"):
+    if permission.get(f"{{{namespace}}}name") == "android.permission.INTERNET":
+        tree.getroot().remove(permission)
 application.set(f"{{{namespace}}}allowBackup", "false")
 application.set(f"{{{namespace}}}fullBackupContent", "false")
 application.set(f"{{{namespace}}}dataExtractionRules", "@xml/data_extraction_rules")
