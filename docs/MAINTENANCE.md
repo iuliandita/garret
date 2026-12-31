@@ -226,6 +226,11 @@ Interface and subprocess CLI notices cover zero, singular, and plural cleanup
 counts in writer-facing language. Replace-all's unknown-mark
 fixture pins atomic refusal and unchanged history.
 
+The `android-check` CI job runs `cargo check` on the mobile library for
+`aarch64-linux-android` with the Rust version used for release packages. It
+catches shared sources that the library's module list does not cover. It does
+not build or run an APK; the Alpha builds workflow does the build.
+
 The non-required Windows PDF workflow builds the native host on `windows-2025`
 with the opt-in `pdf-smoke` Cargo feature and seeds the sample through `--seed`.
 Release and package builds omit this feature and its hook. A nonempty
