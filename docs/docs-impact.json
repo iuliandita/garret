@@ -34,9 +34,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The proc-macro2, rustix and cookie lockfile updates do not change the documented archive algorithms, key handling, archive formats or recovery guidance.",
-      "note": "The proc-macro2, rustix and cookie lockfile updates do not change the documented archive algorithms, key handling, archive formats or recovery guidance.",
-      "source_sha256": "34929cd5d9ceca207bd5895814526bd44d5d5a39dc06baf147d59715cb53feb5"
+      "no_impact": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep the archive container, age encryption, key handling and recovery guidance unchanged.",
+      "note": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep the archive container, age encryption, key handling and recovery guidance unchanged.",
+      "source_sha256": "439b0d53ca484ad5a9c8d8cc5076ba4e9219d0a618a60b11582e178318998bb7"
     },
     "maintenance": {
       "breaking": "none",
@@ -50,9 +50,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Rust lockfile and workflow action updates retain documented package targets, prerequisites, artifact paths and release steps; the platform build checks remain necessary.",
-      "note": "The Rust lockfile and workflow action updates retain documented package targets, prerequisites, artifact paths and release steps; the platform build checks remain necessary.",
-      "source_sha256": "115e76ea281d0213918c584d3647fd81425dd39e544d752dc3ae760aacdbc402"
+      "no_impact": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep supported platforms, build prerequisites, package layout and release steps unchanged.",
+      "note": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep supported platforms, build prerequisites, package layout and release steps unchanged.",
+      "source_sha256": "1ea5e85efbbd6c167ac713116abc0f0e7c6c6cd7a2d1a2fe127ef1d65a0c11c0"
     },
     "project-format": {
       "breaking": "none",

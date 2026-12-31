@@ -45,7 +45,7 @@ zune-jpeg = "0.5"
 # inflate is on the shipped path -- this application still writes STORED
 # entries; the deflate half is used by one test, to build a deflated fixture
 # `read_zip` has no other way to construct.
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 # Canonical registry alias checks. Already present in the locked graph; named
 # directly so this host code does not depend on a transitive package by accident.
 same-file = "1.0.6"
