@@ -102,10 +102,10 @@ pub type Faces = [(&'static str, &'static str, &'static [u8]); 4];
 pub fn shipped_faces(font: &str) -> Option<Faces> {
     match font {
         CRIMSON_PRO => faces!("../../../ui/fonts/CrimsonPro"),
-        "Crimson Text" => faces!("../fonts/CrimsonText"),
-        "EB Garamond" => faces!("../fonts/EBGaramond"),
-        "Libre Baskerville" => faces!("../fonts/LibreBaskerville"),
-        "Source Serif 4" => faces!("../fonts/SourceSerif4"),
+        "Crimson Text" => faces!("../../../ui/fonts/CrimsonText"),
+        "EB Garamond" => faces!("../../../ui/fonts/EBGaramond"),
+        "Libre Baskerville" => faces!("../../../ui/fonts/LibreBaskerville"),
+        "Source Serif 4" => faces!("../../../ui/fonts/SourceSerif4"),
         _ => None,
     }
 }

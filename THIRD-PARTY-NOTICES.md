@@ -185,8 +185,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Crimson Text, EB Garamond, Libre Baskerville and Source Serif 4 (book fonts)
 
-- Where they live here: `app/shell-tauri/src-tauri/fonts/` (built into the
-  application and embedded in PDF proofs)
+- Where they live here: `app/ui/fonts/` (copied flat into the built `dist`, and
+  embedded in PDF proofs)
 - Licence: SIL Open Font License 1.1, as reproduced under Crimson Pro above
 
 Regular, Italic, Bold and Bold Italic of each:
