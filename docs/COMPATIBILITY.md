@@ -352,8 +352,11 @@ the selected parent is canonicalized once, so a symlinked user folder works,
 while absolute paths, traversal, URLs, and symbolic links below it are refused. The desktop and
 CLI refuse marked new-format conversion before creating a book while authoring
 is disabled, including marked files with a leading UTF-8 BOM or CRLF line endings.
-Ordinary Markdown keeps its existing BOM and line-ending behavior, and ordinary
-Markdown and Word output retains its existing byte hashes.
+Ordinary Markdown keeps its line-ending behavior, and a leading BOM is dropped on
+import. Word output retains its existing byte hashes. Markdown output changes only
+where emphasis begins or ends with a space, which now sits outside the markers, and
+where a title ends in a separate run of `#`, which is escaped. Older Markdown files
+still import, and older builds read the new output.
 
 Keep a Markdown file and its adjacent `assets` folder together when sharing.
 A package export stages originals beside the destination, publishes them before
