@@ -707,6 +707,20 @@ mod tests {
         db
     }
 
+    /// The other tests write and read with the same age version, so only a
+    /// stored file shows that an upgrade still opens existing backups.
+    #[test]
+    fn archives_written_by_age_0_12_still_open() {
+        // Made for this fixture; it protects nothing else.
+        let key = read_key("AGE-SECRET-KEY-1MP5M5Y9LY6RHU7P0D4LKJF0QN2SDA288MHKQXL2ERYMJLZDZMYXS3L33W8".as_bytes()).unwrap();
+        let cipher = include_bytes!("../fixtures/written-by-age-0.12.age");
+        let mut plaintext = Vec::new();
+        age::Decryptor::new(cipher.as_slice()).unwrap()
+            .decrypt(std::iter::once(&key as &dyn age::Identity)).unwrap()
+            .read_to_end(&mut plaintext).unwrap();
+        assert_eq!(plaintext, [0]);
+    }
+
     #[test]
     fn key_creation_is_exclusive_bounded_and_round_trips() {
         let root = tempfile::tempdir().unwrap();

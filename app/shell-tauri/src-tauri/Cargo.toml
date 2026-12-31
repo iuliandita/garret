@@ -23,7 +23,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 zeroize = "1.9.0"
-age = { version = "0.12.1", default-features = false }
+# `legacy` keeps the X25519 keys every existing archive and recovery key uses.
+age = { version = "0.13.0", default-features = false, features = ["legacy"] }
 tar = { version = "0.4.46", default-features = false }
 rusqlite = { version = "0.40.1", features = ["bundled", "collation"] }
 # Runtime creation only. Seeded ids stay the fixture's ids verbatim, which is
