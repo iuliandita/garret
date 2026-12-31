@@ -37,6 +37,7 @@ mod epub;
 mod publication_plan;
 mod export;
 mod find;
+mod hex;
 mod identity;
 mod import;
 mod markdown;

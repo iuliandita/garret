@@ -1,4 +1,5 @@
 mod daily_target;
+mod hex;
 pub mod core_constants;
 pub mod mobile_core;
 mod package_format;

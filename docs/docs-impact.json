@@ -14,63 +14,63 @@
   "receipts": {
     "backup-recovery": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "source_sha256": "cfcf3d3dbe73fdcd067e7ee53ca4fc80d6fc0eab2abc2d417d1a8103cad248a5"
+      "docs": {
+        "docs/COMPATIBILITY.md": "22bb29b6a20679444c75142d559b9ccd85147528fbf381f9d40b6b7fb32144c8"
+      },
+      "migration": "Older profiles and books stay compatible: stored hashes keep the same lowercase SHA-256 form. Back up before an upgrade as usual; migration steps are unchanged, and rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "sha2 0.11 with one shared hex helper; stored hashes, archives and migration steps are unchanged.",
+      "source_sha256": "466388b35dee513af7b1e6517f4902d1f21409309cd1e312b0f13783f50e2914"
     },
     "editor": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
-      "note": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
-      "source_sha256": "d2fc35a1660dc4857da4a4540ef7e31617676bfcb7aee544a69be30be000b33b"
+      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "source_sha256": "8d74a4eaa9b013b423114bd298bbb5f88f1a5672b6b4d30d88079650effae0f7"
     },
     "encryption": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
-      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
-      "source_sha256": "939f4c83c14c354d0787c4087f643cd80d62bc87a23703837cec5dce38f18e28"
+      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "source_sha256": "e8685994fb80878477a69afd6502606f98291fd849f0a1e5b1e7dce22a62e3f1"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "913d4398633cb2b92ee04843e156cff862ee45e950d8e2a99d9784a2fe3f3a2e"
+      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "source_sha256": "45867ce5475345e832045806a73340a0cb16a7a5f81a2b7aee53cb6c069d28da"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {
-        "scripts/android/README.md": "e0d06f54d5b4620004d443f1e32bca3d592051e1da6e34252e88eae4f85a6339"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "013fc3ec62fc3ad093c8c9e7fab828e90ba6c4df511547ad84b54d18ea153f2b"
+      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "source_sha256": "0c18bcc17ca5f8f010d69287aceaa887d5a2a306135c2c5b70da5e81c24ca9c6"
     },
     "project-format": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "2a6bd39305c0d2660c1c997a97e9324d4c3630bfe29b185ba61b5017504d5d55"
+      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
+      "source_sha256": "202fd4c193f7c036692541f6b3664119e5aed2e50e2763aacfa8b820dd498f97"
     },
     "schema": {
-      "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",
+      "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e10d2b7447e52b721d2470bb50355b882468f6bf99ab3e23336ceb0016d18864"
+        "docs/COMPATIBILITY.md": "22bb29b6a20679444c75142d559b9ccd85147528fbf381f9d40b6b7fb32144c8"
       },
-      "migration": "Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Android retains schema 17 and the desktop archive format; update the same application with its retained signing key and preserve complete exported copies with separate keys for rollback. Newer schemas are refused before unsupported presets without changing the library. Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Preset metadata uses the existing meta table without a schema migration. Missing and unknown stored values retain novel behavior; unknown values remain stored verbatim. Backups, archive restores, transfer, and salvage preserve this metadata. Older builds need no preset conversion. Collections retain schema 17. Older Android builds refuse this preset; keep the closed database and adjacent originals for rollback. none: ceiling unchanged, writes refused. Existing schema-17 books remain compatible with previous builds; no upgrade migration runs. Keep closed-book backups with adjacent originals, and restore the complete previous copy for rollback, omitting later edits. Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Android retains schema 17 and the desktop archive format; update the same application with its retained signing key and preserve complete exported copies with separate keys for rollback. Newer schemas are refused before unsupported presets without changing the library. Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Preset metadata uses the existing meta table without a schema migration. Missing and unknown stored values retain novel behavior; unknown values remain stored verbatim. Backups, archive restores, transfer, and salvage preserve this metadata. Older builds need no preset conversion. Collections retain schema 17. Older Android builds refuse this preset; keep the closed database and adjacent originals for rollback. none: ceiling unchanged, writes refused. Existing schema-17 books remain compatible with previous builds; no upgrade migration runs. Keep closed-book backups with adjacent originals, and restore the complete previous copy for rollback, omitting later edits. Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Android retains schema 17 and the desktop archive format; update the same application with its retained signing key and preserve complete exported copies with separate keys for rollback. Newer schemas are refused before unsupported presets without changing the library. Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Preset metadata uses the existing meta table without a schema migration. Missing and unknown stored values retain novel behavior; unknown values remain stored verbatim. Backups, archive restores, transfer, and salvage preserve this metadata. Older builds need no preset conversion. Collections retain schema 17. Older Android builds refuse this preset; keep the closed database and adjacent originals for rollback. none: ceiling unchanged, writes refused. Existing schema-17 books remain compatible with previous builds; no upgrade migration runs. Keep closed-book backups with adjacent originals, and restore the complete previous copy for rollback, omitting later edits. Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Android retains schema 17 and the desktop archive format; update the same application with its retained signing key and preserve complete exported copies with separate keys for rollback. Newer schemas are refused before unsupported presets without changing the library. Previous books remain compatible at SQLite schema 17. Back up the closed database with adjacent originals and the profile before upgrade. Open a disposable copy first; the desktop profile migration retains compatibility access and refuses unsafe collisions. For rollback, preserve upgraded files and restore the complete pre-upgrade copy with the previous package; later edits are absent. DOCX expansion limits can refuse oversized inputs without changing stored books. Preset metadata uses the existing meta table without a schema migration. Missing and unknown stored values retain novel behavior; unknown values remain stored verbatim. Backups, archive restores, transfer, and salvage preserve this metadata. Older builds need no preset conversion. Collections retain schema 17. Older Android builds refuse this preset; keep the closed database and adjacent originals for rollback. none: ceiling unchanged, writes refused. Existing schema-17 books remain compatible with previous builds; no upgrade migration runs. Keep closed-book backups with adjacent originals, and restore the complete previous copy for rollback, omitting later edits. Older books remain compatible at schema 17. Back up both closed profiles before upgrade. Migration preserves unused leftovers and resumes after interruption; rollback uses the previous package with a separate complete pre-upgrade backup, retaining all later writing and set-aside folders. Creation and migration remain at schema 17; no upgrade runs. Schema-18 books retain their version and figure registry. Back up closed databases, originals and profiles; rollback uses a separate complete schema-17 pre-activation copy with the previous package, omitting later writing. See docs/COMPATIBILITY.md. Reader-only creation and migration remain at 17; fixture construction stays test-only. Upgrade preparation adds a consent boundary and retains a verified complete rollback bundle before format activation. Production remains at schema 17 with new-node authoring disabled. Activation now migrates 17 to 18 after explicit consent and a verified complete pre-upgrade copy. Read-only opens remain unchanged. Roll back by restoring the retained schema-17 copy as a separate book; later writing is absent. See docs/COMPATIBILITY.md.",
+      "migration": "Older profiles and books stay compatible: stored hashes keep the same lowercase SHA-256 form. Back up before an upgrade as usual; migration steps are unchanged, and rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Every production SQLite connection applies trusted-schema and defensive settings. Negative schema versions are refused before migration; supported schema versions remain unchanged.",
-      "source_sha256": "1175372a264c209bdfa5e1ddca1a1d0e3d3a6e66f669ede6f87f3c0913152cfc"
+      "note": "sha2 0.11 with one shared hex helper; stored hashes and migration steps are unchanged, and the copy check of the profile move is now described.",
+      "source_sha256": "095f529ec240d747bf34053d4b0155b5d69e996152aa7d2805c084777fd097ca"
     }
   },
   "version": 1

@@ -179,7 +179,7 @@ fn publication_package_strips_image_metadata(format: crate::export::Format) {
                 assert_no_metadata(bytes);
                 assert!(crate::pictures::inspect_original(bytes).is_ok(), "{name}");
                 if !name.starts_with("OEBPS/cover.") {
-                    let hash = format!("{:x}", Sha256::digest(bytes));
+                    let hash = crate::hex::encode(Sha256::digest(bytes));
                     assert!(name.contains(&hash), "{name}");
                     assert!(assets.iter().all(|asset| !name.contains(&asset.sha256)));
                 }

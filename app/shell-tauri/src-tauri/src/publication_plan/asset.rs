@@ -13,13 +13,13 @@ impl Asset {
         let mut asset = Self::verified_original(record, bytes)?;
         asset.bytes = image_metadata::sanitize(&asset.bytes)?;
         let extension = asset.href.rsplit('.').next().unwrap();
-        asset.href = format!("assets/{:x}.{extension}", Sha256::digest(&asset.bytes));
+        asset.href = format!("assets/{}.{extension}", crate::hex::encode(Sha256::digest(&asset.bytes)));
         Ok(asset)
     }
 
     pub(crate) fn verified_original(record: &FigureAsset, bytes: Vec<u8>) -> Result<Self, String> {
         if bytes.len() as u64 != record.bytes
-            || format!("{:x}", Sha256::digest(&bytes)) != record.sha256
+            || crate::hex::encode(Sha256::digest(&bytes)) != record.sha256
         {
             return Err(format!(
                 "figure {}: original hash or size mismatch",

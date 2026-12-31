@@ -114,7 +114,7 @@ fn document_with_original(caption: &str, original: Option<Vec<u8>>) -> String {
         stored_name: format!("fig-{asset_id}.{}", format.extension()),
         mime: format.mime().into(),
         bytes: bytes.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        sha256: crate::hex::encode(Sha256::digest(&bytes)),
         width_px,
         height_px,
         orientation,
