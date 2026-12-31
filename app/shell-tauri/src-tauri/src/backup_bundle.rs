@@ -221,20 +221,12 @@ pub(crate) fn open_regular_with_limit(path: &Path, limit: u64) -> Result<File, &
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT, so the metadata check sees the link.
-        options.custom_flags(0x0020_0000).share_mode(0x0000_0003);
+        options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT).share_mode(0x0000_0003);
     }
     let file = options.open(path).map_err(|_| "missing or unreadable")?;
     let meta = file.metadata().map_err(|_| "metadata unreadable")?;
-    if !meta.is_file() {
+    if !meta.is_file() || crate::private_fs::is_reparse_point(&before) || crate::private_fs::is_reparse_point(&meta) {
         return Err("not a regular file");
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if before.file_attributes() & 0x0000_0400 != 0 || meta.file_attributes() & 0x0000_0400 != 0 {
-            return Err("not a regular file");
-        }
     }
     if meta.len() > limit {
         return Err("too large");

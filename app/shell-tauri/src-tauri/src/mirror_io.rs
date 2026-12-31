@@ -7,14 +7,7 @@ fn unsafe_path() -> io::Error {
 }
 
 fn regular(meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x0000_0400 != 0 {
-            return false;
-        }
-    }
-    meta.is_file() && !meta.file_type().is_symlink()
+    meta.is_file() && !meta.file_type().is_symlink() && !crate::private_fs::is_reparse_point(meta)
 }
 
 struct Directory {
@@ -37,15 +30,8 @@ impl Directory {
         #[cfg(not(unix))]
         {
             let meta = fs::symlink_metadata(path)?;
-            if !meta.is_dir() || meta.file_type().is_symlink() {
+            if !meta.is_dir() || meta.file_type().is_symlink() || crate::private_fs::is_reparse_point(&meta) {
                 return Err(unsafe_path());
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                if meta.file_attributes() & 0x0000_0400 != 0 {
-                    return Err(unsafe_path());
-                }
             }
             Ok(Self {
                 path: path.to_path_buf(),
@@ -120,7 +106,7 @@ impl Directory {
             #[cfg(windows)]
             {
                 use std::os::windows::fs::OpenOptionsExt;
-                options.custom_flags(0x0020_0000);
+                options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT);
             }
             options.open(path)?
         };

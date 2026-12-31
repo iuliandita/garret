@@ -63,8 +63,7 @@ fn open_lock(path: &Path) -> io::Result<File> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         // Let another launcher open the file, but never replace it while live.
-        // OPEN_REPARSE_POINT lets handle metadata reject the link itself.
-        options.share_mode(0x0000_0003).custom_flags(0x0020_0000);
+        options.share_mode(0x0000_0003).custom_flags(crate::private_fs::OPEN_REPARSE_POINT);
     }
     let file = options.open(path)?;
     let metadata = file.metadata()?;
@@ -74,15 +73,11 @@ fn open_lock(path: &Path) -> io::Result<File> {
             "instance lock is not a regular file",
         ));
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if metadata.file_attributes() & 0x0000_0400 != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "instance lock is a reparse point",
-            ));
-        }
+    if crate::private_fs::is_reparse_point(&metadata) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "instance lock is a reparse point",
+        ));
     }
     Ok(file)
 }

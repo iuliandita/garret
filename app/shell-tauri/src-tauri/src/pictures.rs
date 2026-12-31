@@ -571,15 +571,8 @@ fn unreadable_file() -> std::io::Error {
 #[cfg(not(unix))]
 fn unlinked_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
     let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
+    if meta.file_type().is_symlink() || crate::private_fs::is_reparse_point(&meta) {
         return Err(unreadable_file());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x0000_0400 != 0 {
-            return Err(unreadable_file());
-        }
     }
     Ok(meta)
 }
@@ -602,14 +595,13 @@ impl PictureDir {
             }
             #[cfg(windows)]
             let handle = {
-                use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+                use std::os::windows::fs::OpenOptionsExt;
                 let handle = std::fs::OpenOptions::new().read(true)
-                    // BACKUP_SEMANTICS opens directories; OPEN_REPARSE_POINT
-                    // exposes reparse metadata. Deny directory replacement.
-                    .custom_flags(0x0200_0000 | 0x0020_0000).share_mode(0x0000_0003)
+                    // BACKUP_SEMANTICS opens directories. Deny directory replacement.
+                    .custom_flags(0x0200_0000 | crate::private_fs::OPEN_REPARSE_POINT).share_mode(0x0000_0003)
                     .open(&dir)?;
                 let meta = handle.metadata()?;
-                if !meta.is_dir() || meta.file_attributes() & 0x0000_0400 != 0 {
+                if !meta.is_dir() || crate::private_fs::is_reparse_point(&meta) {
                     return Err(unreadable_file());
                 }
                 handle

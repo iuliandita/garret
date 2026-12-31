@@ -1,5 +1,24 @@
-use std::fs::{DirBuilder, OpenOptions};
+use std::fs::{DirBuilder, Metadata, OpenOptions};
 use std::path::Path;
+
+/// `FILE_FLAG_OPEN_REPARSE_POINT`: open a link itself, so its metadata can be refused.
+#[cfg(windows)]
+pub(crate) const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// Whether this entry is a Windows reparse point: a symlink, a junction, or one
+/// of the kinds `is_symlink` does not report. Always false elsewhere.
+pub(crate) fn is_reparse_point(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x0000_0400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
 
 pub(crate) fn dir_builder() -> DirBuilder {
     let mut builder = DirBuilder::new();
