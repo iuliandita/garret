@@ -79,7 +79,7 @@ export interface FindBarDeps {
    *  Returns whether text changed: false with a match now selected is the
    *  ordinary first press, false with nothing selected means the scene holds no
    *  occurrence. Optional because the corpus path has no scene to act on. */
-  replaceMatch?: (query: string, replacement: string) => boolean;
+  replaceMatch?: (query: string, replacement: string) => boolean | null;
   /** Replace every occurrence in the OPEN SCENE, in one undoable transaction.
    *  `spanning` counts matches LEFT ALONE because they cross a paragraph break -
    *  replacing one of those merges the two blocks. Optional for the same
@@ -432,7 +432,9 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // line is the ONLY channel reporting the 200-result cap, so replacing it
     // leaves a truncated list on screen with nothing saying it is truncated -
     // which is the failure the cap message exists to prevent.
-    const said = changed ? t("find.replaced.single") : t("find.replaced.none");
+    const said = changed === null
+      ? t("find.replaced.none-left")
+      : changed ? t("find.replaced.single") : t("find.replaced.none");
     status.textContent =
       shownSummary === "" ? said : t("find.replaced.appended", { said, summary: shownSummary });
   };
@@ -569,7 +571,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // and "search" before that. Unambiguous because arrowing is the only way to
     // highlight from the keyboard, and a new search clears the highlight.
     const rows = rowElements();
-    const row = rows.find((r) => r.dataset.itemId === highlighted);
+    const row = rows.find((r) => r.id === highlighted);
     if (row !== undefined) {
       activate(row);
       return;
@@ -577,9 +579,9 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     void search();
   };
 
-  /** The row Enter would act on, or null. An ITEM ID, not an index: a row is
-   *  identified by the item it names everywhere else in this unit, and an index
-   *  would be one re-render away from naming a different scene. */
+  /** The row Enter would act on, or null. The ROW's id, not the item's: a scene
+   *  that matches in its prose and in a note has a row for each. Not an index
+   *  either, which would be one re-render away from naming a different scene. */
   let highlighted: string | null = null;
 
   function rowElements(): HTMLElement[] {
@@ -593,7 +595,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   function moveHighlight(step: number): void {
     const rows = rowElements();
     if (rows.length === 0) return;
-    const at = rows.findIndex((r) => r.dataset.itemId === highlighted);
+    const at = rows.findIndex((r) => r.id === highlighted);
     const next = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + step));
     const row = rows[next];
     if (row === undefined) return;
@@ -608,7 +610,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       other.setAttribute("aria-selected", "false");
     }
     row.setAttribute("aria-selected", "true");
-    highlighted = row.dataset.itemId ?? null;
+    highlighted = row.id;
     // Focus stays in the query field - the writer is still typing - so the
     // focused combobox owns the current option in its controlled listbox.
     input.setAttribute("aria-activedescendant", row.id);

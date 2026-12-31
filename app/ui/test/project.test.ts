@@ -3019,6 +3019,7 @@ describe("comments reach the editor and the flush", () => {
     await settle();
     await settle();
     const before = h.of("comment_list").length;
+    const totals = h.of("project_progress").length;
 
     const restore = document.querySelector<HTMLButtonElement>(".history-restore");
     expect(restore).not.toBeNull();
@@ -3030,6 +3031,8 @@ describe("comments reach the editor and the flush", () => {
     // setCommentAnchors left it, which is the mount's, so an end-state
     // assertion passes whether or not the reload ran.
     expect(h.of("doc_restore").length).toBe(1);
+    // Nothing is saved after a restore, so the footer has to ask for itself.
+    expect(h.of("project_progress").length).toBeGreaterThan(totals);
     const asked = h.of("comment_list").slice(before).map((c) => c.args?.itemId);
     expect(asked).toContain("scene-0");
     // History is the inspector and shares the column, so opening it
@@ -3609,6 +3612,37 @@ describe("mountProject recovery", () => {
     expect(el?.getAttribute("aria-label")).toBe("Recovery point taken on this device.");
     expect(el?.dataset.tone).toBe("success");
     expect(el?.getAttribute("role")).toBe("status");
+    mounted.destroy();
+  });
+
+  test("a recovery point waits for what was just typed to be saved", async () => {
+    shell();
+    const h = host();
+    const order: string[] = [];
+    const invoke = async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
+      if (cmd === "doc_flush" || cmd === "project_backup_now") order.push(cmd);
+      return h.invoke(cmd, args);
+    };
+    const mounted = await mountProject(deps({ invoke }));
+    await settle();
+    mounted.editor.typeChar("x");
+    mounted.menuActions.backupNow();
+    await settle();
+
+    expect(order).toEqual(["doc_flush", "project_backup_now"]);
+    mounted.destroy();
+  });
+
+  test("a recovery point is refused while the latest edits cannot be saved", async () => {
+    shell();
+    const h = host({ reject: ["doc_flush"] });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    await settle();
+    mounted.editor.typeChar("x");
+    mounted.menuActions.backupNow();
+    await settle();
+
+    expect(h.of("project_backup_now")).toHaveLength(0);
     mounted.destroy();
   });
 

@@ -1554,7 +1554,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       container: recoveryEl,
       onState: (state) => statusDot.report("recovery", state),
       status: async () => (await invoke("recovery_status")) as RecoveryReport,
-      backup: () => invoke("project_backup_now"),
+      backup: async () => {
+        // The point copies the saved book, so what was just typed goes in first.
+        await session?.flushPending();
+        if (flusher?.failed() === true || persistError !== null) throw new Error(t("recovery.error.unsaved"));
+        return invoke("project_backup_now");
+      },
       // The host emits on both outcomes of every attempt, scheduled or manual.
       // No payload: the files are the source of truth and the page re-reads
       // them, rather than trusting a payload that can disagree with them.
@@ -1746,7 +1751,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // it lands in the undo history that is already there and the flush
       // scheduler persists it by the same path as typing. The scope is the open
       // scene and nothing wider -- see replace.ts.
-      replaceMatch: (query, replacement) => timelineMount === null && editor.replaceMatch(query, replacement),
+      replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
         ? editor.replaceAll(query, replacement)
         : { replaced: 0, spanning: 0 },
@@ -2077,6 +2082,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             }
           }
         }
+        void wordCount?.refreshProject();
         void refreshCounts();
       } finally {
         if (!projectDestroyed && !historyOperationInFlight && !historyReconcileFailed && proseTarget) editor.setEditable(true);
@@ -2175,6 +2181,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           referenceRail?.sourceChanged(itemId);
           craftPanel?.sourceChanged(itemId);
           continuousChapter?.sourceChanged(itemId);
+          void wordCount?.refreshProject();
           void refreshCounts();
         } catch (error) {
           // The host changed the body; an unreconciled editor must not save over it.
