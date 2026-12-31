@@ -134,7 +134,7 @@ fn document_with_original(caption: &str, original: Option<Vec<u8>>) -> String {
         let entries = crate::epub::read_zip(&docx.bytes).unwrap();
         assert!(entries.iter().any(|(name, data)| name.starts_with("word/media/") && data == clean));
         let xml = &entries.iter().find(|(name, _)| name == "word/document.xml").unwrap().1;
-        let xml = String::from_utf8_lossy(xml); assert!(xml.contains("<wp:extent cx=\"4876800\" cy=\"7315200\"/>"), "{:?} {:?}", crate::pictures::inspect_original(clean), xml.match_indices("<wp:extent").map(|(at, _)| &xml[at..at + 50]).collect::<Vec<_>>());
+        assert!(String::from_utf8_lossy(xml).contains("<wp:extent cx=\"4876800\" cy=\"7315200\"/>"));
         let epub = crate::epub::render(&crate::epub::Epub { book: &book, plan: Some(&publication),
             notes_title: "Notes", bodies: &bodies, book_id: None, story_id: None,
             language: "en", font: "serif", style: Default::default(),
