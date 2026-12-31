@@ -44,6 +44,8 @@ def screenshot(out: Path, name: str) -> None:
 
 
 def hierarchy(out: Path, name: str) -> list[ET.Element]:
+    # A failed dump leaves the previous file, which would read as the current screen.
+    adb("shell", "rm", "-f", "/sdcard/write227.xml")
     adb("shell", "uiautomator", "dump", "/sdcard/write227.xml", timeout=45)
     xml = adb("exec-out", "cat", "/sdcard/write227.xml")
     (out / f"{name}.xml").write_text(xml)
@@ -187,6 +189,25 @@ def checkpoint(out: Path, name: str, *text: str) -> list[ET.Element]:
     nodes = wait_nodes(out, name, lambda found: has(found, *text), 45)
     screenshot(out, name)
     return nodes
+
+
+def type_checked(out: Path, name: str, token: str, steps: list[str]) -> list[ET.Element]:
+    """Type into an empty field, retyping when a loaded emulator garbles keys."""
+    for attempt in range(3):
+        type_token(token)
+        try:
+            nodes = wait_nodes(out, name, lambda found: any(
+                node.get("class") == "android.widget.EditText" and node.get("text", "").strip() == token
+                for node in found), 20)
+            screenshot(out, name)
+            return nodes
+        except RuntimeError as error:
+            if attempt == 2 or str(error).startswith("app displayed operation error"):
+                raise
+        steps.append(f"{name}: emulator garbled the keys, typed again")
+        adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+        adb("shell", "input", "keyevent", "KEYCODE_DEL")
+    raise AssertionError("unreachable")
 
 
 def atoms(value: dict) -> list[dict]:
@@ -453,14 +474,12 @@ def main() -> int:
                 return 0
 
             tap_editable(nodes, out=out)
-            type_token(book)
-            nodes = checkpoint(out, "02-book-title", book)
+            nodes = type_checked(out, "02-book-title", book, steps)
             tap_text(nodes, "Create book", "Buch erstellen", out=out)
             nodes = checkpoint(out, "03-created-book", "Outline", "Gliederung")
             steps.append("book created and opened")
             tap_editable(nodes, out=out)
-            type_token(first)
-            checkpoint(out, "04-first-text", first)
+            type_checked(out, "04-first-text", first, steps)
             checkpoint(out, "05-first-saved", "Saved on this device", "Auf diesem Gerät gespeichert")
             steps.append("first scene text entered and saved")
 
@@ -468,14 +487,12 @@ def main() -> int:
             tap_text(nodes, "Outline", "Gliederung", out=out)
             nodes = checkpoint(out, "07-outline", "Add scene", "Szene hinzufügen")
             tap_editable(nodes, out=out, last=True)
-            type_token(second_title)
-            nodes = checkpoint(out, "08-scene-title", second_title)
+            nodes = type_checked(out, "08-scene-title", second_title, steps)
             tap_text(nodes, "Add scene", "Szene hinzufügen", out=out)
             nodes = checkpoint(out, "09-created-scene", second_title)
             steps.append("second scene created and selected")
             tap_editable(nodes, out=out)
-            type_token(second)
-            checkpoint(out, "10-second-text", second)
+            type_checked(out, "10-second-text", second, steps)
             checkpoint(out, "11-second-saved", "Saved on this device", "Auf diesem Gerät gespeichert")
             nodes = hierarchy(out, "12-second-outline-ready")
             tap_text(nodes, "Outline", "Gliederung", out=out)
@@ -489,7 +506,9 @@ def main() -> int:
             adb("shell", "am", "force-stop", PKG)
             steps.append("app backgrounded and force-stopped")
             adb("shell", "am", "start", "-n", f"{PKG}/.MainActivity")
-            nodes = checkpoint(out, "15-reopened-library", book)
+            nodes = wait_nodes(out, "15-reopened-library", lambda found:
+                               has(found, "Your books", "Deine Bücher") and has(found, book), 45)
+            screenshot(out, "15-reopened-library")
             tap_text(nodes, book, out=out)
             checkpoint(out, "16-reopened-first", first)
             nodes = hierarchy(out, "17-reopened-outline-ready")
