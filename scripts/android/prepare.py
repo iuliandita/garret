@@ -71,9 +71,7 @@ if "distributionSha256Sum=" not in wrapper_text:
                        "bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531\n")
 
 # Gradle refuses any downloaded library or plugin whose checksum is not listed.
-verification = source / "verification-metadata.xml"
-if verification.is_file():
-    shutil.copyfile(verification, android / "gradle/verification-metadata.xml")
+shutil.copyfile(source / "verification-metadata.xml", android / "gradle/verification-metadata.xml")
 
 properties = android / "gradle.properties"
 lines = properties.read_text().splitlines()
