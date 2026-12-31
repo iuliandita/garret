@@ -1539,6 +1539,14 @@ fn extract(
     let mut names = FileNames::default();
     let mut renamed = BTreeMap::new();
     let mut bodies: HashMap<String, String> = HashMap::new();
+    // Scenes with figures or notes are Markdown already when the manuscript is
+    // assembled. Rendering them again would escape their links, so each goes in
+    // as a word no recovered document holds and is put back afterwards.
+    let mut stand_in = String::from("salvagedscene");
+    while docs.iter().any(|(_, body)| body.contains(&stand_in)) {
+        stand_in.push('x');
+    }
+    let mut rendered: Vec<(String, String)> = Vec::new();
     let mut index = store::WordIndex::default();
     let mut raw_bodies = Vec::new();
     let mut documents_recovered = 0u64;
@@ -1565,7 +1573,15 @@ fn extract(
                 }
                 index.record(id, body);
                 let projected = if crate::figure_salvage::has_new_nodes(body) {
-                    serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":markdown.replace("../pictures/", "pictures/")}]}]}).to_string()
+                    // The losses are the ones the document above reported.
+                    let beside = crate::figure_salvage::document_markdown(
+                        &figure_assets, body, id, ".", strings, &mut Vec::new(),
+                    ).unwrap_or(markdown);
+                    let word = format!("{stand_in}{}end", rendered.len());
+                    let body = serde_json::json!({"type":"doc","content":[{"type":"paragraph",
+                        "content":[{"type":"text","text":word}]}]}).to_string();
+                    rendered.push((word, beside));
+                    body
                 } else { body.clone() };
                 bodies.insert(id.clone(), projected);
                 documents_recovered += 1;
@@ -1653,7 +1669,11 @@ fn extract(
                 },
                 &bodies,
             );
-            std::fs::write(out_dir.join(MANUSCRIPT_NAME), written.bytes)
+            let mut manuscript = String::from_utf8(written.bytes).map_err(|e| e.to_string())?;
+            for (word, markdown) in &rendered {
+                manuscript = manuscript.replacen(word, markdown, 1);
+            }
+            std::fs::write(out_dir.join(MANUSCRIPT_NAME), manuscript)
                 .map_err(|e| e.to_string())?;
             (Some(MANUSCRIPT_NAME.to_string()), None)
         }
