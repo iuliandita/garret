@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "source_sha256": "7efb434c32754bef52a5ff189254bdde23371aefa20429c1e649df586252a647"
+      "no_impact": "Clipboard validation now parses in a detached document with the same supported paste output. Main-window navigation and Android CSP hardening add no editor controls or manuscript changes.",
+      "note": "Clipboard validation now parses in a detached document with the same supported paste output. Main-window navigation and Android CSP hardening add no editor controls or manuscript changes.",
+      "source_sha256": "333ffbcffc866024853c22c180773aabb5dd19cd77e5c39488d3552ba89386b6"
     },
     "encryption": {
       "breaking": "none",
@@ -40,25 +40,27 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "source_sha256": "462e5c9973977a2020fb5b98fc3cf1b8a4406a27457477a6b57be818fb409b08"
+      "no_impact": "Bun 1.4.4, Python 3.15 and the Pages upload action are CI pins; the documented Bun 1.4 minimum, contributor checks and release steps are unchanged.",
+      "note": "Bun 1.4.4, Python 3.15 and the Pages upload action are CI pins; the documented Bun 1.4 minimum, contributor checks and release steps are unchanged.",
+      "source_sha256": "dda5a6f455a9b44ec59b96d5d54ed1d6e42429084e52fb02431551598ed3fd60"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "scripts/android/README.md": "276a94f647b2bf0685365e82b6a71b19cd315a4ae1dfcb5532d4fd17110bb92a"
+      },
       "migration": "",
-      "no_impact": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
-      "note": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
-      "source_sha256": "cbbe55e1b3218fdf3fdac60a1d8714c2fccda1dbac9b4f8a1fbfb005db3f1caf"
+      "no_impact": "",
+      "note": "Record the Bun 1.4.4 pin of the Android builder; Python 3.15 and the Pages action leave packages, prerequisites and release steps unchanged.",
+      "source_sha256": "9fa26f7a3f6f7886ed7697508cbae5d703438e6fcc24001e874203bd2513ccac"
     },
     "project-format": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "source_sha256": "a3d651708ee5d10f48a3889df6f1cbb0fe49e08adc0427dff992087881adedef"
+      "no_impact": "On Windows the import folder refuses names containing a colon, which would name another drive's folder or an alternate stream; the project format, stored books and imports on other platforms are unchanged.",
+      "note": "On Windows the import folder refuses names containing a colon, which would name another drive's folder or an alternate stream; the project format, stored books and imports on other platforms are unchanged.",
+      "source_sha256": "bdaf8a3b183eb85a572019530914bc31b7f83f2ebfc6522933cd436a425bc803"
     },
     "schema": {
       "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",
