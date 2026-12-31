@@ -40,17 +40,17 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The privacy lifecycle code follows the new gio optional descriptor-list and registration APIs; contributor setup, checks and release steps are unchanged.",
-      "note": "The privacy lifecycle code follows the new gio optional descriptor-list and registration APIs; contributor setup, checks and release steps are unchanged.",
-      "source_sha256": "61250e53db548ee4ca889ca06395ade7ed5d9d9832959e74ec1e4d9f32186343"
+      "no_impact": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
+      "note": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
+      "source_sha256": "0c5b883dd3aac501082d7636ee4a49d4ce73036c6fbc3ce6596454f161d4dad0"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Tauri 2.13, GTK 0.19 bindings and the CLI patch keep the documented platforms, WebKitGTK 4.1 prerequisite, package layout and release steps.",
-      "note": "Tauri 2.13, GTK 0.19 bindings and the CLI patch keep the documented platforms, WebKitGTK 4.1 prerequisite, package layout and release steps.",
-      "source_sha256": "fef6b33343bb1942eec4827a7061c45e661345c312571ac1b479986e004d0b34"
+      "no_impact": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
+      "note": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
+      "source_sha256": "cbbe55e1b3218fdf3fdac60a1d8714c2fccda1dbac9b4f8a1fbfb005db3f1caf"
     },
     "project-format": {
       "breaking": "none",
