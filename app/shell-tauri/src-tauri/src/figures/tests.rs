@@ -390,7 +390,7 @@ fn salvage_keeps_history_only_and_uncertain_originals_and_renders_readable_field
     let f = fixture();
     let original = &f.assets[0];
     let note_body = serde_json::json!({"type":"doc","content":[
-        {"type":"paragraph","content":[{"type":"text","text":"Prose"},{"type":"endnote","attrs":{"id":uuid::Uuid::now_v7().to_string(),"fmt":"text","body":"note body\nsecond line"}}]},
+        {"type":"paragraph","content":[{"type":"text","text":"Prose ../pictures/map"},{"type":"endnote","attrs":{"id":uuid::Uuid::now_v7().to_string(),"fmt":"text","body":"note body\nsecond line"}}]},
         {"type":"figure","attrs":{"id":uuid::Uuid::now_v7().to_string(),"asset_id":original.id,"width":"half","caption":"caption retained","alt":"alt retained"}},
         {"type":"scene_break"}
     ]}).to_string();
@@ -444,6 +444,10 @@ fn salvage_keeps_history_only_and_uncertain_originals_and_renders_readable_field
     for text in ["note body", "caption retained", "alt retained"] {
         assert!(manuscript.contains(text));
     }
+    // The link opens from beside the manuscript, and the writer's own path stays.
+    assert!(manuscript.contains(&format!("](./pictures/{})", original.stored_name)), "{manuscript}");
+    assert!(manuscript.contains("Prose ../pictures/map"), "{manuscript}");
+    assert!(!manuscript.contains("salvagedscene"), "{manuscript}");
     assert_eq!(result.figure_assets_recovered, 4);
     assert_eq!(result.figure_originals_recovered, 5);
     let registry: Vec<FigureAsset> =
