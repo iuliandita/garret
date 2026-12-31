@@ -15,71 +15,71 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
       },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
-      "source_sha256": "2a88dba94b00eb7f39cc4a26260769b5cf34a08662c48c9c160f8b44521dc235"
+      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "source_sha256": "b4989a6d074a3abc53a842e62f05f75c931a702b66e32ef6b647b3001d46b6c8"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
       },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
-      "source_sha256": "b676e586379d188737f472dd1e23692debb862e9c88da95531be0b58be488513"
+      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "source_sha256": "f74aec6215a10683af5cca95bb0dd81bb559dedf810193e767c33d6de708caa4"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
       },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
       "source_sha256": "45e30090f5403e752f5216fa6e3f22db397a70a0adacd18a7efec629d13415df"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
       },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
-      "source_sha256": "6cce6fd81ff9a65b7e54270dcfc1b85adc4589a268397f1162a5f01fed8b819d"
+      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "source_sha256": "92b7123b9259bf834cb50142dc4e4c6190793476697b41c8319f1292122702b2"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
       },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
       "source_sha256": "8aa818cc0ccf8f31d17ff26dce36cea909fa2fe5a729cb1caf49a60b872af2c1"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
       },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
-      "source_sha256": "7ae30661ad22073a6fb4d5571cda4dc1cc8b0fb6fb5db2c5123334d02fb71ea4"
+      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "source_sha256": "600d96c3d2d68e272f7014e472b016424cd9ce5e5e3569bf4a6c15c59134d7a7"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
       },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
       "source_sha256": "7bd3882ee6e32c33a1f553eed7db60f97426eb1dbb33c954b3b578eccfc06a1f"
     }
   },
