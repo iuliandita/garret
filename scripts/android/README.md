@@ -39,6 +39,7 @@ previews its title and related copies, then adds a separate book after confirmat
 Export also waits for a tap before each of its two file steps: save a new key (or
 choose an existing one), then save the archive. Existing copies
 are never replaced. There is no sync or desktop review/publishing toolset.
+The app has no network permission; packaging refuses an APK that asks for it.
 Novel, short fiction, nonfiction and collection projects are supported; unknown
 presets are refused before opening.
 The phone accepts at most 1 GiB archives and 512 MiB contents, with extra free

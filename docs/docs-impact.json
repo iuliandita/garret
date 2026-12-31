@@ -38,31 +38,29 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/MAINTENANCE.md": "c767ffe8fbdc392289d863ccb2b6e0a408339333f38cbe54d8d129874e5bb0cc"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
-      "source_sha256": "206e0f321eb40a596a4dd2e08e34a3abc1646cf49fcecfa6927a70bae81cd3b3"
+      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
+      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
+      "source_sha256": "2e1cd523c3fbf722714d473006d52e2d23be5f626ba7aa10c9c368dc112f5d1b"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "scripts/android/README.md": "362594b2d52d217a773d4f0e96b888f780a2d423ffff08fb526947c3b9fb431c"
+        "scripts/android/README.md": "cb26d2d8daddb419a02adb73f236ae2423d007c791cecae399c8a15a0981f1ba"
       },
       "migration": "",
       "no_impact": "",
-      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
-      "source_sha256": "f03eb612d30774de88ebc1c4d69d73be85d1e754e9815daa59c422f66bda7967"
+      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
+      "source_sha256": "0fa5013222457b30e3b59a000f267311e41112ed2c63ae204c860ac2fe42b9f5"
     },
     "project-format": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "source_sha256": "fa8b8528ad16c654d8db111809a47edd26f1340e92821de4106be9601422ff92"
+      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
+      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
+      "source_sha256": "2a6bd39305c0d2660c1c997a97e9324d4c3630bfe29b185ba61b5017504d5d55"
     },
     "schema": {
       "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",
