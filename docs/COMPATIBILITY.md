@@ -522,6 +522,8 @@ carries them.
 
 The desktop profile now uses `garret` instead of `cc.local.app`, preserving a
 compatibility link after migration. Close older versions before first launch.
+The move refuses an application data directory that is a symbolic link or a
+Windows junction; put a real directory there first.
 On Linux, macOS and Windows, an unused newer folder is kept as a dated sibling
 named `garret.set-aside-...` before normal migration continues. Only settings
 without non-temporary book references, lock/focus files and explicitly
