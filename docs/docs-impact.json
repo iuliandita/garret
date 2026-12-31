@@ -34,8 +34,8 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep the archive container, age encryption, key handling and recovery guidance unchanged.",
-      "note": "The proc-macro2, tar, zune-jpeg and miniz_oxide updates keep the archive container, age encryption, key handling and recovery guidance unchanged.",
+      "no_impact": "This branch's history includes the Rust lockfile updates already merged in #551; the Android type-check itself touches no archive, key handling or recovery code.",
+      "note": "This branch's history includes the Rust lockfile updates already merged in #551; the Android type-check itself touches no archive, key handling or recovery code.",
       "source_sha256": "439b0d53ca484ad5a9c8d8cc5076ba4e9219d0a618a60b11582e178318998bb7"
     },
     "maintenance": {
