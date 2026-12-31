@@ -40,9 +40,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "source_sha256": "f68248da15ac8bdd2c333945c7dac613712f639c7394804122fec00f9bb3edf7"
+      "no_impact": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "note": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "source_sha256": "16569a538556616fbbc9bb5208d90b3dca0d438270b8344fa0bb6f9c7a8e5bcb"
     },
     "native-packaging": {
       "breaking": "none",
