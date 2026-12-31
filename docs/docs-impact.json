@@ -38,11 +38,13 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/MAINTENANCE.md": "c767ffe8fbdc392289d863ccb2b6e0a408339333f38cbe54d8d129874e5bb0cc"
+      },
       "migration": "",
-      "no_impact": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "note": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "source_sha256": "0c5b883dd3aac501082d7636ee4a49d4ce73036c6fbc3ce6596454f161d4dad0"
+      "no_impact": "",
+      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
+      "source_sha256": "520217b9cec118887a5f1dce0b894d98fbab3141f8daf9844e9c9136ff9c4030"
     },
     "native-packaging": {
       "breaking": "none",
