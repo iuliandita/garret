@@ -85,7 +85,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   // CREATING A REVIEWER IS BEHIND A BUTTON. Seven controls stood
   // before the first proposal; naming a new reviewer is done once per
   // person, choosing one is done every visit. The form opens under the row.
-  const authorToggle = button("review.author-add", () => showAuthorForm(authorForm.hidden));
+  const authorToggle = button("review.author-add", () => showAuthorForm(Boolean(authorForm.hidden)));
   authorToggle.id = "review-author-add"; authorToggle.dataset.weight = "quiet";
   authorToggle.setAttribute("aria-expanded", "false"); authorToggle.setAttribute("aria-controls", "review-author-form");
   const authorForm = node("div"); authorForm.id = "review-author-form"; authorForm.hidden = true;

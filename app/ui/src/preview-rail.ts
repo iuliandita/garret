@@ -682,7 +682,7 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
   paintToggle(autoToggle, autoOn);
 
   function updateStyleControls(): void {
-    const disabled = destroyed || rail.hidden || style === null || styleWrite !== null;
+    const disabled = destroyed || Boolean(rail.hidden) || style === null || styleWrite !== null;
     for (const control of options.querySelectorAll<HTMLButtonElement>("button")) control.disabled = disabled;
   }
   updateStyleControls();

@@ -432,8 +432,8 @@ describe("opening and closing", () => {
       openProjects: () => undefined,
       openLibrary: () => undefined,
       exportProject: () => {
-        observed.hiddenWhenRun =
-          container.querySelector<HTMLElement>("#menu-panel")?.hidden ?? null;
+        const panel = container.querySelector<HTMLElement>("#menu-panel");
+        observed.hiddenWhenRun = panel && Boolean(panel.hidden);
       },
       exportAs: () => undefined,
       exportDocx: () => undefined,
