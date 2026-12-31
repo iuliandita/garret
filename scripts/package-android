@@ -37,6 +37,15 @@ if [[ -d "$repo/docs/local" ]]; then
   container+=(--mount "type=tmpfs,dst=$build_root/docs/local,tmpfs-mode=0700")
 fi
 
+if [[ ${1:-} == --write-verification-metadata ]]; then
+  "${container[@]}" garret-android bash "$build_root/scripts/android/build-release" --write-verification-metadata
+  echo 'Review the changes to scripts/android/verification-metadata.xml before committing them.'
+  exit 0
+elif [[ $# -ne 0 ]]; then
+  echo 'usage: package-android [--write-verification-metadata]' >&2
+  exit 1
+fi
+
 if [[ ${ANDROID_SIGN_ONLY:-0} == 1 ]]; then
   [[ ${ANDROID_UNSIGNED:-0} != 1 ]] || { echo 'ANDROID_SIGN_ONLY and ANDROID_UNSIGNED are mutually exclusive' >&2; exit 1; }
   [[ -s "$out/unsigned.apk" ]] || { echo 'build an unsigned APK for this revision before signing' >&2; exit 1; }
