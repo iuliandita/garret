@@ -40,9 +40,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "source_sha256": "e45225fd9a533eb1f7e492309acf6262a4ff413ff7aae07900c97991fefa39e5"
+      "no_impact": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "note": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "source_sha256": "b9b05af9a1237f3ef86aae7cf6a73c6e9601e75b9c44b049fd5fab92020404ac"
     },
     "native-packaging": {
       "breaking": "none",
