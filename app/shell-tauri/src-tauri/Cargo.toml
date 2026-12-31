@@ -31,7 +31,7 @@ rusqlite = { version = "0.40.1", features = ["bundled", "collation"] }
 # what keeps a seeded project reproducible and diffable.
 uuid = { version = "1", features = ["v7"] }
 sha2 = "=0.10.9"
-quick-xml = "=0.41.0"
+quick-xml = "=0.43.0"
 tauri-plugin-dialog = "2.9.0"
 # Salvage's working copy. Already in this crate's build graph as a
 # dev-dependency; promoted rather than added, because salvage must never let
