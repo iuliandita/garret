@@ -82,9 +82,7 @@ pub(super) fn escape(text: &str) -> Result<String, String> {
 fn namespace(ns: ResolveResult<'_>) -> Result<String, String> {
     match ns {
         ResolveResult::Unbound => Ok(String::new()),
-        ResolveResult::Bound(value) => std::str::from_utf8(value.as_ref())
-            .map(str::to_string)
-            .map_err(|_| "invalid namespace UTF-8".into()),
+        ResolveResult::Bound(value) => Ok(value.as_ref().to_string()),
         ResolveResult::Unknown(_) => Err("undeclared XML namespace".into()),
     }
 }
@@ -129,9 +127,7 @@ pub(super) fn parse(bytes: &[u8], budget: &mut Budget) -> Result<Element, String
                 }
                 let (ns, local) = reader.resolver().resolve_element(e.name());
                 let ns = namespace(ns)?;
-                let name = std::str::from_utf8(local.as_ref())
-                    .map_err(|_| "invalid XML name")?
-                    .to_string();
+                let name = local.as_ref().to_string();
                 if ns == W && matches!(name.as_str(), "ins" | "del" | "rPrChange") {
                     budget.revisions += 1;
                     if budget.revisions > 4096 {
@@ -147,21 +143,13 @@ pub(super) fn parse(bytes: &[u8], budget: &mut Budget) -> Result<Element, String
                 let mut attrs = BTreeMap::new();
                 for a in e.attributes() {
                     let a = a.map_err(|e| format!("invalid XML attribute: {e}"))?;
-                    if a.key.as_ref() == b"xmlns" || a.key.as_ref().starts_with(b"xmlns:") {
+                    if a.key.as_ref() == "xmlns" || a.key.as_ref().starts_with("xmlns:") {
                         continue;
                     }
                     let (ns, local) = reader.resolver().resolve_attribute(a.key);
-                    let key = (
-                        namespace(ns)?,
-                        std::str::from_utf8(local.as_ref())
-                            .map_err(|_| "invalid attribute name")?
-                            .to_string(),
-                    );
+                    let key = (namespace(ns)?, local.as_ref().to_string());
                     let value = a
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Implicit1_0,
-                            reader.decoder(),
-                        )
+                        .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                         .map_err(|e| format!("invalid XML attribute value: {e}"))?
                         .into_owned();
                     if !valid_chars(&value) || attrs.insert(key, value).is_some() {
@@ -186,7 +174,7 @@ pub(super) fn parse(bytes: &[u8], budget: &mut Budget) -> Result<Element, String
                 append(&mut stack, &mut root, element)?;
             }
             Event::Text(value) => {
-                let value = value.xml10_content().map_err(|_| "invalid XML text")?;
+                let value = value.xml10_content();
                 if let Some(parent) = stack.last_mut() {
                     parent.text.push_str(&value);
                 } else if !value.trim().is_empty() {
@@ -194,8 +182,7 @@ pub(super) fn parse(bytes: &[u8], budget: &mut Budget) -> Result<Element, String
                 }
             }
             Event::GeneralRef(value) => {
-                let raw = value.decode().map_err(|_| "invalid XML reference")?;
-                let decoded = quick_xml::escape::unescape(&format!("&{raw};"))
+                let decoded = quick_xml::escape::unescape(&format!("&{};", &*value))
                     .map_err(|_| "unsupported XML entity")?
                     .into_owned();
                 if !valid_chars(&decoded) {
@@ -215,7 +202,7 @@ pub(super) fn parse(bytes: &[u8], budget: &mut Budget) -> Result<Element, String
                         .version()
                         .map_err(|_| "invalid XML declaration")?
                         .as_ref()
-                        != b"1.0"
+                        != "1.0"
                 {
                     return Err("unsupported XML declaration".into());
                 }
@@ -223,7 +210,7 @@ pub(super) fn parse(bytes: &[u8], budget: &mut Budget) -> Result<Element, String
                     .encoding()
                     .transpose()
                     .map_err(|_| "invalid XML encoding")?
-                    .is_some_and(|encoding| !encoding.eq_ignore_ascii_case(b"UTF-8"))
+                    .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("UTF-8"))
                 {
                     return Err("XML must declare UTF-8".into());
                 }
