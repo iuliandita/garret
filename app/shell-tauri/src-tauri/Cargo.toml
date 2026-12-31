@@ -38,6 +38,8 @@ tauri-plugin-dialog = "2.9.0"
 # SQLite touch the writer's file and a temp directory with RAII cleanup is the
 # whole mechanism for that.
 tempfile = "3.27.0"
+# Pen-name checks compare accented names however the accent was typed.
+unicode-normalization = "0.1.25"
 png = "0.18"
 zune-jpeg = "0.5"
 # `read_zip`'s DEFLATE arm: every DOCX a writer receives from Word, pandoc

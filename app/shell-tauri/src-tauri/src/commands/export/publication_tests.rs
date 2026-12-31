@@ -337,7 +337,7 @@ fn docx_non_contiguous_note_scope_resumes_its_planned_start() {
     ]}]}).to_string())));
     let scopes = crate::publication_plan::Scopes {
         by_item: HashMap::from([("a".into(), 0), ("b".into(), 1), ("c".into(), 0)]),
-        rows: vec![crate::publication_plan::Scope { label: "Outer".into(), end: "c".into() }, crate::publication_plan::Scope { label: "Inner".into(), end: "b".into() }],
+        rows: vec![crate::publication_plan::Scope { label: "Outer".into(), end: "c".into(), owner: None }, crate::publication_plan::Scope { label: "Inner".into(), end: "b".into(), owner: None }],
     };
     let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
     assert_eq!(plan.notes.iter().map(|note| note.number).collect::<Vec<_>>(), [1, 1, 2]);
@@ -350,6 +350,59 @@ fn docx_non_contiguous_note_scope_resumes_its_planned_start() {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(PathBuf::from(out).join("non-contiguous.docx"), rendered.bytes).unwrap();
     }
+}
+
+#[test]
+fn docx_turns_a_photo_upright_because_word_ignores_its_rotation_note() {
+    let fixture = fixture();
+    let photo = fixture.root.path().join("turned.jpg");
+    std::fs::write(&photo, crate::publication_plan::image_metadata::tests::jpeg_fixture(6)).unwrap();
+    let asset = crate::figures::test_support::import(&fixture.db, &fixture.store, &photo);
+    let mut body: serde_json::Value = serde_json::from_str(&fixture.store.load_doc(&fixture.scenes[1]).unwrap().body).unwrap();
+    body["content"][1]["attrs"]["asset_id"] = json!(asset.id);
+    let conn = rusqlite::Connection::open(&fixture.db).unwrap();
+    conn.execute("UPDATE doc SET body=?1 WHERE item_id=?2", rusqlite::params![body.to_string(), fixture.scenes[1]]).unwrap();
+    with_plan(&fixture, None, |book, walk, plan| {
+        let rendered = crate::docx::render_planned(book, &walk.bodies, "en", Some(plan)).unwrap();
+        let entries = crate::epub::read_zip(&rendered.bytes).unwrap();
+        let turned = (crate::pictures::Format::Png, asset.height_px, asset.width_px);
+        assert_ne!(turned.1, turned.2);
+        assert!(entries.iter().filter(|(path, _)| path.starts_with("word/media/"))
+            .any(|(_, bytes)| crate::pictures::inspect_original(bytes).unwrap() == turned));
+    });
+}
+
+#[test]
+fn epub_contents_put_chapter_notes_beside_a_nested_chapter() {
+    let chapters = vec![
+        ("p".to_string(), "Part *One* [a]".to_string(), 0), ("a".to_string(), "A".to_string(), 1),
+        ("s".to_string(), "Scene".to_string(), 2), ("b".to_string(), "B".to_string(), 1),
+    ];
+    let book = crate::export::Book { publication: None, single_scene: false, name: "Notes", contents_title: "Contents", front: &[], chapters: &chapters, back: &[] };
+    let bodies = HashMap::from([("s".to_string(), json!({"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"First line\nsecond line"},
+        {"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000001","fmt":"text","body":"A note"}}
+    ]}]}).to_string())]);
+    let scopes = crate::publication_plan::Scopes {
+        by_item: chapters.iter().map(|(id, _, _)| (id.clone(), 0)).collect(),
+        rows: vec![crate::publication_plan::Scope { label: "A".into(), end: "s".into(), owner: Some("a".into()) }],
+    };
+    let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
+    let epub = crate::epub::render(&crate::epub::Epub { book: &book, plan: Some(&plan), notes_title: "Notes",
+        bodies: &bodies, book_id: None, story_id: None, language: "en", font: "serif", style: Default::default(),
+        openings: Default::default(), cover: None, modified: "2026-10-17T00:00:00Z", pin: None });
+    let entries = crate::epub::read_zip(&epub).unwrap();
+    let all: String = entries.iter().filter(|(name, _)| name.ends_with(".xhtml")).map(|(_, data)| String::from_utf8_lossy(data).into_owned()).collect();
+    assert!(all.contains("First line<br/>second line"));
+    let nav = String::from_utf8_lossy(&entries.iter().find(|(name, _)| name.ends_with("nav.xhtml")).unwrap().1).into_owned();
+    assert!(nav.contains(">Part *One* [a]</a>"), "{nav}");
+    assert!(!nav.contains("<li>\n<ol>") && !nav.contains("<li></li>"), "{nav}");
+    // Depth of each label: the notes sit level with A and B, under the part.
+    let depth = |label: &str| {
+        let before = &nav[..nav.find(&format!(">{label}</a>")).unwrap_or_else(|| panic!("{label}: {nav}"))];
+        before.matches("<ol>").count() - before.matches("</ol>").count()
+    };
+    assert_eq!([depth("A"), depth("Scene"), depth("Notes: A"), depth("B")], [2, 3, 2, 2], "{nav}");
 }
 
 #[test]

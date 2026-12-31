@@ -116,7 +116,7 @@ pub fn generate_key(path: &Path) -> Result<KeyInfo, String> {
     if reread.to_public() != key.to_public() {
         return Err("recovery key changed after writing".into());
     }
-    if let Some(parent) = path.parent() { backup_bundle::sync_directory(parent)?; }
+    if let Some(parent) = backup_bundle::folder_of(path) { backup_bundle::sync_directory(parent)?; }
     Ok(key_info(&reread))
 }
 
@@ -546,7 +546,7 @@ pub(crate) fn extract_checked(cipher: &Path, key: &Identity, stage: &Path, max_c
 /// Create an independently decrypted and verified archive at a private path.
 /// The caller owns publication and keeps the stage until the provider is done.
 pub(crate) fn write_verified_cipher(bundle: &Path, cipher: &Path, key: &Identity) -> Result<(), String> {
-    let parent = cipher.parent().ok_or("encrypted archive has no staging parent")?;
+    let parent = backup_bundle::folder_of(cipher).ok_or("encrypted archive has no staging parent")?;
     write_cipher(bundle, cipher, key)?;
     let check = Builder::new().prefix("encrypted-check-").tempdir_in(parent)
         .map_err(|_| "encrypted verification staging unavailable")?;
@@ -584,7 +584,7 @@ fn publish_cipher_noclobber(
 #[cfg(not(target_os = "android"))]
 fn publish_bundle(bundle: &Path, dest: &Path, key: &Identity, temp: &Stage, owned_snapshot: bool) -> Result<ArchiveInfo, String> {
     if fs::symlink_metadata(dest).is_ok() { return Err("encrypted archive destination already exists".into()); }
-    let parent = dest.parent().ok_or("encrypted archive destination has no parent")?;
+    let parent = backup_bundle::folder_of(dest).ok_or("encrypted archive destination has no parent")?;
     let cipher = temp.path().join("cipher.age");
     write_verified_cipher(bundle, &cipher, key)?;
     if owned_snapshot {
@@ -694,6 +694,13 @@ mod tests {
     use crate::covers;
     #[cfg(target_os = "android")]
     use crate::store::Store;
+
+    #[test]
+    fn a_plain_file_name_goes_in_the_current_folder() {
+        assert_eq!(backup_bundle::folder_of(Path::new("key.txt")), Some(Path::new(".")));
+        assert_eq!(backup_bundle::folder_of(Path::new("keys/key.txt")), Some(Path::new("keys")));
+        assert_eq!(backup_bundle::folder_of(Path::new("/")), None);
+    }
 
     fn project(root: &Path) -> PathBuf {
         let db = root.join("book.db");
