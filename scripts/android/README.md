@@ -164,7 +164,7 @@ not reset the version-code sequence. This change does not bump either value.
 The same retained signing key is used for both package IDs. Native update and
 file-provider round trips require their own runtime checks.
 
-The builder also pins Bun 1.4.4 and Node 26.11.1 with archive checksums, the
+The builder also pins Bun 1.5.0 and Node 26.15.1 with archive checksums, the
 Tauri CLI through `tauri-cli/package-lock.json`, and Gradle by its distribution
 checksum. Debian and Android SDK packages are not pinned by digest. The
 shared `scripts/android/build-release` installs the frozen Bun lockfile inside

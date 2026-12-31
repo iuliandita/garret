@@ -32,35 +32,35 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "source_sha256": "ad3d8e2e930bcdbf6fd63505c143c6198808bc310b8e5edf0097bf4d0f5a9a3e"
+      "no_impact": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "source_sha256": "939f4c83c14c354d0787c4087f643cd80d62bc87a23703837cec5dce38f18e28"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "2e1cd523c3fbf722714d473006d52e2d23be5f626ba7aa10c9c368dc112f5d1b"
+      "no_impact": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "source_sha256": "cc7857326cf02f4271076215dcc8f71e732f7c75c39f4bd181376a52fcfe7208"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "scripts/android/README.md": "cb26d2d8daddb419a02adb73f236ae2423d007c791cecae399c8a15a0981f1ba"
+        "scripts/android/README.md": "6e2166d5399460ef7ac7d718b9afbf9052b95b0e9487f908c9f8638d5f08075d"
       },
       "migration": "",
       "no_impact": "",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "0fa5013222457b30e3b59a000f267311e41112ed2c63ae204c860ac2fe42b9f5"
+      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "source_sha256": "c00a56c4bb67127b2e1a63500acda54c26c5bf8589c7dde56376dc070c08eb75"
     },
     "project-format": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "2a6bd39305c0d2660c1c997a97e9324d4c3630bfe29b185ba61b5017504d5d55"
+      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "source_sha256": "fa8b8528ad16c654d8db111809a47edd26f1340e92821de4106be9601422ff92"
     },
     "schema": {
       "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",

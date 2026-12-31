@@ -24,12 +24,12 @@ RUN curl --fail --location --retry 3 \
 
 RUN python3 -c 'import subprocess; subprocess.run(["sdkmanager", "--licenses"], input="y\n" * 100, text=True, check=True); subprocess.run(["sdkmanager", "platform-tools", "platforms;android-37.0", "build-tools;37.0.0", "ndk;30.0.16248370"], input="y\n" * 100, text=True, check=True)'
 RUN rustup target add aarch64-linux-android x86_64-linux-android
-RUN curl --fail --location --retry 3 https://nodejs.org/dist/v26.11.1/node-v26.11.1-linux-x64.tar.xz -o /tmp/node.tar.xz \
- && echo '3883bfc73f9a680ca4eab04b196068aaaab1373ffa77d8fc1a4408222495b651  /tmp/node.tar.xz' | sha256sum -c - \
+RUN curl --fail --location --retry 3 https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz -o /tmp/node.tar.xz \
+ && echo '382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae  /tmp/node.tar.xz' | sha256sum -c - \
  && tar -xJf /tmp/node.tar.xz --strip-components=1 -C /usr/local \
  && rm /tmp/node.tar.xz
-RUN curl --fail --location --retry 3 https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip -o /tmp/bun.zip \
- && echo 'bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c  /tmp/bun.zip' | sha256sum -c - \
+RUN curl --fail --location --retry 3 https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip -o /tmp/bun.zip \
+ && echo 'a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e  /tmp/bun.zip' | sha256sum -c - \
  && unzip -q /tmp/bun.zip -d /tmp \
  && install /tmp/bun-linux-x64/bun /usr/local/bin/bun \
  && rm -r /tmp/bun.zip /tmp/bun-linux-x64
