@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
-      },
-      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
-      "no_impact": "",
-      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
-      "source_sha256": "6c6ff37310696b74814e975a2cfc65ccd2e914c4ef6e1c1af252f3ac4ba151ea"
+      "docs": {},
+      "migration": "",
+      "no_impact": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
+      "note": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
+      "source_sha256": "89a6aeb9c24cd283e3118dd9aa92a56a9bc848bd11fbfd21b77e271f1daf0710"
     },
     "encryption": {
       "breaking": "none",
