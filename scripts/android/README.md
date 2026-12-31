@@ -163,7 +163,7 @@ not reset the version-code sequence. This change does not bump either value.
 The same retained signing key is used for both package IDs. Native update and
 file-provider round trips require their own runtime checks.
 
-The builder also pins Bun 1.4.2 and Node 26.11.1 with archive checksums. The
+The builder also pins Bun 1.4.4 and Node 26.11.1 with archive checksums. The
 shared `scripts/android/build-release` installs the frozen Bun lockfile inside
 the container, remaps Rust/C/C++ source paths, fixes locale/timezone and derives
 `SOURCE_DATE_EPOCH` from the source commit. Generated Gradle archives use stable
