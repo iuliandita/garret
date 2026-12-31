@@ -182,3 +182,32 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Crimson Text, EB Garamond, Libre Baskerville and Source Serif 4 (book fonts)
+
+- Where they live here: `app/ui/fonts/` (copied flat into the built `dist`, and
+  embedded in PDF proofs)
+- Licence: SIL Open Font License 1.1, as reproduced under Crimson Pro above
+
+Regular, Italic, Bold and Bold Italic of each:
+
+- Crimson Text 1.100, https://github.com/googlefonts/Crimson at `4f1458ae`. The
+  TrueType files were converted to WOFF2 with fontTools, with no other change.
+- EB Garamond 1.002 (italics 1.001),
+  https://github.com/octaviopardo/EBGaramond12 at `106a4a6d`. Unmodified WOFF2
+  files.
+- Libre Baskerville 2.005, https://github.com/impallari/Libre-Baskerville at
+  `d20160cf`. Unmodified WOFF2 files.
+- Source Serif 4 4.005, https://github.com/adobe-fonts/source-serif at
+  `80d3f889`. Unmodified WOFF2 files, renamed on disk only.
+
+```
+Copyright 2010 The Crimson Text Project Authors (https://github.com/googlefonts/Crimson)
+
+Copyright 2017 The EB Garamond Project Authors (https://github.com/octaviopardo/EBGaramond12)
+Copyright 2025 Deborah Khodanovich (RCS citation glyphs)
+
+Copyright 2012 The Libre Baskerville Project Authors (https://github.com/impallari/Libre-Baskerville) with Reserved Font Name Libre Baskerville.
+
+Copyright 2014 - 2023 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. All Rights Reserved. Source is a trademark of Adobe in the United States and/or other countries.
+```

@@ -382,7 +382,9 @@ fn render_scope_with(
     // and without a display. It is also why the override log is NOT in this
     // slice: this function opens the store READ-ONLY and cannot record one.
     let planning = if crate::identity::has_needles(vault, pin.as_ref()) {
-        planning_texts(&store)?
+        let mut texts = planning_texts(&store)?;
+        texts.extend(story_author_texts(&publication));
+        texts
     } else { Vec::new() };
     let has_new = items.iter().filter_map(|(id, _, _)| bodies.get(id)).any(|body| crate::figure_salvage::has_new_nodes(body));
     #[cfg(test)]
@@ -707,7 +709,9 @@ pub(crate) fn preflight_of_store(
     let Walked { front, chapters, back, bodies, openings: _, single_scene, publication } = walked;
     let items: Vec<&(String, String, i64)> = front.iter().chain(chapters.iter()).chain(back.iter()).collect();
     let planning = if crate::identity::has_needles(vault, pin.as_ref()) {
-        planning_texts(&store)?
+        let mut texts = planning_texts(&store)?;
+        texts.extend(story_author_texts(&publication));
+        texts
     } else { Vec::new() };
     let book = crate::export::Book {
         publication: publication.contents.is_some().then_some(&publication),
@@ -739,6 +743,16 @@ fn publication_disclosures(report: &mut crate::identity::Preflight, publication:
             report.fields.push(crate::identity::DisclosedField { field: "name", at, value: author.clone() });
         }
     }
+}
+
+/// A story's own author line is typed by hand and printed, so it is compared
+/// like the titles are.
+fn story_author_texts(publication: &crate::export::Publication) -> Vec<crate::identity::PlanningText> {
+    let mut bylines: Vec<_> = publication.bylines.iter().map(|(id, author)| (Some(id.clone()), author)).collect();
+    bylines.sort();
+    publication.author.iter().map(|author| (None, author)).chain(bylines)
+        .map(|(item_id, author)| crate::identity::PlanningText { surface: "story_author", item_id, text: author.clone() })
+        .collect()
 }
 
 fn planning_texts(store: &store::Store) -> std::result::Result<Vec<crate::identity::PlanningText>, String> {
@@ -3309,6 +3323,30 @@ mod project_presets_tests {
             .unwrap(),
             _ => String::from_utf8(written.bytes).unwrap(),
         }
+    }
+
+    #[test]
+    fn a_story_author_that_is_another_pen_name_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = crate::projects::create_in_preset(dir.path(), "Collected tales", &crate::strings::Strings::english(), Some("collection")).unwrap();
+        let path = Path::new(&made.path);
+        let store = store::Store::open(path).unwrap();
+        let story = store.items().unwrap().into_iter().find(|item| item.item_type == "chapter").unwrap();
+        crate::collection::save(&store, &story.id, "The Harbour", "Bram Kell", None, story.rev).unwrap();
+        drop(store);
+        let vault = crate::identity::Vault {
+            version: crate::identity::VAULT_VERSION,
+            identities: vec![crate::identity::Identity {
+                id: "other".into(),
+                public: crate::identity::Public { name: "Bram Kell".into(), ..Default::default() },
+                ..Default::default()
+            }],
+        };
+        let format = crate::export::Format::Epub;
+        let whole = preflight_of(path, "Collected tales", format, &vault).unwrap();
+        assert!(whole.findings.iter().any(|f| f.surface == "story_author" && f.item_id.as_deref() == Some(story.id.as_str())), "{whole:?}");
+        let (_, _, _, scoped, _) = render_scope_with(path, "Collected tales", format, &vault, crate::strings::Strings::english(), None, Some(&story.id)).unwrap();
+        assert!(scoped.findings.iter().any(|f| f.surface == "story_author" && f.matched == "Bram Kell"), "{scoped:?}");
     }
 
     #[test]

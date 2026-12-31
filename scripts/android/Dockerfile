@@ -1,5 +1,5 @@
 # Private APK build environment; no app data or signing keys in this image.
-FROM rust:1.98.1-bookworm@sha256:c49256cbe5ea0188bc658a689500d70c41eb51f009a7a7be209caf60a944f3ec
+FROM rust:1.101.0-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip python3 \

@@ -179,3 +179,17 @@ export function onMarginUnitChange(listener: (unit: MarginUnit) => void): () => 
   unitListeners.add(listener);
   return () => unitListeners.delete(listener);
 }
+
+export const formatMarginIn = (unit: MarginUnit, um: number): string => unit === "mm" ? millimetres(um) : editableInches(um);
+export const parseMarginIn = (unit: MarginUnit, text: string): number | null =>
+  unit === "mm" ? micrometresFromMillimetres(text) : micrometresFromInches(text);
+
+/** Rewrite unsaved margin fields in another unit, all or none. Returns the first
+ *  text that is not a measurement, or null when every field was converted. */
+export function convertMarginDrafts(inputs: Iterable<HTMLInputElement>, from: MarginUnit, to: MarginUnit): string | null {
+  const drafts = [...inputs].map((input) => ({ input, um: parseMarginIn(from, input.value) }));
+  const invalid = drafts.find((draft) => draft.um === null);
+  if (invalid) return invalid.input.value;
+  for (const draft of drafts) draft.input.value = formatMarginIn(to, draft.um!);
+  return null;
+}

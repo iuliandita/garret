@@ -62,12 +62,12 @@ jobs:
           Copy-Item app/ui/dist app/shell-tauri/dist -Recurse
       - name: Install pinned Rust
         run: |
-          rustup toolchain install 1.98.1 --profile minimal
-          rustup default 1.98.1
+          rustup toolchain install 1.101.0 --profile minimal
+          rustup default 1.101.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/shell-tauri/src-tauri
-          key: alpha-windows-1.98.1
+          key: alpha-windows-1.101.0
           cache-on-failure: true
       - name: Build the native host
         working-directory: app/shell-tauri/src-tauri
