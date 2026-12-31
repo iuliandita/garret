@@ -72,7 +72,7 @@ const PAGE_MAX_UM: i64 = 1_000_000;
 
 /// The body fonts this application offers.
 ///
-/// Crimson Pro is bundled for proofs; other faces depend on the renderer.
+/// All of them ship with it; `pdf::shipped_faces` holds the files.
 pub const CRIMSON_PRO: &str = "Crimson Pro";
 
 pub const FONTS: [&str; 5] = [
