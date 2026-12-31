@@ -511,37 +511,10 @@ fn render_document(proof: &Proof, plan: &crate::publication_plan::Plan, notes_ti
     ))
 }
 
-/// Regular, italic, bold and bold italic of a face this application ships.
-macro_rules! faces {
-    ($stem:literal) => {
-        Some([
-            ("normal", "400", include_bytes!(concat!($stem, "-Regular.woff2")).as_slice()),
-            ("italic", "400", include_bytes!(concat!($stem, "-Italic.woff2")).as_slice()),
-            ("normal", "700", include_bytes!(concat!($stem, "-Bold.woff2")).as_slice()),
-            ("italic", "700", include_bytes!(concat!($stem, "-BoldItalic.woff2")).as_slice()),
-        ])
-    };
-}
-
-type Faces = [(&'static str, &'static str, &'static [u8]); 4];
-
-/// The files behind each name in `design::FONTS`, or None for a stored name
-/// this build does not offer.
-fn shipped_faces(font: &str) -> Option<Faces> {
-    match font {
-        crate::design::CRIMSON_PRO => faces!("../../../ui/fonts/CrimsonPro"),
-        "Crimson Text" => faces!("../fonts/CrimsonText"),
-        "EB Garamond" => faces!("../fonts/EBGaramond"),
-        "Libre Baskerville" => faces!("../fonts/LibreBaskerville"),
-        "Source Serif 4" => faces!("../fonts/SourceSerif4"),
-        _ => None,
-    }
-}
-
 /// `@font-face` rules that carry the book's own face, so a proof does not
 /// depend on what the machine has installed.
 fn font_faces(font: &str) -> String {
-    shipped_faces(font).into_iter().flatten().map(|(style, weight, bytes)| format!(
+    crate::design::shipped_faces(font).into_iter().flatten().map(|(style, weight, bytes)| format!(
         "@font-face {{ font-family: '{font}'; font-style: {style}; font-weight: {weight}; src: url(data:font/woff2;base64,{}) format('woff2'); }}\n",
         crate::pictures::base64(bytes)
     )).collect()
@@ -1286,7 +1259,7 @@ mod tests {
     #[test]
     fn every_offered_font_travels_with_the_proof() {
         for font in crate::design::FONTS {
-            let faces = shipped_faces(font).unwrap_or_else(|| panic!("{font} is not shipped"));
+            let faces = crate::design::shipped_faces(font).unwrap_or_else(|| panic!("{font} is not shipped"));
             assert!(faces.iter().all(|(_, _, bytes)| bytes.starts_with(b"wOF2")), "{font}");
             assert_eq!(font_faces(font).matches(&format!("font-family: '{font}'")).count(), 4);
         }

@@ -42,7 +42,7 @@
       "migration": "",
       "no_impact": "Book fonts are built into the application and listed in the third-party notices; build, packaging and maintenance steps are unchanged.",
       "note": "Book fonts are built into the application and listed in the third-party notices; build, packaging and maintenance steps are unchanged.",
-      "source_sha256": "755d322fc3c64a069fd9568fb216831291b8c71aa25185c0f1894667572c8af7"
+      "source_sha256": "f78838248a1d5aac0bbca068afe5f9f983ecbc29ad20cb0c1dd9856599fda33a"
     },
     "native-packaging": {
       "breaking": "none",
