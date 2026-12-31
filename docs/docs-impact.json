@@ -38,21 +38,23 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/MAINTENANCE.md": "c767ffe8fbdc392289d863ccb2b6e0a408339333f38cbe54d8d129874e5bb0cc"
+      },
       "migration": "",
-      "no_impact": "Bun 1.4.4, Python 3.15 and the Pages upload action are CI pins; the documented Bun 1.4 minimum, contributor checks and release steps are unchanged.",
-      "note": "Bun 1.4.4, Python 3.15 and the Pages upload action are CI pins; the documented Bun 1.4 minimum, contributor checks and release steps are unchanged.",
-      "source_sha256": "dda5a6f455a9b44ec59b96d5d54ed1d6e42429084e52fb02431551598ed3fd60"
+      "no_impact": "",
+      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
+      "source_sha256": "7ab9ead00f423291986d6e3f54ede1a6af697bd3ed2a81f104899f4872089f57"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "scripts/android/README.md": "276a94f647b2bf0685365e82b6a71b19cd315a4ae1dfcb5532d4fd17110bb92a"
+        "scripts/android/README.md": "362594b2d52d217a773d4f0e96b888f780a2d423ffff08fb526947c3b9fb431c"
       },
       "migration": "",
       "no_impact": "",
-      "note": "Record the Bun 1.4.4 pin of the Android builder; Python 3.15 and the Pages action leave packages, prerequisites and release steps unchanged.",
-      "source_sha256": "9fa26f7a3f6f7886ed7697508cbae5d703438e6fcc24001e874203bd2513ccac"
+      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
+      "source_sha256": "0a674844301a58f5f5071addd4f04bd24e48dcd3d7e29f2cebfc95fa396f9451"
     },
     "project-format": {
       "breaking": "none",
