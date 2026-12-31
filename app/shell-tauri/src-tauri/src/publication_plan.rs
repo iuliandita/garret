@@ -306,16 +306,16 @@ impl Plan {
         store: &store::Store,
         db: &std::path::Path,
     ) -> Result<Self, String> {
-        Self::from_store_mode(book, bodies, scopes, store, db, true, true)
+        Self::from_store_mode(book, bodies, scopes, store, db, true)
     }
 
     pub(crate) fn for_copy(book: &crate::export::Book, bodies: &HashMap<String, String>, scopes: Scopes,
         store: &store::Store, db: &std::path::Path) -> Result<Self, String> {
-        Self::from_store_mode(book, bodies, scopes, store, db, false, false)
+        Self::from_store_mode(book, bodies, scopes, store, db, false)
     }
 
     fn from_store_mode(book: &crate::export::Book, bodies: &HashMap<String, String>, scopes: Scopes,
-        store: &store::Store, db: &std::path::Path, publication: bool, sanitize: bool) -> Result<Self, String> {
+        store: &store::Store, db: &std::path::Path, publication: bool) -> Result<Self, String> {
         let records: HashMap<_, _> = store
             .figure_assets()
             .map_err(|e| e.to_string())?
@@ -344,7 +344,7 @@ impl Plan {
                 .take(crate::pictures::MAX_PICTURE_BYTES + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())?;
-            if sanitize { Asset::verified(record, bytes) } else { Asset::verified_original(record, bytes) }
+            if publication { Asset::verified(record, bytes) } else { Asset::verified_original(record, bytes) }
         }, publication)
     }
 }
