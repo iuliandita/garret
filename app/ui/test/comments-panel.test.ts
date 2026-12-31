@@ -4,7 +4,11 @@
 // Every assertion here compares strings, ids and booleans, never elements: the
 // recorded trap is that `expect(<happy-dom node>)` serializes megabytes on
 // failure and has taken a 2.7 s suite to 150 s.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, describe, expect, test } from "bun:test";
+
+if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
+
 import {
   CAPPED_NOTE,
   EMPTY_BODY,

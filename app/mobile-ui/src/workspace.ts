@@ -377,7 +377,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     root.remove();
     return true;
   }
-  const onBackground = () => { finishRestore(); rememberPosition(); void drain(); };
+  const onBackground = () => { finishRestore(); rememberPosition(); drafting?.background(); void drain(); };
   const onVisibility = () => { if (document.visibilityState === "hidden") onBackground(); };
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onBackground);
