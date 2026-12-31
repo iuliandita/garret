@@ -30,7 +30,7 @@
       "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
       "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
-      "source_sha256": "b02f31bb47fe4f04c1ab62905ffb1f877153fc58ffa3bea6507d385c25d7e025"
+      "source_sha256": "b676e586379d188737f472dd1e23692debb862e9c88da95531be0b58be488513"
     },
     "encryption": {
       "breaking": "none",

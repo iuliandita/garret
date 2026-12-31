@@ -47,6 +47,7 @@ import {
   inverseOf,
   laneAssignment,
   mintId,
+  planTrackRemoval,
   parseTimeline,
   pxToUnit,
   serialize,
@@ -1267,7 +1268,12 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
   function deleteTrack(trackId: string): void {
     if (timeline === null) return;
-    doEntry([{ kind: "remove", entity: "track", id: trackId }]);
+    const { stranded, steps } = planTrackRemoval(timeline, trackId);
+    if (stranded > 0) {
+      deps.onNotice(plural("timeline.track.delete.occupied", stranded));
+      return;
+    }
+    doEntry(steps);
   }
 
   function openLaneHeaderContextMenu(header: HTMLElement, tr: TimelineTrack, x: number, y: number): void {
