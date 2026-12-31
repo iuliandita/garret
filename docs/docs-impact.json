@@ -15,20 +15,22 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "466388b35dee513af7b1e6517f4902d1f21409309cd1e312b0f13783f50e2914"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "1be48acf88b0edc30720795af6c7493ff4bea5b49f1959b5e3e156779096dcf9"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "note": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "source_sha256": "662d6aba67276217d6ebc2769818c81f7cf8a213be192f6d467e7595e55eb376"
+      "docs": {
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
+      },
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "6c6ff37310696b74814e975a2cfc65ccd2e914c4ef6e1c1af252f3ac4ba151ea"
     },
     "encryption": {
       "breaking": "none",
@@ -41,12 +43,12 @@
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "3728d3799fe3a100bf4e85dd5d29a8790ff536e7d7ecd3a092b6b53a961e9394"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "efc9f004467b45f58d7f9e679b15de0a0f2da87168c4533ab3b037ed8cc0aff0"
     },
     "native-packaging": {
       "breaking": "none",
@@ -59,22 +61,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "ab0252421f6d7df1139b476937dae4726f8ff87a21ff76c5cc3a4e73b0c4cae6"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "92767982051409836e657c7ed811137775477fecd7dcb55543dbe2399cce303a"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "095f529ec240d747bf34053d4b0155b5d69e996152aa7d2805c084777fd097ca"
+      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "source_sha256": "7bd3882ee6e32c33a1f553eed7db60f97426eb1dbb33c954b3b578eccfc06a1f"
     }
   },
   "version": 1
