@@ -441,7 +441,8 @@ def main() -> int:
 
             tap_editable(nodes)
             type_token(book)
-            nodes = hierarchy(out, "02-book-title")
+            # Typing can still be arriving when the field first shows text.
+            nodes = checkpoint(out, "02-book-title", book)
             tap_text(nodes, "Create book", "Buch erstellen", out=out)
             nodes = checkpoint(out, "03-created-book", "Outline", "Gliederung")
             steps.append("book created and opened")
@@ -456,7 +457,7 @@ def main() -> int:
             nodes = checkpoint(out, "07-outline", "Add scene", "Szene hinzufügen")
             tap_editable(nodes, last=True)
             type_token(second_title)
-            nodes = hierarchy(out, "08-scene-title")
+            nodes = checkpoint(out, "08-scene-title", second_title)
             tap_text(nodes, "Add scene", "Szene hinzufügen", out=out)
             nodes = checkpoint(out, "09-created-scene", second_title)
             steps.append("second scene created and selected")
