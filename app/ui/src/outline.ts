@@ -252,6 +252,9 @@ export function planMove(
     }
     case "indent": {
       if (idx <= 0) return INERT;
+      // The host only treats a TOP-LEVEL trash as the trash, so an indented one
+      // would keep collecting deleted scenes that still print.
+      if (row.type === TRASH_TYPE && firstReserved(row)) return INERT;
       const prev = sibs[idx - 1]!;
       const children = siblingsOf(items, prev.id);
       const last = children[children.length - 1];
@@ -334,16 +337,24 @@ const MATTER_KINDS: Readonly<
  *  reload can throw, and this unit must not plan against a tree the navigator
  *  rejected). Reading the unit's copy from inside a reload therefore answers
  *  about the tree that was on screen a moment ago - which put "Delete" on a row
- *  that had just been deleted, and only the graded run could see it. */
+ *  that had just been deleted, and only the graded run could see it.
+ *
+ *  THE FIRST TOP-LEVEL ROOT ONLY, the host's `root_subtree_ids` rule: a trash
+ *  row anywhere else is part of the book, and its contents are printed. */
 export function isTrashedIn(items: readonly ProjectItem[], id: string): boolean {
+  const trash = trashRootOf(items);
   let cursor: string | null = id;
   for (let step = 0; step <= items.length && cursor !== null; step++) {
     const row: ProjectItem | undefined = items.find((i) => i.id === cursor);
     if (!row) return false;
-    if (row.type === TRASH_TYPE) return true;
+    if (row.id === trash) return true;
     cursor = row.parent_id;
   }
   return false;
+}
+
+function trashRootOf(items: readonly ProjectItem[]): string | undefined {
+  return items.find((i) => i.parent_id === null && i.type === TRASH_TYPE)?.id;
 }
 
 /** The walk with the bin and everything in it removed.
@@ -698,13 +709,13 @@ export function createOutline(deps: OutlineDeps): Outline {
    *  Returns null on failure, having already raised the banner - callers
    *  return "failed" straight through, exactly as `remove()` did inline. */
   async function ensureBin(): Promise<string | null> {
-    let bin = walk.find((i) => i.type === TRASH_TYPE)?.id;
+    let bin = trashRootOf(walk);
     if (bin === undefined) {
       // parentId explicitly null: see remove()'s own note, which this is
       // extracted from and must not drift from.
       const made = await run("item_create", { parentId: null, itemType: TRASH_TYPE, title: TRASH_TITLE });
       if (made !== "applied") return null;
-      bin = walk.find((i) => i.type === TRASH_TYPE)?.id;
+      bin = trashRootOf(walk);
       if (bin === undefined) {
         fail(t("outline.failed.no-bin"));
         return null;
@@ -1271,6 +1282,27 @@ export function createOutline(deps: OutlineDeps): Outline {
         // has nowhere to be returned to.
         if (walk.find((i) => i.id === id)?.type === TRASH_TYPE) return "inert";
 
+        // Private notes must not come back as pages of the book, and a restored
+        // bible must not displace a newer one: only the FIRST bible root is
+        // left out of the manuscript.
+        const type = walk.find((i) => i.id === id)?.type;
+        const bibleRoot = (): string | undefined =>
+          walk.find((i) => i.parent_id === null && i.type === BIBLE_TYPE)?.id;
+        let parentId: string | null = null;
+        if (type === BIBLE_TYPE) {
+          parentId = bibleRoot() ?? null;
+        } else if (type === NOTE_TYPE || type === BIBLE_FOLDER_TYPE || type === TIMELINE_TYPE) {
+          if (bibleRoot() === undefined) {
+            const made = await run("item_create", { parentId: null, itemType: BIBLE_TYPE, title: BIBLE_TITLE });
+            if (made !== "applied") return made;
+          }
+          parentId = bibleRoot() ?? null;
+          if (parentId === null) {
+            fail(t(deps.preset === "nonfiction" ? "preset.reference-creation-failed" : "outline.failed.no-bible"));
+            return "failed";
+          }
+        }
+
         const rev = revOf(id);
         if (rev === null) {
           fail(t("outline.gone.restore", { id }));
@@ -1291,10 +1323,12 @@ export function createOutline(deps: OutlineDeps): Outline {
         // because it was never displaced. A null afterId on item_move is
         // FIRST in the group, not last, so null is right only when there is
         // no manuscript root to name.
-        const afterId = lastManuscriptRootId(before);
-        const moved = await run("item_move", { id, newParentId: null, afterId, baseRev: rev });
+        const afterId = parentId === null
+          ? lastManuscriptRootId(before)
+          : siblingsOf(before, parentId).at(-1)?.id ?? null;
+        const moved = await run("item_move", { id, newParentId: parentId, afterId, baseRev: rev });
         if (moved !== "applied") return moved;
-        const inverse = inverseOf({ kind: "move", id, title, parentId: null, afterId }, before);
+        const inverse = inverseOf({ kind: "move", id, title, parentId, afterId }, before);
         if (inverse) {
           undoStack.push({ label: t("outline.undo.label.restore", { title }), steps: [inverse] });
         }

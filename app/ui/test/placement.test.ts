@@ -650,3 +650,15 @@ test("short fiction first presses keep scenes ordered and never invent a part", 
   expect(planPlacement(rows, "c1", "scene", "short")).toEqual({ holders: [], parentId: "c1", afterId: null });
   expect(planPlacement(rows, null, "chapter", "short").holders).toEqual([]);
 });
+
+describe("planPlacement: a deleted row", () => {
+  const items = [...book(), item("bin", null, 0, TRASH_TYPE), item("gone", "bin", 1, "chapter"), item("lost", "gone", 2, "scene")];
+  for (const preset of ["novel", "short", "collection"] as const) {
+    for (const type of ["scene", "chapter", "part"]) {
+      test(`${preset}: a new ${type} lands as if nothing were selected`, () => {
+        const unselected = planPlacement(items, null, type, preset);
+        for (const row of ["bin", "gone", "lost"]) expect(planPlacement(items, row, type, preset)).toEqual(unselected);
+      });
+    }
+  }
+});
