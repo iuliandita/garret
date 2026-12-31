@@ -1397,6 +1397,25 @@ describe("the sheet is read, the form is Edit", () => {
     expect(document.activeElement).toBe(el("cast-edit"));
   });
 
+  test("typing that arrives during a Save stays in the form", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "first");
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdSave;
+
+    el<HTMLButtonElement>("cast-save").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "first and second");
+    release();
+    await settle();
+
+    expect(r.saves.at(-1)!.summary).toBe("first");
+    expect(el("cast-panel").dataset.mode).toBe("edit");
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("first and second");
+  });
+
   test("a failed Save stays in Edit with the writing still in the form", async () => {
     const r = rig([member({ id: "a", name: "Ilse" })]);
     r.fail.save = true;

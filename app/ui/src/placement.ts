@@ -36,7 +36,7 @@ import { storyIds } from "./collection";
 // PURE, and in its own module rather than inside `outline.ts`, for the recorded
 // reason `loading.ts` and `flushAnchorsFor` exist: a rule that cannot be reached
 // by a test is a rule mutations survive.
-import { RESERVED_ROOT_TYPES } from "./item-types";
+import { RESERVED_ROOT_TYPES, TRASH_TYPE } from "./item-types";
 import type { ProjectItem } from "./store/source";
 
 export interface Placement {
@@ -219,6 +219,12 @@ export function planPlacement(
   itemType: string,
   preset: ProjectPreset = "novel",
 ): Placement {
+  // A deleted row anchors nothing: a scene made beside it would open like any
+  // other and never reach the book.
+  if (selectedId !== null) {
+    const trash = items.find((row) => row.parent_id === null && row.type === TRASH_TYPE)?.id;
+    if (trash !== undefined && ancestorsOrSelf(items, selectedId).at(-1)?.id === trash) selectedId = null;
+  }
   // NOTHING SELECTED, or a selection the walk does not contain -- the caller
   // asked about a row that has since gone, which is the same answer. It appends
   // at the root, and it STILL BUILDS THE HOLDER: a chapter created into an

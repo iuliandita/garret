@@ -2131,6 +2131,7 @@ export const EN = {
   "timeline.card.field.title": "Title",
   "timeline.card.field.at": "Day",
   "timeline.card.field.until": "Until (optional)",
+  "timeline.card.tracks.required": "Choose at least one track.",
   "timeline.card.field.tracks": "Tracks",
   "timeline.card.field.scene": "Scene",
   "timeline.card.field.cast": "Cast",
@@ -2189,6 +2190,8 @@ export const EN = {
   "timeline.track.default": "Track {n}",
   "timeline.track.rename": "Rename…",
   "timeline.track.relink": "Relink…",
+  "timeline.track.delete.occupied.one": "{count} event is only on this track. Move or delete it first.",
+  "timeline.track.delete.occupied.other": "{count} events are only on this track. Move or delete them first.",
   "timeline.track.delete": "Delete track",
   "timeline.track.gone": "(gone from the cast)",
 

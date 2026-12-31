@@ -279,6 +279,10 @@ export function mintId(t: Timeline, prefix: string): string {
   for (const tr of t.tracks) consider(tr.id);
   for (const b of t.branches) consider(b.id);
   for (const e of t.scale.eras) consider(e.id);
+  // A deleted track can still be named by an event or a fork. Reusing its id
+  // would hand those to the new track.
+  for (const e of t.events) e.tracks.forEach(consider);
+  for (const b of t.branches) consider(b.forkTrack);
   return prefix + String(max + 1);
 }
 
@@ -564,15 +568,48 @@ export interface LaneAssignment {
   branch: Map<string, Map<string, TimelineEvent[]>>;
 }
 
+/** The lanes an event paints on. One whose tracks are all gone goes on the first
+ *  lane, so it can still be opened and moved. */
+function paintedTracks(t: Timeline, known: ReadonlySet<string>, e: TimelineEvent): readonly string[] {
+  if (e.tracks.some((id) => known.has(id))) return e.tracks;
+  return t.tracks.slice(0, 1).map((tr) => tr.id);
+}
+
+/** What deleting a track takes: the steps, or the events that would be left
+ *  without any track and must be moved or deleted first. */
+export function planTrackRemoval(
+  t: Timeline,
+  trackId: string,
+): { stranded: number; steps: TimelineStep[] } {
+  const remaining = new Set(t.tracks.filter((tr) => tr.id !== trackId).map((tr) => tr.id));
+  const on = t.events.filter((e) => e.tracks.includes(trackId));
+  const stranded = on.filter((e) => !e.tracks.some((id) => remaining.has(id))).length;
+  if (stranded > 0) return { stranded, steps: [] };
+  const [first] = remaining;
+  return {
+    stranded,
+    steps: [
+      ...on.map((e): TimelineStep => ({
+        kind: "set", entity: "event", id: e.id, field: "tracks", value: e.tracks.filter((id) => id !== trackId),
+      })),
+      ...(first === undefined ? [] : t.branches.filter((b) => b.forkTrack === trackId).map((b): TimelineStep => ({
+        kind: "set", entity: "branch", id: b.id, field: "forkTrack", value: first,
+      }))),
+      { kind: "remove", entity: "track", id: trackId },
+    ],
+  };
+}
+
 /** The tracks a branch's lane group draws: every track touched by one of its
  *  own events, plus `forkTrack` always. Order follows `tracks` (the
  *  document's own track order), so a group's lanes line up with the main
  *  lanes above them. */
 export function branchTracks(t: Timeline, branch: TimelineBranch): string[] {
   const touched = new Set<string>([branch.forkTrack]);
+  const known = new Set(t.tracks.map((tr) => tr.id));
   for (const e of t.events) {
     if (e.branch !== branch.id) continue;
-    for (const trackId of e.tracks) touched.add(trackId);
+    for (const trackId of paintedTracks(t, known, e)) touched.add(trackId);
   }
   return t.tracks.filter((tr) => touched.has(tr.id)).map((tr) => tr.id);
 }
@@ -602,14 +639,17 @@ export function laneAssignment(t: Timeline): LaneAssignment {
   // per track below.
   const writingTracks = writingBranch !== null ? new Set(branchTracks(t, writingBranch)) : null;
 
+  const known = new Set(t.tracks.map((tr) => tr.id));
+
   for (const e of t.events) {
+    const tracks = paintedTracks(t, known, e);
     if (e.branch === null) {
       // Main-line event: paints on the main lane UNLESS the writing branch
       // claims THIS TRACK -- checked PER TRACK, not once for the whole event
       // (review, BLOCKER): a two-track meeting where the branch touches only
       // one of them must keep painting on the other main lane, not vanish
       // from the page because ANY of its tracks was claimed.
-      for (const trackId of e.tracks) {
+      for (const trackId of tracks) {
         const claimed = writingTracks !== null && e.at >= writingBranch!.forkAt && writingTracks.has(trackId);
         if (claimed) push(branch.get(writingBranch!.id)!, trackId, e);
         else push(main, trackId, e);
@@ -619,7 +659,7 @@ export function laneAssignment(t: Timeline): LaneAssignment {
     // A branch event: paints in its own group, UNLESS its branch is the
     // writing one, in which case it paints on the main lane instead.
     const isWriting = writingBranch !== null && e.branch === writingBranch.id;
-    for (const trackId of e.tracks) {
+    for (const trackId of tracks) {
       if (isWriting) push(main, trackId, e);
       else {
         const byTrack = branch.get(e.branch);
@@ -678,7 +718,7 @@ export type TimelineEntity = TimelineEvent | TimelineTrack | TimelineBranch | Ti
  *  is kept in the type for a caller that genuinely only ever has one track to
  *  restore; nothing in this codebase currently calls it. */
 export type TimelineStep =
-  | { kind: "add"; entity: TimelineEntityKind; value: TimelineEntity }
+  | { kind: "add"; entity: TimelineEntityKind; value: TimelineEntity; /** Absent appends. */ index?: number }
   | { kind: "remove"; entity: TimelineEntityKind; id: string }
   | { kind: "set"; entity: TimelineEntityKind; id: string; field: string; value: unknown }
   | { kind: "move"; id: string; at: number; track: string };
@@ -718,7 +758,8 @@ export function applyStep(t: Timeline, step: TimelineStep): Timeline {
   switch (step.kind) {
     case "add": {
       const arr = arrayFor(t, step.entity);
-      return withArrayFor(t, step.entity, [...arr, step.value]);
+      const index = step.index ?? arr.length;
+      return withArrayFor(t, step.entity, [...arr.slice(0, index), step.value, ...arr.slice(index)]);
     }
     case "remove": {
       const arr = arrayFor(t, step.entity);
@@ -747,9 +788,10 @@ export function inverseOf(t: Timeline, step: TimelineStep): TimelineStep | null 
     case "add":
       return { kind: "remove", entity: step.entity, id: step.value.id };
     case "remove": {
-      const found = arrayFor(t, step.entity).find((e) => e.id === step.id);
-      if (found === undefined) return null;
-      return { kind: "add", entity: step.entity, value: found };
+      const arr = arrayFor(t, step.entity);
+      const index = arr.findIndex((e) => e.id === step.id);
+      if (index < 0) return null;
+      return { kind: "add", entity: step.entity, value: arr[index]!, index };
     }
     case "set": {
       const found = arrayFor(t, step.entity).find((e) => e.id === step.id) as

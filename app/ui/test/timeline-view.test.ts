@@ -109,6 +109,15 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("a track that is an event's only lane is kept, and the page says why", () => {
+    const { mount: m, dirty, notices } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".timeline-lane-action")!.click();
+    document.querySelector<HTMLButtonElement>("#timeline-track-delete")!.click();
+    expect(dirty).toEqual([]);
+    expect(notices).toEqual(["1 event is only on this track. Move or delete it first."]);
+    m.destroy();
+  });
+
   test("adds and removes the timeline-open class on #editor", () => {
     const { mount: m } = mount(baseBody());
     expect(container.classList.contains("timeline-open")).toBe(true);

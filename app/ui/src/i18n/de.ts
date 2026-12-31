@@ -1844,6 +1844,7 @@ export const DE = {
   "timeline.card.field.title": "Titel",
   "timeline.card.field.at": "Tag",
   "timeline.card.field.until": "Bis (optional)",
+  "timeline.card.tracks.required": "Wählen Sie mindestens eine Spur.",
   "timeline.card.field.tracks": "Spuren",
   "timeline.card.field.scene": "Szene",
   "timeline.card.field.cast": "Besetzung",
@@ -1902,6 +1903,8 @@ export const DE = {
   "timeline.track.default": "Spur {n}",
   "timeline.track.rename": "Umbenennen…",
   "timeline.track.relink": "Neu verknüpfen…",
+  "timeline.track.delete.occupied.one": "{count} Ereignis liegt nur auf dieser Spur. Verschieben oder löschen Sie es zuerst.",
+  "timeline.track.delete.occupied.other": "{count} Ereignisse liegen nur auf dieser Spur. Verschieben oder löschen Sie sie zuerst.",
   "timeline.track.delete": "Spur löschen",
   "timeline.track.gone": "(nicht mehr in der Besetzung)",
 
