@@ -1072,9 +1072,18 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         // The draft is dropped only once the store has it. A draft that outlived
         // its save would show the writer their own stale typing over what the
         // store actually holds.
-        drafts.delete(id);
+        // Typing that arrived while the save was on its way is newer than it.
+        const typedSince = (): boolean =>
+          editing === id && mode === "edit" && JSON.stringify(readForm()) !== JSON.stringify(form);
+        if (typedSince()) stash();
+        else drafts.delete(id);
         deps.onDone(t("cast.done.saved", { name: saved.name }));
         if (!(await reload(mine))) return;
+        if (typedSince()) {
+          stash();
+          paintSheet(saved);
+          return;
+        }
         if (editing === id) {
           paintForm(draftOf(saved));
           paintSheet(saved);
