@@ -26,12 +26,12 @@ zeroize = "1.9.0"
 # `legacy` keeps the X25519 keys every existing archive and recovery key uses.
 age = { version = "0.13.0", default-features = false, features = ["legacy"] }
 tar = { version = "0.4.46", default-features = false }
-rusqlite = { version = "0.40.1", features = ["bundled", "collation"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "collation"] }
 # Runtime creation only. Seeded ids stay the fixture's ids verbatim, which is
 # what keeps a seeded project reproducible and diffable.
 uuid = { version = "1", features = ["v7"] }
 sha2 = "=0.10.9"
-quick-xml = "=0.41.0"
+quick-xml = "=0.43.0"
 tauri-plugin-dialog = "2.9.0"
 # Salvage's working copy. Already in this crate's build graph as a
 # dev-dependency; promoted rather than added, because salvage must never let

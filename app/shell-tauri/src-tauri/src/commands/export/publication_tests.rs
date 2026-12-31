@@ -396,11 +396,11 @@ fn check_links(entries: &[(String, Vec<u8>)]) {
                             .unwrap()
                             .into_owned();
                         match attr.key.as_ref() {
-                            b"id" => {
+                            "id" => {
                                 positions.insert((path.clone(), value.clone()), local.len());
                                 assert!(local.insert(value), "duplicate ID in {path}");
                             }
-                            b"href" | b"src" => links.push((path.clone(), value)),
+                            "href" | "src" => links.push((path.clone(), value)),
                             _ => {}
                         }
                     }

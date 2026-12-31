@@ -122,8 +122,7 @@ pub(crate) fn read(conn: &Connection) -> (Tables, Vec<Finding>) {
             Ok(mut stmt) => {
                 let columns: Vec<String> = stmt
                     .column_names()
-                    .iter()
-                    .map(|name| (*name).into())
+                    .map(String::from)
                     .collect();
                 let required: &[&str] = match table {
                     "review_author" => &["id", "display_name", "created_at"],
