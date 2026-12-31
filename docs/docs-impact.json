@@ -15,67 +15,71 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
+        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
       },
       "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
-      "source_sha256": "1be48acf88b0edc30720795af6c7493ff4bea5b49f1959b5e3e156779096dcf9"
+      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "source_sha256": "2a88dba94b00eb7f39cc4a26260769b5cf34a08662c48c9c160f8b44521dc235"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
+        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
       },
       "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
-      "source_sha256": "6c6ff37310696b74814e975a2cfc65ccd2e914c4ef6e1c1af252f3ac4ba151ea"
+      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "source_sha256": "b742ee0d3395e9ccb4e582f695af4de499a14576eac3b77b6f1f9583092db60f"
     },
     "encryption": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
-      "note": "Test-only page policy probe; no shipped behavior or format changes.",
-      "source_sha256": "0963f69f37881488dcdf00b28c18d181e077920e52fd5f64b96770df80db23a1"
+      "docs": {
+        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+      },
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "source_sha256": "45e30090f5403e752f5216fa6e3f22db397a70a0adacd18a7efec629d13415df"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
+        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
       },
       "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
-      "source_sha256": "a16ccf1df17e4b3f5cbab37132adcf65c05ad034b0595e77c9cf76fb6f01cf04"
+      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "source_sha256": "2ec7e8c67c11e60cdb858ecf75356ab4383b180123c3f3789946720399ed7b04"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
-      "note": "Test-only page policy probe; no shipped behavior or format changes.",
-      "source_sha256": "45543c5791b84975db201ef7e3b07d8db104548219d14ae33deeca5cc179cbf3"
+      "docs": {
+        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
+      },
+      "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "source_sha256": "8aa818cc0ccf8f31d17ff26dce36cea909fa2fe5a729cb1caf49a60b872af2c1"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
+        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
       },
       "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
-      "source_sha256": "92767982051409836e657c7ed811137775477fecd7dcb55543dbe2399cce303a"
+      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
+      "source_sha256": "7ae30661ad22073a6fb4d5571cda4dc1cc8b0fb6fb5db2c5123334d02fb71ea4"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "af8a66b34f0577afe06b2b03f9aa6c09adc3d5657b9e6e27202cfd7ad32ecb4e"
+        "docs/COMPATIBILITY.md": "3f204868016680ff8243661d90a495bc1e75ba2af703c39e38b21543e9f4ba7c"
       },
       "migration": "Older books stay compatible and nothing is migrated. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Retention after clock corrections, unchanged replacements, salvaged links and the android storage message; the note covers what a writer sees.",
+      "note": "Windows file names, upright photos, reviewed edits and accented names; the note covers what a writer sees.",
       "source_sha256": "7bd3882ee6e32c33a1f553eed7db60f97426eb1dbb33c954b3b578eccfc06a1f"
     }
   },
