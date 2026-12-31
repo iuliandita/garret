@@ -16,8 +16,8 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "age 0.13 keeps reading and writing the same binary age v1 X25519 archives; files were exchanged with age 0.12.1 in both directions and a stored 0.12.1 file is now a regression test. Recovery guidance is unchanged.",
-      "note": "age 0.13 keeps reading and writing the same binary age v1 X25519 archives; files were exchanged with age 0.12.1 in both directions and a stored 0.12.1 file is now a regression test. Recovery guidance is unchanged.",
+      "no_impact": "This branch's history includes the age 0.13 update already merged in #554; the Tauri and GTK move itself touches no backup, archive or recovery code.",
+      "note": "This branch's history includes the age 0.13 update already merged in #554; the Tauri and GTK move itself touches no backup, archive or recovery code.",
       "source_sha256": "7d7b55e43e7329ac6bb6748fdc3d315221dc0cfc05d40535cd02c43a3c6e57e7"
     },
     "editor": {
