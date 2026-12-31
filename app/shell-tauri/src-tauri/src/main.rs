@@ -61,6 +61,8 @@ mod printer;
 mod printer_windows;
 #[cfg(all(windows, feature = "pdf-smoke"))]
 mod pdf_smoke;
+#[cfg(any(test, all(windows, feature = "pdf-smoke")))]
+mod csp_probe;
 mod privacy;
 mod privacy_host;
 #[cfg(target_os = "linux")]
