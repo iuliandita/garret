@@ -4550,6 +4550,7 @@ fn main() {
             commands::settings::__wire_settings_set_mark_cast_names,
             commands::settings::__wire_settings_set_library_summary,
             commands::spell::__wire_settings_set_spelling,
+            commands::spell::__wire_spelling_missing,
             commands::settings::__wire_settings_set_time_tracking,
             commands::settings::__wire_settings_set_zoom,
             commands::settings::__wire_settings_set_sidebar_word_counts,
