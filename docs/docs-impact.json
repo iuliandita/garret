@@ -38,19 +38,23 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/MAINTENANCE.md": "c767ffe8fbdc392289d863ccb2b6e0a408339333f38cbe54d8d129874e5bb0cc"
+      },
       "migration": "",
-      "no_impact": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
-      "note": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
-      "source_sha256": "d1603f0845b596d713967d956bf99be0c3ba1dead23eed3700301ec0fbfbfae1"
+      "no_impact": "",
+      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
+      "source_sha256": "206e0f321eb40a596a4dd2e08e34a3abc1646cf49fcecfa6927a70bae81cd3b3"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "scripts/android/README.md": "362594b2d52d217a773d4f0e96b888f780a2d423ffff08fb526947c3b9fb431c"
+      },
       "migration": "",
-      "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "source_sha256": "ade8bee0bd3f8ca0fc50369021f9e936698d75c23e6e6748444a07b6a8f8189c"
+      "no_impact": "",
+      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
+      "source_sha256": "f03eb612d30774de88ebc1c4d69d73be85d1e754e9815daa59c422f66bda7967"
     },
     "project-format": {
       "breaking": "none",
