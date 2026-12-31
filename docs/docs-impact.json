@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "note": "Export checks now also compare story authors against other pen names, and received picture names that Windows would treat as devices or streams are refused.",
-      "source_sha256": "7efb434c32754bef52a5ff189254bdde23371aefa20429c1e649df586252a647"
+      "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
+      "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
+      "source_sha256": "67a30f41d13137a999b6f3cbc4faed063d9574ec3b0e75f55d3fa6b0c499a6d1"
     },
     "encryption": {
       "breaking": "none",
@@ -40,17 +40,17 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Book fonts are built into the application and listed in the third-party notices; build, packaging and maintenance steps are unchanged.",
-      "note": "Book fonts are built into the application and listed in the third-party notices; build, packaging and maintenance steps are unchanged.",
-      "source_sha256": "f78838248a1d5aac0bbca068afe5f9f983ecbc29ad20cb0c1dd9856599fda33a"
+      "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
+      "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
+      "source_sha256": "7be1fa9fe53a9982c9855a341b1b0525985b0d8e8a4083bd1c5b3afb7b27db4b"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "source_sha256": "568e0dc5c4acb093edb56f16bb25fad75cf3ccd31c07561fa6bb7c0d4f7dd434"
+      "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
+      "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
+      "source_sha256": "ade8bee0bd3f8ca0fc50369021f9e936698d75c23e6e6748444a07b6a8f8189c"
     },
     "project-format": {
       "breaking": "none",

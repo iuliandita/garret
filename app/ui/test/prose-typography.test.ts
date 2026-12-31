@@ -182,11 +182,13 @@ describe("the bundled prose serif", () => {
   const ui = join(import.meta.dir, "..");
   const faces = [...css.matchAll(/@font-face\s*{([^}]*)}/g)].map((m) => m[1]!);
 
-  test("four Crimson Pro faces, each a file in app/ui/fonts, swapped in", () => {
-    expect(faces).toHaveLength(4);
+  test.each([
+    "Crimson Pro", "Crimson Text", "EB Garamond", "Libre Baskerville", "Source Serif 4",
+  ])("four %s faces, each a file in app/ui/fonts, swapped in", (family) => {
+    const own = faces.filter((face) => face.includes(`font-family: "${family}"`));
+    expect(own).toHaveLength(4);
     const styles = new Set<string>();
-    for (const face of faces) {
-      expect(face).toContain('font-family: "Crimson Pro"');
+    for (const face of own) {
       expect(face).toContain("font-display: swap");
       const file = /url\("([^"/]+\.woff2)"\)/.exec(face)?.[1];
       // Flat: the packages checksum `dist/*`, which a subfolder would break.

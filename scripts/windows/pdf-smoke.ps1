@@ -32,7 +32,7 @@ try {
     Get-Content (Join-Path $out 'result.json')
     if ($process.ExitCode -ne 0) { throw "Native PDF smoke failed: $($process.ExitCode)" }
     $result = Get-Content (Join-Path $out 'result.json') -Raw | ConvertFrom-Json
-    if (-not $result.ok -or $result.pages -le 1 -or $result.pages -ne $result.leaves -or
+    if (-not $result.ok -or -not $result.font_resolved -or $result.pages -le 1 -or $result.pages -ne $result.leaves -or
         $result.bytes -ne (Get-Item (Join-Path $out 'proof.pdf')).Length) {
         throw 'PDF result does not satisfy the sample export contract'
     }

@@ -26,7 +26,7 @@ const RENDER_TIMEOUT: Duration = Duration::from_secs(210);
 const MAX_PDF_BYTES: usize = 256 * 1024 * 1024;
 const RESULT_SCRIPT: &str =
     "JSON.stringify({report:window.__proof || null,error:window.__proofError || null})";
-const PROOF_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'";
+const PROOF_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'";
 
 struct Job {
     app: tauri::AppHandle,

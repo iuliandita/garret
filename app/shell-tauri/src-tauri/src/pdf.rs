@@ -977,10 +977,14 @@ pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!(
   }
   }
   var images = Array.from(flow.querySelectorAll("figure img"));
-  // An embedded face still loading would measure lines in its fallback; wait
-  // for it only then, so a proof with nothing pending paginates at once.
+  // Nothing has asked for an embedded face yet, so `fonts.status` still reads
+  // "loaded" and lines would be measured in the fallback, then printed in the
+  // real face. Load every face first. One that fails is reported by
+  // `fontResolved`, not refused. A proof with nothing pending paginates at once.
   var waits = images.map(function(image) { return image.decode(); });
-  if (document.fonts && document.fonts.status !== "loaded") waits.push(document.fonts.ready);
+  if (document.fonts) document.fonts.forEach(function(face) {
+    waits.push(face.load().catch(function() {}));
+  });
   if (waits.length) {
     window.__proofReady = Promise.all(waits).then(paginate).catch(function() {
       window.__proofError = "a proof image did not decode";
