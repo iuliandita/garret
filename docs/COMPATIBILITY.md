@@ -390,6 +390,12 @@ reduce or move the external file before reviewing it again. These checks do
 not change the book schema or valid mirror format. Complete backups and
 separate-copy rollback instructions still apply.
 
+On Windows, file and folder names in the readable folder leave out the
+characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a
+title. The next update renames files written under an older name. A title with a
+colon may have left an empty file without an extension; it can be deleted.
+Titles inside the book do not change, and other systems keep their names.
+
 The default `garret search book.db QUERY --json` result adds a `locators` array
 to each hit, retaining the existing keys. Each locator contains `field`,
 `item_id`, `instance_id`, `from`, and `to`. Consumers that require an exact key
