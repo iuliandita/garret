@@ -1001,6 +1001,8 @@ export const EN = {
   "prefs.legend.zoom": "Zoom",
   "prefs.legend.focus": "Focus",
   "prefs.legend.spelling": "Spelling",
+  "prefs.spelling.missing":
+    "No spelling dictionary for {language} is installed, so misspelled words are not underlined. Install the Hunspell package for your language, such as hunspell-en_us on Arch or hunspell-en-us on Ubuntu, then restart garret.",
   "prefs.legend.typewriter": "Typewriter",
   "prefs.legend.dictionary": "Dictionary",
   // whether the cast-marks plugin is fed any names at all. Short on

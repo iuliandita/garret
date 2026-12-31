@@ -991,6 +991,8 @@ export const DE = {
   "prefs.legend.zoom": "Zoom",
   "prefs.legend.focus": "Fokusmodus",
   "prefs.legend.spelling": "Rechtschreibung",
+  "prefs.spelling.missing":
+    "Für {language} ist kein Rechtschreibwörterbuch installiert, daher werden falsch geschriebene Wörter nicht unterstrichen. Installieren Sie das Hunspell-Paket für Ihre Sprache, zum Beispiel hunspell-de unter Arch oder hunspell-de-de unter Ubuntu, und starten Sie garret neu.",
   "prefs.legend.typewriter": "Schreibmaschinenmodus",
   "prefs.legend.dictionary": "Wörterbuch",
   "prefs.legend.mark-cast-names": "Figurennamen",

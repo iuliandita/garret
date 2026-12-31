@@ -62,6 +62,7 @@ function rig(
   const markCastNamesAnnounced: boolean[] = [];
   let reject: string | null = null;
   let dictReject: string | null = null;
+  let spellingMissing: string | null = null;
 
   const control = createPreferences({
     openPrivacy,
@@ -125,6 +126,7 @@ function rig(
       spellings.push(mode);
       if (reject !== null) throw new Error(reject);
     },
+    spellingMissing: async () => spellingMissing,
     initialMarkCastNames: true,
     persistMarkCastNames: async (on) => {
       markCastNames.push(on);
@@ -213,6 +215,9 @@ function rig(
     startSelect,
     byId,
     panel,
+    missSpelling(language: string) {
+      spellingMissing = language;
+    },
     failWith(message: string) {
       reject = message;
     },
@@ -840,6 +845,22 @@ describe("the spelling group", () => {
     expect(r.spellings).toEqual(["off"]);
     expect(r.byId("prefs-spelling-off").getAttribute("aria-pressed")).toBe("true");
     expect(r.byId("prefs-spelling-on").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  test("says so when no dictionary is installed, and only while spelling is on", async () => {
+    const r = rig();
+    const note = () => r.container.querySelector<HTMLElement>("#prefs-spelling-missing")!;
+    r.control.open();
+    await new Promise((done) => setTimeout(done));
+    expect(note().hidden).toBe(true);
+    r.missSpelling("en_US");
+    r.control.open();
+    await new Promise((done) => setTimeout(done));
+    expect(note().hidden).toBe(false);
+    expect(note().textContent).toContain("en_US");
+    r.byId("prefs-spelling-off").click();
+    await new Promise((done) => setTimeout(done));
+    expect(note().hidden).toBe(true);
   });
 
   test("does NOT write an attribute on the root", () => {

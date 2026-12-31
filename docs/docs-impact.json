@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "source_sha256": "67a30f41d13137a999b6f3cbc4faed063d9574ec3b0e75f55d3fa6b0c499a6d1"
+      "no_impact": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "note": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "source_sha256": "d2fc35a1660dc4857da4a4540ef7e31617676bfcb7aee544a69be30be000b33b"
     },
     "encryption": {
       "breaking": "none",
@@ -40,9 +40,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
-      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
-      "source_sha256": "cc7857326cf02f4271076215dcc8f71e732f7c75c39f4bd181376a52fcfe7208"
+      "no_impact": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "note": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "source_sha256": "7353c0dda76124a6e40add484880f7f8f96cb06f237f13047ac50b3884bdd390"
     },
     "native-packaging": {
       "breaking": "none",

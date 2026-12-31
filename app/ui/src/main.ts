@@ -723,6 +723,7 @@ async function main(): Promise<void> {
           // underlines belong to WebKitWebContext, which the page cannot reach.
           await invoke("settings_set_spelling", { spelling });
         },
+        spellingMissing: async () => (await invoke("spelling_missing")) as string | null,
         initialSidebarWordCounts: sidebarWordCounts,
         persistSidebarWordCounts: async (counts) => {
           await invoke("settings_set_sidebar_word_counts", { ...counts });
