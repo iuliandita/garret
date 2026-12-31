@@ -1,21 +1,20 @@
 import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
 import {
-  MARGIN_AXES,
-  designName,
-  editableInches,
-  getMarginUnit,
-  setMarginUnit,
-  onMarginUnitChange,
-  micrometresFromInches,
-  marginOf,
-  micrometresFromMillimetres,
-  millimetres,
-  pageReadout,
-  withMargin,
   type BookDesign,
   type BookDesignView,
+  convertMarginDrafts,
+  designName,
+  formatMarginIn,
+  getMarginUnit,
+  MARGIN_AXES,
   type MarginAxis,
+  marginOf,
+  onMarginUnitChange,
+  pageReadout,
+  parseMarginIn,
+  setMarginUnit,
+  withMargin,
 } from "./book-design";
 
 export interface ProofPageSetupDeps {
@@ -74,8 +73,8 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
   container.insertBefore(group, before ?? null);
 
   let unit = getMarginUnit();
-  const format = (um: number): string => unit === "mm" ? millimetres(um) : editableInches(um);
-  const parse = (value: string): number | null => unit === "mm" ? micrometresFromMillimetres(value) : micrometresFromInches(value);
+  const format = (um: number): string => formatMarginIn(unit, um);
+  const parse = (value: string): number | null => parseMarginIn(unit, value);
   const paintUnit = (): void => {
     for (const button of units.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.proofMarginUnit === unit));
     for (const [axis, input] of fields) {
@@ -86,10 +85,8 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
   const stopUnitSync = onMarginUnitChange((next) => {
     if (next === unit) return;
     if (current === null) { unit = next; paintUnit(); return; }
-    const drafts = [...fields.values()].map((input) => ({ input, um: parse(input.value) }));
-    if (drafts.some((draft) => draft.um === null)) return;
+    if (convertMarginDrafts(fields.values(), unit, next) !== null) return;
     unit = next;
-    for (const draft of drafts) draft.input.value = format(draft.um!);
     paintUnit();
   });
   let destroyed = false;
@@ -148,11 +145,9 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
     if (!(target instanceof HTMLButtonElement) || current === null || saving) return;
     const next = target.dataset.proofMarginUnit;
     if ((next !== "mm" && next !== "in") || next === unit) return;
-    const drafts = [...fields.values()].map((input) => ({ input, um: parse(input.value) }));
-    const invalid = drafts.find((draft) => draft.um === null);
-    if (invalid) { deps.onNotice(t("design.error.margin.unit", { typed: invalid.input.value, unit: t(`design.margin.unit.${unit}`) })); return; }
+    const typed = convertMarginDrafts(fields.values(), unit, next);
+    if (typed !== null) { deps.onNotice(t("design.error.margin.unit", { typed, unit: t(`design.margin.unit.${unit}`) })); return; }
     unit = next; setMarginUnit(next);
-    for (const draft of drafts) draft.input.value = format(draft.um!);
     paintUnit();
   });
   select.addEventListener("change", () => {

@@ -1635,6 +1635,7 @@ export const EN = {
   "preflight.surfaces.nothing": "There is no other pen name in this library to compare this book against, so nothing was compared. That is not the same as finding nothing.",
   "preflight.surface.project_name": "the book\u2019s name",
   "preflight.surface.item_title": "the titles in the outline",
+  "preflight.surface.story_author": "story authors",
   "preflight.surface.document_body": "the prose",
   "preflight.surface.revision_pass_name": "revision pass names",
   "preflight.surface.revision_pass_purpose": "revision pass purposes",

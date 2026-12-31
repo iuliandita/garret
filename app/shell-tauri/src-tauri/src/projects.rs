@@ -337,9 +337,10 @@ pub fn import_name_ok(name: &str) -> bool {
     if name.contains('/') || name.contains('\\') || name.contains('\0') {
         return false;
     }
-    // On Windows `C:x.md` resolves against another drive's current folder and
-    // `x.md:s` names an alternate stream. Elsewhere `:` is an ordinary character.
-    if cfg!(windows) && name.contains(':') {
+    // On Windows `C:x.md` resolves against another drive's current folder,
+    // `x.md:s` names an alternate stream and `NUL.md` can open a device.
+    // Elsewhere these are ordinary names a writer may have chosen.
+    if cfg!(windows) && (name.contains(':') || crate::pictures::is_device_name(name)) {
         return false;
     }
     let lower = name.to_ascii_lowercase();
@@ -3383,8 +3384,8 @@ mod tests {
         ] {
             assert!(!import_name_ok(bad), "{bad:?} should be refused");
         }
-        for colon in ["C:book.md", "book.md:stream.md", "Chapter 1: Start.md"] {
-            assert_eq!(import_name_ok(colon), !cfg!(windows), "{colon:?}");
+        for special in ["C:book.md", "book.md:stream.md", "Chapter 1: Start.md", "NUL.md", "com1.docx"] {
+            assert_eq!(import_name_ok(special), !cfg!(windows), "{special:?}");
         }
     }
 

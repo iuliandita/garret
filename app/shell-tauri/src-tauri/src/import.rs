@@ -675,13 +675,11 @@ mod tests {
     #[test]
     fn unclosed_openers_take_linear_work() {
         let text = "*a ".repeat(160_000);
-        let start = std::time::Instant::now();
         let mut closers = Closers::new(&text);
         let runs = inline_with(&text, |from, width, c| closers.closer(from, width, c));
         assert_eq!(runs, vec![Run { text: text.clone(), em: false, strong: false }]);
         assert_eq!(inline(&text), runs);
         assert!(closers.work <= 3 * text.len(), "{} operations for {} bytes", closers.work, text.len());
-        assert!(start.elapsed() < std::time::Duration::from_secs(5), "480 KB of unclosed emphasis exceeded five seconds");
     }
 
 

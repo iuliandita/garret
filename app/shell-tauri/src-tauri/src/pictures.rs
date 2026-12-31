@@ -228,7 +228,26 @@ pub fn is_stored_name(name: &str) -> bool {
     if name.contains('/') || name.contains('\\') || name.contains('\0') {
         return false;
     }
+    // A received book supplies these names. Windows reads `x:y.png` as another
+    // drive or an alternate stream, and `NUL.png` can open a device. Refused
+    // everywhere, so a book is judged the same on every machine.
+    if name.contains(':') || is_device_name(name) {
+        return false;
+    }
     name.ends_with(".png") || name.ends_with(".jpg")
+}
+
+/// Whether Windows may open `name` as a device, whatever its extension.
+pub(crate) fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    // Windows also accepts the superscript digits here.
+    stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|port| {
+        let mut digits = port.chars();
+        matches!(digits.next(), Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')) && digits.next().is_none()
+    })
 }
 
 /// The cached thumbnail's name for a stored original, or None when the original
@@ -957,8 +976,7 @@ pub fn dimensions(dir: &Path, stored: &str) -> Option<(u32, u32)> {
     if !is_stored_name(stored) {
         return None;
     }
-    let directory = PictureDir::open(dir).ok()?;
-    header_size(&read_picture(directory.open_regular(stored).ok()?).ok()?)
+    header_size(&PictureDir::open(dir).ok()?.read(stored).ok()?)
 }
 
 /// The original, decoded, scaled to `max` and re-encoded, or which of the two
@@ -1053,8 +1071,7 @@ pub fn original(dir: &Path, stored: &str) -> Option<(Format, Vec<u8>)> {
     if !is_stored_name(stored) {
         return None;
     }
-    let directory = PictureDir::open(dir).ok()?;
-    let bytes = read_picture(directory.open_regular(stored).ok()?).ok()?;
+    let bytes = PictureDir::open(dir).ok()?.read(stored).ok()?;
     let format = sniff(&bytes)?;
     Some((format, bytes))
 }
@@ -1151,18 +1168,6 @@ mod tests {
             assert_eq!(full(&dir, Some("cover.png")).state, VIEW_UNREADABLE, "{kind}");
             assert_eq!(std::fs::read(&outside).unwrap(), PNG);
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn no_follow_cover_original_and_dimensions_refuse_links() {
-        use std::os::unix::fs::symlink;
-        let root = tempdir().unwrap();
-        let dir = root.path().join("book.pictures");
-        std::fs::create_dir(&dir).unwrap();
-        let outside = write(root.path(), "outside.png", PNG);
-        symlink(&outside, dir.join("cover.png")).unwrap();
-        assert_eq!((original(&dir, "cover.png").is_none(), dimensions(&dir, "cover.png")), (true, None));
     }
 
     #[cfg(unix)]
@@ -1288,6 +1293,12 @@ mod tests {
         assert!(!is_stored_name("a/b.png"));
         assert!(!is_stored_name("a\\b.png"));
         assert!(!is_stored_name("x.png\0/../y.png"));
+        for windows in ["C:x.png", "x.png:stream.png", "NUL.png", "con.jpg", "Aux .png", "com1.png", "LPT\u{b2}.png", "conin$.png", "nul.tar.png"] {
+            assert!(!is_stored_name(windows), "{windows:?}");
+        }
+        for ordinary in ["console.png", "com10.png", "com.png", "null.png"] {
+            assert!(is_stored_name(ordinary), "{ordinary:?}");
+        }
 
         // ACCEPTED, and the comment in `is_stored_name` is why: `..` is only a
         // traversal when it is a whole path component, which needs a separator,

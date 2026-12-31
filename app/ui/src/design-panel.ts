@@ -28,21 +28,21 @@ import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import {
-  MARGIN_AXES,
-  designName,
-  editableInches,
-  getMarginUnit,
-  setMarginUnit,
-  onMarginUnitChange,
-  marginOf,
-  micrometresFromInches,
-  micrometresFromMillimetres,
-  millimetres,
-  pageReadout,
-  withMargin,
   type BookDesign,
   type BookDesignView,
+  convertMarginDrafts,
+  designName,
+  formatMarginIn,
+  getMarginUnit,
+  MARGIN_AXES,
   type MarginAxis,
+  marginOf,
+  millimetres,
+  onMarginUnitChange,
+  pageReadout,
+  parseMarginIn,
+  setMarginUnit,
+  withMargin,
 } from "./book-design";
 
 export interface DesignPanelDeps {
@@ -333,8 +333,8 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
     }
   }
 
-  const formatMargin = (um: number): string => marginUnit === "mm" ? millimetres(um) : editableInches(um);
-  const parseMargin = (text: string): number | null => marginUnit === "mm" ? micrometresFromMillimetres(text) : micrometresFromInches(text);
+  const formatMargin = (um: number): string => formatMarginIn(marginUnit, um);
+  const parseMargin = (text: string): number | null => parseMarginIn(marginUnit, text);
 
   function paintMarginUnit(): void {
     for (const button of unitChoices.querySelectorAll<HTMLButtonElement>("button")) {
@@ -353,10 +353,8 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
   const stopUnitSync = onMarginUnitChange((next) => {
     if (next === marginUnit) return;
     if (current === null) { marginUnit = next; return; }
-    const drafts = [...marginFields.values()].map((input) => ({ input, um: parseMargin(input.value) }));
-    if (drafts.some((draft) => draft.um === null)) return;
+    if (convertMarginDrafts(marginFields.values(), marginUnit, next) !== null) return;
     marginUnit = next;
-    for (const draft of drafts) draft.input.value = formatMargin(draft.um!);
     paintMarginUnit();
   });
 
@@ -485,15 +483,13 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       if (current === null) return;
       const next = unitButton.dataset.designMarginUnit as "mm" | "in" | undefined;
       if (next === undefined || next === marginUnit) return;
-      const drafts = [...marginFields].map(([axis, input]) => ({ axis, input, um: parseMargin(input.value) }));
-      if (drafts.some((draft) => draft.um === null)) {
-        const typed = drafts.find((draft) => draft.um === null)?.input.value ?? "";
+      const typed = convertMarginDrafts(marginFields.values(), marginUnit, next);
+      if (typed !== null) {
         deps.onNotice(t("design.error.margin.unit", { typed, unit: t(`design.margin.unit.${marginUnit}`) }));
         return;
       }
       marginUnit = next;
       setMarginUnit(next);
-      for (const draft of drafts) draft.input.value = formatMargin(draft.um!);
       paintMarginUnit();
       return;
     }

@@ -530,7 +530,7 @@ pub const STATE_NOT_APPLICABLE: &str = "not_applicable";
 /// what the renderer already holds when it is not. A surface that needed a
 /// second read of the store would be a surface that put a scan on the export
 /// path, and this list is short for that reason rather than by oversight.
-pub const SURFACES_CHECKED: [&str; 6] = ["project_name", "item_title", "document_body", "revision_pass_name", "revision_pass_purpose", "revision_task_body"];
+pub const SURFACES_CHECKED: [&str; 7] = ["project_name", "item_title", "story_author", "document_body", "revision_pass_name", "revision_pass_purpose", "revision_task_body"];
 
 /// The surfaces it does not read, named rather than omitted.
 ///
