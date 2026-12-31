@@ -24,8 +24,8 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Clipboard validation now parses in a detached document with the same supported paste output. Main-window navigation and Android CSP hardening add no editor controls or manuscript changes.",
-      "note": "Clipboard validation now parses in a detached document with the same supported paste output. Main-window navigation and Android CSP hardening add no editor controls or manuscript changes.",
+      "no_impact": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "note": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
       "source_sha256": "333ffbcffc866024853c22c180773aabb5dd19cd77e5c39488d3552ba89386b6"
     },
     "encryption": {
@@ -40,9 +40,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "note": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "source_sha256": "0c5b883dd3aac501082d7636ee4a49d4ce73036c6fbc3ce6596454f161d4dad0"
+      "no_impact": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "note": "prosemirror-view 1.42.9 picks up upstream paste and composition fixes and ws moves past its advisories; supported paste, editing and commands stay as documented.",
+      "source_sha256": "785c6e33f1884676c69f5c7b37620ac080f3110c53a6bc2e01569e73cc2ca363"
     },
     "native-packaging": {
       "breaking": "none",
