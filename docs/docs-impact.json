@@ -48,11 +48,13 @@
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "scripts/android/README.md": "34bed0acb1cdc99e1a76257de500b97ab3c4308fe0fcd18089b365e4497b0a0f"
+      },
       "migration": "",
-      "no_impact": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
-      "note": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
-      "source_sha256": "cbbe55e1b3218fdf3fdac60a1d8714c2fccda1dbac9b4f8a1fbfb005db3f1caf"
+      "no_impact": "",
+      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
+      "source_sha256": "943f0cd165adbb9148bf83bab95c1352d3b6cf8d9472121b4ba3c77d40085801"
     },
     "project-format": {
       "breaking": "none",
