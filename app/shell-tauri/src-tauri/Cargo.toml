@@ -108,3 +108,7 @@ path = "src/main.rs"
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 tempfile = "3.27.0"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Response headers for the page-policy display test; already locked through wry.
+soup = { package = "soup3", version = "0.9" }
