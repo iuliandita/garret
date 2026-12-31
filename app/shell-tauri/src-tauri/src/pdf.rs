@@ -493,17 +493,7 @@ fn render_document(proof: &Proof, plan: &crate::publication_plan::Plan, notes_ti
         "markupLimit": proof.markup_limit,
     }));
 
-    let bundled_font = if proof.design.font == crate::design::CRIMSON_PRO {
-        [
-            ("normal", "400", include_bytes!("../../../ui/fonts/CrimsonPro-Regular.woff2").as_slice()),
-            ("italic", "400", include_bytes!("../../../ui/fonts/CrimsonPro-Italic.woff2").as_slice()),
-            ("normal", "700", include_bytes!("../../../ui/fonts/CrimsonPro-Bold.woff2").as_slice()),
-            ("italic", "700", include_bytes!("../../../ui/fonts/CrimsonPro-BoldItalic.woff2").as_slice()),
-        ].iter().map(|(style, weight, bytes)| format!(
-            "@font-face {{ font-family: 'Crimson Pro'; font-style: {style}; font-weight: {weight}; src: url(data:font/woff2;base64,{}) format('woff2'); }}\n",
-            crate::pictures::base64(bytes)
-        )).collect::<String>()
-    } else { String::new() };
+    let bundled_font = font_faces(&proof.design.font);
     Ok(format!(
         "<!DOCTYPE html>\n<html lang=\"{language}\">\n<head>\n\
          <meta charset=\"utf-8\">\n<title>{title}</title>\n\
@@ -519,6 +509,15 @@ fn render_document(proof: &Proof, plan: &crate::publication_plan::Plan, notes_ti
         css = print_stylesheet(proof.design, &proof.style),
         meta = meta,
     ))
+}
+
+/// `@font-face` rules that carry the book's own face, so a proof does not
+/// depend on what the machine has installed.
+fn font_faces(font: &str) -> String {
+    crate::design::shipped_faces(font).into_iter().flatten().map(|(style, weight, bytes)| format!(
+        "@font-face {{ font-family: '{font}'; font-style: {style}; font-weight: {weight}; src: url(data:font/woff2;base64,{}) format('woff2'); }}\n",
+        crate::pictures::base64(bytes)
+    )).collect()
 }
 
 /// JSON safe inside a `<script>` element.
@@ -1255,6 +1254,16 @@ mod tests {
             "{css}"
         );
         assert!(css.contains("width: 117.475mm"), "the measure: {css}");
+    }
+
+    #[test]
+    fn every_offered_font_travels_with_the_proof() {
+        for font in crate::design::FONTS {
+            let faces = crate::design::shipped_faces(font).unwrap_or_else(|| panic!("{font} is not shipped"));
+            assert!(faces.iter().all(|(_, _, bytes)| bytes.starts_with(b"wOF2")), "{font}");
+            assert_eq!(font_faces(font).matches(&format!("font-family: '{font}'")).count(), 4);
+        }
+        assert_eq!(font_faces("Somebody's Serif"), "");
     }
 
     #[test]

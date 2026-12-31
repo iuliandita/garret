@@ -210,6 +210,8 @@ renderer's hyphenation dictionaries are not guaranteed, and says so in its note;
 EPUB paragraphs request hyphenation from the reading system. New fiction designs
 default to Crimson Pro, which garret ships and embeds in the proof. Stored
 designs keep their chosen face; EPUB names the face but does not embed it.
+After release 0.0.12 every offered book font ships with garret and is embedded in
+the proof, so page breaks can move where a substitute was used before.
 
 An advisory native Windows CI probe exercises the existing GUI PDF renderer and
 destination writer on a disposable seeded sample. It records page and leaf
