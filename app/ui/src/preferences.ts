@@ -148,6 +148,8 @@ export interface PreferencesDeps {
   /** The host both records this AND applies it to the live webview, so unlike
    *  every other preference here the page does not touch the root at all. */
   persistSpelling: (spelling: SpellingMode) => Promise<void>;
+  /** The language no dictionary was found for, or null when spelling works. */
+  spellingMissing?: () => Promise<string | null>;
   /** A plain bool at the host, unlike every other row here: there is no
    *  misspelling of on/off to refuse. */
   persistMarkCastNames: (on: boolean) => Promise<void>;
@@ -608,6 +610,18 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     values: SPELLING_MODES,
     labels: SPELLING_LABELS,
   });
+  const spellingNote = document.createElement("p");
+  spellingNote.id = "prefs-spelling-missing";
+  spellingNote.setAttribute("role", "status");
+  spellingNote.hidden = true;
+  // Without a dictionary the checker underlines nothing, which looks exactly
+  // like a page with no mistakes.
+  async function refreshSpellingNote(): Promise<void> {
+    const missing = await deps.spellingMissing?.().catch(() => null);
+    if (destroyed) return;
+    spellingNote.hidden = !missing || spelling === "off";
+    spellingNote.textContent = missing ? t("prefs.spelling.missing", { language: missing }) : "";
+  }
   const typewriterGroup = buildGroup<TypewriterMode>({
     id: "prefs-typewriter",
     description: t("prefs.typewriter.note"),
@@ -904,7 +918,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   summary.textContent = t("prefs.writing-aids");
   const aidGroups = document.createElement("div");
   aidGroups.className = "prefs-aid-groups";
-  aidGroups.append(focusGroup, typewriterGroup, spellingGroup, markCastNamesGroup, dictGroup);
+  aidGroups.append(focusGroup, typewriterGroup, spellingGroup, spellingNote, markCastNamesGroup, dictGroup);
   aids.append(summary, aidGroups);
   pages[0].append(familyGroup, sizeGroup, measureGroup, goalGroup, aids);
   const sidebarGroup = document.createElement("fieldset");
@@ -1146,7 +1160,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       if (!(SPELLING_MODES as readonly string[]).includes(value)) return;
       spelling = value as SpellingMode;
       paint();
-      void record(() => deps.persistSpelling(spelling), t("prefs.what.spelling"));
+      void record(() => deps.persistSpelling(spelling), t("prefs.what.spelling")).then(refreshSpellingNote);
       return;
     }
 
@@ -1245,6 +1259,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   return {
     open(): void {
       setOpen(true);
+      void refreshSpellingNote();
       // The PANEL, not the first control inside: the panel is a set of radio
       // groups and landing on one of them would look like a preference had been
       // reached for. It is `role="dialog"` with a name, so focusing it announces

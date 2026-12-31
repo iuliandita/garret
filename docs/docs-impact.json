@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "source_sha256": "67a30f41d13137a999b6f3cbc4faed063d9574ec3b0e75f55d3fa6b0c499a6d1"
+      "no_impact": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "note": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "source_sha256": "d2fc35a1660dc4857da4a4540ef7e31617676bfcb7aee544a69be30be000b33b"
     },
     "encryption": {
       "breaking": "none",
@@ -40,27 +40,27 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "9d5a570fb9a2ead905a8f21a53ed624ba30d2e2a0ea8d00bb7db32dda7ef5279"
+      "no_impact": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "note": "On Linux, Preferences says when no spelling dictionary is installed, and the install guide names the packages to add.",
+      "source_sha256": "7353c0dda76124a6e40add484880f7f8f96cb06f237f13047ac50b3884bdd390"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "scripts/android/README.md": "e0d06f54d5b4620004d443f1e32bca3d592051e1da6e34252e88eae4f85a6339"
+        "scripts/android/README.md": "6e2166d5399460ef7ac7d718b9afbf9052b95b0e9487f908c9f8638d5f08075d"
       },
       "migration": "",
       "no_impact": "",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "fddbd45505b6ec3d001edc6ad76594992075d359c7ab12fcedfc1ebb09d2d6f3"
+      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "source_sha256": "c00a56c4bb67127b2e1a63500acda54c26c5bf8589c7dde56376dc070c08eb75"
     },
     "project-format": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "note": "The Android app no longer requests network access, and packaging refuses an APK that does. The readable-folder wordlist reader is simplified with the same behavior.",
-      "source_sha256": "2a6bd39305c0d2660c1c997a97e9324d4c3630bfe29b185ba61b5017504d5d55"
+      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
+      "source_sha256": "fa8b8528ad16c654d8db111809a47edd26f1340e92821de4106be9601422ff92"
     },
     "schema": {
       "breaking": "none Activation writes schema 18, which apps 0.0.5 and earlier refuse; 0.0.6 reads and preserves it. Update receiving devices before transfer.",

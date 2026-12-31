@@ -18,8 +18,8 @@ use tauri::State;
 /// by the capability ACL and needs no permission granted.
 ///
 /// BEST EFFORT throughout. A machine with no dictionary for the chosen language
-/// gets no underlines, which is exactly what it got before; a startup must not
-/// fail while turning on a convenience.
+/// gets no underlines, and `spelling_missing` lets Preferences say so; a startup
+/// must not fail while turning on a convenience.
 ///
 /// PER-PROJECT DICTIONARY. Learn Spelling still writes to enchant's personal
 /// wordlist at `~/.config/enchant/<lang>.dic`, machine-global and shared with
@@ -48,6 +48,11 @@ pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
         if let Some(context) = webview.inner().context() {
             let borrowed: Vec<&str> = languages.iter().map(String::as_str).collect();
             context.set_spell_checking_languages(&borrowed);
+            // WebKit drops every language it has no dictionary for, so what it
+            // answers here is what it can check.
+            let loaded = context.spell_checking_languages();
+            *MISSING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                loaded.is_empty().then(|| languages.join(", "));
             // AFTER the languages, so the first check runs against the list the
             // writer asked for rather than against WebKit's guess from the
             // locale and then again against ours.
@@ -59,6 +64,17 @@ pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
 // Other web engines have no application-controlled spelling integration yet.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn apply_spell_checking(_app: &tauri::AppHandle, _enabled: bool) {}
+
+/// The requested languages when no dictionary was found for any of them, as
+/// `apply_spell_checking` last saw it.
+static MISSING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// What Preferences names when spelling is on and nothing can be underlined.
+/// Always None where the web engine brings its own dictionaries.
+#[command_boundary::command]
+pub(crate) fn spelling_missing() -> Option<String> {
+    MISSING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
 
 #[command_boundary::command]
 pub(crate) fn settings_set_spelling(
