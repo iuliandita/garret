@@ -1028,6 +1028,60 @@ describe("mountProject store path", () => {
     } finally { mounted.destroy(); }
   });
 
+  const sessionFigures = (): (string | null | undefined)[] => ["added", "deleted"].map((key) =>
+    document.querySelector(`[data-stat="${key}"] .stat-value`)?.textContent);
+
+  test("session statistics follow saved text and not the edits between saves", async () => {
+    shell();
+    const h = host({ bodies: { "scene-0": body("a b c") } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      mounted.editor.caretToParagraph(0);
+      mounted.editor.erasePrev();
+      mounted.editor.typeChar("c");
+      // Past the scene count's throttle, short of the save.
+      await Bun.sleep(310);
+      expect(h.of("doc_flush")).toHaveLength(0);
+      mounted.menuActions.openStatistics();
+      await settle();
+      await settle();
+      expect(h.of("doc_flush")).toHaveLength(1);
+      expect(sessionFigures()).toEqual(["0", "0"]);
+      mounted.editor.typeChar(" d");
+      await mounted.session!.flushPending();
+      mounted.menuActions.openStatistics();
+      await settle();
+      expect(sessionFigures()).toEqual(["1", "0"]);
+    } finally { mounted.destroy(); }
+  });
+
+  test("the book total and daily goal come back after an unlock", async () => {
+    shell();
+    const h = host();
+    let locked = false;
+    const invoke: typeof h.invoke = async (command, args) => {
+      if (command === "project_progress" && locked) throw new Error("locked");
+      return h.invoke(command, args);
+    };
+    const mounted = await mountProject(deps({ invoke, dailyTarget: () => "500" }));
+    try {
+      await settle();
+      const figures = (): (string | null | undefined)[] => ["project", "today"].map((id) =>
+        document.getElementById(`word-count-${id}`)?.textContent);
+      expect(figures()).toEqual(["100 in the book", "40 of 500 typed today"]);
+      locked = true;
+      mounted.editor.typeChar("x");
+      await mounted.session!.flushPending();
+      await settle();
+      expect(figures()[1]).toBe("");
+      locked = false;
+      mounted.refreshProgress();
+      await settle();
+      // The host double answers a larger total each time it is asked.
+      expect(figures()).toEqual(["200 in the book", "40 of 500 typed today"]);
+    } finally { mounted.destroy(); }
+  });
+
   test("continuous selection guards edits without trapping panel input or keyboard navigation", async () => {
     shell();
     const h = host();

@@ -257,6 +257,8 @@ export interface MountedProject {
   menuActions: MenuProjectActions;
   reviewPending(): boolean;
   reviewPrivacyChanged(): void;
+  /** Ask again for the figures the host refuses while locked. */
+  refreshProgress(): void;
   prepareToLeave(): Promise<boolean>;
   cancelLeave(): void;
   destroy(): void;
@@ -531,8 +533,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let countsDestroyed = false;
   /** Words gained and lost since this window opened. PER MOUNT, so a project
    *  switch starts a new session - which is what a writer means by one. Fed from
-   *  the two places that already hold a word count off the keystroke path: the
-   *  scene figure's throttle, and the count refresh below. */
+   *  places off the keystroke path: each save, the scene figure's throttle, and
+   *  the count refresh below. */
   const sessionWords: SessionWords = createSessionWords();
 
   /** Read the per-document counts, roll them up the tree, and hand them to the
@@ -548,10 +550,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     try {
       const perDoc = (await invoke("project_word_counts")) as DocumentCounts;
       if (countsDestroyed) return;
-      // THE OPEN DOCUMENT IS SKIPPED. This map is what the STORE holds; the open
-      // scene's live count runs ahead of it by up to a flush debounce, and the
-      // scene throttle above has already reported that. Observing both would
-      // read the lag as words deleted and then written again.
+      // THE OPEN DOCUMENT IS SKIPPED. Its saves have already been observed, and
+      // this answer may be older than the last of them.
       sessionWords.observeAll(perDoc, session?.activeDocId() ?? null);
       // The LIVE walk, for the same reason quick open reads it: a scene created
       // a moment ago exists there and nowhere else.
@@ -746,11 +746,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // runs and back to 1 with this. refreshScene books a repaint; it does not
       // take one. It did NOT move the 40-100 ms frame tail - that belongs to
       // the project scan below, see word-count.ts.
-      wordCount?.refreshScene();
+      //
+      // AFTER the edit is queued: the count it may take at once is a session
+      // figure only while nothing is unsaved.
       if (persistMode === "write") {
         session?.noteChange(change);
         writingTime.touch();
       }
+      wordCount?.refreshScene();
     },
     // EVERY transaction, a caret move included: a writer who clicks into an
     // underlined word must see the control pressed, and that transaction
@@ -976,8 +979,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let referenceRail: ReferenceRail | null = null;
   let previewRail: PreviewRail | null = null;
   let craftPanel: CraftPanel | null = null;
+  // A save asks twice for the same text: once for the writing record and once,
+  // when it lands, for this session.
+  let counted = { body: "", words: 0 };
+  const savedWords = (body: string): number => {
+    if (counted.body !== body) counted = { body, words: countWords(bodyText(body)) };
+    return counted.words;
+  };
   const flusher = createFlushScheduler({
-    wordCountOf: (body) => countWords(bodyText(body)),
+    wordCountOf: savedWords,
     localDay: () => localDate(new Date()),
     // The generation the page believed it was writing to. The host refuses
     // a flush that does not match, which is what makes a swap safe even
@@ -989,6 +999,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         item_id: string;
         rev: number;
       }[];
+      for (const entry of entries) {
+        // A timeline is saved the same way and holds no prose to count.
+        if (typeOf(entry.item_id) !== TIMELINE_TYPE) sessionWords.observe(entry.item_id, savedWords(entry.body));
+      }
       // The scheduler reports failures and nothing else - it has no
       // success hook, and adding one would put a display concern inside
       // the unit that owns the save path. Here is the least invasive
@@ -1489,7 +1503,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // as words written into the outgoing one.
       onSceneWords: (count) => {
         const id = session?.activeDocId();
-        if (id !== undefined) sessionWords.observe(id, count);
+        if (id === undefined) return;
+        // Unsaved edits are not session words until they are saved.
+        if (flusher.saveState() === "saved") sessionWords.observe(id, count);
+        else sessionWords.seed(id, count);
       },
       dailyTarget: deps.dailyTarget?.() ?? DEFAULT_DAILY_TARGET,
       // The DATE IS THE PAGE'S, computed per call rather than at mount: a
@@ -3194,6 +3211,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     copiesNeedAttention: () => statusDot.state() === "amber",
     reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false),
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
+    refreshProgress: () => {
+      void wordCount?.refreshProject();
+      scheduleCountRefresh();
+    },
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) return false;
