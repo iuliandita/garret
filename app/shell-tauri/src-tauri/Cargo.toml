@@ -26,7 +26,7 @@ zeroize = "1.9.0"
 # `legacy` keeps the X25519 keys every existing archive and recovery key uses.
 age = { version = "0.13.0", default-features = false, features = ["legacy"] }
 tar = { version = "0.4.46", default-features = false }
-rusqlite = { version = "0.43.0", features = ["bundled", "collation"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "collation"] }
 # Runtime creation only. Seeded ids stay the fixture's ids verbatim, which is
 # what keeps a seeded project reproducible and diffable.
 uuid = { version = "1", features = ["v7"] }

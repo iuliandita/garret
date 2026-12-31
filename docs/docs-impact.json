@@ -32,29 +32,27 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "note": "Rust 1.101 plus quick-xml, rusqlite, url, uuid and serde_json updates: file formats, archives, review import rules and packaging steps are unchanged; SQLite moves to 3.54.1 for a security fix.",
-      "source_sha256": "ad3d8e2e930bcdbf6fd63505c143c6198808bc310b8e5edf0097bf4d0f5a9a3e"
+      "no_impact": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "source_sha256": "939f4c83c14c354d0787c4087f643cd80d62bc87a23703837cec5dce38f18e28"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/MAINTENANCE.md": "c767ffe8fbdc392289d863ccb2b6e0a408339333f38cbe54d8d129874e5bb0cc"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
-      "source_sha256": "206e0f321eb40a596a4dd2e08e34a3abc1646cf49fcecfa6927a70bae81cd3b3"
+      "no_impact": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "source_sha256": "cc7857326cf02f4271076215dcc8f71e732f7c75c39f4bd181376a52fcfe7208"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "scripts/android/README.md": "362594b2d52d217a773d4f0e96b888f780a2d423ffff08fb526947c3b9fb431c"
+        "scripts/android/README.md": "6e2166d5399460ef7ac7d718b9afbf9052b95b0e9487f908c9f8638d5f08075d"
       },
       "migration": "",
       "no_impact": "",
-      "note": "Release inputs are pinned by digest, Android signing runs in its own tag-restricted job, and the published manifest signature is verified before package smoke runs.",
-      "source_sha256": "f03eb612d30774de88ebc1c4d69d73be85d1e754e9815daa59c422f66bda7967"
+      "note": "Bun 1.5.0, Node 26.15.1 in the Android builder and rusqlite 0.44 with SQLite 3.55.0: book files, archives, packages and release steps are unchanged.",
+      "source_sha256": "c00a56c4bb67127b2e1a63500acda54c26c5bf8589c7dde56376dc070c08eb75"
     },
     "project-format": {
       "breaking": "none",
