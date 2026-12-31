@@ -15,71 +15,71 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
+        "docs/COMPATIBILITY.md": "6dde3a7470a780806d2f3063878e9399e1fb3eefb52e71f0b091a780b48ce221"
       },
-      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "note": "Comments, endnotes, proposals and pasted text stay where the writer put them; the guide covers what a paste keeps.",
       "source_sha256": "b4989a6d074a3abc53a842e62f05f75c931a702b66e32ef6b647b3001d46b6c8"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
+        "docs/COMPATIBILITY.md": "6dde3a7470a780806d2f3063878e9399e1fb3eefb52e71f0b091a780b48ce221"
       },
-      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
-      "source_sha256": "f74aec6215a10683af5cca95bb0dd81bb559dedf810193e767c33d6de708caa4"
+      "note": "Comments, endnotes, proposals and pasted text stay where the writer put them; the guide covers what a paste keeps.",
+      "source_sha256": "9659c071c453151becd1e54865f3aeb6936a7a3fc8fdc76116c35a0d46b1b316"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
+        "docs/COMPATIBILITY.md": "6dde3a7470a780806d2f3063878e9399e1fb3eefb52e71f0b091a780b48ce221"
       },
-      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "note": "Comments, endnotes, proposals and pasted text stay where the writer put them; the guide covers what a paste keeps.",
       "source_sha256": "45e30090f5403e752f5216fa6e3f22db397a70a0adacd18a7efec629d13415df"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
+        "docs/COMPATIBILITY.md": "6dde3a7470a780806d2f3063878e9399e1fb3eefb52e71f0b091a780b48ce221"
       },
-      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "note": "Comments, endnotes, proposals and pasted text stay where the writer put them; the guide covers what a paste keeps.",
       "source_sha256": "92b7123b9259bf834cb50142dc4e4c6190793476697b41c8319f1292122702b2"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
+        "docs/COMPATIBILITY.md": "6dde3a7470a780806d2f3063878e9399e1fb3eefb52e71f0b091a780b48ce221"
       },
-      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "note": "Comments, endnotes, proposals and pasted text stay where the writer put them; the guide covers what a paste keeps.",
       "source_sha256": "8aa818cc0ccf8f31d17ff26dce36cea909fa2fe5a729cb1caf49a60b872af2c1"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
+        "docs/COMPATIBILITY.md": "6dde3a7470a780806d2f3063878e9399e1fb3eefb52e71f0b091a780b48ce221"
       },
-      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "note": "Comments, endnotes, proposals and pasted text stay where the writer put them; the guide covers what a paste keeps.",
       "source_sha256": "600d96c3d2d68e272f7014e472b016424cd9ce5e5e3569bf4a6c15c59134d7a7"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d7106f42e7a0c9199711dbc544965891a30dc3eab357b06cd1900bb7a4ccedd"
+        "docs/COMPATIBILITY.md": "6dde3a7470a780806d2f3063878e9399e1fb3eefb52e71f0b091a780b48ce221"
       },
-      "migration": "Older books and folders stay compatible; the folder manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The readable folder keeps outside edits, salvage reports unreadable logs and unknown content, and a new book leaves other books' folders alone; the guide describes each rule.",
+      "note": "Comments, endnotes, proposals and pasted text stay where the writer put them; the guide covers what a paste keeps.",
       "source_sha256": "7bd3882ee6e32c33a1f553eed7db60f97426eb1dbb33c954b3b578eccfc06a1f"
     }
   },
