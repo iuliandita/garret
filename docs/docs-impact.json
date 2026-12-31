@@ -40,17 +40,19 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "note": "The privacy lifecycle code follows the new gio APIs and the Linux packager pins the lower measured glibc floor; contributor setup, checks and release steps are unchanged.",
-      "source_sha256": "0c5b883dd3aac501082d7636ee4a49d4ce73036c6fbc3ce6596454f161d4dad0"
+      "no_impact": "Bun 1.4.4, Python 3.15 and the Pages upload action are CI pins; the documented Bun 1.4 minimum, contributor checks and release steps are unchanged.",
+      "note": "Bun 1.4.4, Python 3.15 and the Pages upload action are CI pins; the documented Bun 1.4 minimum, contributor checks and release steps are unchanged.",
+      "source_sha256": "dda5a6f455a9b44ec59b96d5d54ed1d6e42429084e52fb02431551598ed3fd60"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "scripts/android/README.md": "276a94f647b2bf0685365e82b6a71b19cd315a4ae1dfcb5532d4fd17110bb92a"
+      },
       "migration": "",
-      "no_impact": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
-      "note": "The Linux binary now needs only glibc 2.34 symbols because no process-spawning code is linked; the tested and documented 2.39 baseline, platforms, prerequisites, package layout and release steps stay the same.",
-      "source_sha256": "cbbe55e1b3218fdf3fdac60a1d8714c2fccda1dbac9b4f8a1fbfb005db3f1caf"
+      "no_impact": "",
+      "note": "Record the Bun 1.4.4 pin of the Android builder; Python 3.15 and the Pages action leave packages, prerequisites and release steps unchanged.",
+      "source_sha256": "9fa26f7a3f6f7886ed7697508cbae5d703438e6fcc24001e874203bd2513ccac"
     },
     "project-format": {
       "breaking": "none",

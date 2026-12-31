@@ -28,8 +28,8 @@ RUN curl --fail --location --retry 3 https://nodejs.org/dist/v26.11.1/node-v26.1
  && echo '3883bfc73f9a680ca4eab04b196068aaaab1373ffa77d8fc1a4408222495b651  /tmp/node.tar.xz' | sha256sum -c - \
  && tar -xJf /tmp/node.tar.xz --strip-components=1 -C /usr/local \
  && rm /tmp/node.tar.xz
-RUN curl --fail --location --retry 3 https://github.com/oven-sh/bun/releases/download/bun-v1.4.2/bun-linux-x64.zip -o /tmp/bun.zip \
- && echo '36368faef7527875d5ffa52e53cd48021741f2a83eb6208a8dd64068d422a913  /tmp/bun.zip' | sha256sum -c - \
+RUN curl --fail --location --retry 3 https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64.zip -o /tmp/bun.zip \
+ && echo 'bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c  /tmp/bun.zip' | sha256sum -c - \
  && unzip -q /tmp/bun.zip -d /tmp \
  && install /tmp/bun-linux-x64/bun /usr/local/bin/bun \
  && rm -r /tmp/bun.zip /tmp/bun-linux-x64
