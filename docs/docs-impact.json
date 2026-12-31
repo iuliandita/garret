@@ -42,7 +42,7 @@
       "migration": "",
       "no_impact": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
       "note": "Windows proofs and the publishing preview now load the book fonts garret already ships; documented font behavior is unchanged and now holds on Windows.",
-      "source_sha256": "987a58c1137d2ac26f8111ba47d751f40c4b8589a56f724196d20382fc68fa3f"
+      "source_sha256": "7be1fa9fe53a9982c9855a341b1b0525985b0d8e8a4083bd1c5b3afb7b27db4b"
     },
     "native-packaging": {
       "breaking": "none",
