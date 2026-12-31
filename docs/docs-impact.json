@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
-      "note": "Find, replace, footer and recovery wording fixes; the documented recovery steps are unchanged.",
-      "source_sha256": "89a6aeb9c24cd283e3118dd9aa92a56a9bc848bd11fbfd21b77e271f1daf0710"
+      "no_impact": "Trash, bible restore, timeline, cast and daily goal fixes; the documented steps are unchanged.",
+      "note": "Trash, bible restore, timeline, cast and daily goal fixes; the documented steps are unchanged.",
+      "source_sha256": "d9f44de20d763f20105400c027ea9ec0a67d564e48d0fc78156203a459998e12"
     },
     "encryption": {
       "breaking": "none",
