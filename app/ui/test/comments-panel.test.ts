@@ -44,6 +44,7 @@ interface Rig {
   /** Where each passage started that the panel stopped following. */
   released: number[];
   holdCreate?: Promise<void>;
+  holdDrain?: Promise<void>;
   panel: CommentsPanel;
   container: HTMLElement;
   notices: string[];
@@ -83,7 +84,7 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
   };
   rig.panel = createCommentsPanel({
     container,
-    drain: async () => undefined,
+    drain: async () => { await rig.holdDrain; },
     activeDocId: () => "scene-0",
     list: async () => rig.rows,
     create: async (_itemId, body, from, to, quote) => {
@@ -363,6 +364,23 @@ describe("adding a note", () => {
     click("#comments-add");
     await new Promise((r) => setTimeout(r, 0));
     expect(rig.anchors.get(99)).toEqual({ id: 99, from: 10, to: 10, resolved: false });
+  });
+
+  test("a note is still added when another is started while the prose is being saved", async () => {
+    const rig = rigFor({ selection: { from: 1, to: 6 } });
+    let drained = (): void => undefined;
+    rig.holdDrain = new Promise((resolve) => { drained = resolve; });
+    await rig.panel.open("compose");
+    const field = el("comments-compose") as HTMLTextAreaElement;
+    field.value = "first";
+    click("#comments-add");
+    rig.selection = { from: 6, to: 11 };
+    await rig.panel.open("compose");
+    field.value = "second";
+    drained();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rig.anchors.get(99)).toMatchObject({ from: 1, to: 6 });
+    expect(field.value).toBe("second");
   });
 
   test("a second note started during a save does not let go of the first one's passage", async () => {

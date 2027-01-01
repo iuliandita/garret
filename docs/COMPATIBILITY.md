@@ -78,6 +78,8 @@ the receiving app before retrying. The host checks the source schema before
 preset support and before opening destination pickers. The 0.0.6 capability
 supports format 18 and all four current book types; the legacy capability stops
 at 17 and novels. These are manual version checks, not device discovery or sync.
+The receiving app opens up to 512 MiB of book data, so a larger book is refused
+before anything is saved.
 Ordinary recovery and encrypted backup creation remain available independently.
 The recipient rechecks the staged database before publishing a separate book.
 

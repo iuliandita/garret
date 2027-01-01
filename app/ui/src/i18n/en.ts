@@ -44,6 +44,7 @@ export const EN = {
   "transfer.export": "Export book for another device…",
   "transfer.recipient_unknown": "Check or update the receiving app before exporting for a device.",
   "transfer.recipient_schema": "The receiving app cannot open this book format. Update it first.",
+  "transfer.recipient_size": "This book is too large for the receiving app, which opens books of up to 512 MB. Nothing was exported.",
   "transfer.recipient_preset": "The receiving app cannot open this book type. Update it first.",
   "figure.insert-title": "Insert figure",
   "figure.original-warning": "The original is missing or changed. You can still edit the caption and alternative text; publication stays blocked until the original is recovered.",

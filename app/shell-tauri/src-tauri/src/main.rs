@@ -3117,7 +3117,7 @@ fn confirm_close(
     close_point: State<'_, ClosePoint>,
     paused: State<'_, MirrorPaused>,
     passing: State<'_, MirrorPassing>,
-) {
+) -> bool {
     window.state::<close_state::CloseState>().confirm(
         attempt,
         || {
@@ -3161,7 +3161,7 @@ fn confirm_close(
         || {
             let _ = window.close();
         },
-    );
+    )
 }
 
 /// The open-time scan, on its own thread.
@@ -3997,21 +3997,12 @@ fn project_book_id(store: &store::Store) -> Result<String, String> {
 /// (`APP_PROJECT`, and the `Start::Last` startup open). Borrowed from
 /// `project_open`'s own shape, which already performs the same three steps for
 /// a switch; the no-project boot borrows nothing it does not have.
-fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, registered: bool) -> OpenProject {
-    let book_id = project_book_id(&store).unwrap_or_else(|error| {
-        eprintln!("{}: {error}", project_path.display());
-        process::exit(1);
-    });
+fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, registered: bool) -> Result<OpenProject, String> {
+    let book_id = project_book_id(&store)?;
     // Same reason the store is opened before the window: a project whose
     // documents cannot be read at all is a broken file, and a window over one
     // looks exactly like a healthy run that measured nothing.
-    let words = match store.word_index() {
-        Ok(index) => index,
-        Err(e) => {
-            eprintln!("{}: cannot count the project: {e}", project_path.display());
-            process::exit(1);
-        }
-    };
+    let words = store.word_index().map_err(|e| format!("cannot count the project: {e}"))?;
     let excluded = store
         .items()
         .map(|items| store::excluded_from_book(&items))
@@ -4029,7 +4020,7 @@ fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, 
         Ok(runtime) => runtime,
         Err(error) => { eprintln!("analytics: could not start the book session: {error}"); None }
     };
-    OpenProject {
+    Ok(OpenProject {
         name: project_name(&store, project_path),
         store,
         book_id,
@@ -4040,7 +4031,7 @@ fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, 
         tracking_on: projects::read_settings(data_home).time_tracking == projects::TimeTracking::On,
         words,
         excluded,
-    }
+    })
 }
 
 fn startup_needs_choice(path: &Path, data_home: &Path) -> bool {
@@ -4105,7 +4096,14 @@ fn open_from_library(
     if path.exists() && startup_needs_choice(&path, data_home) {
         return (path, None);
     }
-    let store = open_or_exit(&path, strings, creating_default);
+    let store = if creating_default {
+        open_or_exit(&path, strings, true)
+    } else {
+        match try_open(&path, strings, false) {
+            Some(store) => store,
+            None => return (path, None),
+        }
+    };
     // ONLY on the Default branch. `try_open` also serves `Choice::Last` and
     // `Choice::Newest`, and naming there would relabel a project that has been
     // nameless since before names were recorded -- which `summarize` treats
@@ -4311,7 +4309,8 @@ fn main() {
                 pending_project = Some(p.to_path_buf());
                 None
             } else {
-                Some(open_and_prepare(open_or_exit(p, &startup_strings, false), p, &data_home, false))
+                Some(open_and_prepare(open_or_exit(p, &startup_strings, false), p, &data_home, false)
+                    .unwrap_or_else(|error| { eprintln!("{}: {error}", p.display()); process::exit(1); }))
             }
         }
         None => match startup_settings.start {
@@ -4319,8 +4318,11 @@ fn main() {
                 let (path, store) = open_from_library(&data_home, &library, &startup_strings);
                 match store {
                     None => { pending_project = Some(path); None }
-                    Some(store) => match book_open::register(&store, &path, &data_home, mirror_root.as_deref(), None) {
-                    Ok(_) => Some(open_and_prepare(store, &path, &data_home, true)),
+                    Some(store) => match book_open::register(&store, &path, &data_home, mirror_root.as_deref(), None)
+                        .and_then(|_| open_and_prepare(store, &path, &data_home, true)) {
+                    Ok(project) => Some(project),
+                    // The window still opens: the page tries this book again,
+                    // says what is wrong with it and offers the Library.
                     Err(error) => {
                         eprintln!("{}: {error}", path.display());
                         pending_project = Some(path);
@@ -5271,6 +5273,20 @@ mod tests {
         assert!(startup_needs_choice(&copy, home.path()));
         assert!(!startup_needs_choice(&original, home.path()));
         assert_eq!(before, std::fs::read(&copy).unwrap());
+    }
+
+    #[test]
+    fn a_book_with_a_damaged_document_is_reported_instead_of_ending_the_launch() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("book.db");
+        let store = store::Store::open(&path).unwrap();
+        store.ensure_starter_structure(&super::strings::Strings::english()).unwrap();
+        drop(store);
+        rusqlite::Connection::open(&path).unwrap()
+            .execute("UPDATE doc SET body = CAST(x'FFFE' AS TEXT)", []).unwrap();
+        let store = store::Store::open(&path).unwrap();
+        let error = super::open_and_prepare(store, &path, home.path(), true).err().unwrap();
+        assert!(error.contains("cannot count the project"), "{error}");
     }
 
     #[test]

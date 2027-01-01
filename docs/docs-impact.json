@@ -15,40 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored format changes",
+      "migration": "",
       "no_impact": "",
-      "note": "closing a book, paused scene pictures and recovery checks are described",
-      "source_sha256": "4be05cae8ea2d46555fc631a38a8e06411391a024c64659e73da085e50544194"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored format changes",
+      "migration": "",
       "no_impact": "",
-      "note": "closing a book, paused scene pictures and recovery checks are described",
-      "source_sha256": "7eb1bfa07c27a42bb9c5c713811886ae1212d8b5f9cb8a90ac436eb7f0ccdf8a"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "60a47efb2e254e3d36fbb9c4de5b24c84331d1982611fb8f4f5b95227b75c974"
     },
     "encryption": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
+      },
       "migration": "",
-      "no_impact": "syn is used only while compiling; the built application and its formats do not change.",
-      "note": "syn is used only while compiling; the built application and its formats do not change.",
-      "source_sha256": "62613e3b6b8cd355531cbeed2c55032e21ab4fc476e1888dd0fb1c171e05a7c6"
+      "no_impact": "",
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored format changes",
+      "migration": "",
       "no_impact": "",
-      "note": "closing a book, paused scene pictures and recovery checks are described",
-      "source_sha256": "4b75b77e87c75bea7c2fe8aebeab6a523f9049996d29229b893a5135c15ad40f"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "66bf8dad9e66b82577efa9d145c0f32e10865ded1ebaa06eae01511a0805f5c2"
     },
     "native-packaging": {
       "breaking": "none",
@@ -61,21 +63,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored format changes",
+      "migration": "",
       "no_impact": "",
-      "note": "closing a book, paused scene pictures and recovery checks are described",
-      "source_sha256": "9b621df122859e7a65edab3df224bbdf84030a1ee67a41eaf88c785b3cef601d"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "31471019be13a7f754ec14b83680be36eda4ddd9d5cb2f18e0bf8bef32c9039f"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored format changes",
+      "migration": "",
       "no_impact": "",
-      "note": "closing a book, paused scene pictures and recovery checks are described",
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
       "source_sha256": "ffc19e71259f78883455ff12d25ec5a105ce76fea679b32dc80c69ace53568da"
     }
   },

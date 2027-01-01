@@ -317,7 +317,7 @@ fn append(builder: &mut tar::Builder<impl Write>, path: &Path, name: &str, max: 
     Ok(())
 }
 
-fn write_cipher(bundle: &Path, out: &Path, key: &Identity) -> Result<(), String> {
+fn write_cipher(bundle: &Path, out: &Path, key: &Identity, limit: u64) -> Result<(), String> {
     let assets = backup_bundle::verified_payload(bundle)
         .map_err(|e| format!("only complete bundles can be encrypted: {e}"))?;
     let research_assets = backup_bundle::verified_research_payload(bundle)?;
@@ -332,6 +332,7 @@ fn write_cipher(bundle: &Path, out: &Path, key: &Identity) -> Result<(), String>
         total = total.checked_add(safe_file(&path, max)?.metadata().map_err(|_| "bundle file metadata unreadable")?.len())
             .ok_or("bundle payload size overflow")?;
         if total > TOTAL_LIMIT { return Err("bundle too large for encrypted archive".into()); }
+        if total > limit { return Err("recipient_size".into()); }
     }
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -540,8 +541,12 @@ pub(crate) fn extract_checked(cipher: &Path, key: &Identity, stage: &Path, max_c
 /// Create an independently decrypted and verified archive at a private path.
 /// The caller owns publication and keeps the stage until the provider is done.
 pub(crate) fn write_verified_cipher(bundle: &Path, cipher: &Path, key: &Identity) -> Result<(), String> {
+    write_verified_within(bundle, cipher, key, TOTAL_LIMIT)
+}
+
+fn write_verified_within(bundle: &Path, cipher: &Path, key: &Identity, limit: u64) -> Result<(), String> {
     let parent = backup_bundle::folder_of(cipher).ok_or("encrypted archive has no staging parent")?;
-    write_cipher(bundle, cipher, key)?;
+    write_cipher(bundle, cipher, key, limit)?;
     let check = Builder::new().prefix("encrypted-check-").tempdir_in(parent)
         .map_err(|_| "encrypted verification staging unavailable")?;
     extract_verified_bundle(cipher, key, check.path())?;
@@ -576,11 +581,11 @@ fn publish_cipher_noclobber(
 }
 
 #[cfg(not(target_os = "android"))]
-fn publish_bundle(bundle: &Path, dest: &Path, key: &Identity, temp: &Stage, owned_snapshot: bool) -> Result<ArchiveInfo, String> {
+fn publish_bundle(bundle: &Path, dest: &Path, key: &Identity, temp: &Stage, owned_snapshot: bool, limit: u64) -> Result<ArchiveInfo, String> {
     if fs::symlink_metadata(dest).is_ok() { return Err("encrypted archive destination already exists".into()); }
     let parent = backup_bundle::folder_of(dest).ok_or("encrypted archive destination has no parent")?;
     let cipher = temp.path().join("cipher.age");
-    write_verified_cipher(bundle, &cipher, key)?;
+    write_verified_within(bundle, &cipher, key, limit)?;
     if owned_snapshot {
         fs::remove_dir_all(bundle).map_err(|_| "private snapshot cleanup failed before publication")?;
         backup_bundle::sync_directory(temp.path())?;
@@ -635,12 +640,24 @@ fn finish_stage<T>(temp: Stage, result: Result<T, String>) -> Result<T, String> 
 pub fn create_from_bundle(bundle: &Path, dest: &Path, key: &Identity, data_home: &Path) -> Result<ArchiveInfo, String> {
     dest.parent().ok_or("encrypted archive destination has no parent")?;
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
-    let result = publish_bundle(bundle, dest, key, &temp, false);
+    let result = publish_bundle(bundle, dest, key, &temp, false, TOTAL_LIMIT);
     finish_stage(temp, result)
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn create_from_project(source: &Path, dest: &Path, key: &Identity, data_home: &Path) -> Result<ArchiveInfo, String> {
+    create_limited(source, dest, key, data_home, TOTAL_LIMIT)
+}
+
+/// Refuses a book the receiving device would refuse, before writing anything
+/// at the destination.
+#[cfg(not(target_os = "android"))]
+pub fn create_for_device(source: &Path, dest: &Path, key: &Identity, data_home: &Path) -> Result<ArchiveInfo, String> {
+    create_limited(source, dest, key, data_home, crate::recipient_compatibility::PAYLOAD_LIMIT)
+}
+
+#[cfg(not(target_os = "android"))]
+fn create_limited(source: &Path, dest: &Path, key: &Identity, data_home: &Path, limit: u64) -> Result<ArchiveInfo, String> {
     dest.parent().ok_or("encrypted archive destination has no parent")?;
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
     let result = (|| {
@@ -648,7 +665,7 @@ pub fn create_from_project(source: &Path, dest: &Path, key: &Identity, data_home
         let bundle = temp.path().join("snapshot.point");
         let written = backup_bundle::write(source, &reader, &bundle)?;
         if !written.verified { return Err(format!("complete snapshot required: {}", written.errors.join(", "))); }
-        publish_bundle(&bundle, dest, key, &temp, true)
+        publish_bundle(&bundle, dest, key, &temp, true, limit)
     })();
     finish_stage(temp, result)
 }
@@ -711,6 +728,20 @@ mod tests {
         fs::create_dir(&pictures).unwrap();
         fs::write(pictures.join("face.png"), include_bytes!("../fixtures/two-halves.png")).unwrap();
         db
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_book_too_large_for_the_receiving_device_is_refused_before_it_is_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let db = project(root.path());
+        let key = Identity::generate();
+        let dest = root.path().join("device.age");
+        let bytes = fs::metadata(&db).unwrap().len();
+        assert_eq!(create_limited(&db, &dest, &key, root.path(), bytes).unwrap_err(), "recipient_size");
+        assert!(!dest.exists());
+        create_for_device(&db, &dest, &key, root.path()).unwrap();
+        assert!(dest.exists());
     }
 
     #[cfg(not(target_os = "android"))]

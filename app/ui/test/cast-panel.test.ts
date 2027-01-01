@@ -630,6 +630,45 @@ describe("the cast panel", () => {
     expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("old");
   });
 
+  test("a save that landed is what a later failed one is compared with", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "old" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    const hold = (): void => { r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined }; };
+    hold();
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    const landFirst = land;
+    hold();
+    type(el<HTMLTextAreaElement>("cast-summary"), "old");
+    el<HTMLButtonElement>("cast-save").click();
+    entryNamed("Zoya").click();
+    landFirst();
+    await settle();
+    r.fail.save = true;
+    land();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(true);
+  });
+
+  test("text cancelled during its save does not come back as a draft", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "old" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    el<HTMLButtonElement>("cast-cancel").click();
+    entryNamed("Zoya").click();
+    land();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
   test("a save that lands after the panel closed leaves nothing unsaved", async () => {
     const r = rig([member({ id: "a", name: "Ilse" })]);
     let land = (): void => undefined;

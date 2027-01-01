@@ -610,6 +610,59 @@ describe("createLibrary", () => {
     });
   });
 
+  async function dirtyMembership(r: Rig): Promise<HTMLInputElement> {
+    r.currentPath = "/lib/a.db";
+    r.answer = overview([book(), book({ path: "/lib/b.db", name: "B" })]);
+    r.library.open();
+    await flush();
+    document.getElementById("library-membership-open")?.click();
+    await flush();
+    const choice = document.querySelector<HTMLSelectElement>("#library-membership select")!;
+    choice.value = "__new__";
+    choice.dispatchEvent(new Event("change", { bubbles: true }));
+    const name = document.querySelector<HTMLInputElement>("#library-membership input")!;
+    name.value = "Harbour";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    return name;
+  }
+  const openOther = (): void => document.querySelector<HTMLElement>('[data-path="/lib/b.db"]')!.click();
+
+  test("another book does not open over an unsaved membership draft", async () => {
+    const r = rig();
+    const name = await dirtyMembership(r);
+    openOther();
+    await flush();
+    expect(r.opened).toEqual([]);
+    expect(document.getElementById("library-membership-discard")).not.toBeNull();
+    expect(name.isConnected && name.value).toBe("Harbour");
+  });
+
+  test("a membership draft cannot change while it is being saved", async () => {
+    let finish: (error?: Error) => void = () => {};
+    const r = rig({ saveMembership: () => new Promise((resolve, reject) => {
+      finish = (error) => error ? reject(error) : resolve({ version: 1, series: null, universe: null });
+    }) });
+    const name = await dirtyMembership(r);
+    const save = document.querySelector<HTMLButtonElement>("#library-membership > button")!;
+    save.click();
+    expect(name.disabled).toBe(true);
+    openOther();
+    document.getElementById("library")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(r.opened).toEqual([]);
+    expect(document.getElementById("library-membership-discard")).toBeNull();
+    finish(new Error("full"));
+    await flush();
+    expect(name.disabled).toBe(false);
+    expect(r.notices).toHaveLength(1);
+    save.click();
+    finish();
+    await flush();
+    expect(document.getElementById("library-membership")!.hidden).toBe(true);
+    openOther();
+    await flush();
+    expect(r.opened).toEqual(["/lib/b.db"]);
+  });
+
   test("summary reads saved books sequentially and a close drops a late answer", async () => {
     const r = rig();
     r.currentPath = "/lib/a.db";

@@ -498,6 +498,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   let summaryOpen = deps.showSummary !== false;
   let editorOpen = false;
   let editorDirty = false;
+  let savingMembership = false;
   let editingPath = "";
   let membershipGeneration = 0;
   let summaryGeneration = 0;
@@ -563,7 +564,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   function close(toEditor = false): void {
-    if (!isOpen || creatingBook || openingBook) return;
+    if (!isOpen || creatingBook || openingBook || savingMembership) return;
     if (editorOpen && editorDirty) { showDiscard(); return; }
     const restoreFocus = !toEditor || document.activeElement === root;
     finishEditorClose(false);
@@ -621,6 +622,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   function requestEditorClose(): void {
+    if (savingMembership) return;
     if (editorDirty) showDiscard();
     else finishEditorClose();
   }
@@ -738,17 +740,27 @@ export function createLibrary(deps: LibraryDeps): Library {
       save.textContent = t("library.membership.save");
       save.addEventListener("click", async () => {
         if (deps.currentPath() !== editingPath) { deps.onNotice(t("library.membership.changed")); return; }
-        save.disabled = true;
+        // Only what is on screen now is saved, so nothing may change until it is.
+        const controls = [...membershipPanel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input,select,button")];
+        const edit = { series: series.read(), universe: universe.read() };
+        savingMembership = true;
+        for (const control of controls) control.disabled = true;
+        const settle = (): void => {
+          savingMembership = false;
+          for (const control of controls) control.disabled = false;
+        };
         try {
-          await deps.saveMembership(view.generation, { series: series.read(), universe: universe.read() });
+          await deps.saveMembership(view.generation, edit);
+          settle();
           if (!current()) return;
           editorDirty = false;
           finishEditorClose();
           deps.onDone(t("library.membership.saved"));
           await refresh();
         } catch (error: unknown) {
+          if (savingMembership) { settle(); save.focus(); }
           if (current()) deps.onNotice(messageOf(error));
-        } finally { save.disabled = false; }
+        }
       });
       const cancel = document.createElement("button");
       cancel.type = "button";
@@ -1326,7 +1338,9 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   async function openBook(path: string, control: HTMLElement, name: string): Promise<void> {
-    if (openingBook || creatingBook) return;
+    if (openingBook || creatingBook || savingMembership) return;
+    // The draft belongs to the book being left.
+    if (editorOpen && editorDirty) { showDiscard(); return; }
     openingBook = true;
     paintBusy();
     const operationGeneration = generation;
@@ -1345,7 +1359,8 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   async function createBook(name: string, preset: ProjectPreset): Promise<void> {
-    if (creatingBook || openingBook || name === "") return;
+    if (creatingBook || openingBook || savingMembership || name === "") return;
+    if (editorOpen && editorDirty) { showDiscard(); return; }
     creatingBook = true;
     paintBusy();
     const operationGeneration = generation;

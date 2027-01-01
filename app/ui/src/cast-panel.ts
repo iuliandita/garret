@@ -793,6 +793,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
   /** Saves on their way to the store, by member. Until one lands, what the
    *  store holds is not known, so nothing typed can be called saved. */
   const saving = new Map<string, number>();
+  /** The latest save that landed, by member. */
+  const landed = new Map<string, number>();
   function saveEnded(id: string): void {
     const left = (saving.get(id) ?? 1) - 1;
     if (left > 0) saving.set(id, left);
@@ -808,7 +810,12 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
   /** Hold what the form currently says, so selecting away does not discard it. */
   function stash(): void {
     if (editing === null) return;
-    drafts.set(editing, readForm());
+    const draft = unsavedDraft(editing);
+    if (draft === undefined) {
+      drafts.delete(editing);
+      return;
+    }
+    drafts.set(editing, draft);
     dropIfStored(editing, [...members, ...deletedMembers].find((m) => m.id === editing));
   }
 
@@ -1115,6 +1122,12 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       .then(async (saved) => {
         saveEnded(id);
         if (destroyed) return;
+        // Also when the panel moved on: this is what the store now holds, and
+        // what a later failed save has to be compared with.
+        if (mine > (landed.get(id) ?? 0)) {
+          landed.set(id, mine);
+          members = members.map((m) => (m.id === id ? saved : m));
+        }
         if (mine !== generation) {
           // The panel was closed or moved on. What was sent is still saved.
           const held = drafts.get(id);
@@ -1130,7 +1143,6 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
           const draft = unsavedDraft(id);
           return draft !== undefined && !sameDraft(draft, form);
         };
-        members = members.map((m) => (m.id === id ? saved : m));
         if (!typedSince()) drafts.delete(id);
         else if (editing === id) stash();
         deps.onDone(t("cast.done.saved", { name: saved.name }));

@@ -1,5 +1,5 @@
 import { askUpgrade } from "./upgrade-prompt";
-import { failureDetail, localizedInvoke } from "./command-error";
+import { commandFailureMessage, failureDetail, localizedInvoke } from "./command-error";
 import { createPrivacyStartupInvoke, waitForPrivacyUnlock, type PrivacyStatus } from "./privacy";
 // app/ui/src/main.ts
 // Page assembly and the soak loop. Mode comes from the HOST at runtime, not
@@ -140,6 +140,10 @@ interface CycleRecord {
   partial: boolean;
 }
 
+/** What a failed startup still has to close: the book, if it got that far. */
+let started: MountedProject | undefined;
+let closeWired = false;
+
 async function main(): Promise<void> {
   document.documentElement.lang = messages.locale;
   const transport = window.__TAURI__?.core.invoke;
@@ -271,6 +275,7 @@ async function main(): Promise<void> {
   // renders.
   showProjectLoading(true);
   let mounted: MountedProject;
+  let openFailure: unknown;
   try {
     // An empty `projectPath` is the no-project boot: the empty
     // workspace stands in for a book rather than throwing, `mountProject`'s
@@ -279,9 +284,20 @@ async function main(): Promise<void> {
       projectPath === ""
         ? mountEmpty({ openLibrary: () => libraryHandle?.open() })
         : await mountAt(window.__appGeneration ?? 1);
+  } catch (error: unknown) {
+    if (run !== "interactive" || projectPath === "") throw error;
+    // Only over a clean page. A manuscript that got as far as the screen would
+    // stay there, editable, under the next one.
+    if (document.querySelector("#nav > *, #editor .ProseMirror") !== null) throw error;
+    // The book opens first at every launch, so a writer who cannot get past it
+    // could never reach another one.
+    openFailure = error ?? new Error("the book could not be mounted");
+    window.__appSink?.({ ready: false, error: String(error) });
+    mounted = mountEmpty({ openLibrary: () => libraryHandle?.open() });
   } finally {
     showProjectLoading(false);
   }
+  started = mounted;
   const {
     navigator,
     editor,
@@ -302,13 +318,13 @@ async function main(): Promise<void> {
     // below destructured `mounted` into consts, which is safe precisely because
     // it returns before any switcher exists: a soak never switches projects.
     let current = mounted;
-    let currentPath = projectPath;
+    let currentPath = openFailure === undefined ? projectPath : "";
     let currentGeneration = window.__appGeneration ?? 1;
     // "project" is the earlier placeholder, overwritten below the instant
     // `project_current` answers; at an empty boot nothing ever answers, so an
     // empty boot starts on the empty string instead, which is what a real
     // switch's own name updates land on top of just the same.
-    let currentName = projectPath === "" ? "" : "project";
+    let currentName = currentPath === "" ? "" : "project";
     let preferenceClose: Pick<Preferences, "prepareClose" | "cancelClose"> | undefined;
 
     const prepareArchive = async (purpose: "archive" | "mirror" = "archive"): Promise<number> => {
@@ -342,8 +358,13 @@ async function main(): Promise<void> {
         throw new Error("page shell is missing #nav-header: index.html and main.ts disagree");
       }
       const opened = (await invoke("project_current")) as ProjectSummary | null;
-      currentPath = opened?.path ?? currentPath;
-      currentName = opened?.name ?? currentName;
+      if (openFailure === undefined) {
+        currentPath = opened?.path ?? currentPath;
+        currentName = opened?.name ?? currentName;
+      } else {
+        const error = commandFailureMessage(openFailure, `${failureDetail(openFailure)}\n${projectPath}`);
+        current.raiseNotice(t(opened ? "switch.error.closed" : "switch.error.closed-unnamed", { name: opened?.name ?? "", error }));
+      }
 
       // Keep an empty boot hidden; an open book's list is loaded after the
       // persistent panel mounts so a failed read cannot abort the whole page.
@@ -482,7 +503,7 @@ async function main(): Promise<void> {
             return await invoke("encrypted_archive_create", { expectedGeneration: await prepareArchive(), forDevice: true, recipient: recipient || null }) as { file: string; recipient: string; encrypted: true } | null;
           } catch (error) {
             const key = failureDetail(error);
-            if (["recipient_unknown", "recipient_schema", "recipient_preset"].includes(key)) throw new Error(t(`transfer.${key}`));
+            if (["recipient_unknown", "recipient_schema", "recipient_preset", "recipient_size"].includes(key)) throw new Error(t(`transfer.${key}`));
             throw error;
           }
         },
@@ -555,7 +576,7 @@ async function main(): Promise<void> {
       // unconditionally, before this line runs, so with nothing open they
       // would otherwise sit beside `library.no-book`'s sentence naming a
       // leftover project and offering a Cast panel with nothing in it.
-      switcher.setBookOpen(projectPath !== "");
+      switcher.setBookOpen(currentPath !== "");
 
       // The library screen: built once, beside the switcher, as
       // application chrome that outlives any one project. `menu-library`
@@ -1000,6 +1021,7 @@ async function main(): Promise<void> {
           "#library, #editor .ProseMirror, #empty-open-library, #app-menu",
         ),
       });
+      closeWired = true;
       const lifecycleReady = await wireLifecycle({
         // An accessor, not the mounted session: a project switch replaces it,
         // and a lifecycle handler holding the original would drain the store of
@@ -1035,6 +1057,7 @@ async function main(): Promise<void> {
       if (lifecycleReady) await invoke?.("privacy_ready");
     }
     startup?.complete();
+    if (openFailure !== undefined) return;
     // Only when the harness asked for a sink. A human's launch has none, so
     // this is silent; the hand test uses it to know the window is up.
     window.__appSink?.({
@@ -1368,7 +1391,38 @@ void main().catch((err: unknown) => {
   // Built by hand rather than through the banner unit: that unit belongs to a
   // mounted project, and the case here is that no project mounted.
   showStartupFailure(String(err));
+  if (!closeWired) wireFailedClose();
 });
+
+/** The host keeps the window until the page answers a close request, and a
+ *  failed startup never got to install the ordinary answer. */
+function wireFailedClose(): void {
+  const invoke = window.__TAURI__?.core.invoke;
+  const closePrompt = createClosePrompt({ container: document.body });
+  void wireLifecycle({
+    session: {
+      flushPending: () => started?.session?.flushPending() ?? Promise.resolve(),
+      failed: () => started?.flusher?.failed() ?? false,
+      dirtyCount: () => started?.flusher?.dirtyCount() ?? 0,
+    },
+    invoke,
+    listen: window.__TAURI__?.event?.listen,
+    addWindowListener: (type, cb) => window.addEventListener(type, cb),
+    addDocumentListener: (type, cb) => document.addEventListener(type, cb),
+    isHidden: () => document.hidden,
+    privacyLocked: async () => {
+      if (!invoke) return false;
+      const status = await invoke("privacy_status") as PrivacyStatus;
+      return status.locked || status.recovery;
+    },
+    drafts: {
+      pending: () => started?.reviewPending() ?? false,
+      prepareClose: async () => await started?.prepareToLeave() ?? true,
+      cancelClose: () => started?.cancelLeave(),
+    },
+    promptUnsavedClose: (dirtyCount) => closePrompt.open(dirtyCount),
+  });
+}
 
 /** The last-resort surface. Nothing else is on screen and nothing else will be.
  *

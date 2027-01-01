@@ -47,12 +47,33 @@ pub(crate) enum Claim {
 /// is that two different libraries get two different names and one library
 /// gets the same name on every launch.
 fn library_key(data_home: &Path) -> u64 {
+    let data_home = resolved(data_home);
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in data_home.as_os_str().as_encoded_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
+}
+
+/// One spelling for one folder: a trailing slash or a linked parent must not
+/// look like another library. A folder that does not exist yet is resolved from
+/// its nearest existing parent, so creating it does not change the answer.
+fn resolved(data_home: &Path) -> PathBuf {
+    for existing in data_home.ancestors() {
+        if let Ok(real) = existing.canonicalize() {
+            let mut whole = real;
+            // Nothing past here exists, so no link can change what `..` means.
+            for part in data_home.strip_prefix(existing).into_iter().flat_map(Path::components) {
+                match part {
+                    std::path::Component::ParentDir => { whole.pop(); }
+                    part => whole.push(part),
+                }
+            }
+            return whole;
+        }
+    }
+    data_home.components().collect()
 }
 
 /// `<runtime_dir>/cc.local.app-<key>.sock`.
@@ -358,6 +379,23 @@ mod tests {
         let b = socket_path(run, Path::new("/tmp/rig/data"));
         assert_ne!(a, b);
         assert_eq!(a, socket_path(run, Path::new("/home/a/.local/share")));
+    }
+
+    #[test]
+    fn one_library_keeps_its_socket_however_its_folder_is_written() {
+        let run = Path::new("/run/user/1000");
+        let root = tempdir().unwrap();
+        let home = root.path().join("data/share");
+        let before = socket_path(run, &home);
+        let roundabout = root.path().join("missing/../data/share");
+        assert_eq!(socket_path(run, &roundabout), before);
+        std::fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(root.path().join("data"), root.path().join("link")).unwrap();
+        let mut slash = home.clone().into_os_string();
+        slash.push("/");
+        for spelling in [home.clone(), PathBuf::from(slash), root.path().join("data/./share"), root.path().join("link/share")] {
+            assert_eq!(socket_path(run, &spelling), before, "{}", spelling.display());
+        }
     }
 
     #[test]

@@ -39,6 +39,7 @@ export const DE = {
   "transfer.export": "Buch für ein anderes Gerät exportieren…",
   "transfer.recipient_unknown": "Prüfen oder aktualisieren Sie die Empfänger-App vor dem Geräteexport.",
   "transfer.recipient_schema": "Die Empfänger-App kann dieses Buchformat nicht öffnen. Aktualisieren Sie sie zuerst.",
+  "transfer.recipient_size": "Dieses Buch ist zu groß für die Empfänger-App, die Bücher bis 512 MB öffnet. Es wurde nichts exportiert.",
   "transfer.recipient_preset": "Die Empfänger-App kann diesen Buchtyp nicht öffnen. Aktualisieren Sie sie zuerst.",
   "figure.insert-title": "Abbildung einfügen",
   "figure.original-warning": "Die Originaldatei fehlt oder wurde geändert. Bildunterschrift und Alternativtext bleiben bearbeitbar; die Veröffentlichung bleibt bis zur Wiederherstellung gesperrt.",
