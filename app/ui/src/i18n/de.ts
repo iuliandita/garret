@@ -1084,6 +1084,8 @@ export const DE = {
   "find.summary.truncated": "{shown} von {total} Treffern für „{query}“ werden gezeigt.",
   "find.summary.one": "{count} Treffer für „{query}“.",
   "find.summary.other": "{count} Treffer für „{query}“.",
+  "find.summary.skipped.one": "{count} Dokument konnte nicht gelesen werden und wurde nicht durchsucht.",
+  "find.summary.skipped.other": "{count} Dokumente konnten nicht gelesen werden und wurden nicht durchsucht.",
   "find.result.label.title": "{title}, {kind}, Treffer im Titel",
   "find.result.label": "{title}, {kind}: {snippet}",
   "find.refuse.no-query": "Tippen Sie oben ein, wonach gesucht werden soll, und dann Ersetzen.",
@@ -1109,6 +1111,7 @@ export const DE = {
   "find.spanning.verb.one": "blieb",
   "find.spanning.verb.other": "blieben",
   "find.replacing": "Wird im ganzen Manuskript ersetzt…",
+  "find.error.unsearched": "Ihre letzten Änderungen konnten nicht gespeichert werden, deshalb wurde das Buch nicht durchsucht.",
   "find.error.unsaved": "Ihre letzten Änderungen konnten nicht gespeichert werden. Es wurde nichts ersetzt.",
   "find.error.replace-book": "Im ganzen Manuskript konnte nicht ersetzt werden: {error}",
 
@@ -1583,6 +1586,8 @@ export const DE = {
   "export.done": "{format} nach {path} exportiert",
   "export.done.xmlCharacters.one": "{count} unsichtbares Steuerzeichen ersetzt oder entfernt, das EPUB- und Word-Dateien nicht enthalten können; Ihr Manuskript bleibt unverändert.",
   "export.done.xmlCharacters.other": "{count} unsichtbare Steuerzeichen ersetzt oder entfernt, die EPUB- und Word-Dateien nicht enthalten können; Ihr Manuskript bleibt unverändert.",
+  "export.done.unreadable.one": "Der gespeicherte Text von {titles} konnte nicht gelesen werden und fehlt in der Datei.",
+  "export.done.unreadable.other": "Der gespeicherte Text von {count} Seiten konnte nicht gelesen werden und fehlt in der Datei: {titles}.",
   "export.done.assets": "Geben Sie die Markdown-Datei zusammen mit dem benachbarten Ordner assets weiter.",
   "export.done.underlined.one":
     "{format} nach {path} exportiert. {format} kennt kein Unterstrichen, {count} unterstrichene Stelle wurde deshalb als einfacher Text geschrieben.",
@@ -1884,6 +1889,7 @@ export const DE = {
   "timeline.card.field.title": "Titel",
   "timeline.card.field.at": "Tag",
   "timeline.card.field.until": "Bis (optional)",
+  "timeline.day.whole": "Geben Sie eine ganze Zahl ein.",
   "timeline.card.tracks.required": "Wählen Sie mindestens eine Spur.",
   "timeline.card.field.tracks": "Spuren",
   "timeline.card.field.scene": "Szene",

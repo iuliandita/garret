@@ -2186,7 +2186,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           }
         }
       },
-      drain: () => flusher.drain(),
+      drain: async () => {
+        await flusher.drain();
+        // The search reads the saved book, which is missing what was typed.
+        if (flusher.failed() || persistError !== null) throw new Error(t("find.error.unsearched"));
+      },
       find: async (query, limit) =>
         (await invoke("project_find", { query, limit })) as FindResults,
       // Straight through the navigator's own activation path rather than a

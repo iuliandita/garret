@@ -20,6 +20,7 @@ import { placeBubble, type Rect } from "./bubble-placement";
 import { isOpenableType } from "./open";
 import { matchItems, type QuickOpenItem } from "./quick-open";
 import { calendarDate, type TimelineBranch, type TimelineCalendar, type TimelineEvent, type TimelineTrack } from "./timeline-model";
+import { isBlank, wholeNumber } from "./whole-number";
 import type { CastMemberRow } from "./cast-panel";
 
 export interface TimelineCardDeps {
@@ -87,7 +88,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
   let currentEvent: TimelineEvent | null = null;
   let currentTracks: readonly TimelineTrack[] = [];
   /** The form on screen: what it changes, and the save behind its button. */
-  let form: { changes(): EventPatch; save(): boolean } | null = null;
+  let form: { edited(): boolean; save(): boolean } | null = null;
   let armed = false;
   let destroyed = false;
 
@@ -251,6 +252,11 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     untilInput.value = ev.until === null ? "" : String(ev.until);
     untilLabel.append(untilInput);
     formEl.append(untilLabel);
+    const dayError = document.createElement("p");
+    dayError.className = "timeline-card-error";
+    dayError.setAttribute("role", "alert");
+    dayError.hidden = true;
+    formEl.append(dayError);
 
     const trackFieldset = document.createElement("fieldset");
     const trackLegend = document.createElement("legend");
@@ -426,15 +432,12 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
     panel.append(formEl);
     const initial = values();
-    form = { changes, save };
+    form = { edited: () => wrongDay() !== undefined || Object.keys(changes()).length > 0, save };
     place(anchor, pane);
     titleInput.focus();
     titleInput.select();
 
     function values(): Omit<TimelineEvent, "id"> {
-      const at = Number.parseInt(atInput.value, 10);
-      const untilRaw = untilInput.value.trim();
-      const until = untilRaw === "" ? null : Number.parseInt(untilRaw, 10);
       const tracks = trackBoxes.filter((b) => b.checked).map((b) => b.dataset.trackId!);
       // A deleted character has no box here. Keeping the link lets a restore
       // bring the character back to the event.
@@ -445,9 +448,8 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       ];
       return {
         title: titleInput.value,
-        // Past the safe range a day and the one after it are the same number.
-        at: Number.isSafeInteger(at) ? at : ev.at,
-        until: until === null || Number.isSafeInteger(until) ? until : ev.until,
+        at: wholeNumber(atInput) ?? ev.at,
+        until: isBlank(untilInput) ? null : wholeNumber(untilInput) ?? ev.until,
         tracks,
         branch: branchSelect.value === "" ? null : branchSelect.value,
         scene: sceneChoice,
@@ -455,6 +457,9 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
         note: noteInput.value,
       };
     }
+
+    const wrongDay = (): HTMLInputElement | undefined => [atInput, untilInput]
+      .find((input) => wholeNumber(input) === null && !(input === untilInput && isBlank(input)));
 
     /** Only the fields the writer changed, so each undo step is a real one. */
     function changes(): EventPatch {
@@ -467,6 +472,13 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
     function save(): boolean {
       if (currentEvent === null) return true;
+      const wrong = wrongDay();
+      dayError.hidden = wrong === undefined;
+      if (wrong !== undefined) {
+        dayError.textContent = t("timeline.day.whole");
+        wrong.focus();
+        return false;
+      }
       const patch = changes();
       // An event on no track is on no lane, and could never be opened again.
       if (trackBoxes.length > 0 && !trackBoxes.some((b) => b.checked)) {
@@ -485,7 +497,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     }
   }
 
-  const hasUnsaved = (): boolean => form !== null && Object.keys(form.changes()).length > 0;
+  const hasUnsaved = (): boolean => form !== null && form.edited();
   const commit = (): boolean => !hasUnsaved() || form!.save();
 
   function close(): void {

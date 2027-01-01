@@ -807,6 +807,21 @@ describe("mountTimeline", () => {
       m.destroy();
     });
 
+    test("a branch is not forked at a day that is not a whole number", () => {
+      const { mount: m, dirty } = mount(branchBody());
+      [...container.querySelectorAll<HTMLButtonElement>("#timeline-toolbar button")].find((b) => b.textContent === "+ Branch")!.click();
+      const dialog = document.getElementById("timeline-branch-form")!;
+      const at = dialog.querySelector<HTMLInputElement>("input[type=number]")!;
+      const create = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Create")!;
+      at.value = "3.5";
+      create.click();
+      expect([dialog.hidden, dirty.length]).toEqual([false, 0]);
+      at.value = "3";
+      create.click();
+      expect([dialog.hidden, JSON.parse(dirty[0]!).branches.at(-1).forkAt]).toEqual([true, 3]);
+      m.destroy();
+    });
+
     test("draws a lane group under the main lanes with the header sentence", () => {
       const { mount: m } = mount(branchBody());
       const group = container.querySelector(".timeline-branch-group");

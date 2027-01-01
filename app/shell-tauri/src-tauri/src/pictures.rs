@@ -279,6 +279,17 @@ fn thumb_of(stored: &str) -> String {
     format!("{stem}{THUMB_SUFFIX}")
 }
 
+/// Whether `attach` made this name. A received book can hold any other one, and
+/// nothing derived from such a name is known to be free: `map.png` has its
+/// preview where that book's own `map.thumb.png` may be, and `FIG.png` is also
+/// `fig.png` on a disk that ignores capitals.
+fn is_own_name(stored: &str) -> bool {
+    is_stored_name(stored) && {
+        let stem = &stored[..stored.len() - 4];
+        uuid::Uuid::parse_str(stem).is_ok_and(|id| id.hyphenated().to_string() == stem)
+    }
+}
+
 /// What the first bytes of a file say it is.
 ///
 /// The PNG signature is eight bytes and is unambiguous. JPEG is `FF D8 FF`: the
@@ -917,7 +928,8 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
     // Not by comparing dates: a clock that was wrong, or a file copied with its
     // old date, would let a thumbnail vouch for a picture it was not made from.
     let made_from = stamp(&original);
-    match directory.read(&thumb_at) {
+    let cached = if is_own_name(name) { directory.read(&thumb_at) } else { Err(std::io::ErrorKind::NotFound.into()) };
+    match cached {
         Ok(cached) if made_from.is_some() && stamp_of(&cached) == made_from => return PictureView {
             state: VIEW_PRESENT.to_string(),
             data_uri: Some(format!("data:{};base64,{}", Format::Png.mime(), base64(&cached))),
@@ -934,8 +946,10 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
         Ok(bytes) => bytes,
         Err(state) => return tagged(state),
     };
-    if let Err(e) = directory.write_cache(&thumb_at, &thumb) {
-        eprintln!("pictures: could not cache {thumb_at}: {e}");
+    if is_own_name(name) {
+        if let Err(e) = directory.write_cache(&thumb_at, &thumb) {
+            eprintln!("pictures: could not cache {thumb_at}: {e}");
+        }
     }
     PictureView {
         state: VIEW_PRESENT.to_string(),
@@ -955,17 +969,14 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
 /// could not be pruned is, and far better than a delete that fails and leaves
 /// the writer's row naming a picture they asked to remove.
 ///
-/// A NAME THAT IS NOT ONE OF OURS DELETES NOTHING. `is_stored_name` is the same
-/// gate `view` takes, so a value a foreign tool wrote into that column cannot
-/// address a file this function then unlinks.
+/// A NAME THAT IS NOT ONE OF OURS DELETES NOTHING. A received book names its
+/// pictures as it likes, so another entry or a figure may use the same file. It
+/// stays, and the folder is that much larger.
 pub fn remove(dir: &Path, stored: &str) {
-    if stored.starts_with("fig-") {
+    if !is_own_name(stored) {
         return;
     }
-    let Some(thumb_at) = thumb_name(stored) else {
-        eprintln!("pictures: {stored:?} is not a picture this build wrote; nothing was deleted");
-        return;
-    };
+    let thumb_at = thumb_of(stored);
     let directory = match PictureDir::open(dir) {
         Ok(directory) => directory,
         Err(error) => {
@@ -1209,15 +1220,15 @@ mod tests {
             let root = tempdir().unwrap();
             let dir = root.path().join("book.pictures");
             std::fs::create_dir(&dir).unwrap();
-            write(&dir, "cover.png", PNG);
+            write(&dir, "01990000-0000-7000-8000-000000000001.png", PNG);
             let outside = root.path().join("outside.png");
             if !dangling {
                 std::fs::write(&outside, JPEG).unwrap();
             }
-            let cache = dir.join("cover.thumb.png");
+            let cache = dir.join("01990000-0000-7000-8000-000000000001.thumb.png");
             symlink(&outside, &cache).unwrap();
 
-            let shown = view(&dir, Some("cover.png"));
+            let shown = view(&dir, Some("01990000-0000-7000-8000-000000000001.png"));
             let unchanged = if dangling {
                 !outside.exists()
             } else {
@@ -1227,7 +1238,7 @@ mod tests {
             assert_eq!(shown.state, VIEW_UNREADABLE);
             assert_eq!(shown.data_uri, None);
             std::fs::remove_file(&cache).unwrap();
-            assert_eq!(view(&dir, Some("cover.png")).state, VIEW_PRESENT);
+            assert_eq!(view(&dir, Some("01990000-0000-7000-8000-000000000001.png")).state, VIEW_PRESENT);
             assert!(std::fs::symlink_metadata(&cache).unwrap().is_file());
         }
     }
@@ -1295,6 +1306,8 @@ mod tests {
         std::fs::create_dir(&outside).unwrap();
         write(&outside, "cover.png", PNG);
         write(&outside, "cover.thumb.png", PNG);
+        let own = format!("{}.png", uuid::Uuid::now_v7());
+        write(&outside, &own, PNG);
         let dir = root.path().join("book.pictures");
         symlink(&outside, &dir).unwrap();
         let source = write(root.path(), "source.png", JPEG);
@@ -1303,11 +1316,12 @@ mod tests {
             && dimensions(&dir, "cover.png").is_none()
             && view(&dir, Some("cover.png")).state == VIEW_UNREADABLE
             && full(&dir, Some("cover.png")).state == VIEW_UNREADABLE;
-        remove(&dir, "cover.png");
+        remove(&dir, &own);
         assert!(refused_attach && refused_reads, "linked directory was accepted");
         assert_eq!(std::fs::read(outside.join("cover.png")).unwrap(), PNG);
         assert_eq!(std::fs::read(outside.join("cover.thumb.png")).unwrap(), PNG);
-        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 2);
+        assert_eq!(std::fs::read(outside.join(&own)).unwrap(), PNG);
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 3);
     }
 
     #[cfg(unix)]
@@ -1318,9 +1332,10 @@ mod tests {
         let dir = root.path().join("book.pictures");
         std::fs::create_dir(&dir).unwrap();
         let outside = write(root.path(), "outside.png", PNG);
-        symlink(&outside, dir.join("cover.png")).unwrap();
-        symlink(root.path().join("absent.png"), dir.join("cover.thumb.png")).unwrap();
-        remove(&dir, "cover.png");
+        let name = format!("{}.png", uuid::Uuid::now_v7());
+        symlink(&outside, dir.join(&name)).unwrap();
+        symlink(root.path().join("absent.png"), dir.join(thumb_of(&name))).unwrap();
+        remove(&dir, &name);
         assert_eq!(std::fs::read(&outside).unwrap(), PNG);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
@@ -1837,6 +1852,26 @@ mod tests {
         assert!(!dir.join(thumb_name(&gone).unwrap()).exists());
         assert!(dir.join(&kept).exists());
         assert!(dir.join(thumb_name(&kept).unwrap()).exists());
+    }
+
+    #[test]
+    fn a_name_from_a_received_book_never_replaces_or_removes_another_picture() {
+        let root = tempdir().unwrap();
+        let dir = root.path().join("p.pictures");
+        std::fs::create_dir(&dir).unwrap();
+        write(&dir, "map.png", PNG);
+        write(&dir, "map.thumb.png", WIDE);
+
+        for _ in 0..2 {
+            assert_eq!(view(&dir, Some("map.png")).state, VIEW_PRESENT);
+            assert_eq!(std::fs::read(dir.join("map.thumb.png")).unwrap(), WIDE);
+        }
+        let upper = format!("{}.png", uuid::Uuid::now_v7()).to_ascii_uppercase().replace(".PNG", ".png");
+        write(&dir, &upper, PNG);
+        for name in ["map.png", &upper] {
+            remove(&dir, name);
+            assert!(dir.join(name).exists() && dir.join("map.thumb.png").exists(), "{name}");
+        }
     }
 
     #[test]

@@ -126,18 +126,21 @@ export function createStoryPanel(deps: {
   }
   const hasUnsaved = (): boolean => story !== null && !panel.hidden &&
     (title.value !== story.title || author.value !== (story.author ?? "") || status.value !== (story.state ?? ""));
+  /** Whether the open fields hold text another story must not replace. */
+  const kept = (id: string): boolean => {
+    if (!hasUnsaved()) return false;
+    if (id !== story?.id) deps.notice(t("collection.unsaved", { title: story!.title }));
+    title.focus();
+    return true;
+  };
   return {
     async open(id): Promise<void> {
-      if (busy || destroyed) return;
-      if (hasUnsaved()) {
-        if (id !== story?.id) deps.notice(t("collection.unsaved", { title: story!.title }));
-        title.focus();
-        return;
-      }
+      if (busy || destroyed || kept(id)) return;
       const request = ++epoch;
       try {
         const read = await deps.read(id);
-        if (destroyed || request !== epoch) return;
+        // Typed, or being saved, since this was asked for.
+        if (destroyed || request !== epoch || busy || kept(id)) return;
         story = read;
         originId = read.id;
         title.value = read.title;

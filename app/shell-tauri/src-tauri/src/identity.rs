@@ -263,6 +263,10 @@ pub fn read_vault(data_home: &Path) -> Result<Vault, VaultError> {
     let body = read_vault_body(file, VAULT_LIMIT).map_err(unreadable)?;
     let vault: Vault = serde_json::from_slice(&body)
         .map_err(|e| VaultError::Unreadable(format!("{}: {e}", path.display())))?;
+    // Reading what this build knows and saving it would drop the rest.
+    if vault.version > VAULT_VERSION {
+        return Err(unreadable("it was saved by a newer version of garret".into()));
+    }
     for identity in &vault.identities {
         normalize_aliases(identity.aliases.clone()).map_err(|error| {
             VaultError::Unreadable(format!("{}: identity {:?}: {error}", path.display(), identity.id))
@@ -1183,6 +1187,14 @@ mod tests {
             }
             other => panic!("an unparseable vault must fail loud, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_vault_from_a_newer_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write_vault(dir.path(), &Vault { version: VAULT_VERSION + 1, identities: vec![identity("i1", "Ada Vane")] }).unwrap();
+        let VaultError::Unreadable(why) = read_vault(dir.path()).unwrap_err();
+        assert!(why.contains("newer version"), "{why}");
     }
 
     #[test]

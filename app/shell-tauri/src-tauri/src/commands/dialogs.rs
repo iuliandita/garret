@@ -1402,16 +1402,16 @@ mod tests {
         let owner = super::PictureOwner { path: original.path.clone(), generation: 3, privacy_epoch: 9 };
         let dir = crate::pictures::dir_for(&original.path);
         std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("previous.png"), b"previous").unwrap();
+        std::fs::write(dir.join("01990000-0000-7000-8000-000000000001.png"), b"previous").unwrap();
         crate::covers::set_cover(&other.store, "front", "other.png").unwrap();
         for (project, epoch, concealed) in [(Some(&other), 9, false), (None, 9, false), (Some(&original), 10, false), (Some(&original), 9, true)] {
-            std::fs::write(dir.join("picked.png"), b"new copy").unwrap();
-            let result = super::commit_picked_picture(&owner, owner.check(project, epoch, concealed), "picked.png", |project| {
-                crate::covers::set_cover(&project.store, "front", "picked.png").map(|old| (old, ()))
+            std::fs::write(dir.join("01990000-0000-7000-8000-000000000002.png"), b"new copy").unwrap();
+            let result = super::commit_picked_picture(&owner, owner.check(project, epoch, concealed), "01990000-0000-7000-8000-000000000002.png", |project| {
+                crate::covers::set_cover(&project.store, "front", "01990000-0000-7000-8000-000000000002.png").map(|old| (old, ()))
             });
             assert!(result.is_err());
-            assert!(!dir.join("picked.png").exists());
-            assert_eq!(std::fs::read(dir.join("previous.png")).unwrap(), b"previous");
+            assert!(!dir.join("01990000-0000-7000-8000-000000000002.png").exists());
+            assert_eq!(std::fs::read(dir.join("01990000-0000-7000-8000-000000000001.png")).unwrap(), b"previous");
             assert_eq!(crate::covers::cover_of(&other.store, "front").unwrap().as_deref(), Some("other.png"));
             assert_eq!(crate::covers::cover_of(&original.store, "front").unwrap(), None);
         }
@@ -1427,21 +1427,21 @@ mod tests {
         let owner = super::PictureOwner { path: project.path.clone(), generation: 3, privacy_epoch: 9 };
         let dir = crate::pictures::dir_for(&project.path);
         std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("previous.png"), b"previous").unwrap();
-        std::fs::write(dir.join("picked.png"), b"new copy").unwrap();
-        crate::covers::set_cover(&project.store, "front", "previous.png").unwrap();
-        super::commit_picked_picture(&owner, owner.check(Some(&project), 9, false), "picked.png", |project| {
-            assert!(dir.join("previous.png").exists());
-            crate::covers::set_cover(&project.store, "front", "picked.png").map(|old| (old, ()))
+        std::fs::write(dir.join("01990000-0000-7000-8000-000000000001.png"), b"previous").unwrap();
+        std::fs::write(dir.join("01990000-0000-7000-8000-000000000002.png"), b"new copy").unwrap();
+        crate::covers::set_cover(&project.store, "front", "01990000-0000-7000-8000-000000000001.png").unwrap();
+        super::commit_picked_picture(&owner, owner.check(Some(&project), 9, false), "01990000-0000-7000-8000-000000000002.png", |project| {
+            assert!(dir.join("01990000-0000-7000-8000-000000000001.png").exists());
+            crate::covers::set_cover(&project.store, "front", "01990000-0000-7000-8000-000000000002.png").map(|old| (old, ()))
         }).unwrap();
-        assert_eq!(crate::covers::cover_of(&project.store, "front").unwrap().as_deref(), Some("picked.png"));
-        assert_eq!(std::fs::read(dir.join("picked.png")).unwrap(), b"new copy");
-        assert!(!dir.join("previous.png").exists());
-        std::fs::write(dir.join("failed.png"), b"failed new copy").unwrap();
-        let result: Result<(), String> = super::commit_picked_picture(&owner, owner.check(Some(&project), 9, false), "failed.png", |_| Err("write failed".into()));
+        assert_eq!(crate::covers::cover_of(&project.store, "front").unwrap().as_deref(), Some("01990000-0000-7000-8000-000000000002.png"));
+        assert_eq!(std::fs::read(dir.join("01990000-0000-7000-8000-000000000002.png")).unwrap(), b"new copy");
+        assert!(!dir.join("01990000-0000-7000-8000-000000000001.png").exists());
+        std::fs::write(dir.join("01990000-0000-7000-8000-000000000003.png"), b"failed new copy").unwrap();
+        let result: Result<(), String> = super::commit_picked_picture(&owner, owner.check(Some(&project), 9, false), "01990000-0000-7000-8000-000000000003.png", |_| Err("write failed".into()));
         assert!(result.is_err());
-        assert!(!dir.join("failed.png").exists());
-        assert!(dir.join("picked.png").exists());
+        assert!(!dir.join("01990000-0000-7000-8000-000000000003.png").exists());
+        assert!(dir.join("01990000-0000-7000-8000-000000000002.png").exists());
     }
 
     #[test]

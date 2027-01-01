@@ -265,6 +265,15 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   }
 
   function renderSummary(query: string, found: FindResults): void {
+    renderCount(query, found);
+    if (found.skipped === 0) return;
+    status.textContent = t("find.replaced.appended", {
+      said: status.textContent ?? "",
+      summary: plural("find.summary.skipped", found.skipped, { count: formatNumber(found.skipped) }),
+    });
+  }
+
+  function renderCount(query: string, found: FindResults): void {
     if (found.total === 0) {
       status.textContent = t("find.summary.none", { query });
       return;

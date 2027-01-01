@@ -519,6 +519,13 @@ passed `--json` to `export` or `restore` has to drop it. `garret import` adds
 the library could not record it. Do not import again in that case: the book is
 at the printed path.
 
+`garret export` exits with 3 when the stored text of a page could not be read,
+and names each such page on standard error. The file is still written, with the
+page's heading and nothing under it; older versions exited with 0.
+
+A pen name file (`identities.json`) saved by a newer version of garret is
+refused and left alone.
+
 ## Before upgrading
 
 Close every instance of garret. Make a separate copy of each manuscript's

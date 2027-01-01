@@ -1289,6 +1289,15 @@ describe("captured review integration", () => {
     } finally { document.documentElement.removeAttribute("data-focus"); mounted.destroy(); backdrop.remove(); clearBanners(); }
   });
 
+  test("the saved book is not searched while the text cannot be saved", async () => {
+    shell(); const h = host({ reject: ["doc_flush"] }); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); typeAt(mounted, 1, "more "); mounted.menuActions.openFind();
+      one<HTMLTextAreaElement>("#find-query").value = "more"; one("#find-run").click(); await settle(); await settle();
+      expect(h.of("project_find")).toHaveLength(0); expect(notice()).toContain("the book was not searched");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
   test("figures are not exported or shown while the text cannot be saved", async () => {
     shell(); const h = host({ reject: ["doc_flush"] }); const mounted = await mountProject(deps({ invoke: h.invoke }));
     try {

@@ -69,6 +69,7 @@ import { createTooltip, type Tooltip } from "./tooltip";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
 import { closeOnOutsideClick, escapeIsFor } from "./dismiss-outside";
 import { isContextMenuChord } from "./nav-context-menu";
+import { wholeNumber } from "./whole-number";
 import type { CastMemberRow } from "./cast-panel";
 import type { QuickOpenItem } from "./quick-open";
 
@@ -1570,7 +1571,11 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     atInput.step = "1";
     atInput.value = String(defaultAt);
     atLabel.append(atInput);
-    form.append(atLabel);
+    const atError = document.createElement("p");
+    atError.className = "timeline-card-error";
+    atError.setAttribute("role", "alert");
+    atError.hidden = true;
+    form.append(atLabel, atError);
 
     const trackLabel = document.createElement("label");
     trackLabel.textContent = t("timeline.branch.field.fork-track");
@@ -1591,8 +1596,14 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     createBtn.type = "button";
     createBtn.textContent = t("timeline.branch.create");
     createBtn.addEventListener("click", () => {
-      const at = Number.parseInt(atInput.value, 10);
-      createBranch(nameInput.value, Number.isFinite(at) ? at : defaultAt, trackSelect.value);
+      const at = wholeNumber(atInput);
+      atError.hidden = at !== null;
+      if (at === null) {
+        atError.textContent = t("timeline.day.whole");
+        atInput.focus();
+        return;
+      }
+      createBranch(nameInput.value, at, trackSelect.value);
       closeBranchForm();
     });
     const cancelBtn = document.createElement("button");

@@ -128,3 +128,26 @@ test("story fields capture their row, save before export, and stop on a failed s
     expect(focused).toEqual(["second", "second"]);
   } finally { panel.destroy(); }
 });
+
+test("text typed while the same or another story is being read stays", async () => {
+  for (const asked of ["a", "b"]) {
+    const answers: (() => void)[] = [];
+    const notices: string[] = [];
+    const panel = createStoryPanel({
+      read: (id) => new Promise((resolve) => { answers.push(() => resolve({ id, title: id, author: null, state: null, rev: 1 })); }),
+      save: async () => undefined, export: () => undefined,
+      notice: (message) => { notices.push(message); }, returnFocus: () => undefined,
+    });
+    try {
+      const first = panel.open("a");
+      answers[0]!();
+      await first;
+      const title = document.getElementById("story-title") as HTMLInputElement;
+      const second = panel.open(asked);
+      title.value = "Typed since";
+      answers[1]!();
+      await second;
+      expect([title.value, notices.length]).toEqual(["Typed since", asked === "a" ? 0 : 1]);
+    } finally { panel.destroy(); }
+  }
+});

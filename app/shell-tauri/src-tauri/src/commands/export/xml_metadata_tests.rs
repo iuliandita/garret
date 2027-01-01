@@ -25,7 +25,7 @@ fn xml_preflight_and_export_share_cleaned_blockers_and_warning_tokens() {
         assert_eq!(finding.offset, Some(0));
         assert_eq!(finding.matched, "Ada Vane");
         store.with_immediate(|store| crate::warning_history::append(store, &report, &token.token, "Intentional reference", 42)).unwrap();
-        let (_, _, _, exported, _) = render_project(&db, "Book", format, &vault, crate::strings::Strings::english()).unwrap();
+        let (_, _, _, exported, _, _) = render_project(&db, "Book", format, &vault, crate::strings::Strings::english()).unwrap();
         assert_eq!(report.warning_tokens, exported.warning_tokens);
         assert_eq!(exported.reason_history, crate::warning_history::read(&store).unwrap());
         store.with_immediate(|store| crate::warning_history::append(store, &exported, &token.token, "Still intentional", 43)).unwrap();
@@ -69,7 +69,7 @@ fn xml_scoped_author_falls_back_to_pin_and_drops_cleaned_empty_bylines() {
             if let Some(author) = author { store.set_meta(&key, author).unwrap(); } else { store.delete_meta(&key).unwrap(); }
             let pin = crate::identity::Pin { public: crate::identity::Public { name: pin_name.into(), ..Default::default() }, ..Default::default() };
             store.set_meta(crate::core_constants::PIN_KEY, &serde_json::to_string(&pin).unwrap()).unwrap();
-            let (written, _, _, report, removed) = render_scope_with(&db, "Book", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, Some(&story.id)).unwrap();
+            let (written, _, _, report, removed, _) = render_scope_with(&db, "Book", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, Some(&story.id)).unwrap();
             let xml = xml_parts(&written);
             assert_eq!(removed, 1);
             let bylines: Vec<_> = report.fields.iter().filter(|field| field.at == "title-page").map(|field| field.value.as_str()).collect();
@@ -140,7 +140,7 @@ fn xml_metadata_cleanup_covers_titles_and_identity_without_writing_the_book() {
     let book = dirty("Book");
     let before = std::fs::read(&db).unwrap();
     for format in [crate::export::Format::Epub, crate::export::Format::Docx, crate::export::Format::Markdown] {
-        let (written, _, _, preflight, removed) = render_project(&db, &book, format, &crate::identity::Vault::default(), crate::strings::Strings::new(&LOCALE)).unwrap();
+        let (written, _, _, preflight, removed, _) = render_project(&db, &book, format, &crate::identity::Vault::default(), crate::strings::Strings::new(&LOCALE)).unwrap();
         if format == crate::export::Format::Markdown {
             assert_eq!(removed, 0);
             assert!(String::from_utf8(written.bytes).unwrap().contains('\u{1}'));
@@ -178,7 +178,7 @@ fn xml_collection_cleanup_covers_whole_book_and_scoped_story_bylines() {
     store.set_meta(&key, "Au\u{1}thor\u{b}name").unwrap();
     for format in [crate::export::Format::Epub, crate::export::Format::Docx] {
         for scope in [None, Some(story.id.as_str())] {
-            let (written, _, _, _, removed) = render_scope_with(&db, "Collection", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, scope).unwrap();
+            let (written, _, _, _, removed, _) = render_scope_with(&db, "Collection", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, scope).unwrap();
             assert_eq!(removed, 4, "{format:?} {scope:?}");
             let xml = xml_parts(&written);
             assert!(xml.contains("Story title"));

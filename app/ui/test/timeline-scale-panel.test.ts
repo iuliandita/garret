@@ -118,6 +118,18 @@ describe("createTimelineScalePanel", () => {
     expect(panel.isOpen()).toBe(true);
   });
 
+  test("a year that is not a whole number is refused and stays in its field", () => {
+    panel.open(baseScale(), ANCHOR, PANE);
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "+ Era")!.click();
+    const from = container.querySelector<HTMLInputElement>(".timeline-scale-era-row input[type='number']")!;
+    from.value = "-12.5";
+    from.dispatchEvent(new Event("input", { bubbles: true }));
+    saveButton().click();
+    expect([saved.length, from.isConnected, from.value]).toEqual([0, true, "-12.5"]);
+    const error = document.getElementById("timeline-scale-error")!;
+    expect([error.hidden, error.textContent]).toEqual([false, "Enter a whole number."]);
+  });
+
   test("Save is refused when the calendar is on with an empty month table", () => {
     panel.open(baseScale(), ANCHOR, PANE);
     calendarToggle().click();

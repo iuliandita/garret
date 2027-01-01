@@ -1946,6 +1946,10 @@ fn document_joined(body: &str, separator: char) -> Option<String> {
     Some(root_joined(&document_root(body)?, separator))
 }
 
+pub fn reads_as_document(body: &str) -> bool {
+    document_root(body).is_some()
+}
+
 fn document_root(body: &str) -> Option<serde_json::Value> {
     let root: serde_json::Value = serde_json::from_str(body).ok()?;
     // A document, not merely an object. `is_object()` alone admitted `{"foo":1}`

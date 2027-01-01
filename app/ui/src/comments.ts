@@ -222,22 +222,48 @@ interface NotedHistory {
 
 const newest = <T>(list: readonly T[], count: number): readonly T[] => list.slice(Math.max(0, list.length - count));
 
-/** Keep the versions in step with `tr`, and name the one it returned to. */
+/** One change to the document, with the undo and redo steps there were. */
+interface DocumentEdit {
+  readonly tr: Transaction;
+  readonly undoesBefore: number;
+  readonly undoes: number;
+  readonly redoes: number;
+}
+
+const editOf = (tr: Transaction, old: EditorState, next: EditorState): DocumentEdit => ({
+  tr,
+  undoesBefore: undoDepth(old) as number,
+  undoes: undoDepth(next) as number,
+  redoes: redoDepth(next) as number,
+});
+
+interface Noted {
+  readonly anchors: readonly CommentAnchor[];
+  readonly history: NotedHistory;
+}
+
+/** The notes after one edit, or null when there are too many to follow. */
+function follow(value: Noted, edit: DocumentEdit): Noted | null {
+  const { tr } = edit;
+  const result = mapAnchors(value.anchors, tr.mapping);
+  if (!result.mapped) return null;
+  const { history, returned } = followHistory(value, edit);
+  const moved = tr.getMeta("uiEvent") === "drop" ? followDropped(tr, result) : result.anchors;
+  return { anchors: returned === undefined ? moved : restoreNoted(moved, returned), history };
+}
+
+/** Keep the versions in step with an edit, and name the one it returned to. */
 function followHistory(
-  tr: Transaction,
-  value: CommentPluginState,
-  old: EditorState,
-  next: EditorState,
+  value: Noted,
+  { tr, undoesBefore, undoes, redoes }: DocumentEdit,
 ): { history: NotedHistory; returned: NotedVersion | undefined } {
-  const now: NotedVersion = { doc: old.doc, anchors: value.anchors };
-  const undoes = undoDepth(next) as number;
-  const redoes = redoDepth(next) as number;
+  const now: NotedVersion = { doc: tr.before, anchors: value.anchors };
   let { undo, redo } = value.history;
   let returned: NotedVersion | undefined;
   if (!isHistoryTransaction(tr)) {
     // Typing joined to the previous step leaves the depth, and the version, as they were.
-    if (undoes !== undoDepth(old)) undo = [...undo, now];
-  } else if (undoes < (undoDepth(old) as number)) {
+    if (undoes !== undoesBefore) undo = [...undo, now];
+  } else if (undoes < undoesBefore) {
     returned = undo.at(-1);
     undo = undo.slice(0, -1);
     redo = [...redo, now];
@@ -249,7 +275,7 @@ function followHistory(
   return {
     history: { undo: newest(undo, undoes), redo: newest(redo, redoes) },
     // An edit kept out of the history makes this another document.
-    returned: returned?.doc.eq(next.doc) ? returned : undefined,
+    returned: returned?.doc.eq(tr.doc) ? returned : undefined,
   };
 }
 
@@ -310,23 +336,30 @@ export interface CommentPluginState {
 /** Newest first, so recording an edit costs the same however many came before
  *  it: a read that never answers must not slow typing down. */
 export interface UnreadEdits {
-  readonly mapping: Mapping | null;
+  readonly edit: DocumentEdit | null;
   readonly earlier: UnreadEdits | null;
 }
 
+const NO_HISTORY: NotedHistory = { undo: [], redo: [] };
+
 /** Oldest first. */
-function unreadSteps(edits: UnreadEdits): Mapping[] {
-  const steps: Mapping[] = [];
+function unreadSteps(edits: UnreadEdits): DocumentEdit[] {
+  const steps: DocumentEdit[] = [];
   for (let at: UnreadEdits | null = edits; at !== null; at = at.earlier) {
-    if (at.mapping !== null) steps.push(at.mapping);
+    if (at.edit !== null) steps.push(at.edit);
   }
   return steps.reverse();
 }
 
-function unreadMapping(edits: UnreadEdits): Mapping {
-  const all = new Mapping();
-  for (const mapping of unreadSteps(edits)) all.appendMapping(mapping);
-  return all;
+/** The listed notes carried through every edit, undone ones included, or null
+ *  when there are too many to follow. */
+function followUnread(listed: readonly CommentAnchor[], edits: UnreadEdits): Noted | null {
+  let noted: Noted | null = { anchors: listed, history: NO_HISTORY };
+  for (const edit of unreadSteps(edits)) {
+    noted = follow(noted, edit);
+    if (noted === null) return null;
+  }
+  return noted;
 }
 
 export function hasUnreadEdits(edits: UnreadEdits | null): edits is UnreadEdits {
@@ -336,8 +369,7 @@ export function hasUnreadEdits(edits: UnreadEdits | null): edits is UnreadEdits 
 /** Where a list read from the store belongs after `edits`, or null when it is
  *  too long to follow. */
 export function placeUnread(listed: readonly CommentAnchor[], edits: UnreadEdits): readonly CommentAnchor[] | null {
-  const placed = mapAnchors(listed, unreadMapping(edits));
-  return placed.mapped ? placed.anchors : null;
+  return followUnread(listed, edits)?.anchors ?? null;
 }
 
 /** Edits made to a scene while its notes could not be read, carried over to the
@@ -355,20 +387,16 @@ export interface EarlierEdits { readonly earlier: UnreadEdits }
 function placeListed(
   listed: readonly CommentAnchor[],
   value: CommentPluginState,
-): MapResult {
-  if (value.unread !== null) {
-    if (value.unread.mapping === null) return { anchors: listed, mapped: true, lost: [] };
-    return mapAnchors(listed, unreadMapping(value.unread));
-  }
-  if (value.capped) return { anchors: listed, mapped: true, lost: [] };
+): Noted | null {
+  if (value.unread !== null) return followUnread(listed, value.unread);
+  if (value.capped) return { anchors: listed, history: value.history };
   const live = new Map(value.anchors.map((anchor) => [anchor.id, anchor]));
   return {
     anchors: listed.map((anchor) => {
       const known = live.get(anchor.id);
       return known === undefined ? anchor : { ...anchor, from: known.from, to: known.to };
     }),
-    mapped: true,
-    lost: [],
+    history: value.history,
   };
 }
 
@@ -407,31 +435,31 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
         anchors: [],
         capped: false,
         decorations: buildDecorations(state.doc, []),
-        unread: { mapping: null, earlier: null },
-        history: { undo: [], redo: [] },
+        unread: { edit: null, earlier: null },
+        history: NO_HISTORY,
       }),
       apply(tr, value, old, next) {
         const replacement = tr.getMeta(commentsKey) as readonly CommentAnchor[] | EarlierEdits | undefined;
         if (replacement !== undefined && "earlier" in replacement) {
           if (value.unread === null) return value;
           let unread = replacement.earlier;
-          for (const mapping of unreadSteps(value.unread)) unread = { mapping, earlier: unread };
+          for (const edit of unreadSteps(value.unread)) unread = { edit, earlier: unread };
           return { ...value, unread };
         }
         if (replacement !== undefined) {
           // A fresh list from the store, so the cap starts clean.
           const placed = placeListed(replacement, value);
           return {
-            anchors: placed.anchors,
-            capped: !placed.mapped,
-            decorations: placed.mapped ? buildDecorations(next.doc, placed.anchors) : DecorationSet.empty,
+            anchors: placed?.anchors ?? replacement,
+            capped: placed === null,
+            decorations: placed === null ? DecorationSet.empty : buildDecorations(next.doc, placed.anchors),
             unread: null,
-            history: value.history,
+            history: placed?.history ?? NO_HISTORY,
           };
         }
         if (!tr.docChanged) return value;
         if (value.unread !== null) {
-          return { ...value, unread: { mapping: tr.mapping, earlier: value.unread } };
+          return { ...value, unread: { edit: editOf(tr, old, next), earlier: value.unread } };
         }
         if (value.anchors.length === 0) return value;
         // NO `if (value.capped) return value` here, deliberately, and the
@@ -443,8 +471,8 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
         // guard, because a reader credits it - the recorded `import_name_ok`
         // precedent. The cost of leaving it out is one length comparison per
         // keystroke, which is what the ceiling is for.
-        const result = mapAnchors(value.anchors, tr.mapping);
-        if (!result.mapped) {
+        const noted = follow(value, editOf(tr, old, next));
+        if (noted === null) {
           // Stop, and keep the anchors as they last were. Drawing them after
           // this point would underline prose they are no longer about.
           return {
@@ -452,18 +480,14 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
             capped: true,
             decorations: DecorationSet.empty,
             unread: null,
-            history: { undo: [], redo: [] },
+            history: NO_HISTORY,
           };
         }
-        const { history, returned } = followHistory(tr, value, old, next);
-        const moved = tr.getMeta("uiEvent") === "drop" ? followDropped(tr, result) : result.anchors;
-        const anchors = returned === undefined ? moved : restoreNoted(moved, returned);
         return {
-          anchors,
+          ...noted,
           capped: false,
-          decorations: buildDecorations(next.doc, anchors),
+          decorations: buildDecorations(next.doc, noted.anchors),
           unread: null,
-          history,
         };
       },
     },
