@@ -1,5 +1,5 @@
 import { createDocumentAuthoring, type DocumentAuthoring } from "./document-authoring";
-import { atomSignature, mayChangeAtoms, preserveAtoms, readerViews, refreshNoteReferences, type LoadFigurePreview } from "./document-reader";
+import { atomSignature, holdsAtom, mayChangeAtoms, preserveAtoms, readerViews, refreshNoteReferences, type LoadFigurePreview } from "./document-reader";
 // app/ui/src/editor.ts
 // A single-scene ProseMirror surface: typing latency needs a real typing
 // target, but manuscript virtualization is a second independent variable.
@@ -31,7 +31,9 @@ import type { FieldLocator } from "./find-locate";
 export const schema = new Schema({
   nodes: {
     doc: { content: "block+" },
-    paragraph: { group: "block", content: "(text|endnote)*", toDOM: () => ["p", 0] },
+    // The rule is what keeps a blank paragraph on paste: without one a <p> only
+    // separates text, and an empty one separates nothing.
+    paragraph: { group: "block", content: "(text|endnote)*", toDOM: () => ["p", 0], parseDOM: [{ tag: "p" }] },
     endnote: {
       inline: true, group: "inline", atom: true, marks: "",
       attrs: { id: {}, fmt: {}, body: {} },
@@ -389,6 +391,14 @@ export function editorPlugins(): Plugin[] {
   ];
 }
 
+export interface TrackedRange {
+  current(): { from: number; to: number } | null;
+  /** Like `current`, but a passage that is gone is the empty range where it
+   *  was, which is how an orphaned comment is stored. */
+  reached(): { from: number; to: number } | null;
+  release(): void;
+}
+
 export interface Editor {
   editEndnote(): void;
   editFigure(): void;
@@ -442,8 +452,9 @@ export interface Editor {
    *  fires. A note is not an edit.
    *
    *  Called on every document open and after every create or resolve. Positions
-   *  arriving here describe the document as the store holds it, so nothing is
-   *  mapped and any earlier cap is cleared. */
+   *  arriving here describe the document as the store last held it. Edits made
+   *  since are applied to them, and a note already tracked keeps its live
+   *  position. Any earlier cap is cleared. */
   setCommentAnchors(anchors: readonly CommentAnchor[]): void;
   /** Replace which names the cast-marks plugin looks for. Sent as transaction
    *  META for the identical reason `setCommentAnchors` is: plugin state may
@@ -467,6 +478,10 @@ export interface Editor {
   /** Where those notes are NOW, after every transaction since. This is what
    *  rides the flush. */
   commentAnchors(): readonly CommentAnchor[];
+  /** Follow a passage through every later edit, by the rule comments follow
+   *  theirs. `current` answers null once the passage is gone, or the document
+   *  it was in is no longer the one that is open. */
+  trackRange(from: number, to: number): TrackedRange;
   /** Whether mapping was refused for this document. The flush must then send
    *  nothing rather than the positions it stopped maintaining. */
   commentsCapped(): boolean;
@@ -501,7 +516,7 @@ export interface Editor {
    *  Returns whether text was replaced. False with a match still selected is
    *  the ordinary first press; false with nothing selected means the document
    *  holds no occurrence at all. */
-  replaceMatch(query: string, replacement: string): boolean;
+  replaceMatch(query: string, replacement: string): boolean | null;
   /** Replace EVERY occurrence in the open document, in ONE transaction, and
    *  report how many, plus how many were LEFT because they span a paragraph
    *  break (replacing one of those would merge the two blocks - see replace.ts).
@@ -513,7 +528,7 @@ export interface Editor {
    *
    *  The open document only. See replace.ts for why that is a safety decision
    *  rather than an unfinished one. */
-  replaceAll(query: string, replacement: string): { replaced: number; spanning: number };
+  replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number };
   /** Exposed for tests and for the Edit menu. The keymap already binds both, so
    *  these are a SECOND caller of the same command and not a second binding:
    *  the menu must not own a keystroke, or the shortcut it advertises and the
@@ -670,6 +685,7 @@ export function createEditor(
     plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(opts.authoring ? [trailingTextblockPlugin()] : [])],
   });
   let editable = true;
+  const tracked = new Set<{ from: number; to: number }>();
   let emptyHint: string | null = null;
   let authoring: DocumentAuthoring | undefined;
   let noteOffset = 0;
@@ -724,6 +740,8 @@ export function createEditor(
         validateClipboardHtml(event.clipboardData?.getData("text/html") ?? "");
         const reminted = remintClipboard(slice);
         const tr = view.state.tr.replaceSelection(reminted).setMeta("uiEvent", "paste").scrollIntoView();
+        // Pasted notes and breaks are additions. Pasting OVER one is not.
+        if (!holdsAtom(view.state.selection.content().content)) tr.setMeta("atomPaste", true);
         if (!validDocumentShape(tr.doc.toJSON())) throw new Error("invalid pasted document");
         view.dispatch(tr);
       } catch { opts.onClipboardRefused?.(); }
@@ -748,6 +766,10 @@ export function createEditor(
       // A transaction filter refused the edit: nothing to record or report.
       if (tr.docChanged && next === before) return;
       view.updateState(next);
+      if (tr.docChanged) for (const range of tracked) {
+        range.from = tr.mapping.map(range.from, 1);
+        range.to = tr.mapping.map(range.to, -1);
+      }
       if (tr.docChanged) refreshNoteReferences(view, noteOffset, opts.authoring);
       if (tr.docChanged) {
         const change = editSources.record(tr, before, view.state, () => countWordsIn(before.doc));
@@ -774,6 +796,7 @@ export function createEditor(
       const tr = before.tr.replaceWith(0, before.doc.content.size, state.doc.content);
       editSources.prepare(tr);
       view.updateState(state);
+      tracked.clear();
       refreshNoteReferences(view, noteOffset, opts.authoring);
       opts.onChange?.(editSources.record(tr, before, state, () => countWordsIn(before.doc)));
       opts.onStateChange?.();
@@ -810,6 +833,7 @@ export function createEditor(
       if (authoring?.pending()) throw new Error("an endnote draft is still open");
       const next = schema.nodeFromJSON(docJsonFrom(input) as unknown as Record<string, unknown>);
       view.updateState(createState(next));
+      tracked.clear();
       editSources.reset();
       refreshNoteReferences(view, noteOffset, opts.authoring);
     },
@@ -835,7 +859,7 @@ export function createEditor(
       );
       return true;
     },
-    replaceMatch(query: string, replacement: string): boolean {
+    replaceMatch(query: string, replacement: string): boolean | null {
       const { state } = view;
       const hit = planSelected(state.doc, query, {
         from: state.selection.from,
@@ -847,13 +871,16 @@ export function createEditor(
         // changed, which is the honest answer and the one the panel's count
         // depends on.
         const next = nextMatchAfter(state.doc, query, state.selection.from);
-        if (next === null) return false;
+        if (next === null) return null;
         view.dispatch(
           state.tr.setSelection(TextSelection.create(state.doc, next.from, next.to)).scrollIntoView(),
         );
         return false;
       }
-      const tr = state.tr.replaceWith(
+      const same = state.doc.textBetween(hit.from, hit.to) === replacement;
+      const tr = state.tr;
+      // Rewriting text with itself would only cost it its marks and comments.
+      if (!same) tr.replaceWith(
         hit.from,
         hit.to,
         replacement.length === 0 ? [] : schema.text(replacement, [...hit.marks]),
@@ -867,9 +894,9 @@ export function createEditor(
         tr.setSelection(TextSelection.create(tr.doc, next.from, next.to)).scrollIntoView();
       }
       view.dispatch(tr);
-      return true;
+      return !same;
     },
-    replaceAll(query: string, replacement: string): { replaced: number; spanning: number } {
+    replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number } {
       const { state } = view;
       const { replacements: plan, spanning } = planReplacements(state.doc, query);
       // A COST guard, not a correctness one, and stated as such so a reader does
@@ -878,15 +905,20 @@ export function createEditor(
       // history event and serializes identically. Removing it is unobservable
       // through this interface, which a mutation confirmed. What it buys is not
       // building and dispatching a transaction to do nothing.
-      if (plan.length === 0) return { replaced: 0, spanning };
+      if (plan.length === 0) return { replaced: 0, spanning, unchanged: 0 };
       const tr = state.tr.setMeta("wordSource", "unattributed");
       // BACK TO FRONT. Applied left to right, every replacement shifts the
       // positions of the ones after it by the length difference, and a
       // replacement longer than its query lands progressively further into the
       // prose - silently, in the writer's manuscript.
+      let unchanged = 0;
       for (let i = plan.length - 1; i >= 0; i--) {
         const hit = plan[i];
         if (hit === undefined) continue;
+        if (state.doc.textBetween(hit.from, hit.to) === replacement) {
+          unchanged += 1;
+          continue;
+        }
         tr.replaceWith(
           hit.from,
           hit.to,
@@ -894,12 +926,26 @@ export function createEditor(
         );
       }
       view.dispatch(tr);
-      return { replaced: plan.length, spanning };
+      return { replaced: plan.length - unchanged, spanning, unchanged };
     },
     setCommentAnchors(anchors: readonly CommentAnchor[]): void {
       view.dispatch(view.state.tr.setMeta(commentsKey, anchors));
     },
     commentAnchors: () => commentsKey.getState(view.state)?.anchors ?? [],
+    trackRange(from, to) {
+      const range = { from, to };
+      tracked.add(range);
+      return {
+        current: () => tracked.has(range) && range.from < range.to ? { ...range } : null,
+        reached: () => {
+          if (!tracked.has(range)) return null;
+          if (range.from < range.to) return { ...range };
+          // Text typed where the passage was leaves the ends reversed.
+          return { from: range.to, to: range.to };
+        },
+        release: () => { tracked.delete(range); },
+      };
+    },
     commentsCapped: () => commentsKey.getState(view.state)?.capped ?? false,
     setCastNames(names: readonly CastNamePair[]): void {
       view.dispatch(view.state.tr.setMeta(castMarksKey, { names }));

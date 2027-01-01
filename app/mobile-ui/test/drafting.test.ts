@@ -130,6 +130,40 @@ test("mobile synopsis shares the desktop field and preserves failed-save drafts 
   }
 });
 
+test("leaving the synopsis saves unsaved text and stays open when saving fails", async () => {
+  for (const locale of ["en", "de"] as const) {
+    let fail = true; const saved: unknown[] = [];
+    const f = fixture({ saveNotes: async (...args) => { saved.push(args); if (fail) throw new Error("disk full"); } }, locale);
+    const dialog = await open(f, f.m.synopsis); const textarea = dialog.querySelector("textarea")!;
+    textarea.value = "Before the storm"; textarea.dispatchEvent(new Event("input"));
+    expect(dialog.textContent).toContain(f.m.unsaved);
+    f.workspace.back(); await ready(f.mount);
+    expect(dialog.isConnected).toBe(true); expect(textarea.value).toBe("Before the storm");
+    expect(dialog.querySelector<HTMLElement>("[role=alert]")!.hidden).toBe(false);
+    fail = false; window.dispatchEvent(new Event("mobile-background")); await task();
+    expect(saved).toHaveLength(2); expect(dialog.textContent).toContain(f.m.saved);
+    textarea.value = "After the storm"; click(dialog, f.m.close); await task(); await task();
+    expect(dialog.isConnected).toBe(false); expect(saved.at(-1)).toEqual(["a", "After the storm"]);
+    await finish(f);
+  }
+});
+
+test("undoing a synopsis change while a background save runs stores what the field shows", async () => {
+  const saved: string[] = []; let release = () => {};
+  const f = fixture({ saveNotes: async (_id, text) => {
+    if (saved.length === 0) await new Promise<void>(resolve => { release = resolve; saved.push(text); });
+    else saved.push(text);
+  } });
+  const dialog = await open(f, f.m.synopsis); const textarea = dialog.querySelector("textarea")!;
+  textarea.value = "changed"; window.dispatchEvent(new Event("mobile-background")); await task();
+  expect(saved).toEqual(["changed"]);
+  textarea.value = "Watch the tide"; f.workspace.back(); await task();
+  expect(dialog.isConnected).toBe(true);
+  release(); await task(); await task();
+  expect(saved).toEqual(["changed", "Watch the tide"]); expect(dialog.isConnected).toBe(false);
+  await finish(f);
+});
+
 test("mobile reference lookup searches aliases and fields and exposes no editing controls", async () => {
   for (const locale of ["en", "de"] as const) {
     const f = fixture({}, locale); const before = f.workspace.editor.serialize(); const dialog = await open(f, f.m.reference);

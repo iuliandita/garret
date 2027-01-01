@@ -288,6 +288,14 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
       .write(row.id, body)
       .then(() => {
         if (destroyed || mine !== generation) return;
+        // Typing that arrived while the save was on its way is newer than it,
+        // so the field and its mode are left alone.
+        if (field.value !== body) {
+          deps.onDone(trimmed === "" ? t("synopsis.done.cleared") : t("synopsis.done.saved"));
+          stored = trimmed === "" ? null : trimmed;
+          paintRead(trimmed);
+          return;
+        }
         // TWO SENTENCES, because clearing and writing are different acts and a
         // writer who emptied the field deliberately should be told it took.
         deps.onDone(trimmed === "" ? t("synopsis.done.cleared") : t("synopsis.done.saved"));
@@ -401,15 +409,15 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
       // Painted BEFORE the read resolves, so the panel names its row from the
       // moment it appears rather than after a round trip.
       status.textContent = t("synopsis.about", { title });
-      // OPTIMISTICALLY EDIT WHILE LOADING, exactly as before this slice: the
-      // field takes focus immediately so a keystroke that lands before the
-      // store answers is not lost, and the mode below is corrected once the
-      // answer is known.
+      // READ-ONLY WHILE LOADING. The field takes focus at once, but nothing can
+      // be typed or saved until the stored text is known: a save here would
+      // clear it, and the answer would replace whatever had been typed.
+      field.readOnly = true;
       field.value = "";
       field.rows = MIN_ROWS;
       field.disabled = false;
       cancelButton.disabled = false;
-      saveButton.disabled = false;
+      saveButton.disabled = true;
       text.textContent = "";
       setMode("edit");
       setOpen(true);
@@ -431,6 +439,8 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         return;
       }
       if (destroyed || mine !== generation) return;
+      field.readOnly = false;
+      saveButton.disabled = false;
       // Read on every open, never held: the panel outlives any number of opens
       // and a prefill from a held value would show whatever was edited first
       // for the rest of the session.
@@ -438,13 +448,8 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         // AN EMPTY SYNOPSIS OPENS IN EDIT DIRECTLY (decision 1) -- there is
         // nothing to read, so Read would be an empty paragraph and an Edit
         // button leading to the same field the writer is already looking at.
-        // The field was cleared synchronously above, so THIS BRANCH TOUCHES
-        // NOTHING FURTHER -- writing `field.value = ""` here as well would be
-        // the same write for a row with none, except in the window where the
-        // writer started typing before the answer arrived, and there it
-        // silently wipes what they typed. Found by a mutation in the
-        // predecessor of this file, which is worth recording the other way
-        // round: the mutant was the better implementation and this is it.
+        // The field was cleared synchronously above, so this branch touches
+        // nothing further.
         return;
       }
       stored = held;

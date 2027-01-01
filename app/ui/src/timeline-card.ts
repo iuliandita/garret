@@ -16,6 +16,7 @@
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, t } from "./i18n";
 import { placeBubble, type Rect } from "./bubble-placement";
+import { isOpenableType } from "./open";
 import { matchItems, type QuickOpenItem } from "./quick-open";
 import { calendarDate, type TimelineBranch, type TimelineCalendar, type TimelineEvent, type TimelineTrack } from "./timeline-model";
 import type { CastMemberRow } from "./cast-panel";
@@ -158,7 +159,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.textContent = t("timeline.card.open-scene");
-    const sceneOk = ev.scene !== null && deps.sceneTitle(ev.scene) !== undefined;
+    const sceneOk = openableItems().some((i) => i.id === ev.scene);
     openBtn.disabled = !sceneOk;
     openBtn.addEventListener("click", () => {
       if (ev.scene === null) return;
@@ -190,6 +191,11 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
     panel.append(buttons);
     place(anchor, pane);
+  }
+
+  /** A chapter or part has no page to open. */
+  function openableItems(): QuickOpenItem[] {
+    return deps.items().filter((i) => isOpenableType(i.type));
   }
 
   function renderEdit(anchor: Rect, pane: Rect): void {
@@ -248,6 +254,11 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       label.append(box, document.createTextNode(tr.name));
       trackFieldset.append(label);
     }
+    const trackError = document.createElement("p");
+    trackError.className = "timeline-card-error";
+    trackError.setAttribute("role", "alert");
+    trackError.hidden = true;
+    trackFieldset.append(trackError);
     form.append(trackFieldset);
 
     // MOVES AN EVENT BETWEEN MAIN AND BRANCHES (plan item 1). The main line
@@ -315,7 +326,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     };
 
     const paintScenePicker = (): void => {
-      const { shown } = matchItems(deps.items(), sceneInput.value);
+      const { shown } = matchItems(openableItems(), sceneInput.value);
       sceneShown = shown.slice(0, SCENE_PICK_LIMIT);
       sceneActive = 0;
       sceneResults.replaceChildren();
@@ -411,7 +422,20 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       const untilRaw = untilInput.value.trim();
       const until = untilRaw === "" ? null : Number.parseInt(untilRaw, 10);
       const tracks = trackBoxes.filter((b) => b.checked).map((b) => b.dataset.trackId!);
-      const cast = castBoxes.filter((b) => b.checked).map((b) => b.dataset.castId!);
+      // An event on no track is on no lane, and could never be opened again.
+      if (tracks.length === 0 && trackBoxes.length > 0) {
+        trackError.textContent = t("timeline.card.tracks.required");
+        trackError.hidden = false;
+        trackBoxes[0]!.focus();
+        return;
+      }
+      // A deleted character has no box here. Keeping the link lets a restore
+      // bring the character back to the event.
+      const offered = new Set(castBoxes.map((b) => b.dataset.castId!));
+      const cast = [
+        ...ev.cast.filter((id) => !offered.has(id)),
+        ...castBoxes.filter((b) => b.checked).map((b) => b.dataset.castId!),
+      ];
       deps.onSave(currentEvent.id, {
         title: titleInput.value,
         at: Number.isFinite(at) ? at : ev.at,

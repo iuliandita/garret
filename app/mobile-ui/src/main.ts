@@ -34,7 +34,9 @@ function setBusy(value: boolean) {
   mount.setAttribute("aria-busy", String(value));
   for (const control of mount.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input,button")) control.disabled = value || control.dataset.unavailable === "true";
 }
-async function open(command: "mobile_open" | "mobile_create", args: Record<string, unknown>) {
+/** The failure to show once the book is closed again, or undefined. Closing
+ *  moves the session on, so the caller must read the library again. */
+async function open(command: "mobile_open" | "mobile_create", args: Record<string, unknown>): Promise<string | undefined> {
   if (busy || !native) return;
   setBusy(true);
   let opened: OpenBook | undefined;
@@ -96,10 +98,16 @@ async function open(command: "mobile_open" | "mobile_create", args: Record<strin
     if (opened) {
       try { await native.core.invoke("mobile_close", { generation: opened.generation }); }
       catch { failure = m.closeError; }
+      return failure;
     }
     message(failure);
   }
   finally { setBusy(false); }
+}
+
+async function openFromLibrary(command: "mobile_open" | "mobile_create", args: Record<string, unknown>) {
+  const failure = await open(command, args);
+  if (failure !== undefined) await library(failure, false);
 }
 
 async function library(errorText?: string, resumeOpen = true) {
@@ -139,8 +147,8 @@ async function library(errorText?: string, resumeOpen = true) {
     }
     if (catalog.current_id && resumeOpen) {
       setBusy(false);
-      await open("mobile_open", { id: catalog.current_id });
-      if (!workspace) await library(error.textContent || m.operationError, false);
+      const failure = await open("mobile_open", { id: catalog.current_id });
+      if (!workspace) await library(failure ?? (error.textContent || m.operationError), false);
       return;
     }
     const list = element("nav"); list.setAttribute("aria-label", m.books);
@@ -157,7 +165,7 @@ async function library(errorText?: string, resumeOpen = true) {
       if (book.unavailable) {
         button.dataset.unavailable = "true";
         button.disabled = true;
-      } else button.addEventListener("click", () => { void open("mobile_open", { id: book.id }); });
+      } else button.addEventListener("click", () => { void openFromLibrary("mobile_open", { id: book.id }); });
       list.append(button);
     }
     if (catalog.books.length === 0) root.append(element("p", m.empty));
@@ -170,7 +178,7 @@ async function library(errorText?: string, resumeOpen = true) {
     form.addEventListener("submit", event => {
       event.preventDefault();
       const name = input.value.trim();
-      if (name) void open("mobile_create", { name });
+      if (name) void openFromLibrary("mobile_create", { name });
     });
     const transfer = element("button", m.importBook); transfer.type = "button";
     transfer.addEventListener("click", () => {

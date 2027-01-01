@@ -15,64 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "466388b35dee513af7b1e6517f4902d1f21409309cd1e312b0f13783f50e2914"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "a56ec3d7a267425bf67573e8387a3188092a067827547e802f8819f7e7050750"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "source_sha256": "4649c8501279e5ea419e203e2623e2d220a4bd1a2482ab1e922874f0bd48edcd"
+      "docs": {
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
+      },
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "8d216460abf716a276ef18dcec945fa669fa0b3343a0b562d9c72c3cfaedc242"
     },
     "encryption": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "e8685994fb80878477a69afd6502606f98291fd849f0a1e5b1e7dce22a62e3f1"
+      "docs": {
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
+      },
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "ed5f5949003fa75d7ebb3faea0ce58777a8a074d2945fe80f35640517b8a20dd"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "source_sha256": "9d5be79ee55d66d18e2ae792ce782045033b9f286103f498262c08791cc4909c"
+      "docs": {
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
+      },
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "b3a2dfdef01e48c104421d56961754aac1c17def187eb938a471c265dad9f687"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "scripts/android/README.md": "d2c8eec2cda9eeab969ad3e8337bcfa621bb63bfefe5d478fda1dd831ca5a49b"
+      },
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "0c18bcc17ca5f8f010d69287aceaa887d5a2a306135c2c5b70da5e81c24ca9c6"
+      "no_impact": "",
+      "note": "The Android build now refuses Gradle downloads with unlisted checksums; the readme says how to refresh the list.",
+      "source_sha256": "2be81c0da058b56a7f494654aab4249a1a618e305c8f167cc2ec6aa91aed1286"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "ab0252421f6d7df1139b476937dae4726f8ff87a21ff76c5cc3a4e73b0c4cae6"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "7c3a1d1a185fb922a346a4b580763aa9a46318af50a3adcf94c179ec169e6e29"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "095f529ec240d747bf34053d4b0155b5d69e996152aa7d2805c084777fd097ca"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "792985586dffa03f8c476389db45b5216d397a992584271a753deb0dbff26c5b"
     }
   },
   "version": 1

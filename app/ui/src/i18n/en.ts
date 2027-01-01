@@ -181,6 +181,7 @@ export const EN = {
   "document.figure-save-failed": "Figure preview unavailable because the book could not be saved",
   "document.plaintext-loss": "Plain text copy: formatting, structure, and figure originals are not included.",
   "document.atoms-read-only": "Existing endnotes, figures and scene breaks are read-only in this version.",
+  "document.atoms-protected": "To change or delete an endnote, figure or scene break, select it and use the Edit menu.",
   "document.clipboard-refused": "This content could not be pasted safely. Figure originals must be copied through the book first.",
   "document.picture-refused": "Pictures can't be pasted into the manuscript yet.",
   "editor.name": "Manuscript editor",
@@ -218,6 +219,7 @@ export const EN = {
   "review.invalid-draft": "This document cannot be used as a review draft. Your saved prose is unchanged.",
   "review.unsaved": "Unsaved draft. It is kept only while this app stays open.",
   "review.saved-baseline": "Draft based on the saved document.",
+  "review.draft-outdated": "The scene has changed since you started this draft, so it cannot be submitted. Copy your wording, then start again from the current text.",
   "review.draft-label": "Proposal draft",
   "review.summary": "{author}, {date}: {counts}",
   "review.summary.bare": "{author}, {date}",
@@ -695,6 +697,7 @@ export const EN = {
   "comments.orphan": "The passage this was on was deleted.",
   "comments.capped": "This scene has more comments than can be followed while you type, so their positions have stopped moving with your edits. Resolve some, or reopen the scene to see them where they last were.",
   "comments.no-selection": "Select the passage you want to comment on first, then add the note.",
+  "comments.target-gone": "The words this comment is about are no longer in the open scene. Select a passage and choose Add comment again; your text stays here.",
   "comments.empty-body": "Write the note first, then add it.",
   "comments.status.none": "No comments on this scene yet.",
   "comments.status.resolved.one": "{count} resolved comment",
@@ -1086,6 +1089,7 @@ export const EN = {
   "find.result.label": "{title}, {kind}: {snippet}",
   "find.refuse.no-query": "Type what to look for in the field above, then Replace.",
   "find.replaced.single": "Replaced one occurrence in this scene.",
+  "find.replaced.none-left": "Nothing left to replace in this scene. A match across a paragraph break is left alone.",
   "find.replaced.none": "Nothing replaced. Press Replace again to change the occurrence now selected.",
   "find.replaced.appended": "{said} {summary}",
   "find.replaced.no-occurrences": "No occurrences of \"{query}\" in this scene.",
@@ -1634,6 +1638,7 @@ export const EN = {
   // THE SENTENCE THE DESIGN FIXES. It says what was compared and what was
   // looked at, and it claims nothing beyond that.
   "preflight.surfaces.claim": "No occurrence of a known other-identity name was found in the surfaces listed. A name this library has never been told about, an initialism, a misspelling or an allusion is invisible to this check, and no check that never leaves this machine can see one.",
+  "preflight.surfaces.found": "Known pen names were found; they are in the findings above. A name this library has never been told about, an initialism, a misspelling or an allusion is invisible to this check.",
   "preflight.surfaces.nothing": "There is no other pen name in this library to compare this book against, so nothing was compared. That is not the same as finding nothing.",
   "preflight.surface.project_name": "the book\u2019s name",
   "preflight.surface.item_title": "the titles in the outline",
@@ -2131,6 +2136,7 @@ export const EN = {
   "timeline.card.field.title": "Title",
   "timeline.card.field.at": "Day",
   "timeline.card.field.until": "Until (optional)",
+  "timeline.card.tracks.required": "Choose at least one track.",
   "timeline.card.field.tracks": "Tracks",
   "timeline.card.field.scene": "Scene",
   "timeline.card.field.cast": "Cast",
@@ -2189,6 +2195,8 @@ export const EN = {
   "timeline.track.default": "Track {n}",
   "timeline.track.rename": "Rename…",
   "timeline.track.relink": "Relink…",
+  "timeline.track.delete.occupied.one": "{count} event is only on this track. Move or delete it first.",
+  "timeline.track.delete.occupied.other": "{count} events are only on this track. Move or delete them first.",
   "timeline.track.delete": "Delete track",
   "timeline.track.gone": "(gone from the cast)",
 
@@ -2308,7 +2316,8 @@ export const EN = {
   "recovery.name.stale": "Recovery is stale: the last backup attempt failed {when}. The most recent good recovery point on this device is still from {earlier}.",
   "recovery.notice.done": "Recovery point taken on this device.",
   "recovery.notice.failed": "Could not take a recovery point: {error}",
-  "recovery.startup.point": "This book has a same-device recovery point from {when}. It sits beside the book file, so it is lost with the computer. Restoring it adds a NEW book and replaces nothing: open another book and use the recovery list in the book panel, or run `garret restore <point.point> <library-dir>` from a terminal.",
+  "recovery.startup.point": "This book has a same-device recovery point from {when}. It is in the `recovery` folder of garret's own application data, so it is lost with the computer. To restore it, run `garret restore <point.point> <library-dir>` from a terminal. That adds a NEW book and replaces nothing.",
+  "recovery.error.unsaved": "Current edits could not be saved.",
   "recovery.startup.none": "There is no same-device recovery point for this book.",
 
   // ---- switcher.ts: restoring from a recovery point ----------------------

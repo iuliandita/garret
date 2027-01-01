@@ -59,7 +59,7 @@ const en = {
 
   books: "Books", outline: "Outline", close: "Close", bold: "Bold", italic: "Italic",
   underline: "Underline", undo: "Undo", redo: "Redo", writing: "Writing tools",
-  saved: "Saved on this device", pending: "Saving...", failed: "Not saved",
+  saved: "Saved on this device", pending: "Saving...", unsaved: "Not saved yet", failed: "Not saved",
   saveError: "Your latest changes could not be saved. Keep this book open and copy your text before restarting.",
   formatRefused: "Scene {scene} uses a document format this version cannot save. Keep this book open and copy your text before restarting.",
   openError: "This scene could not be opened. Your current scene is still here.",
@@ -139,7 +139,7 @@ const de: typeof en = {
 
   books: "Bücher", outline: "Gliederung", close: "Schließen", bold: "Fett", italic: "Kursiv",
   underline: "Unterstrichen", undo: "Rückgängig", redo: "Wiederholen", writing: "Schreibwerkzeuge",
-  saved: "Auf diesem Gerät gespeichert", pending: "Speichert...", failed: "Nicht gespeichert",
+  saved: "Auf diesem Gerät gespeichert", pending: "Speichert...", unsaved: "Noch nicht gespeichert", failed: "Nicht gespeichert",
   saveError: "Deine letzten Änderungen konnten nicht gespeichert werden. Lass dieses Buch geöffnet und kopiere deinen Text vor einem Neustart.",
   formatRefused: "Szene {scene} verwendet ein Dokumentformat, das diese Version nicht speichern kann. Lass dieses Buch geöffnet und kopiere deinen Text vor einem Neustart.",
   openError: "Diese Szene konnte nicht geöffnet werden. Deine aktuelle Szene ist weiterhin hier.",

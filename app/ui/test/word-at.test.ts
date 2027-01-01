@@ -23,6 +23,17 @@ describe("wordAround", () => {
     expect(wordAround("'quoted'", 2)?.text).toBe("quoted");
   });
 
+  test("a letter outside the basic range is part of the word", () => {
+    const name = "\u{20bb7}\u7530";
+    for (const caret of [0, 1, 2, 3]) {
+      expect(wordAround(name, caret)).toEqual({ from: 0, to: 3, text: name });
+    }
+    expect(wordAround(`a ${name}\u{20bb7} b`, 7)?.text).toBe(`${name}\u{20bb7}`);
+    expect(wordAround("\u{20bb7}'s", 4)?.text).toBe("\u{20bb7}'s");
+    expect(wordAround("\u{1f600}", 2)).toBeNull();
+    expect(isOneWord(name)).toBe(true);
+  });
+
   test("a hyphen and a digit end a word, letters with marks do not", () => {
     expect(wordAround("half-remembered", 2)?.text).toBe("half");
     expect(wordAround("half-remembered", 9)?.text).toBe("remembered");

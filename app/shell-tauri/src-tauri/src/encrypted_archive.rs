@@ -116,7 +116,7 @@ pub fn generate_key(path: &Path) -> Result<KeyInfo, String> {
     if reread.to_public() != key.to_public() {
         return Err("recovery key changed after writing".into());
     }
-    if let Some(parent) = path.parent() { backup_bundle::sync_directory(parent)?; }
+    if let Some(parent) = backup_bundle::folder_of(path) { backup_bundle::sync_directory(parent)?; }
     Ok(key_info(&reread))
 }
 
@@ -546,7 +546,7 @@ pub(crate) fn extract_checked(cipher: &Path, key: &Identity, stage: &Path, max_c
 /// Create an independently decrypted and verified archive at a private path.
 /// The caller owns publication and keeps the stage until the provider is done.
 pub(crate) fn write_verified_cipher(bundle: &Path, cipher: &Path, key: &Identity) -> Result<(), String> {
-    let parent = cipher.parent().ok_or("encrypted archive has no staging parent")?;
+    let parent = backup_bundle::folder_of(cipher).ok_or("encrypted archive has no staging parent")?;
     write_cipher(bundle, cipher, key)?;
     let check = Builder::new().prefix("encrypted-check-").tempdir_in(parent)
         .map_err(|_| "encrypted verification staging unavailable")?;
@@ -584,7 +584,7 @@ fn publish_cipher_noclobber(
 #[cfg(not(target_os = "android"))]
 fn publish_bundle(bundle: &Path, dest: &Path, key: &Identity, temp: &Stage, owned_snapshot: bool) -> Result<ArchiveInfo, String> {
     if fs::symlink_metadata(dest).is_ok() { return Err("encrypted archive destination already exists".into()); }
-    let parent = dest.parent().ok_or("encrypted archive destination has no parent")?;
+    let parent = backup_bundle::folder_of(dest).ok_or("encrypted archive destination has no parent")?;
     let cipher = temp.path().join("cipher.age");
     write_verified_cipher(bundle, &cipher, key)?;
     if owned_snapshot {
@@ -662,7 +662,12 @@ pub fn create_from_project(source: &Path, dest: &Path, key: &Identity, data_home
 #[cfg(not(target_os = "android"))]
 pub fn verify(cipher: &Path, key: &Identity, data_home: &Path) -> Result<(), String> {
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
-    let result = extract_verified_bundle(cipher, key, temp.path()).map(|_| ());
+    // An archive can be intact and still hold a document restore refuses.
+    let result = extract_verified_bundle(cipher, key, temp.path()).and_then(|bundle| {
+        Store::open_readonly(&backup_bundle::db_path(&bundle))
+            .and_then(|store| store.validate_retained_formats())
+            .map_err(|e| format!("the archive is intact, but this version of garret cannot restore it: {e}"))
+    });
     finish_stage(temp, result)
 }
 
@@ -695,6 +700,13 @@ mod tests {
     #[cfg(target_os = "android")]
     use crate::store::Store;
 
+    #[test]
+    fn a_plain_file_name_goes_in_the_current_folder() {
+        assert_eq!(backup_bundle::folder_of(Path::new("key.txt")), Some(Path::new(".")));
+        assert_eq!(backup_bundle::folder_of(Path::new("keys/key.txt")), Some(Path::new("keys")));
+        assert_eq!(backup_bundle::folder_of(Path::new("/")), None);
+    }
+
     fn project(root: &Path) -> PathBuf {
         let db = root.join("book.db");
         let store = Store::open(&db).unwrap();
@@ -705,6 +717,29 @@ mod tests {
         fs::create_dir(&pictures).unwrap();
         fs::write(pictures.join("face.png"), include_bytes!("../fixtures/two-halves.png")).unwrap();
         db
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn verification_says_when_an_intact_archive_cannot_be_restored() {
+        let root = tempfile::tempdir().unwrap();
+        let db = project(root.path());
+        let key = Identity::generate();
+        let good = root.path().join("good.age");
+        create_from_project(&db, &good, &key, root.path()).unwrap();
+        verify(&good, &key, root.path()).unwrap();
+
+        let store = Store::open(&db).unwrap();
+        let timeline = store.item_create(None, crate::store::TIMELINE_TYPE, "Timeline").unwrap();
+        drop(store);
+        rusqlite::Connection::open(&db).unwrap()
+            .execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&timeline.id]).unwrap();
+        let damaged = root.path().join("damaged.age");
+        create_from_project(&db, &damaged, &key, root.path()).unwrap();
+        let library = root.path().join("library");
+        assert!(restore(&damaged, &key, &library, "book", 1, root.path()).is_err());
+        let error = verify(&damaged, &key, root.path()).unwrap_err();
+        assert!(error.contains("intact, but this version of garret cannot restore it"), "{error}");
     }
 
     /// The other tests write and read with the same age version, so only a

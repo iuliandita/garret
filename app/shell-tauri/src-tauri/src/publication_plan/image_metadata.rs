@@ -3,7 +3,11 @@ use crate::pictures::Format;
 
 pub(crate) fn sanitize(data: &[u8]) -> Result<Vec<u8>, String> {
     match crate::pictures::sniff(data) {
-        Some(Format::Png) => png(data),
+        // Few readers honor a rotation note inside a PNG, so turn the pixels.
+        Some(Format::Png) => match crate::figures::orientation(data, Format::Png) {
+            Ok(orientation @ 2..=8) => upright_png(&png(data)?, orientation),
+            _ => png(data),
+        },
         Some(Format::Jpeg) => jpeg(data),
         None => Err("unsupported publication image format".into()),
     }
@@ -35,6 +39,56 @@ fn png(data: &[u8]) -> Result<Vec<u8>, String> {
             return Ok(out);
         }
     }
+}
+
+fn upright_png(data: &[u8], orientation: u8) -> Result<Vec<u8>, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
+    // Whole bytes per pixel; transparency and sixteen-bit channels are kept.
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let source = reader.info();
+    let (width, height) = (source.width, source.height);
+    crate::pictures::checked_pixels(width, height).map_err(|e| e.to_string())?;
+    let mut info = if orientation >= 5 {
+        png::Info::with_size(height, width)
+    } else {
+        png::Info::with_size(width, height)
+    };
+    info.source_gamma = source.gama_chunk;
+    info.source_chromaticities = source.chrm_chunk;
+    info.srgb = source.srgb;
+    info.icc_profile = source.icc_profile.as_ref().map(|profile| profile.to_vec().into());
+    let code_points = source.coding_independent_code_points;
+    let size = reader.output_buffer_size().ok_or("publication PNG is too large")?;
+    let mut stored = vec![0; size];
+    let frame = reader.next_frame(&mut stored).map_err(|e| e.to_string())?;
+    (info.color_type, info.bit_depth) = (frame.color_type, frame.bit_depth);
+    let pixel = info.bytes_per_pixel();
+    let mut pixels = Vec::with_capacity(info.raw_bytes());
+    for y in 0..info.height {
+        for x in 0..info.width {
+            let (sx, sy) = crate::pictures::stored_at(orientation, (width, height), (x, y));
+            let at = sy as usize * frame.line_size + sx as usize * pixel;
+            pixels.extend_from_slice(&stored[at..at + pixel]);
+        }
+    }
+    let mut out = Vec::new();
+    let mut writer = png::Encoder::with_info(&mut out, info)
+        .and_then(|encoder| encoder.write_header())
+        .map_err(|e| e.to_string())?;
+    if let Some(cicp) = code_points {
+        writer
+            .write_chunk(png::chunk::cICP, &[
+                cicp.color_primaries,
+                cicp.transfer_function,
+                cicp.matrix_coefficients,
+                u8::from(cicp.is_video_full_range_image),
+            ])
+            .map_err(|e| e.to_string())?;
+    }
+    writer.write_image_data(&pixels).map_err(|e| e.to_string())?;
+    writer.finish().map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 fn jpeg(data: &[u8]) -> Result<Vec<u8>, String> {

@@ -54,23 +54,25 @@ pub fn replace_in_body(body: &str, query: &str, replacement: &str) -> Option<Bod
     let total = fields.iter().filter(|field| field.field == "prose")
         .map(|field| find::count_matches(&find::fold_with_offsets(&field.text).0, query)).sum::<usize>();
 
-    let mut replaced = 0usize;
-    rewrite_node(&mut root, query, replacement, &mut replaced);
+    let mut tally = Tally::default();
+    rewrite_node(&mut root, query, replacement, &mut tally);
 
-    let changed = replaced > 0;
     Some(BodyReplacement {
-        body: if changed {
+        // A match that already reads as the replacement changes nothing, and an
+        // unchanged document must not be rewritten: a rewrite costs it its
+        // comment positions and its pending review changes.
+        body: if tally.changed > 0 {
             serde_json::to_string(&root).ok()
         } else {
             None
         },
-        replaced,
+        replaced: tally.changed,
         // saturating: per-node counting can never EXCEED the projection's,
         // since every in-node match is also a match of the concatenation, but
         // the two count non-overlapping runs independently and a subtraction
         // that could go negative is a subtraction that should say so quietly
         // rather than panic in a write transaction.
-        spanning: total.saturating_sub(replaced),
+        spanning: total.saturating_sub(tally.matched),
     })
 }
 
@@ -82,7 +84,8 @@ pub fn replace_in_field(body: &str, instance_id: &str, field: &str, query: &str,
     let projected = crate::store::document_fields::fields(body)?;
     let target = projected.iter().find(|candidate| candidate.instance_id.as_deref() == Some(instance_id) && candidate.field == field)?;
     if query.is_empty() { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0 }); }
-    let (text, replaced) = replace_in_text(&target.text, query, replacement);
+    let (text, tally) = replace_in_text(&target.text, query, replacement);
+    let replaced = tally.changed;
     if replaced == 0 { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0 }); }
     let key = match field { "note" => "body", "caption" => "caption", "alt" => "alt", _ => return None };
     for block in root["content"].as_array_mut()? {
@@ -130,15 +133,16 @@ fn rewrite_node(
     node: &mut serde_json::Value,
     query: &str,
     replacement: &str,
-    replaced: &mut usize,
+    tally: &mut Tally,
 ) {
     if node.get("type").and_then(|t| t.as_str()) == Some("text") {
         let Some(text) = node.get("text").and_then(|t| t.as_str()) else {
             return;
         };
         let (next, n) = replace_in_text(text, query, replacement);
-        if n > 0 {
-            *replaced += n;
+        tally.matched += n.matched;
+        tally.changed += n.changed;
+        if n.changed > 0 {
             if let Some(obj) = node.as_object_mut() {
                 obj.insert("text".to_string(), serde_json::Value::String(next));
             }
@@ -147,7 +151,7 @@ fn rewrite_node(
     }
     if let Some(children) = node.get_mut("content").and_then(|c| c.as_array_mut()) {
         for child in children.iter_mut() {
-            rewrite_node(child, query, replacement, replaced);
+            rewrite_node(child, query, replacement, tally);
         }
         normalize_children(children);
     }
@@ -211,6 +215,13 @@ pub(crate) fn normalize_legacy_text(body: &str) -> String {
     }
 }
 
+/// Matches found inside text nodes, and how many of them the replacement changed.
+#[derive(Clone, Copy, Default)]
+struct Tally {
+    matched: usize,
+    changed: usize,
+}
+
 /// One text node's own text, and how many occurrences were rewritten.
 ///
 /// FOLD-AWARE through `find::fold_with_offsets`, shared with the search rather
@@ -221,24 +232,27 @@ pub(crate) fn normalize_legacy_text(body: &str) -> String {
 /// than by editing in place -- the recorded back-to-front rule exists because
 /// editing in place shifts every position after the edit. Building a new string
 /// forwards has no such hazard and needs no reversal.
-fn replace_in_text(text: &str, query: &str, replacement: &str) -> (String, usize) {
+fn replace_in_text(text: &str, query: &str, replacement: &str) -> (String, Tally) {
     let (folded, map) = find::fold_with_offsets(text);
     let mut out = String::with_capacity(text.len());
     let mut cursor = 0usize;
-    let mut n = 0usize;
+    let mut n = Tally::default();
     let mut at = folded.find(query);
     while let Some(found) = at {
         let from = map[found];
-        let to = map[found + query.len()];
-        // A fold that changes length can map two folded positions onto one
-        // original offset. Skipping such a match is right: there is no range of
-        // the ORIGINAL text that corresponds to it, so any rewrite would be a
-        // guess about the writer's characters.
-        if from >= cursor && to > from {
+        // The same range find highlights, a character that folds into several
+        // included whole.
+        let to = find::match_end(&map, found + query.len());
+        // Two matches can end and begin inside one such character. Only the
+        // first may have it.
+        if from >= cursor {
             out.push_str(&text[cursor..from]);
             out.push_str(replacement);
             cursor = to;
-            n += 1;
+            n.matched += 1;
+            if &text[from..to] != replacement {
+                n.changed += 1;
+            }
         }
         let next = found + query.len();
         at = folded[next..].find(query).map(|i| i + next);
@@ -411,6 +425,23 @@ mod tests {
                 "query {query:?} matches exactly one spelling"
             );
         }
+    }
+
+    #[test]
+    fn a_match_that_already_reads_as_the_replacement_changes_nothing() {
+        let same = replace_in_body(&doc(&[&[("Alice waits", false)]]), "alice", "Alice").unwrap();
+        assert_eq!((same.body, same.replaced, same.spanning), (None, 0, 0));
+        let mixed = replace_in_body(&doc(&[&[("alice and Alice", false)]]), "alice", "Alice").unwrap();
+        assert_eq!((mixed.replaced, mixed.spanning), (1, 0));
+        assert_eq!(text_of(&mixed.body.unwrap()), "Alice and Alice");
+    }
+
+    #[test]
+    fn a_match_ending_inside_an_expanded_letter_takes_the_whole_letter() {
+        // U+0130 folds to two characters, and "mi" ends after the first.
+        let out = replace_in_body(&doc(&[&[("M\u{130}t", false)]]), "mi", "X").unwrap();
+        assert_eq!(out.replaced, 1);
+        assert_eq!(text_of(&out.body.unwrap()), "Xt");
     }
 
     #[test]

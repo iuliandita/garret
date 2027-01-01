@@ -99,6 +99,33 @@ fn export(app: &tauri::AppHandle, root: &Path) -> Result<serde_json::Value, Stri
     }))
 }
 
+/// Load the policy probe in a real WebView2, first without a policy as the control.
+fn page_policy(app: &tauri::AppHandle) -> Result<(), String> {
+    for (label, control) in [("csp-control", true), ("csp", false)] {
+        stage(app, label);
+        let (report, wait) = std::sync::mpsc::channel();
+        let window = tauri::WebviewWindowBuilder::new(
+            app,
+            label,
+            tauri::WebviewUrl::CustomProtocol("appdist://localhost/index.html".parse().expect("valid url")),
+        )
+        .visible(false)
+        .on_document_title_changed(move |_, title| {
+            if title.starts_with('{') {
+                let _ = report.send(title);
+            }
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+        let title = wait
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .map_err(|_| format!("{label}: the probe never reported"))?;
+        window.destroy().map_err(|e| e.to_string())?;
+        crate::csp_probe::verdict(&title, control).map_err(|e| format!("{label}: {e}"))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn run(root: &Path) -> i32 {
     let prepare = || -> Result<Arc<Smoke>, String> {
         if !root.is_absolute() || !root.is_dir() {
@@ -137,9 +164,21 @@ pub(crate) fn run(root: &Path) -> i32 {
         }
     };
     smoke.stage("startup");
+    let probe = smoke.root.join("csp");
+    let assets = match std::fs::create_dir(&probe).and_then(|()| crate::csp_probe::assets(&probe)) {
+        Ok(assets) => assets,
+        Err(error) => {
+            eprintln!("{error}");
+            return 1;
+        }
+    };
     let setup = smoke.clone();
     let app = tauri::Builder::default()
         .register_uri_scheme_protocol("proof", |ctx, request| crate::printer_windows::serve(ctx.webview_label(), request))
+        .register_uri_scheme_protocol("appdist", move |ctx, request| {
+            let policy = ctx.app_handle().config().app.security.csp.clone().expect("configured policy");
+            crate::csp_probe::serve(&assets, request.uri().path(), &policy, ctx.webview_label() == "csp-control")
+        })
         .setup(move |app| {
             app.manage(setup.clone());
             app.manage(crate::privacy_host::Epoch(AtomicU64::new(0)));
@@ -161,7 +200,7 @@ pub(crate) fn run(root: &Path) -> i32 {
                 std::process::exit(code);
             });
             std::thread::spawn(move || {
-                let result = export(&handle, &setup.root);
+                let result = export(&handle, &setup.root).and_then(|value| page_policy(&handle).map(|()| value));
                 let ok = result.is_ok();
                 let value = result.unwrap_or_else(|error| serde_json::json!({"ok":false,"error":error}));
                 setup.stage(if ok { "complete" } else { "failed" });

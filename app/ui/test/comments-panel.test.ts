@@ -4,7 +4,11 @@
 // Every assertion here compares strings, ids and booleans, never elements: the
 // recorded trap is that `expect(<happy-dom node>)` serializes megabytes on
 // failure and has taken a 2.7 s suite to 150 s.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, describe, expect, test } from "bun:test";
+
+if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
+
 import {
   CAPPED_NOTE,
   EMPTY_BODY,
@@ -51,6 +55,7 @@ interface Rig {
   selection: { from: number; to: number };
   capped: boolean;
   quote: string;
+  reached?: { from: number; to: number };
 }
 
 function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote">> = {}): Rig {
@@ -94,6 +99,8 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
     anchorOf: (id) => rig.anchors.get(id),
     quoteAt: (from, to) => (from < to ? rig.quote : ""),
     selectionRange: () => rig.selection,
+    track: (from, to) => ({ current: () => ({ from, to }), reached: () => rig.reached ?? { from, to }, release: () => undefined }),
+    adopt: (id, _sent, now) => { rig.anchors.set(id, { id, ...now, resolved: false }); },
     reveal: (from, to) => {
       rig.revealed.push({ from, to });
       return from < to;
@@ -341,6 +348,16 @@ describe("adding a note", () => {
       { body: "does she know?", from: 10, to: 20, quote: "the moon" },
     ]);
     expect(rig.dones).toContain("Comment added.");
+  });
+
+  test("a passage deleted while the note is stored leaves the note orphaned", async () => {
+    const rig = rigFor({ selection: { from: 10, to: 20 } });
+    await rig.panel.open("compose");
+    (el("comments-compose") as HTMLTextAreaElement).value = "does she know?";
+    rig.reached = { from: 10, to: 10 };
+    click("#comments-add");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rig.anchors.get(99)).toEqual({ id: 99, from: 10, to: 10, resolved: false });
   });
 
   test("pressing add with no selection at all creates nothing and says so", async () => {

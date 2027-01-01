@@ -360,6 +360,23 @@ fn review_docx_returned_old_decisions_keep_host_coordinates_and_new_authorship()
     );
 }
 #[test]
+fn review_docx_edits_between_repeated_words_land_where_the_reviewer_made_them() {
+    let mut source = snapshot();
+    source.body = prose("Go go go go go home.");
+    let package = export(&source).unwrap();
+    let del = revision_xml("del", "New reviewer", "<w:r><w:delText xml:space=\"preserve\">go </w:delText></w:r>");
+    let ins = revision_xml("ins", "New reviewer", "<w:r><w:t xml:space=\"preserve\">now </w:t></w:r>");
+    let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+    let content = format!("<w:p>{}{del}{}{ins}{}</w:p>", run("Go "), run("go "), run("go go home."));
+    let plan = inspect_return(&returned_content(&package.bytes, &content), &source).unwrap();
+    assert_eq!(plan.new_hunks.len(), 2);
+    let mut result = source.body.clone();
+    for new in plan.new_hunks.iter().rev() {
+        result = review_document::apply_hunk(&result, &new.hunk).unwrap();
+    }
+    assert_eq!(result, prose("Go go now go go home."));
+}
+#[test]
 fn review_docx_independent_return_units_preserve_text_formatting_and_paragraphs() {
     let source = snapshot();
     let package = export(&source).unwrap();

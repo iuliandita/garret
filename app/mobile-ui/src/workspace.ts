@@ -51,6 +51,9 @@ export interface MobileWorkspace {
 export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceOptions): MobileWorkspace {
   const m = mobileMessages(opts.locale);
   let scenes = [...opts.scenes];
+  /** The document, refused if this build cannot hold it. A comment whose
+   *  passage is gone keeps its old position, which can lie past the end of a
+   *  scene that has become shorter, so it is moved inside. */
   function checked(doc: MobileDocument, expectedId: string) {
     if (doc.item_id !== expectedId || !Number.isSafeInteger(doc.rev) || doc.rev < 0) throw new Error(m.unsupported);
     try {
@@ -59,14 +62,19 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
       const parsed = parseReviewBody(JSON.stringify(json), schema);
       const ids = new Set<number>();
       if (doc.comments.length > MAX_MAPPED_COMMENTS) throw new Error(m.unsupported);
-      for (const anchor of doc.comments) {
+      const end = parsed.content.size;
+      // Text typed where a passage was deleted leaves its range reversed.
+      const comments = doc.comments.map(anchor =>
+        Number.isSafeInteger(anchor.from) && Number.isSafeInteger(anchor.to) && anchor.from >= anchor.to
+          ? { ...anchor, from: Math.min(anchor.from, end), to: Math.min(anchor.to, end) } : anchor);
+      for (const anchor of comments) {
         if (!Number.isSafeInteger(anchor.id) || ids.has(anchor.id)
           || !Number.isSafeInteger(anchor.from) || !Number.isSafeInteger(anchor.to)
-          || anchor.from < 0 || anchor.to < 0 || anchor.from > parsed.content.size
-          || anchor.to > parsed.content.size || typeof anchor.resolved !== "boolean") throw new Error(m.unsupported);
+          || anchor.from < 0 || anchor.to < 0 || anchor.from > end || anchor.to > end
+          || typeof anchor.resolved !== "boolean") throw new Error(m.unsupported);
         ids.add(anchor.id);
       }
-      return parsed.toJSON();
+      return { json: parsed.toJSON(), comments };
     }
     catch { throw new Error(m.unsupported); }
   }
@@ -181,7 +189,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     const marks = editor.activeMarks();
     for (const [key, button] of markButtons) button.setAttribute("aria-pressed", String(marks[key as keyof typeof marks]));
   }
-  editor = createEditor(get(".mobile-prose"), { kind: "pmjson", json: initial }, {
+  editor = createEditor(get(".mobile-prose"), { kind: "pmjson", json: initial.json }, {
     figurePreview: opts.figurePreview ? (instanceId, assetId) => opts.figurePreview!(session?.activeDocId() ?? opts.initial.item_id, instanceId, assetId) : undefined,
     onAtomEditRefused: () => showError(m.atomsReadOnly),
     onClipboardRefused: () => showError(m.clipboardRefused),
@@ -199,13 +207,12 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     editor, flusher, docId: opts.initial.item_id,
     loadDoc: async id => {
       const doc = await opts.loadDoc(id);
-      checked(doc, id);
-      loading.incoming = doc;
+      loading.incoming = { ...doc, comments: checked(doc, id).comments };
       return doc;
     },
   });
   flusher.register(opts.initial.item_id, opts.initial.rev);
-  editor.setCommentAnchors(opts.initial.comments);
+  editor.setCommentAnchors(initial.comments);
   save.textContent = m.saved;
   save.dataset.state = "saved";
   const actions: [string, string, () => void, string?][] = [
@@ -377,7 +384,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     root.remove();
     return true;
   }
-  const onBackground = () => { finishRestore(); rememberPosition(); void drain(); };
+  const onBackground = () => { finishRestore(); rememberPosition(); drafting?.background(); void drain(); };
   const onVisibility = () => { if (document.visibilityState === "hidden") onBackground(); };
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onBackground);

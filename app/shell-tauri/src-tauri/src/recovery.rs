@@ -81,6 +81,10 @@ pub struct Point {
     /// not. Legacy points use `verified` for their database-only claim.
     #[serde(default, skip_serializing_if = "bool_is_false")]
     pub database_verified: bool,
+    /// The copy is intact, but it holds a document that restore refuses. It is
+    /// thinned like any point, for what salvage can read, and is never the floor.
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub unrestorable: bool,
     pub verified_at: Option<i64>,
     /// Absent on older, database-only points.
     #[serde(default, skip_serializing_if = "bool_is_false")]
@@ -119,10 +123,9 @@ pub fn prune(now_ms: i64, points: &[Point], cap: usize) -> Vec<usize> {
     // must not grow the recovery store without bound.
     let newest_incomplete = points
         .iter()
-        .position(|p| !p.verified && !p.database_verified);
+        .position(incomplete);
     for (i, point) in points.iter().enumerate() {
-        if !point.verified
-            && !point.database_verified
+        if incomplete(point)
             && Some(i) != newest_incomplete
             && !drop.contains(&i)
         {
@@ -132,6 +135,52 @@ pub fn prune(now_ms: i64, points: &[Point], cap: usize) -> Vec<usize> {
     drop.retain(|i| Some(*i) != newest_incomplete);
     drop.sort_unstable();
     drop
+}
+
+fn incomplete(point: &Point) -> bool {
+    !point.verified && !point.database_verified && !point.unrestorable
+}
+
+/// Whether restore would accept the documents in a point's database. An intact
+/// copy of a damaged book passes every other check.
+fn restorable(database: &Path) -> Result<(), String> {
+    crate::store::Store::open_readonly(database)
+        .and_then(|store| store.validate_retained_formats())
+        .map_err(|e| format!("the copy is intact, but it cannot be restored: {e}"))
+}
+
+/// Check again that the point `prune` protects is still good, because its flag
+/// only says it was when it was taken. One that is not loses the flag, and the
+/// next verified point takes its place as the floor. Skipped when nothing
+/// verified would be deleted, or when the floor is the point just written.
+fn recheck_floor(dir: &Path, now_ms: i64, just_written: &str, entries: &mut [Point]) {
+    while let Some(floor) = entries.iter().position(|p| p.verified) {
+        if entries[floor].id == just_written
+            || !prune(now_ms, entries, MAX_POINTS).iter().any(|i| entries[*i].verified)
+        {
+            return;
+        }
+        let point = &mut entries[floor];
+        let (state, database) = if point.bundle {
+            let path = crate::backup_bundle::path_for(dir, &point.id);
+            (crate::backup_bundle::verify(&path), crate::backup_bundle::verify_database_for_restore(&path).is_ok())
+        } else {
+            let read = crate::validation::validate(&dir.join(format!("{}.db", point.id)));
+            (if read.is_ok_and(|report| report.ok) { Ok(()) } else { Err("snapshot database failed validation".into()) }, false)
+        };
+        let file = if point.bundle {
+            crate::backup_bundle::db_path(&crate::backup_bundle::path_for(dir, &point.id))
+        } else {
+            dir.join(format!("{}.db", point.id))
+        };
+        let refused = if state.is_ok() { restorable(&file).err() } else { None };
+        let Some(reason) = refused.clone().or(state.err()) else { return };
+        point.verified = false;
+        point.verified_at = None;
+        point.unrestorable = refused.is_some();
+        point.database_verified = database && !point.unrestorable;
+        point.errors.push(reason);
+    }
 }
 
 /// The manifest envelope, `kind: "recovery"` form.
@@ -728,8 +777,13 @@ fn take_point_inner(
     refuse_unlisted_bundles(dir, &entries)?;
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
-    let written = crate::backup_bundle::write(source, &reader, &path)?;
-    let verified = written.verified;
+    let mut written = crate::backup_bundle::write(source, &reader, &path)?;
+    let refused = if written.database_verified {
+        restorable(&crate::backup_bundle::db_path(&path)).err()
+    } else { None };
+    let unrestorable = refused.is_some();
+    written.errors.extend(refused);
+    let verified = written.verified && !unrestorable;
 
     let point = Point {
         id,
@@ -737,7 +791,8 @@ fn take_point_inner(
         bytes: written.bytes,
         hash: written.hash,
         verified,
-        database_verified: written.database_verified,
+        database_verified: written.database_verified && !unrestorable,
+        unrestorable,
         verified_at: if verified { Some(now_ms) } else { None },
         bundle: true,
         errors: written.errors,
@@ -745,6 +800,8 @@ fn take_point_inner(
 
     entries.push(point.clone());
     entries.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then_with(|| b.id.cmp(&a.id)));
+
+    recheck_floor(dir, now_ms, &point.id, &mut entries);
 
     // ONE call. The file deletion and the manifest filter must read the same
     // answer: a second call with the same arguments is not wrong today and is
@@ -901,6 +958,7 @@ fn take_archive_inner(
         hash: written.hash,
         verified,
         database_verified: written.database_verified,
+        unrestorable: false,
         verified_at: if verified { Some(now_ms) } else { None },
         bundle: true,
         errors: written.errors,
@@ -1473,6 +1531,7 @@ mod tests {
             hash: String::new(),
             verified,
             database_verified: false,
+            unrestorable: false,
             verified_at: if verified { Some(at_ms) } else { None },
             bundle: false,
             errors: Vec::new(),
@@ -2524,6 +2583,16 @@ mod tests {
     }
 
     #[test]
+    fn a_point_taken_after_a_fast_clock_is_corrected_is_kept() {
+        let mut points: Vec<Point> = (0..MAX_POINTS as i64)
+            .map(|i| pt(NOW + 24 * HOUR - i * 60_000, true))
+            .collect();
+        points.push(pt(NOW, true));
+        // The oldest of the points dated ahead goes, not the new one.
+        assert_eq!(prune(NOW, &points, MAX_POINTS), vec![MAX_POINTS - 1]);
+    }
+
+    #[test]
     fn a_point_whose_clock_went_backwards_leaves_the_newest_entry_described() {
         // THE INVARIANT HELD BY COINCIDENCE, not by construction. `counts` ran
         // on the file just written, and that file is the newest entry only
@@ -3146,6 +3215,32 @@ mod tests {
     }
 
     #[test]
+    fn a_point_damaged_since_it_was_taken_does_not_cost_the_last_intact_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("my-book.db");
+        let store = crate::test_support::seeded_project(&src);
+        let member = store.cast_create("character", "Ada").unwrap();
+        store.cast_set_picture(&member.id, Some("face.png")).unwrap();
+        drop(store);
+        plant_original(&src, "face.png");
+        let out = dir.path().join("recovery");
+        let bucket = (NOW - 3 * HOUR).div_euclid(HOUR) * HOUR;
+        let intact = take_point(&src, "my-book", "My Book", &out, bucket + 1000).unwrap();
+        let damaged = take_point(&src, "my-book", "My Book", &out, bucket + 2000).unwrap();
+        assert!(intact.verified && damaged.verified);
+        std::fs::remove_file(generated_bundle(&out, &damaged.id)
+            .join(crate::backup_bundle::PICTURES_NAME).join("face.png")).unwrap();
+        // The book cannot make a complete point any more either.
+        std::fs::remove_file(crate::pictures::dir_for(&src).join("face.png")).unwrap();
+
+        let last = take_point(&src, "my-book", "My Book", &out, NOW).unwrap();
+        assert!(!last.verified);
+        crate::backup_bundle::verify(&generated_bundle(&out, &intact.id)).unwrap();
+        let kept = verified_points(&out);
+        assert_eq!(kept.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [intact.id.as_str()]);
+    }
+
+    #[test]
     fn a_recovery_manifest_carries_the_shared_envelope() {
         let m = Manifest::recovery(
             ProjectRef {
@@ -3339,6 +3434,40 @@ mod tests {
             !drop.contains(&2),
             "retention deleted the last verified recovery point: {drop:?}"
         );
+    }
+
+    #[test]
+    fn points_restore_refuses_do_not_push_out_one_it_accepts() {
+        // Written by this version, or by one that still called it verified.
+        for called_verified in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("book.db");
+            drop(crate::test_support::seeded_project(&source));
+            let out = root.path().join("points");
+            let good = take_point(&source, "book", "Book", &out, NOW - 3 * HOUR).unwrap();
+            assert!(good.verified);
+            let timeline = crate::store::Store::open(&source).unwrap()
+                .item_create(None, crate::store::TIMELINE_TYPE, "Timeline").unwrap();
+            rusqlite::Connection::open(&source).unwrap()
+                .execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&timeline.id]).unwrap();
+            let bad = take_point(&source, "book", "Book", &out, NOW - 3 * HOUR + 600_000).unwrap();
+            assert!(!bad.verified && !bad.database_verified && bad.unrestorable, "{bad:?}");
+            assert!(bad.errors[0].contains("cannot be restored"), "{:?}", bad.errors);
+            if called_verified {
+                let mut manifest = read_point_manifest(&out).unwrap().unwrap();
+                manifest.entries[0].verified = true;
+                manifest.entries[0].unrestorable = false;
+                write_manifest(&out, &manifest).unwrap();
+            }
+            take_point(&source, "book", "Book", &out, NOW).unwrap();
+
+            let point = restorable_point_path(&out, &good.id, false).unwrap();
+            crate::projects::restore_point_into(&point, &root.path().join("library"), "book", NOW).unwrap();
+            // The refused copies are still thinned like any other point.
+            let entries = read_point_manifest(&out).unwrap().unwrap().entries;
+            assert_eq!(entries.len(), 3);
+            assert!(entries[..2].iter().all(|p| p.unrestorable && !p.verified));
+        }
     }
 
     #[test]

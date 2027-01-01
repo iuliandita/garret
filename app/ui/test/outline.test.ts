@@ -2549,3 +2549,47 @@ test("an empty collection part creates a numbered story and scene with one undo"
   expect(r.outline.canUndo()).toBe(false);
   expect(r.failures).toEqual([]);
 });
+
+describe("private notes, sections and the trash", () => {
+  const book = (...extra: ProjectItem[]): ProjectItem[] => [item("c", null, 0, 1, "c", "chapter"), ...extra];
+  const bin = (...inside: ProjectItem[]): ProjectItem[] => [item(BIN, null, 0, 1, "Trash", TRASH_TYPE), ...inside];
+
+  for (const type of [NOTE_TYPE, BIBLE_FOLDER_TYPE, TIMELINE_TYPE, BIBLE_TYPE]) {
+    test(`a restored ${type} goes under the existing bible, not into the book`, async () => {
+      const r = await seeded({ walks: [book(
+        item("bible", null, 0, 1, "Bible", BIBLE_TYPE), item("n1", "bible", 1, 1, "n1", NOTE_TYPE),
+        ...bin(item("private", BIN, 1, 4, "private", type)),
+      )] });
+      expect(await r.outline.restore("private")).toBe("applied");
+      expect(argsOf(r, "item_move")).toEqual({ generation: 17, id: "private", newParentId: "bible", afterId: "n1", baseRev: 4 });
+    });
+  }
+
+  test("a restored note makes the bible first when the book has none", async () => {
+    const before = book(...bin(item("private", BIN, 1, 1, "private", NOTE_TYPE)));
+    const made = [...before, item("made", null, 0, 1, "Bible", BIBLE_TYPE)];
+    const r = await seeded({ walks: [before, made] });
+    expect(await r.outline.restore("private")).toBe("applied");
+    expect(argsOf(r, "item_create")).toMatchObject({ parentId: null, itemType: BIBLE_TYPE });
+    expect(argsOf(r, "item_move")).toMatchObject({ id: "private", newParentId: "made" });
+  });
+
+  test("a restored bible returns to the root when there is no other", async () => {
+    const r = await seeded({ walks: [book(...bin(item("bible", BIN, 1, 1, "Bible", BIBLE_TYPE)))] });
+    expect(await r.outline.restore("bible")).toBe("applied");
+    expect(argsOf(r, "item_move")).toMatchObject({ id: "bible", newParentId: null, afterId: "c" });
+  });
+
+  test("the trash cannot be indented", () => {
+    expect(planMove(book(...bin()), BIN, "indent")).toEqual({ kind: "inert" });
+  });
+
+  test("a nested trash is part of the book, and a delete makes a real one", async () => {
+    const nested = book(item("old", "c", 1, 1, "Trash", TRASH_TYPE), item("a", "old", 2), item("b", "c", 1));
+    expect(isTrashedIn(nested, "a")).toBe(false);
+    const r = await seeded({ walks: [nested, [...nested, ...bin()]] });
+    expect(await r.outline.remove("b")).toBe("applied");
+    expect(argsOf(r, "item_create")).toMatchObject({ parentId: null, itemType: TRASH_TYPE });
+    expect(argsOf(r, "item_move")).toMatchObject({ id: "b", newParentId: BIN });
+  });
+});

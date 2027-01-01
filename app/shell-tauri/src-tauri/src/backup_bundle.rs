@@ -642,8 +642,14 @@ pub(crate) fn check_space(free: std::io::Result<u64>, needed: u64) -> Result<(),
     Ok(())
 }
 
+/// The folder a file goes in. A plain file name means the current folder; the
+/// standard library answers with an empty path, which nothing can open.
+pub(crate) fn folder_of(path: &Path) -> Option<&Path> {
+    path.parent().map(|parent| if parent.as_os_str().is_empty() { Path::new(".") } else { parent })
+}
+
 pub fn write(source: &Path, reader: &Store, final_path: &Path) -> Result<Written, String> {
-    let parent = final_path.parent().ok_or("bundle has no parent")?;
+    let parent = folder_of(final_path).ok_or("bundle has no parent")?;
     let mut needed = fs::metadata(source).map_err(|e| e.to_string())?.len()
         .checked_mul(2).ok_or("backup size overflow")?;
     for dir in [pictures::dir_for(source), research::dir_for(source)] {

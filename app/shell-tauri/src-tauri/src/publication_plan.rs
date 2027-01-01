@@ -35,7 +35,10 @@ pub(crate) struct Scopes {
 
 pub(crate) struct Scope {
     pub(crate) label: String,
+    /// The last item the notes belong to; they are printed after it.
     pub(crate) end: String,
+    /// The chapter or story that owns the numbering, when one does.
+    pub(crate) owner: Option<String>,
 }
 
 impl Scopes {
@@ -92,13 +95,14 @@ impl Scopes {
                     .rev()
                     .find(|parent| parent.item_type == "chapter" && !stories.contains(&parent.id))
                     .copied();
-                let (key, label, end) = if numbering == Numbering::Book {
-                    ("book".to_string(), String::new(), book_end.clone())
+                let (key, label, end, owner) = if numbering == Numbering::Book {
+                    ("book".to_string(), String::new(), book_end.clone(), None)
                 } else if collection && run_index != 1 {
                     (
                         format!("matter-{run_index}"),
                         run.first().map(|row| row.title.clone()).unwrap_or_default(),
                         previous.to_string(),
+                        None,
                     )
                 } else {
                     let owner = if numbering == Numbering::Chapter {
@@ -112,13 +116,14 @@ impl Scopes {
                                 format!("item-{}", row.id),
                                 row.title.clone(),
                                 ends[row.id.as_str()].to_string(),
+                                Some(row.id.clone()),
                             )
                         })
-                        .unwrap_or_else(|| ("book".into(), String::new(), book_end.clone()))
+                        .unwrap_or_else(|| ("book".into(), String::new(), book_end.clone(), None))
                 };
                 let next = result.rows.len();
                 let scope = *keys.entry(key).or_insert_with(|| {
-                    result.rows.push(Scope { label, end });
+                    result.rows.push(Scope { label, end, owner });
                     next
                 });
                 result.by_item.insert(item.id.clone(), scope);
@@ -142,6 +147,7 @@ impl Scopes {
                     vec![Scope {
                         label: String::new(),
                         end: end.clone(),
+                        owner: None,
                     }]
                 })
                 .unwrap_or_default(),

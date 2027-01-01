@@ -413,13 +413,13 @@ describe("replaceMatch", () => {
     expect(() => editor.selection()).not.toThrow();
   });
 
-  test("returns false and changes nothing when the document holds no occurrence", () => {
-    // False with nothing selected is the "this scene has none" answer, and the
+  test("returns null and changes nothing when the document holds no occurrence", () => {
+    // Null is the "this scene has none" answer, and the
     // panel says something different about it than about a first press.
     const { editor, changes } = open(["one two three"]);
     const before = editor.serialize();
 
-    expect(editor.replaceMatch("zebra", "dog")).toBe(false);
+    expect(editor.replaceMatch("zebra", "dog")).toBeNull();
 
     expect(editor.serialize()).toBe(before);
     expect(changes()).toBe(0);
@@ -429,7 +429,7 @@ describe("replaceMatch", () => {
     const { editor, changes } = open(["one cat two"]);
     const before = editor.selection();
 
-    expect(editor.replaceMatch("", "dog")).toBe(false);
+    expect(editor.replaceMatch("", "dog")).toBeNull();
 
     expect(editor.selection()).toEqual(before);
     expect(changes()).toBe(0);
@@ -490,5 +490,22 @@ describe("replaceMatch", () => {
     editor.undo();
 
     expect(paragraphs(editor)).toEqual(["dog cat"]);
+  });
+});
+
+describe("a match that already is the replacement", () => {
+  for (const all of [true, false]) test(`is left alone and not counted by replace ${all ? "all" : "one"}`, () => {
+    const { editor } = openJson({ type: "doc", content: [{ type: "paragraph", content: [text("Al"), em("ice"), text(" Alice alice")] }] });
+    editor.setCommentAnchors([{ id: 1, from: 3, to: 6, resolved: false }]);
+    if (all) expect(editor.replaceAll("alice", "Alice")).toEqual({ replaced: 1, spanning: 0, unchanged: 2 });
+    else {
+      editor.selectRange(1, 6);
+      expect(editor.replaceMatch("alice", "Alice")).toBe(false);
+      expect(editor.selection()).toEqual({ from: 7, to: 12 });
+      expect(editor.replaceMatch("alice", "Alice")).toBe(false);
+      expect(editor.replaceMatch("alice", "Alice")).toBe(true);
+    }
+    expect(runs(editor, 0)).toEqual([{ text: "Al", marks: [] }, { text: "ice", marks: ["em"] }, { text: " Alice Alice", marks: [] }]);
+    expect(editor.commentAnchors()[0]).toMatchObject({ from: 3, to: 6 });
   });
 });

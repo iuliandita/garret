@@ -254,8 +254,20 @@ export function createDocumentAuthoring(view: EditorView, options: {
     },
     sceneBreak() {
       if (target || !options.canEdit()) return;
-      const tr = view.state.tr.replaceSelectionWith(view.state.schema.nodes.scene_break.create());
-      const end = tr.selection.to;
+      // AFTER the selection, never instead of it: the command says "insert", and
+      // a selected passage can hold endnotes nothing else would delete.
+      const tr = view.state.tr;
+      const selected = tr.selection;
+      const mark = view.state.schema.nodes.scene_break.create();
+      let end: number;
+      if (selected instanceof NodeSelection && selected.node.isBlock) {
+        tr.insert(selected.to, mark);
+        end = selected.to + 1;
+      } else {
+        if (!selected.empty) tr.setSelection(TextSelection.near(tr.doc.resolve(selected.to), -1));
+        tr.replaceSelectionWith(mark);
+        end = tr.selection.to;
+      }
       if (end >= tr.doc.content.size) tr.insert(end, view.state.schema.nodes.paragraph.create());
       tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(end + 1, tr.doc.content.size))));
       isolated(tr);

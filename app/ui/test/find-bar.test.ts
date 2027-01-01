@@ -1532,6 +1532,22 @@ test("each matching field has an accessible target that forwards its exact locat
   expect(rig.openedLocators()).toEqual([locators[2]]);
 });
 
+test("arrow keys pass through every field of one scene and on to the next", async () => {
+  const at = (item_id: string, field: FieldLocator["field"]): FieldLocator =>
+    ({ item_id, instance_id: field === "prose" ? null : field, field, from: 1, to: 4 });
+  const first = [at("s1", "prose"), at("s1", "note")], second = [at("s2", "prose")];
+  const rig = mount({ find: async () => results({ results: [
+    hit({ item_id: "s1", locators: first }), hit({ item_id: "s2", locators: second }),
+  ] }) });
+  rig.type("inn"); rig.runSearch(); await settle();
+  for (let i = 0; i < 2; i++) pressInput(rig, "ArrowDown");
+  pressInput(rig, "Enter");
+  expect(rig.openedLocators()).toEqual([first[1]]);
+  pressInput(rig, "ArrowDown");
+  pressInput(rig, "Enter");
+  expect(rig.openedLocators()).toEqual([first[1], second[0]]);
+});
+
 
 test("prose snippets omit the field label while note, caption and alt keep it", async () => {
   const locators: FieldLocator[] = ["prose", "note", "caption", "alt"].map(field => ({

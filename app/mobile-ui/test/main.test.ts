@@ -17,14 +17,18 @@ test("a long Library exposes New book before its list and loads the device's rem
   const requested: string[] = [];
   const created: Record<string, unknown>[] = [];
   let retained = 1;
+  let catalogs = 0;
+  let refuse = true;
   let discarded = 0;
   const scenes = [{ id: "a", title: "Before", depth: 0 }, { id: "b", title: "After", depth: 0 }];
   Object.defineProperty(window, "__TAURI__", { configurable: true, value: { core: {
     invoke: async (command: string, args?: Record<string, unknown>) => {
+      if (command === "mobile_catalog") catalogs++;
       if (command === "mobile_catalog") return { retained_transfers: retained, books: Array.from({ length: 100 }, (_, id) => ({ id: `book-${id}`, name: `Book ${id}` })) };
       if (command === "mobile_transfer_discard") { retained = 0; discarded++; return; }
       if (command === "mobile_open") return { id: args!.id, name: "Book 99", generation: 1, scenes };
       if (command === "mobile_document") {
+        if (refuse) return { item_id: args!.itemId, rev: 1, comments: [], body: "{" };
         requested.push(String(args!.itemId));
         return { item_id: args!.itemId, rev: 1, comments: [], body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "At sea after dawn" }] }] }) };
       }
@@ -40,6 +44,12 @@ test("a long Library exposes New book before its list and loads the device's rem
   try {
     await import("../src/main");
     await waitFor(() => app.querySelectorAll("nav button").length === 100);
+    // A refused book was opened and closed again, which moves the session on.
+    app.querySelectorAll<HTMLButtonElement>("nav button")[0].click();
+    await waitFor(() => catalogs === 2 && app.querySelectorAll("nav button").length === 100);
+    const alert = app.querySelector<HTMLElement>("[role=alert]")!;
+    expect(alert.hidden).toBe(false); expect(alert.textContent).not.toBe("");
+    refuse = false;
     const appearance = app.querySelector<HTMLButtonElement>(".mobile-appearance")!;
     const firstTheme = app.querySelector<HTMLElement>(".mobile-library")!.dataset.theme;
     const firstIcon = appearance.querySelector("path")!.getAttribute("d");
