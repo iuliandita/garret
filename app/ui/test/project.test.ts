@@ -920,17 +920,21 @@ describe("captured review integration", () => {
     });
   }
 
-  test("a comment sent while a restore runs waits for the restored text", async () => {
-    shell(); const r = noted(); r.ctl.fail = false; const restore = gate(); let made = 0;
+  for (const unread of [false, true]) test(`a comment sent while a restore runs waits for the restored text${unread ? ", the others being unread" : ""}`, async () => {
+    shell(); const r = noted(); r.ctl.fail = unread; const restore = gate(); let made = 0;
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
       if (cmd === "comment_create") made++;
-      if (cmd === "doc_restore") { await restore.wait; r.docs["scene-0"] = { body: body("restored"), rev: r.docs["scene-0"]!.rev + 1 }; return { ...r.docs["scene-0"] }; }
+      if (cmd === "doc_restore") {
+        const now = r.docs["scene-0"] = { body: body("restored"), rev: r.docs["scene-0"]!.rev + 1 }; await restore.wait; return { ...now };
+      }
       if (cmd === "doc_version_body") return body("restored");
       return r.invoke(cmd, args);
     } }));
     try {
-      await settle(); mounted.editor.selectRange(1, 6); mounted.menuActions.addComment(); await settle(); type("#comments-compose", "second");
+      await settle(); if (unread) { typeAt(mounted, 1, "Z"); await mounted.session!.flushPending(); await settle(); }
+      mounted.editor.selectRange(1, 6); mounted.menuActions.addComment(); await settle(); type("#comments-compose", "second");
       mounted.menuActions.openHistory(); await settle(); await settle(); one(".history-restore").click(); await settle(); await settle();
+      r.ctl.fail = false;
       one("#comments-add").click(); await settle(); await settle();
       expect([made, one<HTMLTextAreaElement>("#comments-compose").value]).toEqual([0, "second"]);
       expect(notice()).toContain("is being changed");
@@ -1010,12 +1014,13 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
-  for (const reread of ["still on its way", "failed once"] as const) {
+  for (const reread of ["has not begun", "is still on its way", "failed once"] as const) {
     test(`a scene deleted while it loads does not open when the outline's read ${reread}`, async () => {
-      shell(); const h = host({ walks: [walk(), binned("scene-1")] }); const load = gate(); const list = gate(); let deleted = false; let fail = false;
+      shell(); const h = host({ walks: [binned(), binned("scene-1")] }); const load = gate(); const list = gate(); let deleted = false; let fail = false;
       const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
         if (cmd === "doc_load" && args?.itemId === "scene-1") await load.wait;
-        if (cmd === "project_items" && deleted) {
+        if (cmd === "item_move" && reread === "has not begun") await list.wait;
+        if (cmd === "project_items" && deleted && reread !== "has not begun") {
           if (fail) { fail = false; throw new Error("busy"); }
           await list.wait;
         }
