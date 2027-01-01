@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "37c1f8f90e34ba1c917d4ab581cd412109c0f894961e178d908cceeac9f0f786"
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "source_sha256": "150393b35fba97112e39d50d1a8a07b0f14629e37b99bb6ba91f8d34c402d67b"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "9f59549a005c908414037721d644f1644ad04ea15fdcb0ccdebf1c1578b34634"
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "source_sha256": "3501fcc5b6ec861436e4841f5674e0dd18ea680e2ac9bb384a3163e052a67b5c"
     },
     "native-packaging": {
       "breaking": "none",
@@ -62,23 +58,19 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "ca1f77670432d0d06f0df7b617678f019b978e08422aeb67d34871e346fde027"
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "source_sha256": "3e501eb93189f0e6bb68f14aacdf818a776c7015069d3c0e1153f4c819c033bf"
     },
     "schema": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "ca614b4eccb6902cc379bd124323e6711556876837d0d05b2adbe5f3fd73876f"
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "source_sha256": "aed8820cef9139a6052133b19f6bd2584febb27403c600ec48aa67dddca14cfc"
     }
   },
   "version": 1
