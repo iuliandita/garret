@@ -493,16 +493,20 @@ export function createCraftPanel(deps: {
       const analyzer = createCraftReport(options);
       const sources = sourcesFor(scopeValue, openItemId);
       if (sources.length === 0) throw new Error(t("craft.no-sources"));
+      let unfit: string | null = null;
       for (const item of sources) {
         if (ticket !== runGeneration || destroyed) return;
         status.textContent = t("craft.reading", { title: item.title }); read.add(item.id);
         const saved = await deps.invoke("doc_load", { itemId: item.id }) as { body: string; rev: number };
         if (ticket !== runGeneration || destroyed) return;
-        if (!analyzer.add({ item_id: item.id, title: item.title, rev: saved.rev, body: saved.body })) break;
+        unfit = analyzer.add({ item_id: item.id, title: item.title, rev: saved.rev, body: saved.body }) ? null : item.id;
+        if (unfit !== null) break;
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
       if (ticket !== runGeneration || destroyed) return;
       const built = analyzer.finish();
+      // Only the word limit looks into the scene it leaves out.
+      if (unfit !== null && built.coverage.truncated_by !== "words") read.delete(unfit);
       const [resourceRows, linkRows, castRows, appearances] = await Promise.all([
         deps.invoke("research_list"), deps.invoke("knowledge_links", { endpoint: null }),
         deps.invoke("cast_list"), deps.invoke("appearances_list"),

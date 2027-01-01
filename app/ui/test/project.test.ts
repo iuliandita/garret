@@ -1201,9 +1201,38 @@ describe("captured review integration", () => {
       reportSide("inspector", null);
       Object.assign(window, { innerWidth: 360 }); mounted.navigator.selectById("scene-1"); mounted.menuActions.openReference(); await settle();
       mounted.menuActions.undo(); expect(JSON.stringify(mounted.editor.serialize())).toBe(text);
+      // The outline over one side and the reference over the other.
+      const backdrop = document.createElement("button"); backdrop.id = "outline-backdrop"; document.body.append(backdrop);
+      Object.assign(window, { innerWidth: 650 }); mounted.menuActions.undo(); backdrop.remove();
+      expect(JSON.stringify(mounted.editor.serialize())).toBe(text);
+      // Its source opens in front of the writer, not behind it.
+      pressIn("#reference-rail", "Open source"); await settle(); expect(one("#reference-rail").hidden).toBe(false);
+      Object.assign(window, { innerWidth: 360 }); mounted.navigator.selectById("scene-0"); mounted.menuActions.openReference(); await settle();
+      pressIn("#reference-rail", "Open source"); await settle(); expect(one("#reference-rail").hidden).toBe(true);
       Object.assign(window, { innerWidth: 900 }); mounted.menuActions.undo();
       expect(JSON.stringify(mounted.editor.serialize())).not.toBe(text);
     } finally { Object.assign(window, { innerWidth: width }); reportSide("inspector", null); mounted.destroy(); clearBanners(); }
+  });
+
+  test("a finding keeps its selection when an earlier search result gives up", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") } }); const scene = gate(); const check = gate(); let wait = false;
+    const hit = { item_id: "scene-1", title: "Departure", kind: "scene", snippet: "alpha", matches: 1, title_match: false, openable: true };
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "project_find") return { results: [hit], total: 1, truncated: false, scanned: 2, skipped: 0 };
+      const answer = await h.invoke(cmd, args);
+      if (cmd === "doc_load" && wait) await (args!.itemId === "scene-1" ? scene : check).wait;
+      return answer;
+    } }));
+    try {
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+      mounted.menuActions.openFind(); one<HTMLTextAreaElement>("#find-query").value = "alpha"; one("#find-run").click(); await settle(); await settle();
+      mounted.editor.restoreSelection(1, 4); wait = true; one('#find-results [data-item-id="scene-1"]').click(); await settle();
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      document.querySelectorAll<HTMLElement>(".craft-finding")[1]!.click(); await settle(); scene.open(); await settle(); await settle(); check.open(); await settle(); await settle(); await settle();
+      const { from, to } = mounted.editor.selection(); expect(mounted.editor.textIn(from, to)).toContain("last");
+    } finally { mounted.destroy(); clearBanners(); }
   });
 
   test("a finding pressed while a place is looked up again wins over that place", async () => {

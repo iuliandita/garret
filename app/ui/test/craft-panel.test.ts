@@ -351,3 +351,17 @@ test("a scene that did not fit into a report still makes it outdated", async () 
     expect(r.exported).toEqual([]);
   } finally { r.end(); }
 });
+
+test("a scene past the document or findings limit does not hold the report back", async () => {
+  const items = [scene, { ...scene, id: "later", title: "Later" }];
+  for (const limit of [0, 2]) {
+    const r = reports({ items, invoke: (cmd) => cmd === "doc_load" ? { body: prose("one one two two"), rev: 1 } : undefined });
+    try {
+      await r.panel.open("reports"); r.container.querySelector<HTMLSelectElement>("#craft-reports select")!.value = "book";
+      r.container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")[limit]!.value = "1";
+      r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+      r.panel.sourceChanged("later"); r.press("Export as JSON…"); await settle();
+      expect([limit, r.exported.length]).toEqual([limit, 1]);
+    } finally { r.end(); }
+  }
+});
