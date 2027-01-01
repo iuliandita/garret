@@ -379,6 +379,74 @@ fn bool_prop(attrs: &[(String, String)]) -> bool {
     }
 }
 
+/// OOXML allows UTF-8 and UTF-16, and a UTF-16 part need not carry a byte
+/// order mark: its first character is always `<`, which gives the order away.
+/// Anything else is refused, because replacing unreadable bytes loses text
+/// without saying so.
+fn decode_part(name: &str, bytes: &[u8]) -> Result<String, String> {
+    let units = |read: fn([u8; 2]) -> u16| {
+        let pairs = bytes.chunks_exact(2);
+        if !pairs.remainder().is_empty() {
+            return None;
+        }
+        String::from_utf16(&pairs.map(|pair| read([pair[0], pair[1]])).collect::<Vec<_>>()).ok()
+    };
+    let text = match bytes {
+        [0xff, 0xfe, ..] | [b'<', 0, ..] => units(u16::from_le_bytes),
+        [0xfe, 0xff, ..] | [0, b'<', ..] => units(u16::from_be_bytes),
+        _ => std::str::from_utf8(bytes).ok().map(str::to_string),
+    };
+    text.ok_or_else(|| format!("{name}: the text encoding is not UTF-8 or UTF-16"))
+}
+
+/// Content the prose walk or its loss counters can act on.
+const READABLE: [&str; 12] = [
+    "p", "r", "t", "tbl", "br", "cr", "tab", "noBreakHyphen", "drawing", "pict",
+    "footnoteReference", "endnoteReference",
+];
+
+fn readable(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Element { name, children, .. } => {
+            READABLE.contains(&name.as_str()) || readable(children)
+        }
+        Node::Text(_) => false,
+    })
+}
+
+/// `mc:AlternateContent` holds one piece of content written several ways.
+/// Exactly one is kept, here, so that no later walk can count or read it
+/// twice: the first `mc:Choice` this module can read, otherwise the
+/// `mc:Fallback`. Word writes many emoji as a choice only newer readers know,
+/// with the character itself in the fallback.
+fn resolve_alternates(nodes: Vec<Node>) -> Vec<Node> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        match node {
+            Node::Element { name, children, .. } if name == "AlternateContent" => {
+                let mut picked = Vec::new();
+                for option in children {
+                    let Node::Element { name, children, .. } = option else { continue; };
+                    if (name == "Choice" && readable(&children)) || name == "Fallback" {
+                        picked = children;
+                        break;
+                    }
+                }
+                out.extend(resolve_alternates(picked));
+            }
+            Node::Element { name, attrs, children } => {
+                out.push(Node::Element { name, attrs, children: resolve_alternates(children) });
+            }
+            text => out.push(text),
+        }
+    }
+    out
+}
+
+fn read_part(name: &str, bytes: &[u8]) -> Result<Vec<Node>, String> {
+    Ok(resolve_alternates(build_tree(&decode_part(name, bytes)?)?))
+}
+
 // ------------------------------------------------------------- styles.xml
 
 /// One paragraph style: its human name (for the `heading N` / `title`
@@ -392,10 +460,10 @@ struct StyleInfo {
 
 type StyleMap = HashMap<String, StyleInfo>;
 
-fn parse_styles(xml: &str) -> Result<StyleMap, String> {
+fn parse_styles(tree: &[Node]) -> StyleMap {
     let mut out = StyleMap::new();
-    collect_styles(&build_tree(xml)?, &mut out);
-    Ok(out)
+    collect_styles(tree, &mut out);
+    out
 }
 
 fn collect_styles(nodes: &[Node], out: &mut StyleMap) {
@@ -505,7 +573,7 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
     for node in nodes {
         let Node::Element { name, children, .. } = node else { continue; };
         match name.as_str() {
-            "del" | "moveFrom" | "Fallback" | "footnoteRef" | "endnoteRef" => {},
+            "del" | "moveFrom" | "footnoteRef" | "endnoteRef" => {},
             "drawing" | "pict" => result.drawings = true,
             "t" => result.body.extend(children.iter().filter_map(text_of)),
             "br" | "cr" => result.body.push('\n'),
@@ -543,7 +611,7 @@ fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
         ("word/endnotes.xml", "endnote", "endnoteReference"),
     ] {
         let Some((_, bytes)) = entries.iter().find(|(name, _)| name == part) else { continue; };
-        let tree = build_tree(&String::from_utf8_lossy(bytes))?;
+        let tree = read_part(part, bytes)?;
         let Some(Node::Element { children, .. }) = tree.iter().find(|node| matches!(node, Node::Element { name, .. } if name == &format!("{element}s"))) else { return Err(format!("{part}: missing note root")); };
         for node in children {
             let Node::Element { name, attrs, children } = node else { continue; };
@@ -632,11 +700,8 @@ fn text_of(node: &Node) -> Option<&str> {
 /// outright: it is metadata the caller has already read, never content.
 /// `w:del` and `w:moveFrom` are skipped WHOLE: deleted text stays absent,
 /// and moved text is kept only at its `w:moveTo` destination.
-/// `mc:AlternateContent`'s `mc:Fallback` child is
-/// skipped the same way its `mc:Choice` sibling already carries the real
-/// content (a drawing, most often) that the fallback restates for an older
-/// reader -- walking both would count one picture, hyperlink or field
-/// twice for the one thing Word actually put on the page.
+/// `resolve_alternates` has already reduced each `mc:AlternateContent` to one
+/// version.
 fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses, notes: Option<&NoteBodies>) {
     for node in nodes {
         let Node::Element { name, children, .. } = node else {
@@ -714,7 +779,6 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
             }
             "ins" => walk_para_content(children, out, losses, notes),
             "del" | "moveFrom" => {}
-            "Fallback" => {}
             "commentRangeStart" => losses.comments += 1,
             _ => walk_para_content(children, out, losses, notes),
         }
@@ -790,6 +854,7 @@ struct ParaClass {
     /// `w:numPr` was on the paragraph, and its text: what
     /// `drop_generated_contents` needs to recognise a table of contents this
     /// application (or pandoc, from this application's Markdown) generated.
+    /// None when the paragraph holds a note, which no generated list does.
     list_text: Option<String>,
 }
 
@@ -836,7 +901,7 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             kind: None,
             heading_text: None,
             prose: build_pm_paragraph(&merged),
-            list_text: is_list.then(|| plain_text(&merged)),
+            list_text: (is_list && merged.iter().all(|run| run.note.is_none())).then(|| plain_text(&merged)),
         },
     }
 }
@@ -863,10 +928,8 @@ fn walk_body(nodes: &[Node], styles: &StyleMap, losses: &mut Losses, out: &mut V
 
 /// Count review markup independently of the prose walk. That walk skips
 /// deleted text, move sources and tables, but their revision markers still need disclosure.
-/// AlternateContent fallback repeats its choice and must not count twice.
 fn count_revisions(nodes: &[Node]) -> u64 {
     nodes.iter().map(|node| match node {
-        Node::Element { name, .. } if name == "Fallback" => 0,
         Node::Element { name, children, .. } => {
             let here = matches!(name.as_str(),
                 "ins" | "del" | "moveFrom" | "moveTo" |
@@ -909,8 +972,9 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
             Some(kind) => out.push(DocxSection {
                 kind: Some(kind),
                 heading_text: p.heading_text,
+                // A heading's own prose is its notes: written, not generated.
+                list_entries: p.prose.is_none().then(Vec::new),
                 paragraphs: p.prose.into_iter().collect(),
-                list_entries: Some(Vec::new()),
             }),
             None => {
                 let last = out.last_mut().expect("sections starts with the preamble");
@@ -1050,6 +1114,9 @@ fn build_items(sections: Vec<DocxSection>, stem: &str) -> (String, Vec<import::I
                         title: title_text,
                         body,
                     });
+                    // A later heading belongs after this one, not back under
+                    // an ancestor from before it.
+                    stack.clear();
                 }
             }
             Some(HeadingKind::Level(n)) => {
@@ -1111,15 +1178,19 @@ fn parse_with_policy(bytes: &[u8], stem: &str, allow_new: bool) -> Result<DocxIm
         .iter()
         .find(|(name, _)| name == "word/document.xml")
         .ok_or_else(|| "word/document.xml is missing from this package".to_string())?;
-    let document_text = String::from_utf8_lossy(&document.1).into_owned();
     let styles = entries
         .iter()
         .find(|(name, _)| name == "word/styles.xml")
-        .map(|(_, bytes)| parse_styles(&String::from_utf8_lossy(bytes)))
+        .map(|(_, bytes)| read_part("word/styles.xml", bytes).map(|tree| parse_styles(&tree)))
         .transpose()?
         .unwrap_or_default();
 
-    let tree = build_tree(&document_text)?;
+    let tree = read_part("word/document.xml", &document.1)?;
+    let has_body = tree.iter().any(|node| matches!(node, Node::Element { name, children, .. }
+        if name == "document" && children.iter().any(|child| matches!(child, Node::Element { name, .. } if name == "body"))));
+    if !has_body {
+        return Err("word/document.xml has no document body".into());
+    }
     let notes = if allow_new { Some(note_bodies(&entries)?) } else { None };
     if let Some(notes) = &notes { check_note_expansion(&tree, notes)?; }
     let mut losses = Losses::default();
@@ -1581,6 +1652,94 @@ mod tests {
         assert_eq!(out.imported.derived_contents.as_deref(), Some("Contents"));
         assert_eq!(titles, vec!["One", "Two"]);
         assert_eq!(out.losses.lists, 0);
+    }
+
+    /// The same shape with a note on it was written by somebody: the note has
+    /// no other copy, whether it sits on an entry or on the heading.
+    #[test]
+    fn a_contents_section_that_holds_a_note_is_kept_with_the_note() {
+        let note = r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#;
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:t>An irreplaceable clue.</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        for (on_heading, on_entry) in [("", note), (note, "")] {
+            let document = doc(&format!(
+                r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Contents</w:t></w:r>{on_heading}</w:p>
+                <w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>Arrival</w:t></w:r>{on_entry}</w:p>
+                <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Arrival</w:t></w:r></w:p>
+                <w:p><w:r><w:t>We landed.</w:t></w:r></w:p>"#
+            ));
+            let bytes = crate::epub::zip(&[
+                crate::epub::Entry::text("word/document.xml", &document),
+                crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+            ]);
+            let out = parse(&bytes, "stem").unwrap();
+            assert_eq!(out.imported.derived_contents, None);
+            assert_eq!(out.imported.items[0].title, "Contents");
+            assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "An irreplaceable clue.");
+            assert_eq!(out.losses.lists, 1);
+        }
+    }
+
+    #[test]
+    fn a_part_is_read_in_utf_16_and_refused_when_it_cannot_be_read() {
+        let document = doc("<w:p><w:r><w:t>The sea was still. \u{1f30a}</w:t></w:r></w:p>");
+        let encoded = |order: fn(u16) -> [u8; 2], mark: bool| -> Vec<u8> {
+            mark.then_some(0xfeff).into_iter().chain(document.encode_utf16()).flat_map(order).collect()
+        };
+        let mut odd = encoded(u16::to_le_bytes, true);
+        odd.pop();
+        let latin = [b"<w:document><w:body>".as_slice(), &[0xe9], b"</w:body></w:document>"].concat();
+        for bytes in [
+            encoded(u16::to_le_bytes, true),
+            encoded(u16::to_be_bytes, true),
+            encoded(u16::to_le_bytes, false),
+            encoded(u16::to_be_bytes, false),
+        ] {
+            let package = crate::epub::zip(&[crate::epub::Entry { name: "word/document.xml".into(), bytes }]);
+            let out = parse(&package, "stem").unwrap();
+            assert!(out.imported.items[0].body.as_deref().unwrap().contains("The sea was still. \u{1f30a}"));
+        }
+        for bytes in [odd, latin] {
+            let package = crate::epub::zip(&[crate::epub::Entry { name: "word/document.xml".into(), bytes }]);
+            assert!(parse(&package, "stem").unwrap_err().contains("not UTF-8 or UTF-16"));
+        }
+        for xml in ["", "<w:document/>", "<w:other><w:body/></w:other>"] {
+            assert!(parse(&package(xml, None), "stem").unwrap_err().contains("no document body"));
+        }
+    }
+
+    #[test]
+    fn alternate_content_is_read_once_wherever_it_sits() {
+        let alternate = |choice: &str, fallback: &str| format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        );
+        let paragraph = "<w:p><w:r><w:t>Only once.</w:t></w:r></w:p>";
+        let bytes = package(&doc(&format!(
+            "<w:p><w:r><w:t>First</w:t>{}<w:t>Third</w:t>{}{}</w:r></w:p>{}",
+            alternate("<w:t>SECOND</w:t>", "<w:t>second</w:t>"),
+            // How Word stores an emoji.
+            alternate(r#"<w16se:symEx w16se:char="1F60A"/>"#, "<w:t>\u{1f60a}</w:t>"),
+            alternate("<w:drawing/>", "<w:pict/>"),
+            alternate(paragraph, paragraph),
+        )), None);
+        let out = parse(&bytes, "stem").unwrap();
+        let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+        let texts: Vec<&str> = body["content"].as_array().unwrap().iter()
+            .map(|block| block["content"][0]["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["FirstSECONDThird\u{1f60a}", "Only once."]);
+        assert_eq!(out.losses, Losses { pictures: 1, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_heading_after_a_later_title_stays_after_it() {
+        let styled = |id: &str, text: &str| format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{id}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>{text} prose</w:t></w:r></w:p>"#
+        );
+        let style = |id: &str, name: &str| format!(r#"<w:style w:styleId="{id}"><w:name w:val="{name}"/></w:style>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}">{}{}{}</w:styles>"#, style("T", "Title"), style("H1", "heading 1"), style("H2", "heading 2"));
+        let document = doc(&[styled("T", "The Book"), styled("H1", "Before"), styled("T", "Interlude"), styled("H2", "After")].concat());
+        let out = parse(&package(&document, Some(&styles)), "stem").unwrap();
+        let rows: Vec<_> = out.imported.items.iter().map(|item| (item.title.as_str(), item.parent)).collect();
+        assert_eq!(rows, [("The Book", None), ("Before", None), ("Interlude", None), ("After", None)]);
     }
 
     /// The same shape with one entry that names no heading is a real list a

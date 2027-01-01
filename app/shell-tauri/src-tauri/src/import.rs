@@ -540,7 +540,7 @@ pub(crate) fn parse_with(source: &str, stem: &str, mut read: impl FnMut(&[String
     let shallowest = levels.iter().copied().min();
 
     // The file names itself when its shallowest heading occurs exactly once and
-    // nothing but blank space precedes it. That is one rule covering both files
+    // nothing but blank space precedes it, not even a deeper heading. That is one rule covering both files
     // this has to be right on: this application's own export (one `#`, then
     // `##` items) keeps its name and does not gain a level, and a manuscript
     // written as a run of `# Chapter N` does not hand its first chapter's name
@@ -550,7 +550,7 @@ pub(crate) fn parse_with(source: &str, stem: &str, mut read: impl FnMut(&[String
         .map(|s| s.lines.iter().all(|l| l.trim().is_empty()))
         .unwrap_or(true);
     let names_itself = match shallowest {
-        Some(top) => preamble_blank && levels.iter().filter(|&&l| l == top).count() == 1,
+        Some(top) => preamble_blank && levels[0] == top && levels.iter().filter(|&&l| l == top).count() == 1,
         None => false,
     };
 
@@ -692,6 +692,14 @@ mod tests {
             .iter()
             .map(|i| (i.title.as_str(), i.parent, i.item_type))
             .collect()
+    }
+
+    #[test]
+    fn a_heading_before_the_top_one_does_not_name_the_book() {
+        let out = parse("## Dedication\n\n# My Novel\n\n## Arrival\n\nWe landed.\n", "manuscript");
+        assert_eq!(out.name, "manuscript");
+        let titles: Vec<&str> = out.items.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, vec!["Dedication", "My Novel", "Arrival"]);
     }
 
     /// THE ROUND TRIP STAYS STABLE, which is the whole reason the importer knows

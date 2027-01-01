@@ -269,6 +269,7 @@ export function mountEmpty(deps: EmptyProjectDeps): MountedProject {
     persistError: () => null,
     reviewPending: () => false,
     reviewPrivacyChanged: () => undefined,
+    refreshProgress: () => undefined,
     prepareToLeave: async () => true,
     cancelLeave: () => undefined,
     menuActions,

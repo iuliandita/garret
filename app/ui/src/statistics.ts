@@ -379,12 +379,14 @@ export interface SessionWords {
    *  baseline and moves nothing: a manuscript that was already 80,000 words
    *  when the window opened was not written this session. */
   observe(itemId: string, words: number): void;
+  /** Set a document's baseline if it has none, and move nothing. For a count
+   *  that includes unsaved edits. */
+  seed(itemId: string, words: number): void;
   /** Every document in one map, optionally skipping one.
    *
-   *  `skip` is the OPEN document, and skipping it is load-bearing. This map is
-   *  what the store holds; the open scene's live count runs ahead of it by up to
-   *  a flush debounce, and feeding both would read that lag as words deleted and
-   *  then written again. */
+   *  `skip` is the OPEN document, and skipping it is load-bearing. An answer
+   *  asked for before a save can arrive after it, and would read that save as
+   *  words deleted and then written again. */
   observeAll(counts: DocumentCounts, skip?: string | null): void;
   totals(): SessionTotals;
 }
@@ -397,8 +399,8 @@ export interface SessionWords {
  * true for a writer who leaves the application open for a week. This dies with
  * the project, which is a definition anybody can check against their own memory.
  *
- * SAMPLED, NOT KEYSTROKE-BY-KEYSTROKE, and the honest consequence is stated in
- * the panel: a word typed and removed again between two samples cancels out and
+ * MEASURED ON SAVED TEXT, and the honest consequence is stated in the panel: a
+ * word typed and removed again between two saves cancels out and
  * appears in neither figure. Observing every keystroke is the one thing this
  * measurement is forbidden to do.
  *
@@ -424,6 +426,9 @@ export function createSessionWords(): SessionWords {
 
   return {
     observe,
+    seed(itemId: string, words: number): void {
+      if (!baseline.has(itemId)) baseline.set(itemId, words);
+    },
     observeAll(counts: DocumentCounts, skip?: string | null): void {
       for (const [id, words] of Object.entries(counts)) {
         if (skip !== undefined && skip !== null && id === skip) continue;
