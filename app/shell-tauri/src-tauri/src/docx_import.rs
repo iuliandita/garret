@@ -899,19 +899,20 @@ struct ParaClass {
     /// application (or pandoc, from this application's Markdown) generated.
     /// None when the paragraph holds a note, which no generated list does.
     list_text: Option<String>,
-    /// The paragraph's text whether or not it is a list, None when it holds a
-    /// note. A collection's contents page is ordinary paragraphs.
-    plain: Option<String>,
-    /// Whether none of its text carries a mark. A generated page has none.
-    unmarked: bool,
+    /// The paragraph's text when its style says it is a line of a generated
+    /// contents page. None when it holds a note.
+    contents_entry: Option<String>,
 }
 
 /// The style `docx::publication` gives an explicit scene break, by name: the
 /// id is what Word localizes.
 fn is_scene_break(style_id: Option<&str>, styles: &StyleMap, text: &str) -> bool {
-    text.trim() == crate::docx::SCENE_BREAK_TEXT
-        && style_id.and_then(|id| styles.get(id))
-            .is_some_and(|info| normalize_style_name(&info.name) == normalize_style_name(crate::docx::SCENE_BREAK_STYLE_NAME))
+    text.trim() == crate::docx::SCENE_BREAK_TEXT && has_style(style_id, styles, crate::docx::SCENE_BREAK_STYLE_NAME)
+}
+
+fn has_style(style_id: Option<&str>, styles: &StyleMap, name: &str) -> bool {
+    style_id.and_then(|id| styles.get(id))
+        .is_some_and(|info| normalize_style_name(&info.name) == normalize_style_name(name))
 }
 
 fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> ParaClass {
@@ -944,12 +945,11 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
     walk_para_content(children, &mut runs, losses, notes);
     settle_page_breaks(&mut runs);
     let merged = merge_runs(runs);
-    let unmarked = merged.iter().all(|run| !(run.strong || run.em || run.underline));
     let plain = merged.iter().all(|run| run.note.is_none()).then(|| plain_text(&merged));
     // The break is a node only a document with owned notes can hold; the older
     // policy keeps the asterisks.
     if notes.is_some() && plain.as_deref().is_some_and(|text| is_scene_break(style_id.as_deref(), styles, text)) {
-        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, plain: None, unmarked };
+        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, contents_entry: None };
     }
     match kind {
         Some(_) => ParaClass {
@@ -960,16 +960,14 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             heading_text: Some(plain_text(&merged).trim().to_string()),
             prose: notes.and_then(|_| build_pm_paragraph(&merged.iter().filter(|run| run.note.is_some()).cloned().collect::<Vec<_>>())),
             list_text: None,
-            plain: None,
-            unmarked,
+            contents_entry: None,
         },
         None => ParaClass {
             kind: None,
             heading_text: None,
             prose: build_pm_paragraph(&merged),
             list_text: plain.clone().filter(|_| is_list),
-            plain,
-            unmarked,
+            contents_entry: plain.filter(|_| has_style(style_id.as_deref(), styles, crate::docx::CONTENTS_ENTRY_STYLE_NAME)),
         },
     }
 }
@@ -1026,11 +1024,8 @@ struct DocxSection {
     /// paragraph in it is one. None as soon as one ordinary paragraph is in
     /// the section -- a contents section holds a list and nothing else.
     list_entries: Option<Vec<String>>,
-    /// The texts of every paragraph, list or not. None once one holds a note,
-    /// a scene break or the heading's own prose.
-    plain_entries: Option<Vec<String>>,
-    /// The first paragraph's text, where a story's author stands.
-    opening: Option<String>,
+    /// The same for the marked lines of a collection's contents page.
+    marked_entries: Option<Vec<String>>,
 }
 
 fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
@@ -1039,8 +1034,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
         heading_text: None,
         paragraphs: Vec::new(),
         list_entries: Some(Vec::new()),
-        plain_entries: Some(Vec::new()),
-        opening: None,
+        marked_entries: Some(Vec::new()),
     }];
     for p in paras {
         match p.kind {
@@ -1049,8 +1043,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                 heading_text: p.heading_text,
                 // A heading's own prose is its notes: written, not generated.
                 list_entries: p.prose.is_none().then(Vec::new),
-                plain_entries: p.prose.is_none().then(Vec::new),
-                opening: None,
+                marked_entries: p.prose.is_none().then(Vec::new),
                 paragraphs: p.prose.into_iter().collect(),
             }),
             None => {
@@ -1061,9 +1054,8 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                         (Some(entries), Some(text)) => entries.push(text),
                         (entries, _) => *entries = None,
                     }
-                    if last.paragraphs.len() == 1 { last.opening = p.plain.clone(); }
-                    match (&mut last.plain_entries, p.plain) {
-                        (Some(entries), Some(text)) if p.unmarked => entries.push(text),
+                    match (&mut last.marked_entries, p.contents_entry) {
+                        (Some(entries), Some(text)) => entries.push(text),
                         (entries, _) => *entries = None,
                     }
                 }
@@ -1085,23 +1077,15 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
 /// The list paragraphs it drops were counted as list losses; they are not
 /// losses, so the count is given back.
 ///
-/// A collection's page lists only some of the headings, as ordinary paragraphs,
-/// so it is found by `import::is_collection_contents` instead.
+/// A collection's page lists only some of the headings, so it is known by the
+/// style of its lines and checked by `import::lists_a_collection` instead.
 fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses) -> Option<String> {
-    let headings: Vec<Option<(usize, String, Option<String>)>> = sections.iter().map(|s| {
-        let level = match s.kind? { HeadingKind::Title => 0, HeadingKind::Level(level) => level };
-        Some((level, s.heading_text.clone()?, s.opening.clone()))
-    }).collect();
-    let collection = sections.iter().enumerate().skip(1).take(2).position(|(at, s)| {
-        s.plain_entries.as_deref().is_some_and(|entries| {
-            let following: Vec<import::Following> = headings[at + 1..].iter().flatten()
-                .map(|(level, text, opening)| import::Following { level: *level, text, opening: opening.as_deref() }).collect();
-            s.heading_text.as_deref().is_some_and(|title| import::is_collection_contents(title, entries, &following))
+    let collection = (1..sections.len().min(3)).find(|&at| {
+        sections[at].marked_entries.as_deref().is_some_and(|entries| {
+            import::lists_a_collection(entries, sections[at + 1..].iter().filter_map(|s| s.heading_text.as_deref()))
         })
     });
-    if let Some(at) = collection.map(|n| n + 1) {
-        let listed = sections[at].list_entries.as_ref().map_or(0, Vec::len);
-        losses.lists = losses.lists.saturating_sub(listed as u64);
+    if let Some(at) = collection {
         return sections.remove(at).heading_text;
     }
     let Some(at) = sections.iter().enumerate().position(|(i, s)| {
@@ -1485,13 +1469,21 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_named_contents_is_not_mistaken_for_the_generated_page() {
+    fn a_collections_contents_is_dropped_only_when_marked_and_still_a_listing() {
         let heading = |text: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
-        for run in ["<w:r><w:rPr><w:i/></w:rPr><w:t>Water</w:t></w:r>", "<w:r><w:t>Water (boil before drinking)</w:t></w:r>"] {
-            let out = parse(&package(&doc(&format!("{}<w:p>{run}</w:p>{}<w:p><w:r><w:t>Drink.</w:t></w:r></w:p>", heading("Contents"), heading("Water"))), None), "stem").unwrap();
-            assert_eq!(out.imported.derived_contents, None);
-            assert_eq!(out.imported.items.len(), 2);
-        }
+        let read = |style: &str, lines: &[&str]| {
+            let lines: String = lines.iter().map(|line| format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{line}</w:t></w:r></w:p>"#)).collect();
+            let body = format!("{}{lines}{}{}<w:p><w:r><w:t>Drink.</w:t></w:r></w:p>", heading("Contents"), heading("Water"), heading("Salt"));
+            let styles = styles_xml(&[("Entry9", crate::docx::CONTENTS_ENTRY_STYLE_NAME, None)]);
+            let out = parse(&package(&doc(&body), Some(&styles)), "stem").unwrap().imported;
+            assert_eq!(out.items.len(), if out.derived_contents.is_some() { 2 } else { 3 });
+            out.derived_contents.is_some()
+        };
+        assert!(read("Entry9", &["Water (Ada)", "Salt"]));
+        // The writer's own scene, which lists the scenes after it.
+        assert!(!read("Normal", &["Water", "Salt"]));
+        // A line added to the generated page in Word takes the same style.
+        assert!(!read("Entry9", &["Water", "Salt", "Ask about the third one."]));
     }
 
     #[test]

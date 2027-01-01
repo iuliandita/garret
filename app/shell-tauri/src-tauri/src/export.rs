@@ -412,6 +412,10 @@ fn carried_marks(node: &serde_json::Value, underlined: &mut u64) -> (bool, bool)
 /// divisions and setting it deeper would file it under whatever preceded it.
 const CONTENTS_LEVEL: usize = 2;
 
+/// Stands over a collection's contents, which lists too little to be told from a
+/// writer's own list on the way back. Readers show nothing for a comment.
+pub(crate) const COLLECTION_CONTENTS_MARK: &str = "<!-- generated contents -->";
+
 /// One line of the generated table of contents.
 ///
 /// DATA, NOT A STRING, and that is 043's requirement rather than tidiness: an
@@ -482,6 +486,10 @@ impl<'a> Book<'a> {
         Some(author.as_str())
     }
 
+    pub fn is_collection(&self) -> bool {
+        self.publication.is_some_and(|p| p.contents.is_some())
+    }
+
     pub fn lists(&self, id: &str) -> bool {
         self.publication.and_then(|p| p.contents.as_ref()).is_none_or(|ids| ids.contains(id))
     }
@@ -514,7 +522,7 @@ pub fn contents_of(book: &Book) -> Vec<TocEntry> {
                     let title = title.replace(['\r', '\n'], " ");
                     book.byline(id).map(|author| format!("{title} ({author})")).unwrap_or(title)
                 },
-                level: if run_index == 1 && book.publication.is_some_and(|p| p.contents.is_some()) {
+                level: if run_index == 1 && book.is_collection() {
                     CONTENTS_LEVEL
                 } else { heading_level(*depth) },
             });
@@ -600,6 +608,7 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
             )
             .trim_end(),
         );
+        if book.is_collection() { push_block(&mut out, COLLECTION_CONTENTS_MARK); }
         push_block(&mut out, &contents_block(&contents));
     }
     for (run_index, run) in book.runs().into_iter().enumerate() {

@@ -33,6 +33,11 @@ const SCENE_BREAK_STYLE: &str = "SceneBreak";
 pub(crate) const SCENE_BREAK_STYLE_NAME: &str = "scene break";
 pub(crate) const SCENE_BREAK_TEXT: &str = "* * *";
 
+/// A line of the generated contents page, marked the same way and for the same
+/// reason.
+const CONTENTS_ENTRY_STYLE: &str = "ContentsEntry";
+pub(crate) const CONTENTS_ENTRY_STYLE_NAME: &str = "contents entry";
+
 pub(crate) fn render_planned(
     book: &Book,
     bodies: &HashMap<String, String>,
@@ -230,7 +235,7 @@ const HEADING_STYLES: [(&str, &str, u32); 6] = [
 /// spell checker gets the book's language the way the EPUB's `xml:lang`
 /// does -- a document default a run can still override, which nothing in
 /// this renderer does, so it is the language every run inherits.
-fn styles_xml(lang: &str) -> String {
+fn styles_xml(lang: &str, collection: bool) -> String {
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
          <w:styles xmlns:w=\"{W_NS}\">\n\
@@ -250,6 +255,12 @@ fn styles_xml(lang: &str) -> String {
              <w:pPr><w:keepNext/></w:pPr>\
              <w:rPr><w:b/><w:sz w:val=\"{sz}\"/><w:szCs w:val=\"{sz}\"/></w:rPr>\
              </w:style>\n"
+        ));
+    }
+    if collection {
+        out.push_str(&format!(
+            "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"{CONTENTS_ENTRY_STYLE}\">\
+             <w:name w:val=\"{CONTENTS_ENTRY_STYLE_NAME}\"/><w:basedOn w:val=\"Normal\"/></w:style>\n"
         ));
     }
     out.push_str("</w:styles>\n");
@@ -305,13 +316,13 @@ fn document_rels_xml() -> String {
 fn publication_preamble(book: &Book) -> String {
     let mut body = styled_paragraph("Title", &heading_text(book.name));
     if let Some(author) = book.author() { body.push_str(&byline_paragraph(author)); }
-    if book.publication.is_some_and(|publication| publication.contents.is_some()) && !book.single_scene {
+    if book.is_collection() && !book.single_scene {
         let contents = crate::export::contents_of(book);
         if !contents.is_empty() {
             let page_break = "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>";
             body.push_str(page_break);
             body.push_str(&styled_paragraph("Heading1", &heading_text(book.contents_title)));
-            for entry in contents { body.push_str(&styled_paragraph("Normal", &heading_text(&entry.title))); }
+            for entry in contents { body.push_str(&styled_paragraph(CONTENTS_ENTRY_STYLE, &heading_text(&entry.title))); }
             body.push_str(page_break);
         }
     }
@@ -358,7 +369,7 @@ fn render_plain(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Re
         Entry::text("[Content_Types].xml", &content_types_xml()),
         Entry::text("_rels/.rels", &package_rels_xml()),
         Entry::text("word/_rels/document.xml.rels", &document_rels_xml()),
-        Entry::text("word/styles.xml", &styles_xml(lang)),
+        Entry::text("word/styles.xml", &styles_xml(lang, book.is_collection())),
         Entry::text("word/document.xml", &document_xml(book, bodies)),
     ];
     Ok(Manuscript {

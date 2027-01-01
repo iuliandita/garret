@@ -59,7 +59,7 @@ pub static EN: Locale = Locale::new("en", EN_ENTRIES);
 pub static DE: Locale = Locale::new("de", DE_ENTRIES);
 
 /// Every catalog this build ships.
-pub(crate) static CATALOGS: &[&Locale] = &[&EN, &DE];
+static CATALOGS: &[&Locale] = &[&EN, &DE];
 
 /// Whether `tag` names a catalog this build ships. Used by the settings
 /// command that WRITES `locale` to refuse a language nothing renders, unlike

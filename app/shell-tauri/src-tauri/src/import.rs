@@ -493,51 +493,18 @@ fn contents_entries(lines: &[&str]) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// A heading after a contents page, with the first paragraph under it.
-pub(crate) struct Following<'a> {
-    pub level: usize,
-    pub text: &'a str,
-    pub opening: Option<&'a str>,
-}
-
-/// Whether a section is the contents page of a COLLECTION, which lists its
-/// stories and matter pages but neither the groups around them nor the scenes
-/// inside. A story with an author of its own is listed as `Title (Author)` and
-/// opens with that author's name; any other text in brackets is the writer's.
-/// A heading that is not listed has to be below a listed one or hold a listed
-/// one, and the page must carry the title this application gives it, in any
-/// language.
-pub(crate) fn is_collection_contents(title: &str, entries: &[String], following: &[Following]) -> bool {
-    if !crate::strings::CATALOGS.iter().any(|locale| {
-        crate::strings::Strings::new(locale).t(crate::commands::export::CONTENTS_KEY) == title.trim()
-    }) {
-        return false;
-    }
-    let names = |entry: &str, heading: &Following| {
-        let (entry, text) = (entry.trim(), heading.text.trim());
-        entry == text || heading.opening.is_some_and(|author| entry == format!("{text} ({})", author.trim()))
-    };
-    let mut entries = entries.iter().peekable();
-    let mut listed: Option<usize> = None;
-    // The groups that have not shown a listed heading yet.
-    let mut open: Vec<usize> = Vec::new();
-    for heading in following {
-        let level = heading.level;
-        if open.iter().any(|group| level <= *group) {
-            return false;
-        }
-        if open.is_empty() && listed.is_some_and(|above| level > above) {
-            // Inside a story: a scene, even one named like the next story.
-            continue;
-        }
-        if entries.next_if(|entry| names(entry, heading)).is_some() {
-            listed = Some(level);
-            open.clear();
-        } else {
-            open.push(level);
-        }
-    }
-    listed.is_some() && open.is_empty() && entries.next().is_none()
+/// Whether every line of a page marked as a collection's contents still names a
+/// heading below it, in order. A collection lists its stories and matter pages
+/// but neither the groups around them nor the scenes inside, and a story with an
+/// author of its own as `Title (Author)`. The mark says who wrote the page; this
+/// only keeps what a writer has typed into it since.
+pub(crate) fn lists_a_collection<'a>(entries: &[String], mut headings: impl Iterator<Item = &'a str>) -> bool {
+    !entries.is_empty() && entries.iter().all(|entry| headings.any(|heading| {
+        entry.trim().strip_prefix(heading.trim()).is_some_and(|rest| {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with('(') && rest.ends_with(')')
+        })
+    }))
 }
 
 /// Drop the table of contents this application GENERATES, so that
@@ -556,15 +523,21 @@ pub(crate) fn is_collection_contents(title: &str, entries: &[String], following:
 /// foreign document that really does open with its own accurate contents loses
 /// a listing it can regenerate.
 ///
+/// A COLLECTION'S PAGE lists only some of the headings, so no comparison can tell
+/// it from a page the writer made. The exporter marks it instead.
+///
 /// Position is pinned as well: at most one heading may precede it, which is the
 /// file's own title. A list halfway down a manuscript is prose.
 fn drop_generated_contents(sections: &mut Vec<Section<'_>>) -> Option<String> {
-    let Some(at) = sections
-        .iter()
-        .position(|s| s.heading.is_some() && contents_entries(&s.lines).is_some())
-    else {
-        return None;
-    };
+    // A hidden line, never the writer's: it goes even when the page stays.
+    let marked = sections.iter_mut().position(|s| {
+        let before = s.lines.len();
+        s.lines.retain(|line| line.trim() != crate::export::COLLECTION_CONTENTS_MARK);
+        s.heading.is_some() && s.lines.len() < before
+    });
+    let at = marked.or_else(|| {
+        sections.iter().position(|s| s.heading.is_some() && contents_entries(&s.lines).is_some())
+    })?;
     if sections[..at]
         .iter()
         .filter(|s| s.heading.is_some())
@@ -576,19 +549,13 @@ fn drop_generated_contents(sections: &mut Vec<Section<'_>>) -> Option<String> {
     let Some(entries) = contents_entries(&sections[at].lines) else {
         return None;
     };
-    let following: Vec<(usize, String, Option<String>)> = sections[at + 1..]
+    let following: Vec<String> = sections[at + 1..]
         .iter()
-        .filter_map(|s| {
-            let (level, raw) = s.heading?;
-            let opening = s.lines.iter().find(|line| !line.trim().is_empty());
-            Some((level, title_text(raw), opening.map(|line| title_text(line))))
-        })
+        .filter_map(|s| s.heading.map(|(_, raw)| title_text(raw)))
         .collect();
-    let headings: Vec<Following> = following.iter()
-        .map(|(level, text, opening)| Following { level: *level, text, opening: opening.as_deref() })
-        .collect();
-    let title = sections[at].heading.map(|(_, raw)| title_text(raw)).unwrap_or_default();
-    if entries.iter().eq(following.iter().map(|(_, text, _)| text)) || is_collection_contents(&title, &entries, &headings) {
+    if entries == following
+        || marked.is_some() && lists_a_collection(&entries, following.iter().map(String::as_str))
+    {
         return sections.remove(at).heading.map(|(_, raw)| title_text(raw));
     }
     None
@@ -883,23 +850,28 @@ mod tests {
         assert_eq!(titles, vec!["Contents", "Chapter One", "Chapter Two"]);
     }
 
-    /// A collection's page leaves out its groups and the scenes in a story.
+    /// A collection's page leaves out its groups and the scenes in a story, so
+    /// only the exporter's mark tells it from a page the writer made.
     #[test]
-    fn a_collections_contents_leaves_out_only_groups_and_inner_scenes() {
-        let read = |title: &str, entries: &str, rest: &str| {
-            parse(&format!("# Tales\n\n## {title}\n\n{entries}\n\n{rest}\n"), "tales").derived_contents.is_some()
+    fn a_collections_contents_is_dropped_only_when_marked_and_still_a_listing() {
+        let read = |mark: bool, entries: &str, rest: &str| {
+            let mark = if mark { format!("{}\n\n", crate::export::COLLECTION_CONTENTS_MARK) } else { String::new() };
+            let out = parse(&format!("# Tales\n\n## Contents\n\n{mark}{entries}\n\n{rest}\n"), "tales");
+            let kept = out.items.iter().find(|item| item.title == "Contents");
+            assert_eq!(kept.is_none(), out.derived_contents.is_some());
+            assert!(out.items.iter().all(|item| !item.body.as_deref().unwrap_or_default().contains("<!--")));
+            kept.is_none()
         };
-        let rest = "## Harbour\n\nAda\n\n### Scene 1\n\nx\n\n## Shores\n\n### Forest\n\n#### Scene 1\n\ny";
-        assert!(read("Contents", "- Harbour (Ada)\n- Forest", rest));
-        assert!(read("Inhalt", "- Harbour (Ada)\n- Forest", rest));
-        assert!(!read("To read first", "- Harbour (Ada)\n- Forest", rest));
-        assert!(!read("Contents", "- Harbour", rest), "a story is missing");
-        assert!(!read("Contents", "- Forest\n- Harbour", rest));
-        assert!(!read("Contents", "- Harbour\n- Forest\n- Desert", rest));
-        // Brackets that hold no author are the writer's own words.
-        assert!(!read("Contents", "- Water (boil before drinking)", "## Water\n\nDrink."));
+        let rest = "## Introduction\n\n### About\n\nx\n\n## Harbour\n\nAda\n\n### Scene 1\n\nx\n\n## Shores\n\n### Forest\n\n#### Scene 1\n\ny";
+        let entries = "- Introduction\n  - About\n- Harbour (Ada)\n- Forest";
+        assert!(read(true, entries, rest));
+        assert!(!read(false, entries, rest));
+        // Changed since: a line the writer added, and a sentence under the list.
+        assert!(!read(true, "- Harbour (Ada)\n- Ask Ada about Forest", rest));
+        assert!(!read(true, "- Harbour (Ada)\n\nStill to come: Desert.", rest));
+        assert!(!read(false, "- Water (boil before drinking)", "## Water\n\nboil before drinking\nor use a filter."));
         // A scene named like the next story is not that story.
-        assert!(read("Contents", "- Storm\n- Dawn", "## Storm\n\n### Dawn\n\nx\n\n## Dawn\n\n### Noon\n\ny"));
+        assert!(read(true, "- Storm\n- Dawn", "## Storm\n\n### Dawn\n\nx\n\n## Dawn\n\n### Noon\n\ny"));
     }
 
     /// The exporter escapes a title the same way in the list and in the heading,

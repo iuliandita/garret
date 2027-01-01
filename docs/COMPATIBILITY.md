@@ -265,8 +265,11 @@ dropped readings (`phonetic_guides` in the CLI loss object), reads a positional
 tab as a space, and ignores a page or column break at the edge of a paragraph.
 Word exports that hold notes, pictures or explicit scene breaks mark each scene
 break with a `scene break` paragraph style, which import turns back into a scene
-break; asterisks typed by hand stay text. The contents page of an exported
-collection is recognized and left out like that of a single book. Markdown
+break; asterisks typed by hand stay text. The contents page of an exported collection
+carries a mark: a `contents entry` paragraph style in Word, a hidden comment in
+Markdown. Import leaves a marked page out while its lines still match the
+headings below it; a page you wrote or added to, or one exported by an older
+version, stays. Markdown
 exports separate touching bold and italic text with `*` and `_`, and escape a
 colon after a note that opens a line.
 
