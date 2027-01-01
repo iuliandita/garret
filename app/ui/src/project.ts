@@ -3183,14 +3183,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const item_id = session?.activeDocId();
         const range = editor.selection();
         if (item_id === null || item_id === undefined || range.from >= range.to) return null;
-        if (editor.textIn(range.from, range.to) === "") return null;
+        const quote = editor.textIn(range.from, range.to);
+        if (quote === "") return null;
         const passage = editor.trackRange(range.from, range.to);
         return {
           saved: () => {
             const at = passage.current();
             const doc_rev = flusher.revOf(item_id);
             if (at === null || doc_rev === undefined || session?.activeDocId() !== item_id || flusher.saveState() !== "saved") return null;
-            return { item_id, doc_rev, ...at, quote: editor.textIn(at.from, at.to) };
+            // Other words can stand there now: a replaced passage is not the one selected.
+            return editor.textIn(at.from, at.to) === quote ? { item_id, doc_rev, ...at, quote } : null;
           },
           release: () => passage.release(),
         };

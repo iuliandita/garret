@@ -962,6 +962,8 @@ describe("the panel", () => {
       active = "scene-2";
       rig.history.documentChanged();
       expect(rig.container.querySelector<HTMLElement>("#history-diff")?.hidden).toBe(true);
+      // Not the outgoing scene's, also when the next list never arrives.
+      expect(rig.container.querySelector(".history-restore")).toBeNull();
       await settle(12);
       rig.container.querySelector<HTMLButtonElement>(".history-restore")?.click();
       await settle(12);
@@ -988,7 +990,7 @@ describe("the panel", () => {
       }
       expect(rig.applied).toEqual([]);
       expect(rig.calls).not.toContain("reload");
-      expect(rig.done).toHaveLength(2);
+      expect(rig.done).toEqual(["Nothing had changed since that version.", "Nothing had changed since that snapshot."]);
     } finally {
       rig.destroy();
     }

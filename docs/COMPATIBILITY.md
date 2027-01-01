@@ -464,10 +464,10 @@ chapter folder that cannot be read also stops it, with the error. A `.from-proje
 older version may need to be deleted by hand once its conflict is settled.
 
 Text typed into a part's or chapter's own file is shown and cannot be taken,
-because the book keeps no words there. A file whose line endings differ from
-garret's own is left as it is after its words were taken. The manifest then
-gains an optional `accepted_hash`; an older version ignores it and rewrites
-that file with its own line endings on its next update.
+because the book keeps no words there. After the words of a file with other line
+endings were taken, the next update writes that file again with garret's own. Until
+then the manifest's optional `accepted_hash` keeps a second save from being
+reported as a conflict; an older version ignores it.
 
 A new or restored book does not use a name that already has a pictures or research
 folder. It gets the next free number instead.

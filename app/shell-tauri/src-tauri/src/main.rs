@@ -1298,16 +1298,18 @@ fn rename_open(store: &store::Store, name: &str) -> std::result::Result<String, 
 fn project_rename(
     app: tauri::AppHandle,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     name: String,
 ) -> std::result::Result<projects::ProjectSummary, String> {
-    let mut guard = locked(&state);
-    let project = guard
-        .as_mut()
-        .ok_or_else(|| "no project is open".to_string())?;
-    let stored = rename_open(&project.store, &name)?;
-    project.name = stored.clone();
-    let summary = summary_of(project);
-    drop(guard);
+    // The folder's manifest carries the name.
+    let ((stored, summary), emit) = marked_change(&state, &dirty, |project| {
+        let stored = rename_open(&project.store, &name)?;
+        project.name = stored.clone();
+        Ok((stored, summary_of(project)))
+    })?;
+    if emit {
+        let _ = app.emit(MIRROR_EVENT, ());
+    }
     set_window_title(&app, &stored);
     Ok(summary)
 }
@@ -2544,11 +2546,17 @@ fn changes_in(
     let Ok(store) = store::Store::open_readonly(source) else {
         return Vec::new();
     };
+    // One moment of the book: prose shown with a later save's revision could be
+    // replaced without that save ever having been on screen.
+    let Ok(view) = store.read_view() else {
+        return Vec::new();
+    };
     let (Ok(items), Ok(bodies), Ok(doc_revs)) =
         (store.items(), store.documents(), store.document_revs())
     else {
         return Vec::new();
     };
+    drop(view);
     drop(store);
     // The pass's filter, restated for the same walk. A change set built over a
     // wider walk than the pass writes would offer the writer rows for files the

@@ -5071,14 +5071,11 @@ describe("History persistence and operation ownership", () => {
     const list = gate();
     try {
       await openHistory(mounted);
-      // The outgoing scene's list is on screen until the next one is read.
+      expect(document.querySelector(".history-restore")).not.toBeNull();
       h.holds.set("doc_versions", list);
       mounted.navigator.selectById("scene-1"); mounted.navigator.activate(); await settle();
       expect(mounted.session!.activeDocId()).toBe("scene-1");
-      const before = mounted.editor.serialize(); press("restore"); await settle();
-      expect(h.of("doc_restore")).toHaveLength(0);
-      expect(mounted.editor.serialize()).toBe(before);
-      expect(document.getElementById("open-error")?.dataset.tone).toBe("problem");
+      expect(document.querySelector(".history-restore")).toBeNull();
     } finally { list.reply.release(); mounted.destroy(); }
   });
 
@@ -5872,7 +5869,7 @@ describe("mountProject: outline changes reach what is on screen", () => {
   test("a relationship keeps the passage that was selected through typing before it", async () => {
     const h = host();
     const inner = withKnowledge(h);
-    const drafts: { anchor: { from: number; to: number; quote: string; doc_rev: number } }[] = [];
+    const drafts: { anchor: { from: number; to: number; quote: string; doc_rev: number; item_id: string } }[] = [];
     let release = (): void => {};
     let wait: Promise<void> | null = new Promise<void>((resolve) => { release = resolve; });
     const m = await mountProject(deps({ invoke: async (cmd, args) => {
@@ -5889,7 +5886,18 @@ describe("mountProject: outline changes reach what is on screen", () => {
       document.getElementById("craft-add-link")!.click();
       m.editor.selectRange(1, 1); m.editor.typeChar("one ");
       release(); await settle(); await settle();
-      expect(drafts.map((draft) => draft.anchor)).toEqual([expect.objectContaining({ from: 9, to: 12, quote: "one" })]);
+      expect(h.of("doc_flush")).toHaveLength(2);
+      expect(drafts.map((draft) => draft.anchor)).toEqual([{ item_id: "scene-0", doc_rev: 9, from: 9, to: 12, quote: "one" }]);
+
+      // Other words typed over the passage are not the passage.
+      wait = new Promise<void>((resolve) => { release = resolve; });
+      m.editor.selectRange(1, 1); m.editor.typeChar("x ");
+      m.editor.selectRange(11, 14);
+      document.getElementById("craft-add-link")!.click();
+      m.editor.replaceAll("one", "two");
+      release(); await settle(); await settle();
+      expect(drafts.slice(1)).toEqual([]);
+      expect(document.querySelector("#craft-panel")!.textContent).toContain("The passage changed");
     } finally { release(); m.destroy(); }
   });
 

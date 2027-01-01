@@ -564,6 +564,12 @@ impl Store {
         Self::readonly_connection(conn)
     }
 
+    /// Hold one view of the book for as long as the answer lives: every read
+    /// until then sees the same moment, whatever another connection commits.
+    pub fn read_view(&self) -> Result<rusqlite::Transaction<'_>> {
+        Ok(self.conn.unchecked_transaction()?)
+    }
+
     pub(crate) fn open_mobile_probe(path: &Path) -> Result<Store> {
         use std::io::Read;
         let invalid = || StoreError::Corrupt("cannot inspect book header".into());

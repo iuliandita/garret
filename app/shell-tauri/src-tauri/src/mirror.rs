@@ -429,6 +429,9 @@ fn pass_inner(
 ) -> Result<PassReport, String> {
     let (items, bodies, doc_revs, texts, schema_version, dictionary, plan) = {
         let store = crate::store::Store::open_readonly(source).map_err(|e| e.to_string())?;
+        // One moment of the book: a save between two reads would record new
+        // revisions for older prose.
+        let _view = store.read_view().map_err(|e| e.to_string())?;
         if let Some(expected) = expected_book_id {
             if store.book_id().map_err(|error| error.to_string())?.as_deref() != Some(expected) {
                 return Err("the source book changed; the readable folder was not updated".into());
@@ -581,7 +584,7 @@ fn pass_inner(
                 if old.rev == item.rev
                     && old.doc_rev == doc_rev
                     && old.path == *target
-                    && old.book_hash() == content_hash
+                    && old.hash == content_hash
                     && present()
                 {
                     // The scene's pictures are files of their own.
@@ -4023,9 +4026,6 @@ mod tests {
         };
         save("the first save");
         accept_all(&m, std::slice::from_ref(&entry.id));
-        // The pass leaves the writer's own file alone.
-        let after = pass(&m.src, "my-book", "My Book", &m.out, NOW + 40_000, &HashSet::new()).unwrap();
-        assert_eq!(after.written, 0);
         save("the second save");
         let rows = changes_now(&m);
         assert_eq!((rows[0].state, rows[0].can_accept), (PROSE, true));
@@ -4035,6 +4035,19 @@ mod tests {
 
         retype(&m.src, &entry.id, "typed in the book since");
         assert_eq!(changes_now(&m)[0].state, CONFLICT);
+
+        // Left alone, the next pass writes the book's own rendering again.
+        let other = tempfile::tempdir().unwrap();
+        let m = mirrored(other.path());
+        let entry = prose_entry(&m);
+        rewrite_prose(&m, &entry, "one save");
+        let path = m.out.join(&entry.path);
+        std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace('\n', "\r\n")).unwrap();
+        accept_all(&m, std::slice::from_ref(&entry.id));
+        let after = pass(&m.src, "my-book", "My Book", &m.out, NOW + 40_000, &HashSet::new()).unwrap();
+        assert_eq!(after.written, 1);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains('\r'));
+        assert!(after.entries.iter().all(|entry| entry.accepted_hash.is_none()));
     }
 
     #[test]

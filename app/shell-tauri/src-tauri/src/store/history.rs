@@ -2339,6 +2339,21 @@ mod tests {
     }
 
     #[test]
+    fn one_view_of_a_book_does_not_mix_two_saves() {
+        let (dir, store, id, rev) = seeded("one two three");
+        let path = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "db")).unwrap();
+        let reader = Store::open_readonly(&path).unwrap();
+        let view = reader.read_view().unwrap();
+        let shown = reader.documents().unwrap()[&id].clone();
+        let saved = FlushEntry { item_id: id.clone(), body: body("typed since"), base_rev: rev, comments: None };
+        store.flush(&[saved]).unwrap();
+        assert_eq!((shown, reader.document_revs().unwrap()[&id]), (body("one two three"), rev));
+        drop(view);
+        assert!(reader.document_revs().unwrap()[&id] > rev);
+    }
+
+    #[test]
     fn taking_the_same_words_from_the_folder_keeps_what_points_into_them() {
         for (taken, stays) in [("one two three", true), ("one two", false)] {
             let (_dir, store, id, rev) = seeded("one two three");

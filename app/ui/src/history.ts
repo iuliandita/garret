@@ -674,7 +674,7 @@ export function createHistory(deps: HistoryDeps): History {
         if (destroyed) return;
         setOpen(false);
         deps.onDismiss();
-        deps.onDone(t("history.done.restored"));
+        deps.onDone(t(restored.rev === baseRev ? "history.done.no-change" : "history.done.restored"));
       });
     } catch (err) {
       if (destroyed) return;
@@ -838,6 +838,10 @@ export function createHistory(deps: HistoryDeps): History {
     documentChanged(): void {
       if (destroyed || panel.hidden) return;
       closeDiff();
+      // The outgoing document's rows go now: the next list can fail to load.
+      listedItemId = null;
+      rows = [];
+      renderVersions();
       void refresh();
     },
     destroy(): void {

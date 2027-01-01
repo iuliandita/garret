@@ -796,6 +796,7 @@ export const EN = {
   "history.row.restore.label": "Restore: return this scene to {version}",
   "history.row.compare": "Compare",
   "history.row.compare.label": "compare {version} with this scene as it is now",
+  "history.done.no-change": "Nothing had changed since that version.",
   "history.done.restored": "Restored. The version you replaced is in this scene's history.",
   "history.error.reconcile": "The saved document changed, but the editor could not reload it. Restart garret before editing this book.",
   "history.error.busy": "Another action is still running. Wait for it to finish.",

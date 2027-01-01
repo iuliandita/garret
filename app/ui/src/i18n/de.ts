@@ -791,6 +791,7 @@ export const DE = {
   "history.row.restore.label": "Wiederherstellen: diese Szene auf {version} zurücksetzen",
   "history.row.compare": "Vergleichen",
   "history.row.compare.label": "{version} mit dieser Szene vergleichen, wie sie jetzt ist",
+  "history.done.no-change": "Seit dieser Fassung hatte sich nichts geändert.",
   "history.done.restored": "Wiederhergestellt. Die Fassung, die Sie ersetzt haben, steht im Verlauf dieser Szene.",
   "history.error.reconcile": "Das gespeicherte Dokument hat sich geändert, aber der Editor konnte es nicht neu laden. Starten Sie garret neu, bevor Sie in diesem Buch weiterschreiben.",
   "history.error.busy": "Eine andere Aktion läuft noch. Bitte warten Sie, bis sie beendet ist.",
