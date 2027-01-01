@@ -29,6 +29,7 @@
 // build; it is what a mirrored synopsis would compare, and it is DATA in the
 // file rather than a branch nothing reaches.
 use super::{commit, now_ms, Result, Store, StoreError};
+use rusqlite::OptionalExtension;
 use serde::Serialize;
 
 /// v6 adds the synopsis. ADDITIVE ONLY -- one table, nothing in v1 through v5
@@ -95,7 +96,9 @@ impl Store {
         Ok(rows)
     }
 
-    /// What this item is about, or None when nobody has said.
+    /// What this item is about, or None when nobody has said. A row that is there
+    /// and cannot be read is an error: reported as absent, its text would be
+    /// written over by whatever is typed into the empty field.
     pub fn synopsis(&self, item_id: &str) -> Result<Option<Synopsis>> {
         Ok(self
             .conn
@@ -111,7 +114,7 @@ impl Store {
                     })
                 },
             )
-            .ok())
+            .optional()?)
     }
 
     /// Write what this item is about. Returns what the file now holds, or None
@@ -161,7 +164,7 @@ impl Store {
                     [item_id],
                     |r| r.get(0),
                 )
-                .ok();
+                .optional()?;
             let rev = previous.unwrap_or(0) + 1;
             self.conn.execute(
                 "INSERT INTO synopsis (item_id, body, rev, updated_at) VALUES (?1, ?2, ?3, ?4)
@@ -246,6 +249,19 @@ mod tests {
         let read = store.synopsis(&item).unwrap().unwrap();
         assert_eq!(read, saved);
         assert_eq!(store.synopsis_count().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_synopsis_that_cannot_be_read_is_an_error_and_is_not_written_over() {
+        let (_dir, store, item) = seeded();
+        store.synopsis_set(&item, "She burns the letter.").unwrap();
+        for column in ["updated_at", "rev"] {
+            store.conn.execute(&format!("UPDATE synopsis SET {column} = 'damaged'"), []).unwrap();
+            assert!(store.synopsis(&item).is_err(), "{column}");
+        }
+        assert!(store.synopsis_set(&item, "New text").is_err());
+        let body: String = store.conn.query_row("SELECT body FROM synopsis", [], |r| r.get(0)).unwrap();
+        assert_eq!(body, "She burns the letter.");
     }
 
     #[test]
