@@ -1,3 +1,4 @@
+import { askUpgrade } from "./upgrade-prompt";
 import { createEditor, schema, type Editor } from "./editor";
 import { parseReviewBody, passageAround, proposalBetween, type ReviewHunk } from "./review-fragments";
 import type { ReviewAuthor, ReviewDecision, ReviewGroup, ReviewMessage, ReviewState, ReviewSummary } from "./review-types";
@@ -385,11 +386,18 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   async function confirmLeave(): Promise<boolean> {
     if (mutating || leaving || deps.isLocked?.() || transport?.busy()) return false;
     if (!hasUnsaved()) { await transport?.discard(); return true; }
-    if (!leavePromise) {
-      leave.hidden = false; keep.focus();
-      leavePromise = new Promise<boolean>((resolve) => { leaveResolve = resolve; });
+    let answer: boolean;
+    if (panel.closest("[inert]") !== null) {
+      // Behind the Library nothing in this panel can be pressed.
+      answer = await askUpgrade(t("review.leave-question"), t("review.keep"), t("review.discard"));
+      if (leaveResolve) finishLeave(answer);
+    } else {
+      if (!leavePromise) {
+        leave.hidden = false; keep.focus();
+        leavePromise = new Promise<boolean>((resolve) => { leaveResolve = resolve; });
+      }
+      answer = await leavePromise;
     }
-    const answer = await leavePromise;
     if (!answer || mutating || leaving || deps.isLocked?.()) return false;
     await transport?.discard();
     clearDrafts();

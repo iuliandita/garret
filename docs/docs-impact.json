@@ -16,17 +16,17 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "source_sha256": "dc643f7fcf024a149f8120807dc7e5f754ded1eabc37a01cf8bb7357bf76af5b"
+      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "source_sha256": "08a9806524f612386057ff4a4b3fdc59b21a3c397e5349a6faa91c8fa1ee829a"
     },
     "editor": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "source_sha256": "27f296da10fe8827a8fcb11227705bf14041cb30168c64e5db69253a19b2e224"
+      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "source_sha256": "51483522fa8685d2640d6c57fcabab8db0baf31bfe2a833d5e2cf5427b5aed15"
     },
     "encryption": {
       "breaking": "none",
@@ -42,9 +42,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "source_sha256": "e8fc105107c9ece963d1150fff216e06695f7c526e7da84b2df567a5c0d4697d"
+      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "source_sha256": "50513f48a51d8920cd2d21d93fed4b3af999a7dee6cdcd74e43344de788c240e"
     },
     "native-packaging": {
       "breaking": "none",
@@ -60,9 +60,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
-      "source_sha256": "7a30b6d47bdb15be3caddfd33fddd6dd7b7368866183101904952f03e88c8724"
+      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "source_sha256": "874e4eb9b3f891b70bb171b2262d475fcbcafd185e3cf7661f6a6e387cc159d5"
     },
     "schema": {
       "breaking": "none",

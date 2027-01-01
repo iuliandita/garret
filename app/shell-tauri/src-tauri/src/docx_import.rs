@@ -1338,6 +1338,8 @@ struct DocxSection {
     marked_entries: Option<Vec<String>>,
     /// The author an export printed below the heading. It is not prose.
     byline: Option<String>,
+    /// Nothing has followed the heading yet. Its own notes do not count.
+    bare: bool,
 }
 
 fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
@@ -1348,6 +1350,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
         list_entries: Some(Vec::new()),
         marked_entries: Some(Vec::new()),
         byline: None,
+        bare: true,
     }];
     for p in paras {
         match p.kind {
@@ -1359,12 +1362,13 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                 marked_entries: p.prose.is_none().then(Vec::new),
                 paragraphs: p.prose.into_iter().collect(),
                 byline: None,
+                bare: true,
             }),
             None => {
                 let last = out.last_mut().expect("sections starts with the preamble");
                 // Only directly below the title: Word carries a style on to
                 // whatever is typed after it.
-                if p.byline && last.byline.is_none() && last.paragraphs.is_empty() {
+                if p.byline && last.byline.is_none() && last.bare {
                     if let Some(node) = &p.prose {
                         last.byline = Some(words_of(node));
                         // A note an editor put on the name was written, not
@@ -1378,6 +1382,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                     }
                 }
                 if let Some(node) = p.prose {
+                    last.bare = false;
                     last.paragraphs.push(node);
                     match (&mut last.list_entries, p.list_text) {
                         (Some(entries), Some(text)) => entries.push(text),
@@ -1828,6 +1833,26 @@ mod tests {
         assert!(!read("Normal", &["Water", "Salt"]));
         // A line added to the generated page in Word takes the same style.
         assert!(!read("Entry9", &["Water", "Salt", "Ask about the third one."]));
+    }
+
+    #[test]
+    fn a_note_on_a_story_heading_leaves_the_author_and_the_contents_recognized() {
+        let heading = |text: &str, note: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>{text}</w:t></w:r>{note}</w:p>"#);
+        let styled = |style: &str, text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let body = [heading("Contents", ""), styled("Entry9", "Arrival (Ada)"), styled("Entry9", "Salt"),
+            heading("Arrival", r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#), styled("By9", "Ada"), styled("By9", "We landed."), heading("Salt", "")].concat();
+        let styles = styles_xml(&[("Entry9", crate::docx::CONTENTS_ENTRY_STYLE_NAME, None), ("By9", crate::docx::BYLINE_STYLE_NAME, None)]);
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:t>An irreplaceable clue.</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        let out = parse(&crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &doc(&body)),
+            crate::epub::Entry::text("word/styles.xml", &styles),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]), "stem").unwrap();
+        assert_eq!(out.imported.derived_contents.as_deref(), Some("Contents"));
+        assert_eq!(out.losses.bylines, 1);
+        assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "An irreplaceable clue.");
+        let text: String = out.imported.items.iter().filter_map(|item| item.body.as_deref()).collect();
+        assert!(text.contains("We landed.") && !text.contains("Ada"), "{text}");
     }
 
     fn prose(document: &str) -> (String, Losses) {

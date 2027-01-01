@@ -7,6 +7,7 @@ import { createPanelShell } from "./panel-shell";
 import { noteNumberAt } from "./document-reader";
 import { formatNumber, t } from "./i18n";
 import { appendTrailingTextblock } from "./trailing-block";
+import { askUpgrade } from "./upgrade-prompt";
 
 export interface FigureAsset { id: string; width_px: number; height_px: number; orientation: number }
 export interface FigureDetails { asset: FigureAsset; column_inches: number; height_inches: number; original_warning?: string | null }
@@ -302,6 +303,16 @@ export function createDocumentAuthoring(view: EditorView, options: {
     confirmLeave() {
       if (failedFigure()) finish(true);
       if (!target) return Promise.resolve(true);
+      // Behind the Library nothing in this panel can be pressed.
+      if (!busy && panel.closest("[inert]") !== null) {
+        const captured = target;
+        return askUpgrade(t("leave.unsaved", { panels: panel.getAttribute("aria-label") ?? "" }), t("review.keep"), t("review.discard"))
+          .then((discarded) => {
+            if (discarded && target === captured && !busy) finish(true);
+            else if (leaving) answer(false);
+            return target === null;
+          });
+      }
       if (leavePromise) return leavePromise;
       if (busy) return Promise.resolve(false);
       question.hidden = false;

@@ -110,6 +110,18 @@ test("failed message and explicit refresh preserve the draft and captured group"
   expect(r.get<HTMLElement>(".review-target").textContent).toBe("One");
 });
 
+for (const asked of [false, true]) test(`behind the Library the question is asked in front of it (already asked ${asked})`, async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.writeMessage("unsent");
+  const before = asked ? r.panel.requestClose() : null;
+  r.el.inert = true;
+  const answer = (at: number) => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const keeping = r.panel.confirmLeave(); answer(0);
+  expect([await keeping, await before, r.panel.hasUnsaved()]).toEqual([false, asked ? false : null, true]);
+  const leaving = r.panel.confirmLeave(); answer(1);
+  expect([await leaving, r.panel.hasUnsaved()]).toEqual([true, false]);
+  r.el.inert = false;
+});
+
 test("close defaults to keep; discard is explicit; lock during prompt retains work", async () => {
   let locked = false; const r = rig({ isLocked: () => locked });
   await r.panel.open("scene", "One"); await r.select(); r.writeMessage("unsent");

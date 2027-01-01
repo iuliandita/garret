@@ -312,8 +312,6 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   let zoomSamples: number[] = [];
   let armedDeleteId: string | null = null;
   let armedBranchDeleteId: string | null = null;
-  /** The events that press announced. */
-  let armedBranchEvents = "";
   let rafScheduled = false;
   let pendingZoomStart: number | null = null;
   let pointerStillTimer: ReturnType<typeof setTimeout> | null = null;
@@ -462,6 +460,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     timeline = t2;
     redoStack.push(redoSteps);
     if (redoStack.length > 200) redoStack.shift();
+    dropCard();
     flushAndRender();
   }
 
@@ -480,11 +479,24 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     timeline = t2;
     undoStack.push(undoSteps);
     if (undoStack.length > 200) undoStack.shift();
+    dropCard();
     flushAndRender();
+  }
+
+  /** The card showed the timeline as it was. */
+  function dropCard(): void {
+    const held = document.activeElement?.closest("#timeline-card") != null;
+    card.close();
+    if (held) lanes.focus();
   }
 
   function flushAndRender(): void {
     if (timeline === null) return;
+    // Agreed to for what was there before, and ids are given out again.
+    armedDeleteId = null;
+    armedBranchDeleteId = null;
+    const shown = card.eventId();
+    if (shown !== null && !timeline.events.some((e) => e.id === shown)) dropCard();
     deps.onDirty(serialize(timeline));
     render();
   }
@@ -1148,10 +1160,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   function deleteBranch(branchId: string): void {
     if (!formSettled() || timeline === null) return;
     const orphans = timeline.events.filter((e) => e.branch === branchId);
-    const going = orphans.map((e) => e.id).sort().join();
-    if (armedBranchDeleteId !== branchId || armedBranchEvents !== going) {
+    if (armedBranchDeleteId !== branchId) {
       armedBranchDeleteId = branchId;
-      armedBranchEvents = going;
       // ANNOUNCED ON ARMING TOO (review, MINOR): the armed label is the
       // bare "Delete for good?", which never told the writer how many
       // events would go with it before they had to agree -- only the

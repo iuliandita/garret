@@ -1061,8 +1061,8 @@ async function main(): Promise<void> {
         preferences: preferenceClose,
         promptPreferencesClose: () => closePrompt.openPreferences(),
         drafts: {
-          pending: () => current.reviewPending(),
-          prepareClose: () => current.prepareToLeave(),
+          pending: () => current.reviewPending() || (libraryHandle?.hasUnsaved() ?? false),
+          prepareClose: async () => (await libraryHandle?.confirmLeave() ?? true) && current.prepareToLeave(),
           cancelClose: () => current.cancelLeave(),
         },
         promptUnsavedClose: (dirtyCount) => closePrompt.open(dirtyCount),

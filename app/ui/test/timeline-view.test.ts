@@ -630,6 +630,47 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("an event deleted or undone takes its open card along", () => {
+    const { mount: m, dirty } = mount(baseBody({ events: [] }));
+    const root = container.querySelector<HTMLElement>("#timeline-view")!;
+    const create = (): void => { container.querySelector<HTMLElement>(".timeline-lane-events")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 })); };
+    const card = document.getElementById("timeline-card")!;
+    for (const remove of [
+      () => { root.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })); },
+      () => {
+        for (let i = 0; i < 2; i++) {
+          const event = container.querySelector<HTMLElement>(".tl-event")!;
+          event.focus(); event.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+        }
+      },
+    ]) {
+      create(); expect(card.hidden).toBe(false);
+      remove();
+      expect([JSON.parse(dirty.at(-1)!).events, card.hidden]).toEqual([[], true]);
+    }
+    m.destroy();
+  });
+
+  test("a new event under a deleted one's id is not already agreed to", () => {
+    const { mount: m, dirty } = mount(baseBody({ events: [] }));
+    const root = container.querySelector<HTMLElement>("#timeline-view")!;
+    const create = (): void => { container.querySelector<HTMLElement>(".timeline-lane-events")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 })); };
+    const press = (): void => {
+      const event = container.querySelector<HTMLElement>(".tl-event")!;
+      event.focus(); event.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    };
+    create(); press();
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+    container.querySelector<HTMLElement>(".timeline-lane-events")!.focus();
+    const buttons = (): HTMLButtonElement[] => [...document.querySelectorAll<HTMLButtonElement>("#timeline-card button")];
+    container.querySelector<HTMLElement>(".tl-event")!.click();
+    for (let i = 0; i < 2; i++) buttons().find((b) => b.textContent === (i === 0 ? "Delete" : "Delete for good?"))!.click();
+    expect(JSON.parse(dirty.at(-1)!).events).toEqual([]);
+    create(); press();
+    expect(JSON.parse(dirty.at(-1)!).events).toHaveLength(1);
+    m.destroy();
+  });
+
   test("Ctrl+Z undoes the last mutation and Ctrl+Shift+Z redoes it", () => {
     const { mount: m, dirty } = mount(baseBody({ tracks: [], events: [] }));
     const addTrack = container.querySelector<HTMLButtonElement>("#timeline-empty button")!;
@@ -1001,6 +1042,20 @@ describe("mountTimeline", () => {
       expect([dirty.length, dones.at(-1)]).toEqual([before, "Deletes 2 events with it."]);
       armed().click();
       expect(JSON.parse(dirty.at(-1)!).branches).toEqual([]);
+      m.destroy();
+    });
+
+    test("another event in place of the announced one is announced again", () => {
+      const { mount: m, dirty } = mount(branchBody());
+      const armed = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".timeline-branch-delete")!;
+      armed().click();
+      container.querySelector<HTMLElement>('[data-event-id="v2"]')!.click();
+      for (const label of ["Delete", "Delete for good?"]) [...document.querySelectorAll<HTMLButtonElement>("#timeline-card button")].find((b) => b.textContent === label)!.click();
+      container.querySelector<HTMLElement>(".timeline-branch-group .timeline-lane-events")!
+        .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 }));
+      expect(JSON.parse(dirty.at(-1)!).events.map((e: { id: string }) => e.id)).toEqual(["v1", "v2"]);
+      armed().click();
+      expect(JSON.parse(dirty.at(-1)!).branches).toHaveLength(1);
       m.destroy();
     });
 

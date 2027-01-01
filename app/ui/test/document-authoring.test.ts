@@ -29,6 +29,17 @@ function notes(editor: Editor) {
     .filter((node: { type: string }) => node.type === "endnote") as { attrs: { id: string; fmt: string; body: string } }[];
 }
 
+for (const asked of [false, true]) test(`an endnote behind the Library is asked about in front of it (already asked ${asked})`, async () => {
+  const { editor } = rig(); editor.editEndnote(); field().value = "Clue";
+  const before = asked ? editor.confirmAtomDraft() : null;
+  const panel = document.querySelector<HTMLElement>("#endnote-editor")!; panel.inert = true;
+  const answer = (at: number) => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const keeping = editor.confirmAtomDraft(); answer(0);
+  expect([await keeping, await before, editor.atomDraftPending(), field().value]).toEqual([false, asked ? false : null, true, "Clue"]);
+  const leaving = editor.confirmAtomDraft(); answer(1);
+  expect([await leaving, editor.atomDraftPending(), notes(editor).length]).toEqual([true, false, 0]);
+});
+
 test("figure registration precedes placement; properties, retry and undo retain identity", async () => {
   const mount = document.createElement("div"); document.body.append(mount);
   const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };

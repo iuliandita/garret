@@ -62,6 +62,8 @@ export interface TimelineCard {
   ): void;
   close(): void;
   isOpen(): boolean;
+  /** The event it shows, or null. */
+  eventId(): string | null;
   /** The form holds something the event does not. */
   hasUnsaved(): boolean;
   /** Saves and closes an edited form. False when it could not be saved: the
@@ -557,6 +559,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     },
     close,
     isOpen: () => !panel.hidden,
+    eventId: () => currentEvent?.id ?? null,
     hasUnsaved,
     commit,
     destroy() {

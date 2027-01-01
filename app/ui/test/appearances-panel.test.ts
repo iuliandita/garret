@@ -389,6 +389,22 @@ describe("saving", () => {
     expect(r.panel.hasUnsaved()).toBe(false);
   });
 
+  test("ticks equal to another row's pending save are not taken for saved", async () => {
+    const r = rig();
+    await r.panel.open("ch1", "Chapter One");
+    boxFor("m-bo").checked = true;
+    r.holdWrite = { release: () => undefined };
+    save().click();
+    await Promise.resolve();
+    await r.panel.open("ch2", "Chapter Two");
+    boxFor("m-bo").checked = true;
+    await r.panel.open("ch3", "Chapter Three");
+    expect([status().textContent?.includes("Chapter Two"), boxFor("m-bo").checked, r.notices.length]).toEqual([true, true, 1]);
+    r.holdWrite.release();
+    await r.panel.settled();
+    expect(r.panel.hasUnsaved()).toBe(true);
+  });
+
   test("the first of two saves counts when the second fails", async () => {
     const r = rig();
     await r.panel.open("ch1", "Chapter One");
