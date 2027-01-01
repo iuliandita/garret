@@ -80,6 +80,9 @@ export interface DesignPanel {
   open(): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Changes not in the book yet. They need its project open to get there. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -249,6 +252,7 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
   let marginUnit = getMarginUnit();
   let pendingPreview: DesignTransferPreview | null = null;
   let transferBusy = false;
+  let writing: Promise<void> | null = null;
 
   function paintTransfer(preview: DesignTransferPreview): void {
     review.replaceChildren();
@@ -306,25 +310,33 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       } else {
         const pending = pendingPreview;
         if (pending === null) return;
-        await deps.applyDesign(pending.token);
-        if (destroyed || mine !== generation) return;
-        pendingPreview = null;
-        review.hidden = true;
-        applyButton.hidden = true;
-        deps.onDone(t("design.transfer.applied"));
-        let next: BookDesignView;
-        try {
-          next = await deps.read();
-        } catch (error: unknown) {
-          if (!destroyed && mine === generation) {
-            deps.onNotice(t("design.transfer.refresh-error", { error: messageOf(error) }));
+        await inTurn(async () => {
+          if (destroyed) return;
+          await deps.applyDesign(pending.token);
+          if (destroyed) return;
+          if (mine === generation) {
+            pendingPreview = null;
+            review.hidden = true;
+            applyButton.hidden = true;
+            deps.onDone(t("design.transfer.applied"));
           }
-          return;
-        }
-        if (destroyed || mine !== generation) return;
-        view = next;
-        current = next.design;
-        paint();
+          // Whatever was pressed meanwhile is built on what was applied.
+          let next: BookDesignView;
+          try {
+            next = await deps.read();
+          } catch (error: unknown) {
+            // Unknown now, and a change built on the old design would undo it.
+            current = null;
+            if (!destroyed && mine === generation) {
+              deps.onNotice(t("design.transfer.refresh-error", { error: messageOf(error) }));
+            }
+            return;
+          }
+          if (destroyed) return;
+          view = next;
+          current = next.design;
+          if (mine === generation) paint();
+        });
       }
     } catch (error: unknown) {
       if (!destroyed && mine === generation) deps.onNotice(t("design.transfer.error", { error: messageOf(error) }));
@@ -450,12 +462,28 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
     return preset !== undefined && JSON.stringify(preset.design) === JSON.stringify(design);
   }
 
-  async function commit(next: BookDesign): Promise<void> {
+  /** One write at a time, each built on what the one before it left: a write
+   *  carries the whole design, and a control pressed while another is being
+   *  saved must not put the old value back. Null is nothing to change. */
+  function commit(change: (design: BookDesign) => BookDesign | null): Promise<void> {
     const mine = generation;
+    return inTurn(() => commitNow(change, mine));
+  }
+
+  function inTurn(run: () => Promise<void>): Promise<void> {
+    const next = writing === null ? run() : writing.then(run);
+    const ended: Promise<void> = next.catch(() => undefined).then(() => { if (writing === ended) writing = null; });
+    writing = ended;
+    return next;
+  }
+
+  async function commitNow(change: (design: BookDesign) => BookDesign | null, mine: number): Promise<void> {
+    if (destroyed || current === null) return;
+    const next = change(current);
+    if (next === null) return;
     try {
-      const landed = await deps.write(next);
+      current = await deps.write(next);
       if (destroyed || mine !== generation) return;
-      current = landed;
       paint();
     } catch (error: unknown) {
       if (destroyed || mine !== generation) return;
@@ -503,14 +531,14 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
     if (kind === "preset") {
       const preset = view?.presets.find((p) => p.id === value);
       if (preset === undefined) return;
-      void commit(preset.design);
+      void commit(() => preset.design);
       return;
     }
     if (kind === "font") {
       // Narrowed against the list the host sent, so a value that reached the
       // DOM by any other route cannot be stored.
       if (!(view?.fonts ?? []).includes(value)) return;
-      void commit({ ...design, font: value });
+      void commit((now) => ({ ...now, font: value }));
       return;
     }
   };
@@ -540,8 +568,8 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       input.value = formatMargin(marginOf(design.margins, axis));
       return;
     }
-    if (um === marginOf(design.margins, axis)) return;
-    void commit({ ...design, margins: withMargin(design.margins, axis, um) });
+    void commit((now) => um === marginOf(now.margins, axis) ? null
+      : { ...now, margins: withMargin(now.margins, axis, um) });
   };
 
   const onMarginChange = (event: Event): void => {
@@ -583,7 +611,7 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
   pageSelect.addEventListener("change", () => {
     const size = view?.page_sizes.find((p) => p.name === pageSelect.value);
     if (size === undefined || current === null) return;
-    void commit({ ...current, page: { width_um: size.width_um, height_um: size.height_um, name: size.name } });
+    void commit((now) => ({ ...now, page: { width_um: size.width_um, height_um: size.height_um, name: size.name } }));
   });
 
   // Close, Escape and a click elsewhere (the shell's).
@@ -608,6 +636,7 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       // setting had been reached for.
       panel.focus();
       try {
+        if (writing !== null) await writing;
         const answer = await deps.read();
         if (destroyed || mine !== generation) return;
         view = answer;
@@ -654,6 +683,10 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    saving: () => writing !== null,
+    async settled(): Promise<void> {
+      while (writing !== null) await writing;
     },
     destroy(): void {
       if (destroyed) return;

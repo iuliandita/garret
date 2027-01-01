@@ -794,7 +794,7 @@ mod tests {
                 .any(|finding| finding.kind == UNREADABLE
                     && finding.detail.contains("review_message"))
         );
-        conn.execute_batch("DROP TABLE review_hunk; DROP TABLE review_group; DROP TABLE review_author; PRAGMA user_version=16;").unwrap();
+        conn.execute_batch("DROP TABLE review_hunk; DROP TABLE review_group; DROP TABLE review_author; DROP TABLE figure_asset; PRAGMA user_version=16;").unwrap();
         drop(conn);
         drop(store);
         let before = std::fs::read(&path).unwrap();

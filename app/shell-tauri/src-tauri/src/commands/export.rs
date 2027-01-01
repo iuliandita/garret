@@ -665,7 +665,7 @@ fn walk_scope(store: &store::Store, story_id: Option<&str>) -> std::result::Resu
             openings.page.insert(item.id.clone());
         }
     }
-    let tuples = |rows: Vec<store::Item>| -> Vec<(String, String, i64)> {
+    let tuples = |rows: Vec<store::Item>, single_scene: bool| -> Vec<(String, String, i64)> {
         rows.into_iter().map(|item| {
             // Suppress only this item's own default, including defaults from an earlier locale.
             let title = if single_scene && (crate::strings::is_numbered_heading(&item.title, &item.item_type) || (collection && item.item_type == "chapter" && crate::strings::is_numbered_heading(&item.title, "story"))) {
@@ -674,16 +674,17 @@ fn walk_scope(store: &store::Store, story_id: Option<&str>) -> std::result::Resu
             (item.id, title, item.depth)
         }).collect()
     };
-    let chapters = tuples(walk.chapters);
+    let chapters = tuples(walk.chapters, single_scene);
     if single_scene {
         publication.bylines.retain(|id, _| chapters.iter().any(|(item, title, _)| item == id && !title.trim().is_empty()));
     }
     Ok(Walked {
         publication,
         single_scene,
-        front: tuples(walk.front),
+        // Only the body reads without a title; a page beside it keeps its own.
+        front: tuples(walk.front, false),
         chapters,
-        back: tuples(walk.back),
+        back: tuples(walk.back, false),
         bodies,
         openings,
     })
@@ -3520,6 +3521,24 @@ mod project_presets_tests {
         }
         let section = store.item_create(Some(&story.id), "chapter", "Section").unwrap();
         assert!(walk_scope(&store, Some(&story.id)).unwrap().openings.styled.contains(&section.id));
+    }
+
+    #[test]
+    fn a_page_beside_a_single_scene_keeps_its_default_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("draft.db");
+        let store = store::Store::open(&path).unwrap();
+        store.item_create(None, "scene", "Scene 2").unwrap();
+        for (kind, title) in [(store::FRONT_MATTER_TYPE, "Scene 1"), (store::BACK_MATTER_TYPE, "Scene 3")] {
+            let root = store.item_create(None, kind, "Section").unwrap();
+            store.item_create(Some(&root.id), "scene", title).unwrap();
+        }
+        let walked = walk_of(&store).unwrap();
+        assert!(walked.single_scene);
+        let titles = |rows: &[(String, String, i64)]| rows.iter().map(|row| row.1.clone()).collect::<Vec<_>>();
+        assert_eq!(titles(&walked.front), ["Scene 1"]);
+        assert_eq!(titles(&walked.chapters), [""]);
+        assert_eq!(titles(&walked.back), ["Scene 3"]);
     }
 
     #[test]

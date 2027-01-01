@@ -42,6 +42,14 @@ pub struct Validation {
     pub ok: bool,
 }
 
+impl Validation {
+    /// The error a copy is refused with, naming the first thing wrong in it.
+    pub(crate) fn refusal(&self) -> Option<String> {
+        let first = self.findings.first()?;
+        Some(format!("snapshot database failed validation: {}", first.detail))
+    }
+}
+
 /// The token for a walk that did not reach every row: an orphan, a cycle, or
 /// nesting past the depth bound. The store already detects all three and returns
 /// `Corrupt`; nothing surfaced it before this command.
@@ -50,6 +58,10 @@ pub(crate) const KIND_STRUCTURE: &str = "structure";
 pub(crate) const KIND_UNREADABLE_BODY: &str = "unreadable_body";
 /// A `doc` row whose `item` is gone.
 pub(crate) const KIND_ORPHAN_DOC: &str = "orphan_doc";
+
+/// A scene, note, matter page or timeline with no `doc` row: a title that cannot
+/// be opened.
+pub(crate) const KIND_MISSING_DOC: &str = "missing_doc";
 
 /// The token for a synopsis whose item is gone. Its own kind rather than
 /// `orphan_doc`, because a script acting on the two would act differently: an
@@ -142,6 +154,18 @@ pub fn validate(path: &Path) -> Result<Validation, String> {
             detail: format!("a document is stored for {id}, which is not an item in this project"),
             item_id: Some(id),
         });
+    }
+
+    // 3a. The other way round. Every row that carries a document is created with
+    //    one, so a row without is text that was lost.
+    for item in &walked {
+        if store::carries_document(&item.item_type) && !bodies.contains_key(&item.id) {
+            findings.push(Finding {
+                kind: KIND_MISSING_DOC.into(),
+                detail: format!("no text is stored for {:?} ({})", item.title, item.id),
+                item_id: Some(item.id.clone()),
+            });
+        }
     }
 
     // 3b. `synopsis` rows with no `item`, on the same argument as the check

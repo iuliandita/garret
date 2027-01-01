@@ -155,6 +155,7 @@ const ROW_HEIGHT = 24;
  *  any pause inside a sentence and shorter than a writer's attention between
  *  paragraphs. */
 const COUNT_REFRESH_MS = 4000;
+const NOTE_CONTEXT_MS = 150;
 const OVERSCAN = 4;
 
 export type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -683,6 +684,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // only successful comment reads, so a slow outgoing scene cannot paint a
   // count over the incoming one.
   let sceneNotes: SceneNotes | null = null;
+  let openSceneBinned = false;
   let projectDestroyed = false;
   /** The count is only meaningful for the live document the editor currently
    *  names. Unlike editor anchors, it must not survive binning that document or
@@ -722,13 +724,22 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // has one answer for focusEditor, markOpen, commentsOf and Add comment
   // alike, rather than four places that could disagree about it.
   let timelineMount: TimelineMount | null = null;
+  let noteContextRead = 0;
+  let noteContextTimer: ReturnType<typeof setTimeout> | null = null;
   async function refreshNoteContext(): Promise<void> {
     if (!invoke) return;
+    const mine = ++noteContextRead;
     const itemId = session?.activeDocId() ?? activeDocId;
     try {
       const context = await invoke("endnote_context", { itemId, generation: deps.generation }) as { offset: number };
-      if (!projectDestroyed && itemId === (session?.activeDocId() ?? activeDocId) && Number.isSafeInteger(context?.offset)) editor.setNoteOffset(context.offset);
+      if (!projectDestroyed && mine === noteContextRead && itemId === (session?.activeDocId() ?? activeDocId) && Number.isSafeInteger(context?.offset)) editor.setNoteOffset(context.offset);
     } catch { if (!projectDestroyed) raiseNotice(t("authoring.numbering-failed")); }
+  }
+  /** Moving a scene renumbers the notes after it. Debounced: a held Alt+Arrow
+   *  is a burst of moves, and the host counts the notes of every earlier scene. */
+  function scheduleNoteContext(): void {
+    if (noteContextTimer !== null) clearTimeout(noteContextTimer);
+    noteContextTimer = setTimeout(() => { noteContextTimer = null; if (!projectDestroyed) void refreshNoteContext(); }, NOTE_CONTEXT_MS);
   }
   const editor = createEditor(editorEl, editorInput, {
     authoring: persistMode === "write",
@@ -1242,6 +1253,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // succeeds. Clearing before that read prevents the outgoing count from
         // being actionable during the switch.
         sceneNotes?.clear();
+        openSceneBinned = false;
         // EVERYTHING BELOW IS PROSE-ONLY. A timeline has no scene word
         // count, no comment anchors and no cast marks -- `sessionEditor`'s
         // own `onTimelineDoc` branch is what actually mounted it, and
@@ -1428,7 +1440,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // moment ago - which painted "Delete" on a row that had just been
         // deleted. Only the graded run could see that; every unit test passed.
         latestItems = items;
-        craftPanel?.invalidateAll();
+        craftPanel?.itemsChanged();
         continuousChapter?.setItems(items);
         referenceRail?.setItems(liveItemsIn(items));
         // Removing the open scene moves it under the bin without opening a
@@ -1437,7 +1449,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const openId = session?.activeDocId();
         if (openId !== undefined && !liveItemsIn(items).some((item) => item.id === openId)) {
           sceneNotes?.clear();
+          openSceneBinned = true;
+        } else if (openSceneBinned) {
+          openSceneBinned = false;
+          // Back from the bin with no document opened, so nothing else reads
+          // its notes. Only the count: the editor still holds their places.
+          if (openId !== undefined && typeOf(openId) !== TIMELINE_TYPE) {
+            void invoke("comment_list", { itemId: openId })
+              .then((rows) => updateSceneNotes(openId, rows as CommentRow[]))
+              .catch((err: unknown) => raiseNotice(t("comments.error.read", { error: String(err) })));
+          }
         }
+        scheduleNoteContext();
         navigator.reload(storeSourceFrom(readingOrderItems(items), deps.seed, preset));
         outlineView?.setItems(items);
         // The ONE place the header follows a rename. Every route to one - the
@@ -2620,6 +2643,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     return [
       { name: t("planning.heading"), unsaved: revisionPanel?.hasUnsaved(), open: () => revisionPanel?.open() },
       { name: t("cast.heading"), unsaved: castPanel?.hasUnsaved(), open: () => void castPanel?.open().catch(() => undefined) },
+      { name: t("craft.heading"), unsaved: craftPanel?.hasUnsaved(), open: () => void craftPanel?.open().catch(() => undefined) },
+      { name: t("collection.fields"), unsaved: storyPanel?.hasUnsaved(), open: () => storyPanel?.focus() },
       { name: t("timeline.untitled"), unsaved: timelineMount?.hasUnsaved(), open: () => undefined },
       { name: t("comments.heading"), unsaved: comments?.hasUnsaved(), open: () => void comments?.open("list").catch(() => undefined) },
     ].filter((panel) => panel.unsaved === true);
@@ -2628,7 +2653,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Once the writer has answered, nothing more may be typed there: the last
    *  writes are still running and the answer covered only what was there. */
   function setPanelsInert(inert: boolean): void {
-    for (const id of ["state-panel", "cast-panel", "comments-panel", "timeline-card"]) {
+    for (const id of ["state-panel", "cast-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card"]) {
       document.getElementById(id)?.toggleAttribute("inert", inert);
     }
   }
@@ -3134,6 +3159,24 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     focusProse: () => editor.focus(),
   });
 
+  /** Open a place recorded in saved text and select it, unless the scene has
+   *  changed since, was deleted, or is no longer the one open. */
+  async function selectSaved(place: { item_id: string; from: number; to: number }, rev: number, text: string): Promise<boolean> {
+    if (projectDestroyed) return false;
+    await flusher.drain();
+    if (flusher.failed() || projectDestroyed) return false;
+    const id = place.item_id;
+    const live = (): boolean => liveItemsIn(latestItems).some((item) => item.id === id);
+    if (!live()) return false;
+    const savedRev = async (): Promise<number> => (await invoke!("doc_load", { itemId: id }) as { rev: number }).rev;
+    if (await savedRev() !== rev || projectDestroyed || !live()) return false;
+    showManuscript();
+    if (!(await jumpTo(id))) return false;
+    return await savedRev() === rev && !projectDestroyed && live() && session?.activeDocId() === id && flusher.saveState() === "saved"
+      && editor.textIn(place.from, place.to) === text
+      && editor.selectRange(place.from, place.to);
+  }
+
   const craftEl = document.getElementById("craft-controls");
   if (craftEl === null) throw new Error("page shell is missing #craft-controls");
   if (invoke !== undefined) {
@@ -3152,33 +3195,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const quote = editor.textIn(range.from, range.to);
         return quote ? { item_id, from: range.from, to: range.to, quote } : null;
       },
-      openPassage: async (link) => {
-        const anchor = link.anchor;
-        if (anchor === null || projectDestroyed) return false;
-        await flusher.drain();
-        if (flusher.failed() || projectDestroyed) return false;
-        const saved = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
-        if (link.anchor_stale || saved.rev !== anchor.doc_rev) return false;
-        showManuscript();
-        if (!(await jumpTo(anchor.item_id))) return false;
-        const current = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
-        return current.rev === anchor.doc_rev && flusher.saveState() === "saved"
-          && editor.textIn(anchor.from, anchor.to) === anchor.quote
-          && editor.selectRange(anchor.from, anchor.to);
-      },
-      openFinding: async (finding) => {
-        if (projectDestroyed) return false;
-        await flusher.drain();
-        if (flusher.failed() || projectDestroyed) return false;
-        const saved = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
-        if (saved.rev !== finding.rev) return false;
-        showManuscript();
-        if (!(await jumpTo(finding.item_id))) return false;
-        const current = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
-        return current.rev === finding.rev && flusher.saveState() === "saved"
-          && editor.textIn(finding.from, finding.to) === finding.matched
-          && editor.selectRange(finding.from, finding.to);
-      },
+      openPassage: async ({ anchor, anchor_stale }) =>
+        anchor !== null && !anchor_stale && await selectSaved(anchor, anchor.doc_rev, anchor.quote),
+      openFinding: (finding) => selectSaved(finding, finding.rev, finding.matched),
       onNotice: raiseNotice,
       onDismiss: () => {
         if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
@@ -3241,9 +3260,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   const storyPanel = preset === "collection" ? createStoryPanel({
     read: async (id) => await invoke("story_get", { id, generation: deps.generation }) as StoryFields,
     save: async (story) => {
-      if (projectDestroyed || projectLeaving || deps.privacyLocked?.()) throw new Error("the book is no longer available");
-      await invoke("story_save", { id: story.id, title: story.title, author: story.author ?? "", status: story.state, baseRev: story.rev, generation: deps.generation });
-      await outline?.refresh();
+      const write = (): Promise<unknown> => invoke!("story_save", { id: story.id, title: story.title, author: story.author ?? "", status: story.state, baseRev: story.rev, generation: deps.generation });
+      if (outline === null || await outline.saveFields(story.id, story, write) === "inert") throw new Error("the book is no longer available");
     },
     export: (id, format) => exportBar?.runAs(format, id),
     notice: raiseNotice,
@@ -3357,7 +3375,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
     reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false) ||
-      (revisionPanel?.busy() ?? false) || unsavedPanels().length > 0,
+      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || unsavedPanels().length > 0,
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
     refreshProgress: () => {
       void wordCount?.refreshProject();
@@ -3371,6 +3389,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       editor.setEditable(false);
       setPanelsInert(true);
       try {
+        if (designPanel?.saving()) await designPanel.settled();
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(
           t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),
@@ -3646,6 +3665,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     destroy(): void {
       projectDestroyed = true;
+      if (noteContextTimer !== null) clearTimeout(noteContextTimer);
       timelineMount?.destroy();
       timelineMount = null;
       uninstallInspector();

@@ -1057,7 +1057,7 @@ describe("front and back reading order", () => {
     );
   });
 
-  test("only first section roots are special; duplicate roots remain ordinary rows", () => {
+  test("every top-level matter section prints in its place; only the first bible leaves the book", () => {
     const rows = [
       ...lateFront(),
       item("front2", null, 0, 1, "Another front", FRONT_MATTER_TYPE),
@@ -1068,9 +1068,15 @@ describe("front and back reading order", () => {
       item("kept", "bible2", 1),
     ];
     expect(manuscriptItemsIn(rows).map((row) => row.id)).toEqual([
-      "front", "dedication", "part1", "scene1", "part2", "scene2",
-      "front2", "ordinary", "bible2", "kept", "back",
+      "front", "dedication", "front2", "ordinary", "part1", "scene1", "part2", "scene2",
+      "bible2", "kept", "back",
     ]);
+    expect(chapterItemsIn(rows).map((row) => row.id)).not.toContain("ordinary");
+    expect(planMove(rows, "front2", "down")).toEqual({ kind: "inert" });
+    // Taking the first section away leaves the other one where it printed.
+    expect(sectionChange(rows, "front", { newParentId: "bible", afterId: null })).toEqual({
+      count: 2, from: "front", to: "outside",
+    });
   });
 
   test("root movement translates projected neighbors back into store anchors", () => {

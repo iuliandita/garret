@@ -88,6 +88,7 @@ export const DE = {
   "collection.title-required": "Bitte einen Titel für die Geschichte eingeben.",
   "collection.author": "Autor (optional)",
   "collection.status": "Bearbeitungsstand",
+  "collection.unsaved": "Bitte zuerst die Details von \"{title}\" speichern oder schließen.",
   "collection.save": "Geschichte speichern",
   "collection.export": "Geschichte speichern und exportieren",
   "collection.inheritance": "Ohne eigenen Autor wird beim Einzelexport das Pseudonym des Buchs verwendet. Umschlag sowie Vorspann und Nachspann der Sammlung entfallen. Änderungen werden vor dem Export gespeichert.",
