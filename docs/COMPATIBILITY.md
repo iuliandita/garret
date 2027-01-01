@@ -502,6 +502,9 @@ running update has written and goes when it ends; the next update uses it to kno
 its own files again. Older versions ignore it. A file saved by another program while
 its replacement is being written is kept and its scene waits for your review.
 
+A chapter's folder never ends in `.md`: one titled `Night.md` is `Night-md` there.
+The folder is updated once each time a book opens.
+
 On Windows, file and folder names in the readable folder leave out the
 characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a
 title. The next update renames files written under an older name. A title with a

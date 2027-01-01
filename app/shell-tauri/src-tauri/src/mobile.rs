@@ -2296,20 +2296,10 @@ mod tests {
             assert!(!stage.join("key.in").exists());
             assert!(!stage.join("snapshot.point").exists());
             finish_transfer(&host, &status.token).unwrap();
-            assert_eq!(stage.exists(), uncertain);
-            if uncertain {
-                if cipher {
-                    assert_eq!(
-                        fs::read(stage.join("archive.out")).unwrap(),
-                        b"encrypted archive"
-                    );
-                } else {
-                    assert!(!stage.join("archive.out").exists());
-                }
-                assert_eq!(
-                    fs::read_dir(&stage).unwrap().count(),
-                    if cipher { 2 } else { 1 }
-                );
+            assert_eq!(stage.exists(), uncertain && cipher);
+            if stage.exists() {
+                assert_eq!(fs::read(stage.join("archive.out")).unwrap(), b"encrypted archive");
+                assert_eq!(fs::read_dir(&stage).unwrap().count(), 2);
             }
         }
         let stale = transfer::stage(&host.transfers, &uuid::Uuid::now_v7().to_string()).unwrap();
@@ -2318,7 +2308,7 @@ mod tests {
         transfer::sweep(&host.transfers, false).unwrap();
         assert!(!stale.exists());
         assert!(!host.transfers.join("probe-stale").exists());
-        assert_eq!(transfer::retained(&host.transfers).unwrap(), 2);
+        assert_eq!(transfer::retained(&host.transfers).unwrap(), 1);
         discard_transfers(&host).unwrap();
         assert_eq!(transfer::retained(&host.transfers).unwrap(), 0);
         assert_eq!(fs::read(book_path(&host, &id).unwrap()).unwrap(), original);

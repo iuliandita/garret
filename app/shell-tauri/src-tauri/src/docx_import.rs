@@ -836,6 +836,9 @@ fn equation(nodes: &[Node]) -> String {
     let mut number: Option<usize> = None;
     let mut content = Vec::new();
     pieces(nodes, &mut content);
+    // What is typed in one go can lie in several runs, `.` in one and `5` in
+    // the next.
+    let mut said: Vec<(&str, String)> = Vec::new();
     for node in content {
         let Node::Element { name, children, .. } = node else { continue; };
         let parts = |wanted: &str| children.iter().filter_map(|child| match child {
@@ -889,6 +892,12 @@ fn equation(nodes: &[Node]) -> String {
             _ => rows("e").join("; "),
         };
         if text.is_empty() { continue; }
+        match said.last_mut() {
+            Some((last, before)) if *last == "r" && name == "r" => before.push_str(&text),
+            _ => said.push((name, text)),
+        }
+    }
+    for (name, text) in said {
         // `1/2` and then `x` would read as `1/(2x)`.
         let adjoins = |c: char| c.is_alphanumeric() || matches!(c, '(' | '√');
         // `x^2` and then `3` would read as `x^23`.
@@ -1811,6 +1820,8 @@ mod tests {
             (format!("{}{}", sup(&x, &two), r("3")), "(x^2)3"),
             (format!("{two}{}", sup(&r("10"), &r("3"))), "2(10^3)"),
             (format!("{}{}", sup(&x, &two), r(".5")), "(x^2).5"),
+            (format!("{}{}{}", sup(&x, &two), r("."), r("5")), "(x^2).5"),
+            (format!("{}{}{}", sup(&x, &two), r(" "), r("5")), "x^2 5"),
             (format!("{}{}", f(&x, &two), r(".5")), "(x/2).5"),
             (format!("{}{}", sup(&x, &two), r("٣")), "(x^2)٣"),
             (format!("{}{}", sup(&x, &two), r(". So")), "x^2. So"),

@@ -299,14 +299,14 @@ pub(crate) fn remove(root: &Path, relative: &str, directory: bool) -> io::Result
     parent.remove(name, directory)
 }
 
-/// Rename within one directory. The caller has checked that `to` is free.
+/// The caller has checked that `to` is free, or another spelling of `from`.
 pub(crate) fn rename(root: &Path, from: &str, to: &str) -> io::Result<()> {
     let (directory, name) = parent(root, from, false)?;
-    let (_, new_name) = parent(root, to, false)?;
+    let (new_directory, new_name) = parent(root, to, true)?;
     #[cfg(unix)]
-    rustix::fs::renameat(&directory.handle, name, &directory.handle, new_name)?;
+    rustix::fs::renameat(&directory.handle, name, &new_directory.handle, new_name)?;
     #[cfg(not(unix))]
-    fs::rename(directory.path.join(name), directory.path.join(new_name))?;
+    fs::rename(directory.path.join(name), new_directory.path.join(new_name))?;
     Ok(())
 }
 
