@@ -71,7 +71,7 @@ pub struct Captured {
     pub wordlist_hash: String,
 }
 
-/// Read only what a mirror pass projects. `file_body` and `layout` are the
+/// Read only what a mirror pass projects. `Projection` and `layout` are the
 /// writer's own rendering and naming rules; the shared identity check supplies
 /// folding, aliases, and literal offsets.
 pub fn capture(
@@ -83,6 +83,7 @@ pub fn capture(
 ) -> Result<Captured, String> {
     let actual_dir = actual_destination(dir)?;
     let store = store::Store::open_readonly(source).map_err(|e| e.to_string())?;
+    let _view = store.read_view().map_err(|e| e.to_string())?;
     if store.book_id().map_err(|e| e.to_string())?.as_deref() != Some(expected_book_id) {
         return Err("the source book changed; preview the readable folder again".into());
     }
@@ -109,16 +110,15 @@ pub fn capture(
         }
         Some(_) => "pinned",
     };
+    let projection = mirror::Projection::of(&store, source, name, &bodies)?;
     let rendered: Vec<(String, String)> = items
         .iter()
         .zip(mirror::layout(&items))
         .map(|(item, place)| {
-            (
-                place.path,
-                mirror::file_body(item, bodies.get(&item.id).map(String::as_str)),
-            )
+            let file = projection.file(item, bodies.get(&item.id).map(String::as_str))?;
+            Ok((place.path, file.content))
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
     let hashes = rendered
         .iter()
         .map(|(path, body)| {
@@ -389,6 +389,40 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    #[test]
+    fn a_name_in_a_scene_with_a_break_note_or_caption_is_found_and_matches_the_written_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = temp.path().join("book.db");
+        let id = seeded(&db, temp.path());
+        let scene = Store::open(&db).unwrap().items().unwrap()[0].id.clone();
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute(
+                "UPDATE doc SET body=?1 WHERE item_id=?2",
+                rusqlite::params![
+                    r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"The Shadow Name arrived."}]},{"type":"scene_break"}]}"#,
+                    scene
+                ],
+            )
+            .unwrap();
+        let dir = temp.path().join("mirror");
+        let captured = capture(&db, &id, "A Novel", &dir, temp.path()).unwrap();
+        assert!(captured.preview.findings.iter().any(|finding| {
+            finding.matched == "Shadow Name"
+                && finding
+                    .item_id
+                    .as_deref()
+                    .is_some_and(|at| at.ends_with("A-meeting.md"))
+        }));
+        let report = mirror::pass(&db, "a-novel", "A Novel", &dir, 1, &Default::default()).unwrap();
+        let written: Vec<_> = report
+            .entries
+            .iter()
+            .map(|entry| (entry.path.clone(), entry.hash.clone()))
+            .collect();
+        assert_eq!(captured.hashes, written);
     }
 
     #[test]

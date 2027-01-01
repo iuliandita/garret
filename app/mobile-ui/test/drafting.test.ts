@@ -97,6 +97,21 @@ test("moving a scene numbers its notes again", async () => {
   await finish(f);
 });
 
+test("a move dialog left as it opened keeps a scene in front matter", async () => {
+  const calls: unknown[] = [];
+  const f = fixture({
+    structure: async () => [{ id: "front", parent_id: null, type: "front", title: "Front matter", rev: 1, depth: 0 },
+      { id: "page", parent_id: "front", type: "matter", title: "Dedication", rev: 1, depth: 1 },
+      { ...scenes[0]!, parent_id: "front", type: "scene", rev: 4 }, ...structure.filter(row => row.id !== "a")],
+    move: async (...args) => { calls.push(args); return scenes; },
+  });
+  const move = await open(f, f.m.move);
+  expect([...move.querySelector("select")!.options].some(option => option.value === "page")).toBe(false);
+  move.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); await task(); await task();
+  expect(calls).toEqual([["a", "front", "page", 4]]);
+  await finish(f);
+});
+
 test("mobile search selects occurrences without writing and opens book results with the desktop match locator", async () => {
   for (const locale of ["en", "de"] as const) {
     let search: unknown;

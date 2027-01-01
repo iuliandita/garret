@@ -4305,6 +4305,7 @@ describe("comments reach the editor and the flush", () => {
         const draft = mounted.editor.serialize();
         document.querySelector<HTMLButtonElement>(".mirror-change-accept")?.click();
         await started;
+        const counted = h.of("project_word_counts").length;
         mounted.editor.typeChar("y");
         expect(mounted.editor.serialize()).toBe(draft);
         expect(h.flushed().some((entry) => entry.body === draft)).toBe(true);
@@ -4320,6 +4321,7 @@ describe("comments reach the editor and the flush", () => {
         }
         releaseLoad(); await settle(); await settle(); await settle();
         expect(reloads).toBe(acceptedId === "scene-0" ? 1 : 0);
+        if (acceptedId === "scene-1") expect(h.of("project_word_counts").length).toBeGreaterThan(counted);
         if (reloadFails) {
           mounted.cancelLeave(); mounted.editor.typeChar("z");
           expect(mounted.editor.serialize()).toBe(draft);
@@ -4624,6 +4626,48 @@ describe("comments reach the editor and the flush", () => {
     expect(document.querySelector<HTMLElement>("#reference-rail")?.hidden).toBe(true);
 
     mounted.destroy();
+  });
+
+  for (const changed of [false, true]) {
+    test(`a snapshot restore ${changed ? "replaces a scene it changed" : "keeps the undo history of a scene it left alone"}`, async () => {
+      shell();
+      const h = host({ snapshots: [{ id: 5, label: "act one", created_at: 0, documents: 2 }] });
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) =>
+        cmd === "doc_load" && h.of("snapshot_restore").length > 0
+          ? { body: body(changed ? "restored" : "xalpha"), rev: changed ? 9 : 8 } : h.invoke(cmd, args) }));
+      try {
+        await settle();
+        mounted.editor.typeChar("x");
+        await mounted.flusher?.drain();
+        mounted.menuActions.openHistory();
+        await settle(); await settle();
+        const row = document.querySelector<HTMLButtonElement>(".snapshot-row");
+        row?.click(); await settle();
+        row?.click(); await settle(); await settle();
+        expect(h.of("snapshot_restore")).toHaveLength(1);
+        const text = (): string => mounted.editor.serialize();
+        expect(text()).toContain(changed ? "restored" : "xalpha");
+        mounted.menuActions.undo();
+        expect(text()).toContain(changed ? "restored" : '"alpha"');
+      } finally { mounted.destroy(); }
+    });
+  }
+
+  test("only scenes of the manuscript count as writing time", async () => {
+    for (const [root, counted] of [["bible", false], ["front", true]] as const) {
+      shell();
+      const items = [...walk(), { ...walk()[0]!, id: "root", parent_id: null, type: root, title: "Section", depth: 0 },
+        { ...walk().find((item) => item.type === "scene")!, id: "inside", parent_id: "root", type: root === "bible" ? "note" : "scene", depth: 1 }];
+      const h = host({ items });
+      const mounted = await mountProject(deps({ invoke: h.invoke }));
+      try {
+        await settle();
+        mounted.navigator.selectById("inside"); mounted.navigator.activate(); await settle();
+        expect(mounted.session!.activeDocId()).toBe("inside");
+        mounted.editor.typeChar("x"); await settle();
+        expect(h.of("writing_time_note").length > 0).toBe(counted);
+      } finally { mounted.destroy(); }
+    }
   });
 
   test("a flush carries the open scene's anchors", async () => {

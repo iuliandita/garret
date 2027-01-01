@@ -481,7 +481,14 @@ plan, the cast or the comment box, and accepts no more typing there while it
 closes. A research import that is refused leaves no
 copy behind. Recovery reports damaged text or damaged document fields and keeps
 the original body beside what it could write. A recovery point is offered without
-its missing pictures only when its documents can be restored.
+its missing pictures only when its documents can be restored. Salvage also
+writes out text whose scene it cannot tell, under a made-up name, and says so.
+
+Before the readable folder is turned on, its pen name check reads the same text
+the folder will hold, including scenes with endnotes, figures or scene breaks.
+Figure originals in the folder keep what is stored inside them, such as where a
+photo was taken. When both the book and a file changed, the file's words can be
+taken only while the copy beside it holds the book's current text.
 
 On Windows, file and folder names in the readable folder leave out the
 characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a

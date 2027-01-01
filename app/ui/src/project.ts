@@ -653,13 +653,24 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // not this function - holds the walk that the store last reported.
   let outline: Outline | null = null;
   // The LIVE walk, never a boot snapshot. Every outline mutation re-reads the
-  // whole walk, so a scene created after boot exists in `outline.items()` and
-  // nowhere else; a Map built at mount time answers `undefined` for it, and
-  // `undefined` takes the same silent early return as a part or a chapter -
-  // the row appears, clicking it does nothing, and nothing says so. Falls back
-  // to the boot walk only for the window before the outline is constructed.
-  const typeOf = (itemId: string): string | undefined =>
-    (outline?.items() ?? storeItems).find((i) => i.id === itemId)?.type;
+  // whole walk into `latestItems`; a Map built at mount time answers
+  // `undefined` for a scene created after boot, and `undefined` takes the same
+  // silent early return as a part or a chapter - the row appears, clicking it
+  // does nothing, and nothing says so.
+  //
+  // INDEXED ONCE PER WALK, because every keystroke asks.
+  let indexed: { walk: readonly ProjectItem[]; types: Map<string, string>; manuscript: Set<string> } | null = null;
+  const indexOf = (): NonNullable<typeof indexed> => {
+    if (indexed?.walk !== latestItems) {
+      indexed = {
+        walk: latestItems,
+        types: new Map(latestItems.map((i) => [i.id, i.type])),
+        manuscript: new Set(manuscriptItemsIn(latestItems).map((i) => i.id)),
+      };
+    }
+    return indexed;
+  };
+  const typeOf = (itemId: string): string | undefined => indexOf().types.get(itemId);
   // `latestItems`, not `outline.items()`: the one caller that repaints after a
   // rename runs from the outline's reload, BEFORE the unit commits the walk it
   // just handed over, so asking the unit there would paint the old title.
@@ -928,7 +939,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // figure only while nothing is unsaved.
       if (persistMode === "write") {
         session?.noteChange(change);
-        writingTime.touch();
+        const edited = session?.activeDocId();
+        if (edited !== undefined && indexOf().manuscript.has(edited)) writingTime.touch();
+        history?.textChanged();
       }
       wordCount?.refreshScene();
     },
@@ -2078,6 +2091,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const parsed = parseTimeline(doc.body);
         if ("invalid" in parsed || "newer" in parsed) throw new Error(t("project.error.unreadable-body", { item: itemId }));
       }
+      if (flusher.revOf(itemId) === doc.rev) return;
       flusher.register(itemId, doc.rev);
       timelineMount?.setBody(doc.body);
       return;
@@ -2095,8 +2109,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       raiseNotice(t("project.error.unreadable-body", { item: itemId }));
       return;
     }
-    replaceProse({ kind: "pmjson", json });
-    flusher.register(itemId, doc.rev);
+    // A document the operation left alone keeps its editor state: replacing it
+    // with the same text would only empty its undo history.
+    if (flusher.revOf(itemId) !== doc.rev) {
+      replaceProse({ kind: "pmjson", json });
+      flusher.register(itemId, doc.rev);
+      history?.textChanged();
+    }
     // The same restore may have changed the notes of earlier scenes.
     void refreshNoteContext();
     // `replaceDoc` builds a fresh EditorState, so the comment plugin's anchors
@@ -2452,6 +2471,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           historyReconcileFailed = true;
           throw new Error(t("history.error.reconcile"), { cause: error });
         }
+      } else {
+        wordCount?.refreshProject();
+        void refreshCounts();
       }
       announce(
         plural("mirror.changes.accepted", outcome.report.documents.length, {
@@ -2561,6 +2583,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         }
       },
       activeDocId: () => theSession.activeDocId(),
+      comparable: (itemId) => typeOf(itemId) !== TIMELINE_TYPE,
       revOf: (itemId) => theFlusher.revOf(itemId),
       versions: async (itemId) =>
         (await invoke("doc_versions", { itemId })) as VersionRow[],

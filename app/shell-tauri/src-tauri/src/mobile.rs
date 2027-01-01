@@ -487,7 +487,12 @@ fn manuscript_items(store: &store::Store) -> Result<Vec<store::Item>, String> {
         .into_iter()
         .filter(|item| {
             !excluded.contains(&item.id)
-                && matches!(item.item_type.as_str(), "part" | "chapter" | "scene")
+                && matches!(
+                    item.item_type.as_str(),
+                    "part" | "chapter" | "scene"
+                        // A scene can sit in front or back matter.
+                        | store::FRONT_MATTER_TYPE | store::BACK_MATTER_TYPE | store::MATTER_TYPE
+                )
         })
         .collect())
 }
@@ -1885,6 +1890,21 @@ mod tests {
         assert!(host
             .move_scene(book.generation, &scene.id, None, None, rev)
             .is_err());
+        // A scene in front matter stays where it is when its own place is sent back.
+        let (front, inside) = host
+            .drafting(book.generation, |store| {
+                let front = store.item_create(None, store::FRONT_MATTER_TYPE, "Front matter").unwrap();
+                let inside = store.item_create(Some(&front.id), "scene", "Epigraph").unwrap();
+                Ok((front, inside))
+            })
+            .unwrap();
+        let shown = host.drafting(book.generation, manuscript_items).unwrap();
+        assert!(shown.iter().any(|row| row.id == front.id));
+        let kept = host
+            .move_scene(book.generation, &inside.id, Some(&front.id), None, inside.rev)
+            .unwrap();
+        let row = kept.iter().find(|row| row.id == inside.id).unwrap();
+        assert_eq!(row.parent_id.as_deref(), Some(front.id.as_str()));
         host.drafting(book.generation, |store| {
             let stored = store.items().unwrap();
             assert_eq!(

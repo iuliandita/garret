@@ -710,6 +710,41 @@ describe("the panel", () => {
     } finally { rig.destroy(); }
   });
 
+  test("typing puts away a comparison, shown or still being read", async () => {
+    let hold: Promise<void> | undefined;
+    const rig = mount({ drain: async () => { await hold; } }, { versions: rows() });
+    try {
+      await rig.history.open();
+      const diff = rig.container.querySelector<HTMLElement>("#history-diff")!;
+      const button = (): HTMLButtonElement => rig.container.querySelector<HTMLButtonElement>(".history-compare")!;
+      button().click();
+      await settle(12);
+      expect(diff.hidden).toBe(false);
+      rig.history.textChanged();
+      expect(diff.hidden).toBe(true);
+      expect(button().getAttribute("aria-expanded")).toBe("false");
+
+      let release = (): void => {};
+      hold = new Promise((resolve) => { release = resolve; });
+      button().click();
+      await settle();
+      rig.history.textChanged();
+      release();
+      await settle(12);
+      expect(diff.hidden).toBe(true);
+      expect(rig.notices).toEqual([]);
+    } finally { rig.destroy(); }
+  });
+
+  test("versions with no text to compare offer only a restore", async () => {
+    const rig = mount({ comparable: () => false }, { versions: rows() });
+    try {
+      await rig.history.open();
+      expect(rig.container.querySelector(".history-restore")).not.toBeNull();
+      expect(rig.container.querySelector(".history-compare")).toBeNull();
+    } finally { rig.destroy(); }
+  });
+
   test("comparing reports both figures, which the row's net delta cannot", async () => {
     const rig = mount(
       {},
