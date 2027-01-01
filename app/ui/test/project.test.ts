@@ -5500,6 +5500,66 @@ describe("a slow scene, and what the writer does meanwhile", () => {
     } finally { landing.release(); landing.mounted.destroy(); }
   });
 
+  test("a scene Go to could not open is not the one Delete acts on", async () => {
+    const { h, mounted, release } = await slow(true);
+    try {
+      mounted.menuActions.openQuickOpen();
+      const field = one<HTMLInputElement>("#quick-open-query");
+      field.value = mounted.navigator.rows().find((row) => row.id === "scene-1")!.title;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      release();
+      await settle(); await settle();
+      expect(h.of("item_move")).toHaveLength(0);
+      mounted.menuActions.removeOrRestore();
+      await settle();
+      expect(h.of("item_move")[0]?.args?.id).toBe("scene-0");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("a result in the open scene is shown at once, not when the slow one answers", async () => {
+    const { mounted, release, pick } = await slow();
+    try {
+      await pick("scene-1");
+      await pick("scene-0");
+      mounted.editor.selectRange(2, 4);
+      release();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      expect(mounted.editor.selection()).toEqual({ from: 2, to: 4 });
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("the third pick still waits for the first after one that needed no wait", async () => {
+    const { mounted, release, pick } = await slow();
+    try {
+      for (const id of ["scene-1", "scene-0", "scene-2"]) await pick(id);
+      release();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-2");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("walking on in the outline keeps the focus there", async () => {
+    for (const walkOn of [true, false]) {
+      const { mounted, release } = await slow();
+      try {
+        const tree = one("#nav");
+        tree.focus();
+        const press = (key: string) => (document.activeElement ?? tree).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+        mounted.navigator.selectById("scene-1");
+        press("Enter");
+        const at = document.activeElement;
+        await settle();
+        if (walkOn) press("ArrowDown");
+        release();
+        await settle(); await settle();
+        expect(mounted.session!.activeDocId()).toBe("scene-1");
+        expect(document.activeElement === at).toBe(walkOn);
+      } finally { release(); mounted.destroy(); tearDownShell(); document.body.replaceChildren(); }
+    }
+  });
+
   test("a Back that is refused can be pressed again", async () => {
     shell();
     const h = host();
@@ -5549,6 +5609,37 @@ describe("the edits a save reports", () => {
       editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
       editor.restoreSelection(11, 11); editor.typeChar("!");
     })).toEqual([[[11, 11, 12]]]);
+  });
+
+  test("keep a word that changed places with its twin, whatever was undone since", async () => {
+    // The text is the one the scene was opened with. The word has still moved.
+    const moved = [[1, 6, 1], [6, 6, 11]] as const;
+    const move = (editor: MountedProject["editor"]) => {
+      editor.selectRange(1, 6); editor.replaceMatch("Rose ", "");
+      editor.restoreSelection(6, 6); editor.typeChar("Rose ");
+    };
+    expect(await edited(body("Rose Rose came."), ({ editor }) => {
+      move(editor); editor.restoreSelection(15, 15); editor.typeChar("x"); editor.undo();
+    })).toEqual([moved]);
+    expect(await edited(body("Rose Rose came."), ({ editor }) => {
+      move(editor); editor.undo(); editor.redo();
+    })).toEqual([moved]);
+  });
+
+  test("leave out an undone change but not the paragraph the page added first", async () => {
+    const stored = JSON.parse(body("Rose left."));
+    stored.content.push({ type: "scene_break" });
+    expect(await edited(JSON.stringify(stored), ({ editor }) => {
+      editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
+    })).toEqual([[[13, 13, 15]]]);
+  });
+
+  test("name the place again when what is undone was saved before", async () => {
+    expect(await edited(body("Rose left."), async ({ editor, session }) => {
+      editor.restoreSelection(3, 3); editor.typeChar("x");
+      await session!.flushPending();
+      editor.undo();
+    })).toEqual([[[3, 3, 4]], [[3, 4, 3]]]);
   });
 
   test("keep a word that was cut and put back elsewhere", async () => {

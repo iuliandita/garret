@@ -515,8 +515,8 @@ when it was not rewritten.
 Restoring a version with the same text as the scene keeps comment positions and
 pending proposals. Each save says which places the editor changed, so a pending
 proposal follows its own text and conflicts when that text was edited or removed.
-A save without that account marks a proposal as conflicting when identical text
-beside the edit leaves its place in doubt. In a returned
+A save without that account marks every pending proposal in the scene as
+conflicting when it replaced text, since the text beside it may have moved. In a returned
 review, a deletion followed directly by the same author's insertion is one
 replacement, whatever their times; separate changes that meet at an insertion
 are refused in the preview.

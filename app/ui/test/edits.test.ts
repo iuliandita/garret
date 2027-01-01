@@ -37,6 +37,21 @@ describe("the editor's account of a save", () => {
     expect(account.toSend()).toBeUndefined();
   });
 
+  test("undo takes back its own step, and only when the save has all of it", () => {
+    const step = (account: EditAccount, before: number, after: number, edit: TextEdit, reverting = false) =>
+      account.add({ source: "typing", edits: [edit], undo: { before, after, reverting } });
+    const touching = new EditAccount();
+    step(touching, 0, 1, [3, 3, 4]);
+    step(touching, 1, 2, [1, 5, 1]);
+    step(touching, 2, 1, [1, 1, 5], true);
+    expect(touching.toSend()).toEqual([[3, 3, 4]]);
+    // The step began before the last save, so what undo did is reported.
+    const partial = new EditAccount();
+    step(partial, 1, 1, [4, 4, 5]);
+    step(partial, 1, 0, [3, 5, 3], true);
+    expect(partial.toSend()).toEqual([[3, 4, 3]]);
+  });
+
   test("a whole document put back is one edit", () => {
     expect(editBetween(start("Rose left.").doc, start("Rose now left.").doc)).toEqual([[6, 6, 10]]);
     expect(editBetween(start("aaa").doc, start("aa").doc)).toEqual([[3, 4, 3]]);

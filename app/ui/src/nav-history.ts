@@ -91,11 +91,14 @@ export function createNavHistory(limit: number = HISTORY_LIMIT): NavHistory {
    *  writer has since deleted, and stopping there would make Back say "nothing"
    *  while three perfectly good scenes sit behind it. Deliberately does not
    *  PRUNE the dead entry either: this application can restore from the bin, and
-   *  a restored scene should come back to the trail it was always part of. */
+   *  a restored scene should come back to the trail it was always part of.
+   *
+   *  With the scene between two visits gone, the next entry can be the one the
+   *  writer stands on. Going there goes nowhere, so it is skipped as well. */
   function seek(from: number, step: number, live: ReadonlySet<string>): number {
     for (let i = from; i >= 0 && i < trail.length; i += step) {
       const id = trail[i];
-      if (id !== undefined && live.has(id)) return i;
+      if (id !== undefined && id !== trail[index] && live.has(id)) return i;
     }
     return -1;
   }

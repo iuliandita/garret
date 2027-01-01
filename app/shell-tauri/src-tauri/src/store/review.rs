@@ -1237,37 +1237,12 @@ impl Store {
             return self.review_map_pending_known(item_id, new, edits, now, &HashSet::new());
         }
         // Without an account from the editor, several changes read as one
-        // replacement, and the text kept beside it may be another copy. Only
-        // words the document holds once, before and after, are still themselves.
-        let mut doubtful = HashSet::new();
+        // replacement, and the text kept beside it may be another copy of what
+        // was there. Nothing in the two bodies can tell, however rare the words.
         if edit.old_end > edit.from && edit.new_end > edit.from {
-            let mut stmt = self.conn.prepare(
-                "SELECT h.id, h.group_id, h.mapped_from, h.mapped_to
-                   FROM review_hunk h JOIN review_group g ON g.id = h.group_id
-                  WHERE g.item_id = ?1 AND h.state = 'pending'",
-            )?;
-            let rows: Vec<(i64, i64, i64, i64)> = stmt
-                .query_map([item_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-                .collect::<std::result::Result<_, _>>()?;
-            drop(stmt);
-            let old = review_document::Places::of(old).map_err(StoreError::InvalidReview)?;
-            let new = review_document::Places::of(new).map_err(StoreError::InvalidReview)?;
-            let mut groups = HashSet::new();
-            for (id, group_id, from, to) in rows {
-                let words = old.between(from as usize, to as usize);
-                if !words.is_empty() && old.hold_once(words) && new.hold_once(words) {
-                    continue;
-                }
-                self.conn.execute(
-                    "UPDATE review_hunk SET state = 'conflicted', conflicted_at = ?2 WHERE id = ?1",
-                    params![id, now],
-                )?;
-                doubtful.insert(id);
-                groups.insert(group_id);
-            }
-            self.review_bump_groups(&groups)?;
+            return self.review_conflict_all(item_id, now);
         }
-        self.review_map_pending_known(item_id, new, &[edit], now, &doubtful)
+        self.review_map_pending_known(item_id, new, &[edit], now, &HashSet::new())
     }
 
     fn review_map_pending_known(
@@ -1531,10 +1506,10 @@ mod tests {
             (one, two, 1, "Rose", "conflicted"),
             // Past the edit wherever it happened.
             (two, one, 17, "stayed", "pending"),
-            // An ordinary edit after the word, and one doubling its last letter.
-            ("Rose left. She stayed.", "Rose left! She stayed.", 1, "Rose", "pending"),
             // The same sentences cut and retouched leave this pair of bodies too.
             (two, "Rose left! Rose stayed.", 1, "Rose", "conflicted"),
+            // Unique in both bodies, and still built around the other copy.
+            ("I saw Al-Al return. Al-x", "I saw Al return. x", 3, "saw Al", "conflicted"),
             (two, "Rosee left. Rose stayed.", 1, "Rose", "pending"),
         ] {
             let (_dir, store, id, rev, alice) = setup(before);

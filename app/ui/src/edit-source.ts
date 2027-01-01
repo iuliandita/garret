@@ -19,9 +19,13 @@ export interface EditSourceChange {
   edits?: readonly TextEdit[];
   /** The document these edits were made to. */
   before?: object;
-  /** Set by an undo: whether it brought this earlier document back. Edits made
-   *  since then never happened, which their own inverses could not say. */
-  returnedTo?: (before: object) => boolean;
+  /** Edits the page itself made before these, which no undo takes back. */
+  prior?: readonly TextEdit[];
+  /** How many undo steps there were before and after. Absent for a change that
+   *  is none. */
+  undo?: { before: number; after: number; reverting: boolean };
+  /** The very document a discarded draft put back. */
+  restored?: object;
 }
 
 /** The edits `transactions` made, each in the document the one before it left. */
@@ -83,26 +87,42 @@ function align(labels: WordSource[], depth: number): void {
 /** What one document has been through since its last save. */
 export class EditAccount {
   private edits: TextEdit[] = [];
-  /** The document each edit was made to, for an undo to find its way back to. */
+  /** The undo step each edit belongs to, counted from the oldest, or APART for
+   *  one that no undo takes back whole: it began before the last save, or never
+   *  was an undo step. The same text is not enough to tell. Two copies of a word
+   *  that changed places leave the same text, and have still moved. */
+  private steps: number[] = [];
+  /** The document each edit was made to, for a discarded draft. */
   private before: (object | undefined)[] = [];
   private known = true;
 
   /** Past this many separate places the host compares the texts instead. */
   static readonly LIMIT = 10_000;
+  private static readonly APART = -1;
 
   add(change: EditSourceChange | undefined): void {
     if (!this.known) return;
-    if (change?.returnedTo !== undefined) {
-      for (let at = this.edits.length - 1; at >= 0; at--) {
-        const document = this.before[at];
-        if (document !== undefined && change.returnedTo(document)) {
-          this.keep(at);
-          return;
-        }
-      }
-    }
     if (change?.edits === undefined) { this.forget(); return; }
-    change.edits.forEach((edit, index) => this.push(edit, index === 0 ? change.before : undefined));
+    for (const edit of change.prior ?? []) this.push(edit, EditAccount.APART, undefined);
+    if (change.restored !== undefined) {
+      const at = this.before.lastIndexOf(change.restored);
+      if (at >= 0) { this.keep(at); return; }
+    }
+    const { undo } = change;
+    let step = EditAccount.APART;
+    if (undo !== undefined && undo.after === undo.before - 1 && undo.reverting) {
+      let at = this.steps.length;
+      while (at > 0 && this.steps[at - 1] === undo.before) at--;
+      if (at < this.steps.length) { this.keep(at); return; }
+    } else if (undo !== undefined && undo.after === undo.before + 1) {
+      step = undo.after;
+    } else if (undo !== undefined && undo.after === undo.before && this.steps.at(-1) === undo.after) {
+      step = undo.after;
+    } else if (undo !== undefined && undo.after < undo.before) {
+      // The oldest steps were dropped, so every later one has a new number.
+      this.steps.fill(EditAccount.APART);
+    }
+    change.edits.forEach((edit, index) => this.push(edit, step, index === 0 ? change.before : undefined));
   }
 
   /** The edits to send: none when nothing moved or any of it is unknown. */
@@ -110,10 +130,14 @@ export class EditAccount {
     return this.known && this.edits.length > 0 ? [...this.edits] : undefined;
   }
 
-  private push(edit: TextEdit, before: object | undefined): void {
+  private push(edit: TextEdit, step: number, before: object | undefined): void {
     if (!this.known) return;
-    addEdit(this.edits, edit);
-    if (this.edits.length > this.before.length) this.before.push(before);
+    if (this.edits.length > 0 && this.steps.at(-1) === step) addEdit(this.edits, edit);
+    else this.edits.push(edit);
+    if (this.edits.length > this.before.length) {
+      this.before.push(before);
+      this.steps.push(step);
+    }
     // Typed and taken out again: nothing that was there has been touched.
     const last = this.edits.at(-1);
     if (last !== undefined && last[0] === last[1] && last[1] === last[2]) this.keep(this.edits.length - 1);
@@ -122,6 +146,7 @@ export class EditAccount {
 
   private keep(count: number): void {
     this.edits.length = count;
+    this.steps.length = count;
     this.before.length = count;
   }
 

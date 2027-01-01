@@ -488,6 +488,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let opening: Promise<void> = Promise.resolve();
   /** Where the focus was when the document now opening was asked for. */
   let openedFrom: Element | null = null;
+  let openedRow: string | null = null;
   /** The Back or Forward now loading. The trail moves when it lands. */
   let historyStep: { id: string; direction: "back" | "forward" } | null = null;
   /** A saved-word pause, resume or reset is settling saves and updating the
@@ -1286,7 +1287,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       focusEditor: () => {
         // A writer who went somewhere else while it loaded is typing there.
         const at = document.activeElement;
-        if (at !== null && at !== document.body && at !== openedFrom) return;
+        if (at !== null && at !== document.body && (at !== openedFrom || selectedId() !== openedRow)) return;
         if (timelineMount !== null) timelineMount.focus();
         else editor.focus();
       },
@@ -1305,15 +1306,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       const mine = isOpenableType(typeOf(itemId) ?? "") ? ++openRequest : openRequest;
       const wanted = (): boolean => mine === openRequest && !projectDestroyed;
       const from = document.activeElement;
-      const before = inflightOpens > 0 ? opening : null;
+      const row = selectedId();
+      // The scene already open has nothing to wait for.
+      const before = inflightOpens > 0 && itemId !== session?.activeDocId() ? opening : null;
       inflightOpens += 1;
       const run = (async (): Promise<void> => {
         if (before !== null) await before;
         if (!wanted()) return;
         openedFrom = from;
+        openedRow = row;
         await open(itemId, wanted);
       })();
-      opening = run.catch(() => undefined);
+      opening = Promise.allSettled([opening, run]).then(() => undefined);
       try {
         await run;
       } finally {
@@ -3112,9 +3116,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const saved = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
         if (link.anchor_stale || saved.rev !== anchor.doc_rev) return false;
         showManuscript();
-        navigator.revealAndSelectById?.(anchor.item_id);
-        await openDocument?.(anchor.item_id);
-        if (projectDestroyed || session?.activeDocId() !== anchor.item_id) return false;
+        if (!(await jumpTo(anchor.item_id))) return false;
         const current = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
         return current.rev === anchor.doc_rev && flusher.saveState() === "saved"
           && editor.textIn(anchor.from, anchor.to) === anchor.quote
@@ -3127,9 +3129,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const saved = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
         if (saved.rev !== finding.rev) return false;
         showManuscript();
-        navigator.revealAndSelectById?.(finding.item_id);
-        await openDocument?.(finding.item_id);
-        if (projectDestroyed || session?.activeDocId() !== finding.item_id) return false;
+        if (!(await jumpTo(finding.item_id))) return false;
         const current = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
         return current.rev === finding.rev && flusher.saveState() === "saved"
           && editor.textIn(finding.from, finding.to) === finding.matched

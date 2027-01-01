@@ -107,7 +107,7 @@ test("replaceDoc resets the first-edit checkpoint without per-keystroke recounti
   });
   editor.typeChar("z");
 
-  expect(changes.map(({ before: _, ...change }) => change)).toEqual([
+  expect(changes.map(({ before: _before, prior: _prior, undo: _undo, ...change }) => change)).toEqual([
     { source: "typing", beforeWords: 2, edits: [[1, 1, 2]] },
     { source: "typing", edits: [[2, 2, 3]] },
     { source: "typing", beforeWords: 3, edits: [[1, 1, 2]] },

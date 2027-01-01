@@ -117,6 +117,15 @@ describe("entries that no longer exist", () => {
     expect(history.position()).toBe(0);
   });
 
+  test("with the scene between two visits gone, Back passes the one already open", () => {
+    const history = createNavHistory();
+    for (const id of ["a", "b", "gone", "b"]) history.record(id);
+    expect(history.peek("back", live("a", "b"))).toBe("a");
+    expect(history.back(live("a", "b"))).toBe("a");
+    expect(history.canGoBack(live("a", "b"))).toBe(false);
+    expect(history.forward(live("a", "b"))).toBe("b");
+  });
+
   test("a run of deleted entries is skipped in one step", () => {
     const history = createNavHistory();
     history.record("a");

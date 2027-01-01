@@ -269,7 +269,7 @@ pub(crate) fn account_agrees(edits: &[Edit], between: &Edit) -> bool {
 }
 
 #[derive(PartialEq, Eq)]
-pub(crate) enum Unit {
+enum Unit {
     Open,
     Close,
     Character(char, u8),
@@ -310,46 +310,6 @@ fn width(unit: &Unit) -> usize {
 /// written over it in place.
 pub(crate) fn moves_text(edits: &[Edit]) -> bool {
     edits.iter().any(|edit| edit.old_end != edit.new_end)
-}
-
-/// A document's text, for asking whether some words occur in it once.
-pub(crate) struct Places {
-    units: Vec<Unit>,
-    starts: Vec<usize>,
-}
-
-impl Places {
-    pub(crate) fn of(body: &str) -> Result<Self, String> {
-        let units = units(body)?;
-        let mut at = 0;
-        let starts = units
-            .iter()
-            .map(|unit| {
-                let start = at;
-                at += width(unit);
-                start
-            })
-            .collect();
-        Ok(Self { units, starts })
-    }
-
-    pub(crate) fn between(&self, from: usize, to: usize) -> &[Unit] {
-        let at = |place: usize| self.starts.partition_point(|start| *start < place);
-        self.units.get(at(from)..at(to)).unwrap_or(&[])
-    }
-
-    /// Formatting is ignored: the same word in italics is still another copy.
-    pub(crate) fn hold_once(&self, words: &[Unit]) -> bool {
-        let same = |a: &Unit, b: &Unit| match (a, b) {
-            (Unit::Character(a, _), Unit::Character(b, _)) => a == b,
-            _ => a == b,
-        };
-        self.units
-            .windows(words.len().max(1))
-            .filter(|window| window.iter().zip(words).all(|(a, b)| same(a, b)))
-            .nth(1)
-            .is_none()
-    }
 }
 
 pub(crate) fn edit_between(old: &str, new: &str) -> Result<Option<Edit>, String> {

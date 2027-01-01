@@ -6,7 +6,7 @@ import { atomSignature, holdsAtom, mayChangeAtoms, preserveAtoms, readerViews, r
 // Holding it out keeps the navigator the only thing that differs between the
 // control and the test.
 import { baseKeymap, toggleMark as toggleMarkCommand } from "prosemirror-commands";
-import { history, isHistoryTransaction, redo, undo } from "prosemirror-history";
+import { history, isHistoryTransaction, redo, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { type MarkType, type Node as PmNode, Schema } from "prosemirror-model";
 import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
@@ -786,13 +786,14 @@ export function createEditor(
       if (tr.docChanged) refreshNoteReferences(view, noteOffset, opts.authoring);
       if (tr.docChanged) {
         const change = editSources.record(tr, before, view.state, () => countWordsIn(before.doc));
-        const extra = takeSeeded();
         opts.onChange?.({
           ...change,
-          edits: [...extra, ...editsOf(transactions)],
-          // An edit that carries the seeded one is not undone with it.
-          ...(extra.length === 0 ? { before: before.doc } : {}),
-          ...(isHistoryTransaction(tr) ? { returnedTo: (doc: object) => view.state.doc.eq(doc as PmNode) } : {}),
+          edits: editsOf(transactions),
+          prior: takeSeeded(),
+          before: before.doc,
+          ...(tr.getMeta("addToHistory") === false ? {} : {
+            undo: { before: undoDepth(before) as number, after: undoDepth(view.state) as number, reverting: isHistoryTransaction(tr) },
+          }),
         });
       }
       // AFTER onChange, so a listener that reads the document sees the same
@@ -820,8 +821,9 @@ export function createEditor(
       refreshNoteReferences(view, noteOffset, opts.authoring);
       opts.onChange?.({
         ...editSources.record(tr, before, state, () => countWordsIn(before.doc)),
-        edits: [...takeSeeded(), ...editBetween(before.doc, state.doc)],
-        returnedTo: (doc) => state.doc.eq(doc as PmNode),
+        edits: editBetween(before.doc, state.doc),
+        prior: takeSeeded(),
+        restored: state.doc,
       });
       opts.onStateChange?.();
     },
