@@ -53,6 +53,26 @@ pub fn point_id(now_ms: i64) -> String {
     )
 }
 
+/// When the point called `id` was made, by the name `pick_point_path` gave it.
+/// None for a name this application would not have written after `prefix`.
+fn made_at(id: &str, prefix: &str) -> Option<i64> {
+    let rest = id.strip_prefix(prefix)?;
+    let (stamp, probe) = rest.split_at_checked("2026-08-19T21-14-02Z".len())?;
+    if !probe.is_empty() && probe.strip_prefix('-')?.parse::<u32>().ok()? < 2 {
+        return None;
+    }
+    let part = |from: usize, to: usize| stamp.get(from..to)?.parse::<i64>().ok();
+    let (y, m, d) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    // `civil_from_days`, the other way.
+    let (shifted, month) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = shifted.div_euclid(400);
+    let yoe = shifted - era * 400;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + (153 * month + 2) / 5 + d - 1;
+    let days = era * 146_097 + doe - 719_468;
+    let at = (days * 86_400 + part(11, 13)? * 3600 + part(14, 16)? * 60 + part(17, 19)?) * 1000;
+    (point_id(at) == stamp).then_some(at)
+}
+
 /// How many recovery points a project keeps at most.
 ///
 /// 48, and the arithmetic is the argument: at one point every 15 minutes the
@@ -673,19 +693,75 @@ fn read_point_manifest(dir: &Path) -> Result<Option<Manifest<Point>>, String> {
     Ok(manifest)
 }
 
-fn refuse_unlisted_bundles(dir: &Path, entries: &[Point]) -> Result<(), String> {
+/// A point a run published and was stopped before listing. Listed now, as it
+/// would have been then. None unless it is this book's, under a name this
+/// application gives, with a database that still verifies.
+fn unlisted_point(path: &Path, id: &str, prefix: &str, book_id: Option<&str>) -> Option<Point> {
+    let at_ms = made_at(id, prefix)?;
+    crate::backup_bundle::verify_database_for_restore(path).ok()?;
+    let database = crate::backup_bundle::db_path(path);
+    let copied = crate::store::Store::open_readonly(&database).ok()?.book_id().ok()?;
+    if copied.is_none() || copied.as_deref() != book_id {
+        return None;
+    }
+    let (bytes, hash) = crate::backup_bundle::measured(path).ok()?;
+    let refused = restorable(&database).err();
+    let incomplete = crate::backup_bundle::verify(path).err();
+    let verified = incomplete.is_none() && refused.is_none();
+    Some(Point {
+        id: id.to_string(),
+        at_ms,
+        bytes,
+        hash,
+        verified,
+        database_verified: refused.is_none(),
+        unrestorable: refused.is_some(),
+        verified_at: verified.then_some(at_ms),
+        bundle: true,
+        errors: incomplete.into_iter().chain(refused).collect(),
+    })
+}
+
+/// List what an interrupted run left unlisted, and finish its deletions.
+/// Anything else with a point's suffix is refused: never deleted, and never
+/// left for copies to pile up beside. So is everything when a manifest is
+/// there and cannot be read, because what it listed is not known.
+fn settle_unlisted_bundles(
+    dir: &Path,
+    entries: &mut Vec<Point>,
+    prefix: &str,
+    book_id: Option<&str>,
+) -> Result<(), String> {
+    let known = read_manifest::<Point>(dir).is_some()
+        || std::fs::symlink_metadata(manifest_path(dir)).is_err();
     for entry in std::fs::read_dir(dir).map_err(|e| format!("backup directory unreadable: {e}"))? {
         let entry = entry.map_err(|e| format!("backup directory entry unreadable: {e}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some(id) = name.strip_suffix(crate::backup_bundle::SUFFIX) {
-            if !entries.iter().any(|p| p.bundle && p.id == id) {
-                return Err(format!(
-                    "unlisted backup point {name}; inspect it before another backup"
-                ));
+            if entries.iter().any(|p| p.bundle && p.id == id) {
+                continue;
+            }
+            let found = known.then(|| unlisted_point(&entry.path(), id, prefix, book_id)).flatten();
+            entries.push(found.ok_or_else(|| format!(
+                "unlisted backup point {name}; inspect it before another backup"
+            ))?);
+        } else if name.starts_with(DROPPED_PREFIX) {
+            if let Err(e) = std::fs::remove_dir_all(entry.path()) {
+                eprintln!("recovery: could not prune {name}: {e}");
             }
         }
     }
     Ok(())
+}
+
+/// What a point is renamed to before it is deleted, so that a deletion cut
+/// short is not taken for a damaged point.
+const DROPPED_PREFIX: &str = ".garret-backup.dropped-";
+
+fn remove_bundle(dir: &Path, id: &str) -> std::io::Result<()> {
+    let dropped = dir.join(format!("{DROPPED_PREFIX}{id}"));
+    std::fs::rename(crate::backup_bundle::path_for(dir, id), &dropped)?;
+    std::fs::remove_dir_all(dropped)
 }
 
 /// Write-temp then rename, which is `write_settings`' discipline: a manifest
@@ -698,6 +774,10 @@ pub(crate) fn write_manifest<E: serde::Serialize>(
     let dest = manifest_path(dir);
     let tmp = dir.join(MANIFEST_TMP_NAME);
     let text = serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?;
+    // Left by a write that was cut short. Only one writer is here at a time.
+    if std::fs::symlink_metadata(&tmp).is_ok_and(|found| found.is_file()) {
+        std::fs::remove_file(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -776,7 +856,8 @@ fn take_point_inner(
     let mut entries = read_point_manifest(dir)?
         .map(|m| m.entries)
         .unwrap_or_default();
-    refuse_unlisted_bundles(dir, &entries)?;
+    let listed = reader.book_id().map_err(|e| e.to_string())?;
+    settle_unlisted_bundles(dir, &mut entries, "", listed.as_deref())?;
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
     let mut written = crate::backup_bundle::write(source, &reader, &path)?;
@@ -850,7 +931,7 @@ fn take_point_inner(
             dir.join(format!("{}.db", old.id))
         };
         let removed = if old.bundle {
-            std::fs::remove_dir_all(&stale)
+            remove_bundle(dir, &old.id)
         } else {
             std::fs::remove_file(&stale)
         };
@@ -947,7 +1028,8 @@ fn take_archive_inner(
     let mut entries = read_point_manifest(dir)?
         .map(|m| m.entries)
         .unwrap_or_default();
-    refuse_unlisted_bundles(dir, &entries)?;
+    let listed = reader.book_id().map_err(|e| e.to_string())?;
+    settle_unlisted_bundles(dir, &mut entries, &format!("{slug}-"), listed.as_deref())?;
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
     let written = crate::backup_bundle::write(source, &reader, &path)?;
@@ -1625,6 +1707,113 @@ mod tests {
         assert!(good_path.is_dir());
         assert!(!generated_bundle(&out, &point_id(NOW)).exists());
         assert!(verified_point_path(&out, "../victim").is_none());
+    }
+
+    #[test]
+    fn a_point_says_when_it_was_made_and_other_names_do_not() {
+        for at in [NOW, NOW - 200 * DAY, 951_782_400_000, 0] {
+            assert_eq!(made_at(&point_id(at), ""), Some(at));
+            assert_eq!(made_at(&format!("{}-2", point_id(at)), ""), Some(at));
+            assert_eq!(made_at(&format!("my-book-{}", point_id(at)), "my-book-"), Some(at));
+        }
+        let id = point_id(NOW);
+        for name in [format!("{id} copy"), format!("{id}-1"), format!("{id}-x"), format!("old-{id}"),
+            "2026-02-31T10-00-00Z".into(), "2026-08-19T21:14:02Z".into(), "unlisted".into(), String::new()] {
+            assert_eq!(made_at(&name, ""), None, "{name}");
+        }
+    }
+
+    /// A run that published its copy and was stopped before listing it.
+    fn stopped_before_listing(dir: &Path, listed: Option<&[u8]>) {
+        match listed {
+            Some(bytes) => std::fs::write(dir.join(MANIFEST_NAME), bytes).unwrap(),
+            None => std::fs::remove_file(dir.join(MANIFEST_NAME)).unwrap(),
+        }
+        std::fs::write(dir.join(MANIFEST_TMP_NAME), b"{\"half").unwrap();
+    }
+
+    fn ids(dir: &Path) -> Vec<String> {
+        read_manifest::<Point>(dir).unwrap().entries.into_iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn a_point_an_interrupted_run_left_is_listed_by_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        let store = crate::test_support::seeded_project(&source);
+        let out = root.path().join("points");
+        let first = take_point(&source, "book", "Book", &out, NOW - 2 * DAY).unwrap();
+        stopped_before_listing(&out, None);
+        let second = take_point(&source, "book", "Book", &out, NOW - DAY).unwrap();
+        assert_eq!(ids(&out), [second.id.clone(), first.id.clone()]);
+        let listed = read_manifest::<Point>(&out).unwrap().entries;
+        assert_eq!(listed[1], first);
+
+        // One without its picture is listed as what it is.
+        let member = store.cast_create("character", "Ada").unwrap();
+        store.cast_set_picture(&member.id, Some("face.png")).unwrap();
+        let before = std::fs::read(out.join(MANIFEST_NAME)).unwrap();
+        let gap = take_point(&source, "book", "Book", &out, NOW - HOUR).unwrap();
+        stopped_before_listing(&out, Some(&before));
+        take_point(&source, "book", "Book", &out, NOW).unwrap();
+        let listed = read_manifest::<Point>(&out).unwrap().entries.into_iter().find(|p| p.id == gap.id).unwrap();
+        assert!(!listed.verified && listed.database_verified && listed.verified_at.is_none());
+        assert!(listed.errors.iter().any(|e| e.contains("face.png")), "{:?}", listed.errors);
+
+        let archives = root.path().join("archives");
+        let made = take_archive(&source, "book", "Book", &archives, NOW);
+        assert!(made.is_err(), "its picture is missing");
+        stopped_before_listing(&archives, None);
+        let _ = take_archive(&source, "book", "Book", &archives, NOW + 1000);
+        assert_eq!(ids(&archives).len(), 2);
+    }
+
+    #[test]
+    fn an_unlisted_point_that_is_not_a_sound_copy_of_this_book_is_refused() {
+        for spoil in ["other book", "damaged", "unreadable manifest"] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("book.db");
+            drop(crate::test_support::seeded_project(&source));
+            let out = root.path().join("points");
+            let first = take_point(&source, "book", "Book", &out, NOW - DAY).unwrap();
+            let path = generated_bundle(&out, &first.id);
+            stopped_before_listing(&out, None);
+            match spoil {
+                "other book" => {
+                    let other = root.path().join("other.db");
+                    drop(crate::store::Store::open(&other).unwrap());
+                    std::fs::remove_dir_all(&path).unwrap();
+                    let reader = crate::store::Store::open_readonly(&other).unwrap();
+                    crate::backup_bundle::write(&other, &reader, &path).unwrap();
+                }
+                "damaged" => std::fs::remove_file(path.join(crate::backup_bundle::INVENTORY_NAME)).unwrap(),
+                _ => std::fs::write(out.join(MANIFEST_NAME), b"{\"half").unwrap(),
+            }
+            let error = take_point(&source, "book", "Book", &out, NOW).unwrap_err();
+            assert!(error.contains("unlisted backup point"), "{spoil}: {error}");
+            assert!(path.is_dir(), "{spoil}");
+            assert!(!generated_bundle(&out, &point_id(NOW)).exists(), "{spoil}");
+        }
+    }
+
+    #[test]
+    fn a_deletion_that_was_cut_short_is_finished_and_blocks_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("points");
+        let half = out.join(format!("{DROPPED_PREFIX}{}", point_id(NOW - DAY)));
+        std::fs::create_dir_all(&half).unwrap();
+        std::fs::write(half.join("inventory.json"), b"{}").unwrap();
+        take_point(&source, "book", "Book", &out, NOW).unwrap();
+        assert!(!half.exists());
+
+        let point = generated_bundle(&out, &point_id(NOW));
+        // In the way of the rename, so the point keeps its name and stays whole.
+        std::fs::create_dir(out.join(format!("{DROPPED_PREFIX}{}", point_id(NOW)))).unwrap();
+        std::fs::write(out.join(format!("{DROPPED_PREFIX}{}", point_id(NOW))).join("x"), b"x").unwrap();
+        assert!(remove_bundle(&out, &point_id(NOW)).is_err());
+        crate::backup_bundle::verify(&point).unwrap();
     }
 
     #[test]

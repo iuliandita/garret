@@ -43,9 +43,14 @@ pub fn flush_edited(
         return Err("this request belongs to an older book session".into());
     }
     store.validate_reader_saves(entries).map_err(|error| error.to_string())?;
+    // Read before the save, because afterwards the text it replaced is gone.
+    let replaced = store.unkept_text(entries);
     let acks = store
         .flush_edited(entries, attribution, None, false, edits)
         .map_err(|error| error.to_string())?;
+    if let Err(error) = replaced.and_then(|texts| store.keep_replaced(&texts)) {
+        eprintln!("history: could not keep the replaced text: {error}");
+    }
     if let Err(error) = store.record_versions(entries) {
         eprintln!("history: could not record a version: {error}");
     }
@@ -77,6 +82,19 @@ pub fn open_supported(path: &std::path::Path) -> Result<store::Store, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_first_save_of_an_imported_scene_keeps_the_imported_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(&dir.path().join("book.db")).unwrap();
+        let text = |words: &str| format!(
+            r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{words}"}}]}}]}}"#);
+        let id = store.import_tree(&[(None, "scene", "One", Some(&text("imported")))]).unwrap().remove(0);
+        let save = [crate::store::FlushEntry { item_id: id.clone(), body: text("new"), base_rev: 1, comments: None }];
+        super::flush(&store, 1, 1, &save, &[]).unwrap();
+        let versions = store.doc_versions(&id).unwrap();
+        assert!(versions.iter().any(|v| store.version_body(v.id).unwrap() == text("imported")));
+    }
+
     #[test]
     fn canonical_uuid_requires_lowercase_hyphenated_form() {
         for (value, expected) in [

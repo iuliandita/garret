@@ -690,6 +690,8 @@ fn flush_into_with_sources(
             project.generation
         ));
     }
+    // Read before the save, because afterwards the text it replaced is gone.
+    let replaced = project.store.unkept_text(entries);
     let acks = project.store.flush_edited(
         entries, sources, project.analytics.as_ref(), project.tracking_on, edits,
     ).map_err(|e| e.to_string())?;
@@ -720,6 +722,9 @@ fn flush_into_with_sources(
     // The cheap path -- every flush not at a version boundary -- is one indexed
     // SELECT per entry with no transaction and no fsync. See
     // store::history::record_versions.
+    if let Err(e) = replaced.and_then(|texts| project.store.keep_replaced(&texts)) {
+        eprintln!("history: could not keep the replaced text: {e}");
+    }
     if let Err(e) = project.store.record_versions(entries) {
         eprintln!("history: could not record a version: {e}");
     }
@@ -7696,6 +7701,17 @@ mod tests {
             }
         );
         assert_index_matches_a_full_recount(&project);
+    }
+
+    #[test]
+    fn the_first_save_of_an_imported_scene_keeps_the_imported_text() {
+        let dir = tempdir().unwrap();
+        let mut project = opened(&dir.path().join("imported.db"));
+        let ids = project.store.import_tree(&[(None, "scene", "One", Some(&body("imported words")))]).unwrap();
+        let save = [FlushEntry { item_id: ids[0].clone(), body: body(""), base_rev: 1, comments: None }];
+        flush_into(&mut project, &save, 1).unwrap();
+        let versions = project.store.doc_versions(&ids[0]).unwrap();
+        assert!(versions.iter().any(|v| project.store.version_body(v.id).unwrap() == body("imported words")));
     }
 
     #[test]
