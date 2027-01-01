@@ -632,7 +632,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   };
   // Up here because the navigator can report a selection while it is built.
   let revisionPanel: RevisionPanel | null = null;
-  const navigator = createNavigator({
+  const tree = createNavigator({
     sidebarWordCounts: deps.sidebarWordCounts?.(),
     container: navEl,
     source,
@@ -657,6 +657,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     onRedo: () => redoItem?.(),
     onContextMenu: (itemId, x, y) => navContextMenu?.open(itemId, x, y),
   });
+  // `onSelect` reports only the writer's own clicks and keys in the tree. A
+  // selection moved from a panel or a menu reaches the revision panel here.
+  const navigator: ManuscriptNavigator = {
+    ...tree,
+    selectById(itemId) { tree.selectById(itemId); revisionPanel?.selectionChanged(); },
+    revealAndSelectById(itemId) { tree.revealAndSelectById?.(itemId); revisionPanel?.selectionChanged(); },
+  };
   /** Read the notes on one document into the editor. A no-op until the store is
    *  open and the comments panel is built. */
   let loadComments: (itemId: string) => Promise<void> = async () => undefined;
@@ -2504,6 +2511,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     ].filter((panel) => panel.unsaved === true);
   }
 
+  /** Once the writer has answered, nothing more may be typed there: the last
+   *  writes are still running and the answer covered only what was there. */
+  function setPanelsInert(inert: boolean): void {
+    for (const id of ["state-panel", "cast-panel", "comments-panel"]) {
+      document.getElementById(id)?.toggleAttribute("inert", inert);
+    }
+  }
+
   async function openReviewProposals(): Promise<void> {
     if (session === null || reviewPanel === null || projectDestroyed || projectLeaving ||
         reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 ||
@@ -3236,6 +3251,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
       projectLeaving = true;
       editor.setEditable(false);
+      setPanelsInert(true);
       try {
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(
@@ -3260,6 +3276,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     cancelLeave(): void {
       projectLeaving = false;
+      setPanelsInert(false);
       reviewPanel?.setLeaving(false);
       if (!projectDestroyed && !reviewDecisionInFlight && !reviewOpenInFlight && !reviewTransportInFlight && !undoInFlight && !sourceCommandInFlight && !historyOperationInFlight && !historyReconcileFailed && inflightOpens === 0 && !reviewReconcileFailed) editor.setEditable(true);
     },

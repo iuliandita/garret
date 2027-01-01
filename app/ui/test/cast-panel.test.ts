@@ -610,6 +610,56 @@ describe("the cast panel", () => {
     expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("what was typed");
   });
 
+  test.each([false, true])("text put back while a save is on its way stays a draft (save fails: %s)", async (fails) => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "old" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "old");
+    entryNamed("Zoya").click();
+    r.fail.save = fails;
+    land();
+    await settle();
+    // After a failed save the store holds the same text, so nothing is unsaved.
+    expect(r.panel.hasUnsaved()).toBe(!fails);
+    entryNamed("Ilse").click();
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("old");
+  });
+
+  test("a save that lands after the panel closed leaves nothing unsaved", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    r.panel.close();
+    expect(r.panel.hasUnsaved()).toBe(true);
+    land();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
+  test("a name not added yet counts as unsaved and is shown again", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    await r.panel.open();
+    el<HTMLButtonElement>("cast-new-toggle").click();
+    el<HTMLInputElement>("cast-new-name").value = "Zoya";
+    expect(r.panel.hasUnsaved()).toBe(true);
+    r.panel.close();
+    await r.panel.open();
+    expect(el("cast-new-row").hidden).toBe(false);
+    el<HTMLButtonElement>("cast-new").click();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
   test("Delete ARMS on the first press and only removes on the second", async () => {
     // Removal is recoverable through the Cast panel's Deleted entries view.
     const r = rig([member({ id: "a", name: "Ilse" })]);

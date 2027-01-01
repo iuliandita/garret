@@ -755,8 +755,16 @@ fn unknown_parts(body: &str) -> std::collections::BTreeSet<String> {
         if kind == "text" && !node.get("text").is_some_and(serde_json::Value::is_string) {
             out.insert("text without its words".into());
         }
-        for child in node.get("content").and_then(serde_json::Value::as_array).into_iter().flatten() {
-            walk(child, out);
+        for field in node.as_object().into_iter().flatten().map(|(field, _)| field) {
+            if !matches!(field.as_str(), "type" | "content" | "text" | "marks" | "attrs") {
+                out.insert(format!("a field named {}", field.chars().take(40).collect::<String>()));
+            }
+        }
+        match node.get("content") {
+            Some(serde_json::Value::Array(children)) => children.iter().for_each(|child| walk(child, out)),
+            Some(_) => { out.insert("content that is not a list".into()); }
+            None if kind == "doc" => { out.insert("a document without content".into()); }
+            None => {}
         }
     }
     let mut out = Default::default();
@@ -3670,12 +3678,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_text_node_without_its_words_is_an_unknown_part() {
+    fn damaged_fields_are_unknown_parts() {
         let whole = body("words");
         for (damaged, reported) in [
             (whole.replacen("\"text\":\"words\"", "\"tezt\":\"words\"", 1), true),
             (whole.replacen("\"text\":\"words\"", "\"text\":7", 1), true),
             (whole.replacen("\"text\":\"words\"", "\"text\":\"\"", 1), false),
+            (whole.replacen("\"content\"", "\"contant\"", 1), true),
+            (whole.replace("\"content\"", "\"contant\"").replacen("\"contant\"", "\"content\"", 1), true),
+            (r#"{"type":"doc","content":{}}"#.into(), true),
+            (r#"{"type":"doc"}"#.into(), true),
+            (r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into(), false),
             (whole.clone(), false),
         ] {
             assert_eq!(!unknown_parts(&damaged).is_empty(), reported, "{damaged}");

@@ -195,7 +195,7 @@ describe("revision planning", () => {
         tasks.push({ id: 12, body, item_id: itemId, target_caption: null, target_title: null, binned: false, pass_id: passId, done: false });
       },
       updateTask: async (id, body, passId) => { Object.assign(tasks.find((t) => t.id === id)!, { body, pass_id: passId }); },
-      setDone: async (id, done) => { tasks.find((t) => t.id === id)!.done = done; },
+      setDone: async (id, done) => { if (fail) throw new Error("offline"); tasks.find((t) => t.id === id)!.done = done; },
       deleteTask: async (id) => { tasks.splice(tasks.findIndex((t) => t.id === id), 1); },
     };
     const rig = mount({ selected: () => selected, planning: api, ...over });
@@ -232,6 +232,26 @@ describe("revision planning", () => {
         .find((b) => b.textContent === "Save task")!.click();
       await settle();
       expect(p.created).toEqual([{ body: "Strengthen the ending", itemId: "one", passId: null }]);
+    } finally { teardown(p.rig); }
+  });
+
+  test("a failed save lists the tasks of the item selected meanwhile", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open();
+      await settle();
+      const scope = p.rig.el().querySelector<HTMLSelectElement>("#planning-scope")!;
+      scope.value = "selected";
+      scope.dispatchEvent(new Event("change"));
+      const listed = (): number => p.rig.el().querySelectorAll(".planning-task").length;
+      expect(listed()).toBe(1);
+      p.fail(true);
+      p.rig.el().querySelector<HTMLButtonElement>('.planning-task [data-action="done"]')!.click();
+      p.select({ id: "two", title: "Second scene", state: null });
+      p.rig.panel.selectionChanged();
+      await settle();
+      expect(listed()).toBe(0);
+      expect(p.rig.el().querySelector("#planning-message")?.textContent).toContain("offline");
     } finally { teardown(p.rig); }
   });
 

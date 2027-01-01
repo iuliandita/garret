@@ -625,10 +625,13 @@ fn pass_inner(
             // ordinary external edit has one version worth keeping, and a
             // second file for every pause would put a duplicate of every
             // reviewed scene in the writer's folder.
+            //
+            // The scene's pictures are the application's files in every case,
+            // and both versions sit beside the same ones.
+            if let Some(copy) = &planned { retain_mirror_assets(dir, &old.path, &copy.assets)?; }
             if old.doc_rev != doc_rev || old.hash != content_hash {
                 let rel = from_project_path(&old.path);
                 let full = dir.join(&rel);
-                if let Some(copy) = &planned { retain_mirror_assets(dir, &rel, &copy.assets)?; }
                 let found = on_disk(dir, &rel).map_err(|e| format!("{}: {e}", full.display()))?;
                 let same = matches!(&found, OnDisk::Hash(hash) if *hash == content_hash);
                 let ours = matches!(&found, OnDisk::Missing)
@@ -3901,6 +3904,15 @@ mod tests {
         std::fs::remove_file(out.join(&picture)).unwrap();
         assert_eq!(run(&src, &out, &HashSet::new()).written, 0);
         assert_eq!(std::fs::read(out.join(&picture)).unwrap(), bytes);
+
+        // Also beside a file edited outside, which stays as it is.
+        let path = run(&src, &out, &HashSet::new()).entries.iter().find(|e| e.id == made[0].id).unwrap().path.clone();
+        std::fs::write(out.join(&path), "an outside draft").unwrap();
+        std::fs::remove_file(out.join(&picture)).unwrap();
+        run(&src, &out, &HashSet::from([made[0].id.clone()]));
+        assert_eq!(std::fs::read(out.join(&picture)).unwrap(), bytes);
+        assert_eq!(folder(&out)[&path], "an outside draft");
+
         std::fs::write(out.join(&picture), "another picture").unwrap();
         assert!(pass(&src, "book", "Book", &out, NOW, &HashSet::new()).unwrap_err().contains("differs"));
     }

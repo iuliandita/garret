@@ -419,7 +419,8 @@ not write is renamed to `<name>.outside.md` before its place is used. Copies nam
 deleted from the folder is written again on the next update. Accepting a change
 refuses when the file changed after it was shown. The folder's manifest gains an
 optional `copy_hash`; older versions ignore it. Pictures are checked on every
-update: a missing one is written again, and a changed one stops the update. A
+update, also for a scene paused by an outside edit: a missing one is written
+again, and a changed one stops the update. A
 chapter folder that cannot be read also stops it, with the error. A `.from-project.md` left by an
 older version may need to be deleted by hand once its conflict is settled.
 
@@ -431,9 +432,11 @@ is written or asked about. Quit from the Dock, logging out and shutting down
 still end the application without that question.
 
 Leaving a book asks before it discards text typed but not saved in the revision
-plan, the cast or the comment box. A research import that is refused leaves no
-copy behind. Recovery reports a damaged run of text and keeps the original body
-beside what it could write.
+plan, the cast or the comment box, and accepts no more typing there while it
+closes. A research import that is refused leaves no
+copy behind. Recovery reports damaged text or damaged document fields and keeps
+the original body beside what it could write. A recovery point is offered without
+its missing pictures only when its documents can be restored.
 
 On Windows, file and folder names in the readable folder leave out the
 characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a
