@@ -39,6 +39,10 @@ export interface CraftPanel {
   open(tab?: "knowledge" | "reports" | "relationships"): Promise<void>;
   sourceChanged(id: string): void;
   invalidateAll(): void;
+  /** The outline changed: what an open panel lists may be gone or renamed. */
+  itemsChanged(): void;
+  /** A source or link typed here and not added yet. */
+  hasUnsaved(): boolean;
   close(): void;
   destroy(): void;
 }
@@ -168,6 +172,16 @@ export function createCraftPanel(deps: {
   let watchlist: WatchTerm[] = [];
   let report: CraftReport | null = null;
   const changed = new Set<string>();
+  // The fields keep their text after an add, for the next one like it. Only
+  // what was typed since is unsaved.
+  const resourceFields = [resourceTitle, resourceType, resourceNote, resourceCitation];
+  const linkFields = [label, note, citation];
+  const typed = (fields: readonly (HTMLInputElement | HTMLTextAreaElement)[]): string => {
+    const values = fields.map((control) => control.value.trim());
+    return values.some((value) => value !== "") ? JSON.stringify(values) : "";
+  };
+  let addedResource = "";
+  let addedLink = "";
 
   function show(tab: "knowledge" | "reports" | "relationships"): void {
     knowledge.hidden = tab !== "knowledge"; reports.hidden = tab !== "reports"; relationships.hidden = tab !== "relationships";
@@ -278,9 +292,11 @@ export function createCraftPanel(deps: {
     const ticket = lifecycle;
     const args = { generation: deps.generation, title: resourceTitle.value, mediaType: resourceType.value.trim() || UNKNOWN_FILE_TYPE,
       sourceNote: resourceNote.value, citation: resourceCitation.value };
+    const sent = typed(resourceFields);
     importFile.disabled = true;
     try {
       const result = await deps.invoke("research_import_pick", args);
+      if (result !== null) addedResource = sent;
       if (active(ticket) && result !== null) { status.textContent = t("craft.imported"); api.invalidateAll(); await refresh(); }
     } catch (reason) { currentError(reason, ticket); } finally { importFile.disabled = false; }
   }
@@ -289,6 +305,7 @@ export function createCraftPanel(deps: {
     const draft = { source: endpoint(source.value), target: endpoint(target.value),
       label: label.value, note: note.value, citation: citation.value,
       anchor: anchor.checked ? deps.anchor() : null };
+    const sent = typed(linkFields);
     addLink.disabled = true;
     try {
       let passage: Link["anchor"] = null;
@@ -304,6 +321,7 @@ export function createCraftPanel(deps: {
       }
       if (!active(ticket)) return;
       await deps.invoke("knowledge_link_create", { generation: deps.generation, draft: { ...draft, anchor: passage } });
+      addedLink = sent;
       if (active(ticket)) { status.textContent = t("craft.linked"); api.invalidateAll(); await refresh(); }
     } catch (reason) { currentError(reason, ticket); } finally { addLink.disabled = false; }
   }
@@ -499,6 +517,9 @@ export function createCraftPanel(deps: {
       if (report !== null) status.textContent = t("craft.stale");
       renderReport();
     },
+    itemsChanged() { api.invalidateAll(); if (!destroyed && !panel.hidden) void refresh(); },
+    hasUnsaved: () => !["", addedResource].includes(typed(resourceFields)) || !["", addedLink].includes(typed(linkFields)) ||
+      watchText.value.trim() !== "",
     close() { hide(); deps.onDismiss(); },
     destroy() { destroyed = true; ++lifecycle; ++generation; ++runGeneration; shell.destroy(); panel.remove(); },
   };

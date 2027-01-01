@@ -1,4 +1,4 @@
-import { RESERVED_ROOT_TYPES } from "./item-types";
+import { MATTER_ROOT_TYPES, RESERVED_ROOT_TYPES } from "./item-types";
 import type { ProjectItem } from "./store/source";
 
 /** The walk with EVERY reserved section removed: the bin, the bible, and both
@@ -21,8 +21,10 @@ export function chapterItemsIn(items: readonly ProjectItem[]): ProjectItem[] {
 
 /** One forward pass dropping every named root and its whole subtree.
  *
- *  FIRST ROOT OF EACH TYPE ONLY, matching the host's `root_subtree_ids`, so a
- *  nested or duplicate row of one of those types is an ordinary book row.
+ *  FIRST ROOT OF EACH TYPE ONLY for the bin and the bible, matching the host's
+ *  `root_subtree_ids`, so a nested or duplicate row of one of those types is an
+ *  ordinary book row. Front and back matter count at every root, as they do in
+ *  the host's `book_walk`.
  *  The first draft keyed on the type alone,
  *  which is what the bin's version did -- correct only because nothing could
  *  produce a nested bin, and no longer correct once a second type joined it. */
@@ -35,7 +37,8 @@ export function itemsExcludingRoots(
   const out: ProjectItem[] = [];
   for (const item of items) {
     const parent = item.parent_id;
-    const firstRoot = parent === null && types.includes(item.type) && !usedRoots.has(item.type);
+    const firstRoot = parent === null && types.includes(item.type) &&
+      (MATTER_ROOT_TYPES.includes(item.type) || !usedRoots.has(item.type));
     if (firstRoot) usedRoots.add(item.type);
     if (firstRoot || (parent !== null && dropped.has(parent))) {
       dropped.add(item.id);

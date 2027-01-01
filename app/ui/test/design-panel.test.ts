@@ -559,6 +559,28 @@ describe("the book design panel", () => {
     expect(rig.container.querySelector('[data-weight="primary"]')).toBeNull();
   });
 
+  test("changes made while one is being saved are all kept", async () => {
+    let go = (): void => {};
+    const wait = new Promise<void>((resolve) => { go = resolve; });
+    const rig = mount({ write: async (next) => { await wait; return next; } });
+    await rig.panel.open();
+    const margin = rig.field("inner");
+    const type = (value: string): void => {
+      margin.value = value;
+      margin.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const before = margin.value;
+    type("24");
+    rig.button("font", "EB Garamond").click();
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rig.writes().map((w) => [w.font === "EB Garamond", w.margins.inner_um])).toEqual([[false, 24000], [true, 24000]]);
+    // Put back before the first is saved: compared with what will be stored.
+    type("30"); type(before);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rig.writes().at(-1)!.margins.inner_um).toBe(Math.round(Number(before) * 1000));
+  });
+
   test("nothing it does touches the document root", async () => {
     // THE RULE THIS SLICE EXISTS NOT TO BREAK. `applyTypography` writes on the
     // live editor root; a book's page size must never reach the element the

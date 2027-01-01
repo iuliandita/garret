@@ -482,6 +482,18 @@ describe("the covers panel", () => {
     expect(panel().querySelector("[data-weight=\"danger\"]")).toBe(null);
   });
 
+  test.each(["full", "pick"])("a removal still shows when %s is pressed on the other cover", async (action) => {
+    const present = { view: { state: "present" as const, data_uri: THUMB } };
+    const r = rig(view(present, present));
+    r.picked = null;
+    await r.panel.open();
+    control("front", "clear")!.click();
+    control("back", action)!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(r.clears).toEqual(["front"]);
+    expect(block("front").querySelector("img")).toBeNull();
+  });
+
   test("destroy unregisters the document listener it bound", () => {
     const added: string[] = [];
     const removed: string[] = [];
