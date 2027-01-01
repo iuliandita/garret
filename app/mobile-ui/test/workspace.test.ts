@@ -7,7 +7,7 @@ import { openingScene, readWritingPosition, writeWritingPosition, type WritingPo
 import type { FlushEntry } from "../../ui/src/store/flush";
 
 function doc(item_id: string, text: string, rev = 3): MobileDocument {
-  return { item_id, rev, comments: [], body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }) };
+  return { item_id, rev, comments: [], note_offset: 0, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }) };
 }
 function fixture(overrides: Partial<MobileWorkspaceOptions> = {}) {
   const writes: FlushEntry[][] = [];
@@ -476,6 +476,17 @@ test("a scene larger than a review proposal may be still opens", async () => {
   const body = JSON.stringify({ type: "doc", content: Array.from({ length: 50_001 }, () => ({ type: "paragraph" })) });
   const f = fixture({ initial: { ...doc("a", ""), body } });
   expect(f.workspace.editor.wordCount()).toBe(0);
+  await f.workspace.close(); f.mount.remove();
+});
+
+test("endnotes go on from the scenes before, and restart with the scene that says so", async () => {
+  const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "endnote", attrs: { id: "00000000-0000-4000-8000-000000000001", fmt: "text", body: "A source." } }] }] });
+  const f = fixture({ initial: { ...doc("a", ""), body, note_offset: 3 }, loadDoc: async id => ({ ...doc(id, ""), body, note_offset: 0 }) });
+  const number = () => f.mount.querySelector(".document-endnote-reader button")!.textContent;
+  expect(number()).toBe("4");
+  await f.workspace.openScene("b");
+  expect(number()).toBe("1");
   await f.workspace.close(); f.mount.remove();
 });
 

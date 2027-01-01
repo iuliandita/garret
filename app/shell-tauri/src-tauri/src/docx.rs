@@ -317,7 +317,7 @@ fn publication_preamble(book: &Book) -> String {
     let mut body = styled_paragraph("Title", &heading_text(book.name));
     if let Some(author) = book.author() { body.push_str(&byline_paragraph(author)); }
     if book.is_collection() && !book.single_scene {
-        let contents = crate::export::contents_of(book);
+        let contents: Vec<_> = crate::export::contents_of(book).into_iter().filter(|entry| entry.is_printed()).collect();
         if !contents.is_empty() {
             let page_break = "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>";
             body.push_str(page_break);

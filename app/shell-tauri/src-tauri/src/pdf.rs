@@ -310,7 +310,7 @@ pub(crate) fn proof_document_planned(
 }
 
 fn render_document(proof: &Proof, plan: &crate::publication_plan::Plan, notes_title: &str) -> Result<String, String> {
-    let contents = crate::export::contents_of(proof.book);
+    let contents: Vec<_> = crate::export::contents_of(proof.book).into_iter().filter(|entry| entry.is_printed()).collect();
     let ornament = proof.style.glyph.as_deref().and_then(glyph_ornament);
     let mut flow = String::new();
 
@@ -1522,6 +1522,13 @@ mod tests {
         assert!(html.contains("id=\"proof-a\""), "{html}");
         assert_eq!(anchor_id("a"), "proof-a");
         assert!(html.contains("data-proof-folio-of=\"a\""), "{html}");
+    }
+
+    #[test]
+    fn an_untitled_scene_is_left_out_of_the_contents() {
+        let html = render(&[item("a", "Chapter One", 0), item("b", "", 1)], HashMap::new());
+        assert_eq!(html.matches("data-proof-folio-of=\"").count(), 1, "{html}");
+        assert!(!render(&[item("a", "", 0), item("b", "", 0)], HashMap::new()).contains("class=\"proof-toc\""));
     }
 
     #[test]

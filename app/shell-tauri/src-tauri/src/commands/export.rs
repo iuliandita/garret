@@ -406,9 +406,9 @@ fn render_scope_with(
         return Err("This document format cannot be exported by this build".into());
     }
 
-    let (plan, cover) = publication_media(&store, path, format, &book, &bodies, story.is_none())?;
+    let (plan, covers) = publication_media(&store, path, format, &book, &bodies, story.is_none())?;
     let mut preflight = checked(format, name, vault, pin.as_ref(), &items, &bodies, &planning);
-    crate::identity::publication_assets_checked(&mut preflight, plan.as_ref().is_some_and(|p| !p.assets.is_empty()) || cover.is_some());
+    crate::identity::publication_assets_checked(&mut preflight, plan.as_ref().is_some_and(|p| !p.assets.is_empty()) || covers.any());
     publication_disclosures(&mut preflight, &publication, format, export_pin.as_ref(), story.is_some(), single_scene);
     preflight.reason_history = crate::warning_history::read(&store)?;
     // A CROSS-IDENTITY LEAK BLOCKS AND CANNOT BE DISMISSED. Section 8 says so in
@@ -431,19 +431,12 @@ fn render_scope_with(
         crate::export::Format::Pdf => {
             let design = crate::design::design_of(&store)?;
             let style = crate::design::chapter_style_of(&store)?;
-            let cover = |side: &str| -> std::result::Result<Option<crate::pdf::Cover>, String> {
-                if story.is_some() { return Ok(None); }
-                let fit = crate::covers::fit_of(&store, side)?;
-                crate::covers::cover_of(&store, side)?
-                    .and_then(|stored| {
-                        crate::pictures::original(&crate::pictures::dir_for(path), &stored)
-                    })
-                    .map(|(f, bytes)| Ok(crate::pdf::Cover {
-                        bytes: crate::publication_plan::image_metadata::sanitize(&bytes)?,
-                        media_type: f.mime(),
-                        fit,
-                    }))
-                    .transpose()
+            let cover = |side: &str, copy: Option<(crate::pictures::Format, Vec<u8>)>| -> std::result::Result<Option<crate::pdf::Cover>, String> {
+                copy.map(|(format, bytes)| Ok(crate::pdf::Cover {
+                    bytes,
+                    media_type: format.mime(),
+                    fit: crate::covers::fit_of(&store, side)?,
+                })).transpose()
             };
             let html = crate::pdf::proof_document_planned(&crate::pdf::Proof {
                 language: strings.tag(),
@@ -455,8 +448,8 @@ fn render_scope_with(
                 // BOTH COVERS. 043 recorded that an EPUB has one slot and the
                 // back cover has nowhere to go; a bound book has a back and this
                 // is where it goes.
-                front_cover: cover(crate::covers::SIDE_FRONT)?,
-                back_cover: cover(crate::covers::SIDE_BACK)?,
+                front_cover: cover(crate::covers::SIDE_FRONT, covers.front)?,
+                back_cover: cover(crate::covers::SIDE_BACK, covers.back)?,
                 markup_limit,
                 pin: export_pin.as_ref(),
             }, plan.as_ref(), &strings.t("book.notes"))?;
@@ -487,7 +480,9 @@ fn render_scope_with(
                 font: &design.font,
                 style,
                 openings,
-                cover,
+                cover: covers.front.map(|(format, bytes)| crate::epub::Cover {
+                    bytes, media_type: format.mime(), extension: format.extension(),
+                }),
                 modified: &crate::epub::iso8601_utc(now_seconds()),
                 pin: export_pin.as_ref(),
             })?
@@ -594,10 +589,21 @@ struct Walked {
     openings: crate::export::ChapterOpenings,
 }
 
+/// Clean copies of the covers this format prints.
+#[derive(Default)]
+struct CoverCopies {
+    front: Option<(crate::pictures::Format, Vec<u8>)>,
+    back: Option<(crate::pictures::Format, Vec<u8>)>,
+}
+
+impl CoverCopies {
+    fn any(&self) -> bool { self.front.is_some() || self.back.is_some() }
+}
+
 fn publication_media(
     store: &store::Store, path: &Path, format: crate::export::Format,
     book: &crate::export::Book, bodies: &std::collections::HashMap<String, String>, include_cover: bool,
-) -> Result<(Option<crate::publication_plan::Plan>, Option<crate::epub::Cover>), String> {
+) -> Result<(Option<crate::publication_plan::Plan>, CoverCopies), String> {
     let has_new = book.front.iter().chain(book.chapters).chain(book.back)
         .filter_map(|(id, _, _)| bodies.get(id)).any(|body| crate::figure_salvage::has_new_nodes(body));
     let plan = if has_new {
@@ -610,16 +616,17 @@ fn publication_media(
         Some(crate::publication_plan::Plan::from_store(book, bodies, scopes, store, path)?)
     } else { None };
     // A missing cover still leaves the book exportable, without changing its
-    // stored selection. Only the whole-book EPUB publishes the front cover.
-    let cover = if format == crate::export::Format::Epub && include_cover {
-        crate::covers::cover_of(store, crate::covers::SIDE_FRONT)?
-            .and_then(|stored| crate::pictures::original(&crate::pictures::dir_for(path), &stored))
-            .map(|(format, bytes)| Ok::<_, String>(crate::epub::Cover {
-                bytes: crate::publication_plan::image_metadata::sanitize(&bytes)?,
-                media_type: format.mime(), extension: format.extension(),
-            })).transpose()?
-    } else { None };
-    Ok((plan, cover))
+    // stored selection. An EPUB has no place for a back cover.
+    let copy = |side: &str| crate::covers::cover_of(store, side)?
+        .and_then(|stored| crate::pictures::original(&crate::pictures::dir_for(path), &stored))
+        .map(|(format, bytes)| Ok::<_, String>((format, crate::publication_plan::image_metadata::sanitize(&bytes)?)))
+        .transpose();
+    let covers = match format {
+        crate::export::Format::Epub if include_cover => CoverCopies { front: copy(crate::covers::SIDE_FRONT)?, back: None },
+        crate::export::Format::Pdf if include_cover => CoverCopies { front: copy(crate::covers::SIDE_FRONT)?, back: copy(crate::covers::SIDE_BACK)? },
+        _ => CoverCopies::default(),
+    };
+    Ok((plan, covers))
 }
 
 fn publication_scopes(store: &store::Store) -> Result<crate::publication_plan::Scopes, String> {
@@ -730,9 +737,9 @@ pub(crate) fn preflight_of_store(
         publication: publication.contents.is_some().then_some(&publication),
         single_scene, name: &name, contents_title: "", front: &front, chapters: &chapters, back: &back,
     };
-    let (plan, cover) = publication_media(store, path, format, &book, &bodies, true)?;
+    let (plan, covers) = publication_media(store, path, format, &book, &bodies, true)?;
     let mut report = checked(format, &name, vault, pin.as_ref(), &items, &bodies, &planning);
-    crate::identity::publication_assets_checked(&mut report, plan.as_ref().is_some_and(|p| !p.assets.is_empty()) || cover.is_some());
+    crate::identity::publication_assets_checked(&mut report, plan.as_ref().is_some_and(|p| !p.assets.is_empty()) || covers.any());
     publication_disclosures(&mut report, &publication, format, pin.as_ref(), false, single_scene);
     report.reason_history = crate::warning_history::read(store)?;
     Ok(report)
@@ -2890,6 +2897,10 @@ mod tests {
             crate::covers::set_cover(&store, "front", &front).unwrap();
             crate::covers::set_cover(&store, "back", &back).unwrap();
         }
+        let images = |format| super::preflight_of(&db, "N", format, &Default::default()).unwrap().checks.into_iter()
+            .find(|check| check.name == crate::identity::CHECK_ASSETS).unwrap().state;
+        assert_eq!(images(crate::export::Format::Pdf), crate::identity::STATE_RAN);
+        assert_eq!(images(crate::export::Format::Docx), crate::identity::STATE_VACUOUS);
         let mut html = None;
         export_into_with(
             &db,

@@ -354,7 +354,7 @@ enum Joint {
 
 /// `_` cannot open or close against a letter, so an even number of runs has it
 /// on the end that meets none. With letters at both ends there is no such end,
-/// and an italic and a bold one have to meet on one run of three.
+/// and two that differ have to meet on one run of `*`.
 fn plain_joint(pieces: &[Piece], before: &str, marked: impl Fn(Option<&Piece>) -> bool) -> Option<Joint> {
     let run = pieces.iter().take_while(|piece| marked(Some(piece))).count();
     let letter_before = before.chars().next_back().is_some_and(char::is_alphanumeric);
@@ -366,8 +366,8 @@ fn plain_joint(pieces: &[Piece], before: &str, marked: impl Fn(Option<&Piece>) -
     if !letter_before {
         return Some(Joint::Reversed);
     }
-    let single = |piece: &Piece| matches!(piece, Piece::Text { strong, em, .. } if strong != em);
-    (0..run).step_by(2).find(|&at| single(&pieces[at]) && single(&pieces[at + 1])).map(Joint::After).or(Some(Joint::Everywhere))
+    let marks = |piece: &Piece| match piece { Piece::Text { strong, em, .. } => (*strong, *em), Piece::Raw(_) => (false, false) };
+    (0..run).step_by(2).find(|&at| marks(&pieces[at]) != marks(&pieces[at + 1])).map(Joint::After).or(Some(Joint::Everywhere))
 }
 
 /// Which of `strong` and `em` the node carries. Marks are a SET on a text node,
@@ -430,6 +430,13 @@ pub struct TocEntry {
     /// Contents level, 2..6. Collections list stories as peers even when
     /// manuscript containers group them.
     pub level: usize,
+}
+
+impl TocEntry {
+    /// Whether a printed contents lists this. An untitled scene would leave an
+    /// empty line, and an EPUB reader refuses a link without words. Markdown
+    /// keeps every entry, because import compares the list with the headings.
+    pub fn is_printed(&self) -> bool { !self.title.trim().is_empty() }
 }
 
 #[derive(Default)]

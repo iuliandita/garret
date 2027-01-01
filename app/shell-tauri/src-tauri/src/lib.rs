@@ -35,12 +35,15 @@ mod figures;
 #[cfg(target_os = "android")]
 #[path = "research.rs"]
 mod research;
-// Figures share the verified, metadata-free image copy with desktop publication.
+// Figures share the verified, metadata-free image copy with desktop publication,
+// and notes their numbering.
 #[cfg(target_os = "android")]
 mod publication_plan {
     mod asset;
     pub(crate) mod image_metadata;
+    mod scopes;
     pub(crate) use asset::Asset;
+    pub(crate) use scopes::note_offset;
 }
 #[cfg(target_os = "android")]
 #[path = "review_validation.rs"]

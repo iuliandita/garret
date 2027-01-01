@@ -458,6 +458,8 @@ fn read_part(name: &str, bytes: &[u8]) -> Result<Vec<Node>, String> {
 struct StyleInfo {
     name: String,
     outline_lvl: Option<u32>,
+    based_on: Option<String>,
+    numbering: Option<bool>,
 }
 
 type StyleMap = HashMap<String, StyleInfo>;
@@ -486,11 +488,14 @@ fn collect_styles(nodes: &[Node], out: &mut StyleMap) {
                                 info.name = v.to_string();
                             }
                         }
+                        "basedOn" => info.based_on = attr_val(a2, "val").map(str::to_string),
                         "pPr" => {
                             for pc in c2 {
-                                if let Node::Element { name: n3, attrs: a3, .. } = pc {
-                                    if n3 == "outlineLvl" {
-                                        info.outline_lvl = attr_val(a3, "val").and_then(parse_outline_lvl);
+                                if let Node::Element { name: n3, attrs: a3, children: c3 } = pc {
+                                    match n3.as_str() {
+                                        "outlineLvl" => info.outline_lvl = attr_val(a3, "val").and_then(parse_outline_lvl),
+                                        "numPr" => info.numbering = numbering_in(c3),
+                                        _ => {}
                                     }
                                 }
                             }
@@ -503,6 +508,27 @@ fn collect_styles(nodes: &[Node], out: &mut StyleMap) {
         }
         collect_styles(children, out);
     }
+}
+
+/// Whether a `w:numPr` names a list. `0` takes numbering off again, and a level
+/// alone leaves the list to the style below.
+fn numbering_in(num_pr: &[Node]) -> Option<bool> {
+    num_pr.iter().find_map(|node| match node {
+        Node::Element { name, attrs, .. } if name == "numId" => attr_val(attrs, "val").map(|id| id != "0"),
+        _ => None,
+    })
+}
+
+/// The numbering a style gives its paragraphs, its own or inherited.
+fn style_numbering(style_id: Option<&str>, styles: &StyleMap) -> bool {
+    let mut style = style_id.and_then(|id| styles.get(id));
+    // A damaged file can name styles in a circle.
+    for _ in 0..styles.len() {
+        let Some(info) = style else { return false; };
+        if let Some(numbered) = info.numbering { return numbered; }
+        style = info.based_on.as_deref().and_then(|id| styles.get(id));
+    }
+    false
 }
 
 /// A style's `w:name`, lowercased and with runs of whitespace collapsed to
@@ -572,6 +598,7 @@ struct NoteBody {
     guides: u64,
     drawings: bool,
     paragraphs: usize,
+    revisions: u64,
 }
 
 type NoteBodies = HashMap<(String, String), NoteBody>;
@@ -637,7 +664,7 @@ fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
                 Some(_) => return Err(format!("{part}: unsupported note type")),
             }
             let Some(id) = attr_val(attrs, "id") else { return Err(format!("{part}: note without ID")); };
-            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0 };
+            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0, revisions: count_revisions(children) };
             flatten_note(children, &mut note);
             if note.body.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES {
                 return Err(format!("{part}: note {id} exceeds the plain-text note limit"));
@@ -711,7 +738,7 @@ fn text_of(node: &Node) -> Option<&str> {
 /// decision 2's rule), and the LOSS elements, counted where they are
 /// actually met -- `w:drawing`/`w:pict`/`w:footnoteReference`/
 /// `w:endnoteReference`/`w:instrText` inside a run, `w:hyperlink`/
-/// `w:fldSimple`/`w:commentRangeStart` beside one. `w:pPr` is skipped
+/// `w:fldSimple` beside one. `w:pPr` is skipped
 /// outright: it is metadata the caller has already read, never content.
 /// `w:del` and `w:moveFrom` are skipped WHOLE: deleted text stays absent,
 /// and moved text is kept only at its `w:moveTo` destination.
@@ -806,7 +833,6 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
             }
             "ins" => walk_para_content(children, out, losses, notes),
             "del" | "moveFrom" => {}
-            "commentRangeStart" => losses.comments += 1,
             _ => walk_para_content(children, out, losses, notes),
         }
     }
@@ -915,10 +941,12 @@ fn has_style(style_id: Option<&str>, styles: &StyleMap, name: &str) -> bool {
         .is_some_and(|info| normalize_style_name(&info.name) == normalize_style_name(name))
 }
 
-fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> ParaClass {
+/// `joined` is the content of the paragraphs before this one whose end was
+/// deleted: their words belong to this paragraph, which keeps its own style.
+fn parse_p(joined: &[&[Node]], children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> ParaClass {
     let mut style_id: Option<String> = None;
     let mut own_outline: Option<u32> = None;
-    let mut is_list = false;
+    let mut numbered: Option<bool> = None;
     for c in children {
         let Node::Element { name, children: pc, .. } = c else {
             continue;
@@ -927,21 +955,25 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             continue;
         }
         for p in pc {
-            if let Node::Element { name: n2, attrs, .. } = p {
+            if let Node::Element { name: n2, attrs, children: list } = p {
                 match n2.as_str() {
                     "pStyle" => style_id = attr_val(attrs, "val").map(str::to_string),
                     "outlineLvl" => own_outline = attr_val(attrs, "val").and_then(parse_outline_lvl),
-                    "numPr" => is_list = true,
+                    "numPr" => numbered = numbering_in(list),
                     _ => {}
                 }
             }
         }
     }
+    let kind = resolve_heading(style_id.as_deref(), own_outline, styles);
+    // Heading styles often name a list that prints nothing, so only a heading's
+    // own numbering counts.
+    let is_list = numbered.unwrap_or_else(|| kind.is_none() && style_numbering(style_id.as_deref(), styles));
     if is_list {
         losses.lists += 1;
     }
-    let kind = resolve_heading(style_id.as_deref(), own_outline, styles);
     let mut runs = Vec::new();
+    for part in joined { walk_para_content(part, &mut runs, losses, notes); }
     walk_para_content(children, &mut runs, losses, notes);
     settle_page_breaks(&mut runs);
     let merged = merge_runs(runs);
@@ -966,9 +998,37 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             kind: None,
             heading_text: None,
             prose: build_pm_paragraph(&merged),
-            list_text: plain.clone().filter(|_| is_list),
+            // A generated contents page is numbered line by line. Lines a style
+            // numbers are the writer's own, even when they match the headings.
+            list_text: plain.clone().filter(|_| numbered == Some(true)),
             contents_entry: plain.filter(|_| has_style(style_id.as_deref(), styles, crate::docx::CONTENTS_ENTRY_STYLE_NAME)),
         },
+    }
+}
+
+/// Whether the end of the paragraph is itself a tracked deletion, which joins
+/// it to the next one. A moved paragraph's end goes the same way.
+fn end_deleted(children: &[Node]) -> bool {
+    let has = |nodes: &[Node], wanted: &[&str]| nodes.iter().any(|node|
+        matches!(node, Node::Element { name, .. } if wanted.contains(&name.as_str())));
+    children.iter().any(|node| matches!(node, Node::Element { name, children, .. } if name == "pPr"
+        && children.iter().any(|node| matches!(node, Node::Element { name, children, .. }
+            if name == "rPr" && has(children, &["del", "moveFrom"])))))
+}
+
+fn paragraphs(tree: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> Vec<ParaClass> {
+    let mut out = Vec::new();
+    let mut joined = Vec::new();
+    walk_body(tree, styles, losses, &mut out, &mut joined, notes);
+    end_joined(&mut joined, styles, losses, &mut out, notes);
+    out
+}
+
+/// Nothing follows for these paragraphs to join, so they end here.
+fn end_joined(joined: &mut Vec<&[Node]>, styles: &StyleMap, losses: &mut Losses, out: &mut Vec<ParaClass>, notes: Option<&NoteBodies>) {
+    if let Some(last) = joined.pop() {
+        out.push(parse_p(joined, last, styles, losses, notes));
+        joined.clear();
     }
 }
 
@@ -977,17 +1037,24 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
 /// moved paragraphs are kept only at their destination. Every other wrapper --
 /// `w:body` itself, `w:sdt`, `w:sectPr`'s siblings -- is walked through, on
 /// decision 2's rule.
-fn walk_body(nodes: &[Node], styles: &StyleMap, losses: &mut Losses, out: &mut Vec<ParaClass>, notes: Option<&NoteBodies>) {
+fn walk_body<'a>(nodes: &'a [Node], styles: &StyleMap, losses: &mut Losses, out: &mut Vec<ParaClass>, joined: &mut Vec<&'a [Node]>, notes: Option<&NoteBodies>) {
     for node in nodes {
         let Node::Element { name, children, .. } = node else {
             continue;
         };
         match name.as_str() {
-            "p" => out.push(parse_p(children, styles, losses, notes)),
-            "tbl" => losses.tables += 1,
+            "p" if end_deleted(children) => joined.push(children),
+            "p" => {
+                out.push(parse_p(joined, children, styles, losses, notes));
+                joined.clear();
+            }
+            "tbl" => {
+                end_joined(joined, styles, losses, out, notes);
+                losses.tables += 1;
+            }
             "sectPr" => {}
             "moveFrom" => {}
-            _ => walk_body(children, styles, losses, out, notes),
+            _ => walk_body(children, styles, losses, out, joined, notes),
         }
     }
 }
@@ -1009,6 +1076,20 @@ fn count_revisions(nodes: &[Node]) -> u64 {
         }
         Node::Text(_) => 0,
     }).fold(0u64, u64::saturating_add)
+}
+
+/// Each comment once. One placed at a point has a reference and no range.
+fn count_comments(tree: &[Node]) -> u64 {
+    fn visit<'a>(nodes: &'a [Node], ids: &mut std::collections::HashSet<Option<&'a str>>) {
+        for node in nodes {
+            let Node::Element { name, attrs, children } = node else { continue; };
+            if matches!(name.as_str(), "commentRangeStart" | "commentReference") { ids.insert(attr_val(attrs, "id")); }
+            visit(children, ids);
+        }
+    }
+    let mut ids = Default::default();
+    visit(tree, &mut ids);
+    ids.len() as u64
 }
 
 // ---------------------------------------------------------------- sections
@@ -1279,9 +1360,10 @@ fn parse_with_policy(bytes: &[u8], stem: &str, allow_new: bool) -> Result<DocxIm
     let notes = if allow_new { Some(note_bodies(&entries)?) } else { None };
     if let Some(notes) = &notes { check_note_expansion(&tree, notes)?; }
     let mut losses = Losses::default();
-    losses.revisions = count_revisions(&tree);
-    let mut paras: Vec<ParaClass> = Vec::new();
-    walk_body(&tree, &styles, &mut losses, &mut paras, notes.as_ref());
+    losses.revisions = notes.iter().flat_map(|notes| notes.values()).map(|note| note.revisions)
+        .fold(count_revisions(&tree), u64::saturating_add);
+    losses.comments = count_comments(&tree);
+    let paras = paragraphs(&tree, &styles, &mut losses, notes.as_ref());
 
     let mut sections = group_sections(paras);
     let derived_contents = drop_generated_contents(&mut sections, &mut losses);
@@ -1825,7 +1907,7 @@ mod tests {
         for (on_heading, on_entry) in [("", note), (note, "")] {
             let document = doc(&format!(
                 r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Contents</w:t></w:r>{on_heading}</w:p>
-                <w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>Arrival</w:t></w:r>{on_entry}</w:p>
+                <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Arrival</w:t></w:r>{on_entry}</w:p>
                 <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Arrival</w:t></w:r></w:p>
                 <w:p><w:r><w:t>We landed.</w:t></w:r></w:p>"#
             ));
@@ -1942,6 +2024,73 @@ mod tests {
         assert_eq!(out.losses.comments, 1);
         let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
         assert!(body.to_string().contains("prose"), "{body}");
+    }
+
+    #[test]
+    fn a_comment_at_a_point_and_one_over_a_range_each_count_once() {
+        let bytes = package(&doc(r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Here.</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
+            <w:r><w:commentReference w:id="1"/></w:r><w:r><w:commentReference w:id="2"/></w:r></w:p>"#), None);
+        assert_eq!(parse(&bytes, "stem").unwrap().losses, Losses { comments: 3, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_deleted_paragraph_end_joins_the_next_paragraph() {
+        let p = |mark: &str, text: &str| format!("<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{text}</w:p>");
+        let t = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+        let (del, table) = (r#"<w:del w:id="1" w:author="Jo"/>"#, "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>");
+        for (body, expected) in [
+            ([p(del, &t("Some")), p(del, &t("th")), p("", &t("ing"))].concat(), vec!["Something"]),
+            // The words are gone too, so nothing is left to join.
+            ([p(del, r#"<w:del w:id="2"><w:r><w:delText>gone</w:delText></w:r></w:del>"#), p("", &t("kept"))].concat(), vec!["kept"]),
+            ([p(del, &t("before")), table.to_string(), p("", &t("after"))].concat(), vec!["before", "after"]),
+            (p(del, &t("last")), vec!["last"]),
+        ] {
+            let out = parse(&package(&doc(&body), None), "stem").unwrap();
+            let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+            let read: Vec<_> = body["content"].as_array().unwrap().iter().map(|block| block["content"][0]["text"].as_str().unwrap()).collect();
+            assert_eq!(read, expected);
+        }
+    }
+
+    #[test]
+    fn numbering_from_a_style_counts_unless_it_is_taken_off_or_numbers_a_heading() {
+        let style = |id: &str, more: &str| format!(r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{id}"/>{more}</w:style>"#);
+        let list = |id: u8| format!(r#"<w:pPr><w:numPr><w:numId w:val="{id}"/></w:numPr></w:pPr>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}">{}{}{}{}{}</w:styles>"#,
+            style("List", &list(1)),
+            style("Inner", r#"<w:basedOn w:val="List"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr>"#),
+            style("Off", &format!(r#"<w:basedOn w:val="List"/>{}"#, list(0))),
+            style("Circle", r#"<w:basedOn w:val="Circle"/>"#),
+            style("heading 1", &list(1)));
+        for (style, own, expected) in [("List", "", 1), ("Inner", "", 1), ("Off", "", 0), ("Circle", "", 0), ("heading 1", "", 0),
+            ("List", r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#, 0)] {
+            let body = doc(&format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{own}</w:pPr><w:r><w:t>First</w:t></w:r></w:p>"#));
+            assert_eq!(parse(&package(&body, Some(&styles)), "stem").unwrap().losses, Losses { lists: expected, ..Losses::default() }, "{style} {own}");
+        }
+    }
+
+    #[test]
+    fn a_list_numbered_by_its_style_is_never_taken_for_the_contents() {
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}"><w:style w:type="paragraph" w:styleId="List"><w:name w:val="List"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>"#);
+        let heading = |text: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let entry = |text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="List"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let body = [heading("Plan"), entry("One"), entry("Two"), heading("One"), heading("Two")].concat();
+        let out = parse(&package(&doc(&body), Some(&styles)), "stem").unwrap();
+        let titles: Vec<_> = out.imported.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["Plan", "One", "Two"]);
+        assert_eq!(out.losses.lists, 2);
+    }
+
+    #[test]
+    fn tracked_changes_in_a_note_are_reported_once() {
+        let document = doc(r#"<w:p><w:r><w:t>Text</w:t><w:footnoteReference w:id="1"/><w:footnoteReference w:id="1"/></w:r></w:p>"#);
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p>
+            <w:del w:id="1" w:author="Jo"><w:r><w:delText>Before</w:delText></w:r></w:del><w:ins w:id="2" w:author="Kay"><w:r><w:t>After</w:t></w:r></w:ins></w:p></w:footnote></w:footnotes>"#);
+        let parsed = parse(&crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &document), crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]), "notes").unwrap();
+        assert_eq!(parsed.losses, Losses { revisions: 2, ..Losses::default() });
+        assert_eq!(owned_notes(&parsed)[0]["attrs"]["body"], "After");
     }
 
     /// A `w:fldSimple` FIELD KEEPS ITS CACHED RESULT TEXT AND IS COUNTED.
@@ -2065,7 +2214,7 @@ mod tests {
                 {"type": "text", "text": "First\nSecond"}
             ])
         );
-        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0 };
+        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0, revisions: 0 };
         let nodes = build_tree("<w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t><w:cr/><w:t>end</w:t></w:r></w:p>").unwrap();
         flatten_note(&nodes, &mut note);
         assert_eq!(note.body, "co\u{2011}op\nend");

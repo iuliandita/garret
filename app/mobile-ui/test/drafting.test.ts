@@ -27,8 +27,8 @@ function fixture(overrides: Partial<MobileDrafting> = {}, locale: "en" | "de" = 
   const mount = document.createElement("div"); document.body.append(mount);
   const workspace = createMobileWorkspace(mount, {
     bookTitle: "The Ferry", scenes, locale, theme,
-    initial: { item_id: "a", body: initialBody, rev: 1, comments: [] },
-    loadDoc: async id => ({ item_id: id, body: body("A different tide"), rev: 1, comments: [] }),
+    initial: { item_id: "a", body: initialBody, rev: 1, comments: [], note_offset: 0 },
+    loadDoc: async id => ({ item_id: id, body: body("A different tide"), rev: 1, comments: [], note_offset: 0 }),
     flush: async entries => { writes.push(...entries.map(entry => entry.body)); return entries.map(entry => ({ item_id: entry.item_id, rev: entry.base_rev + 1 })); },
     drafting: host, localDay: () => "2026-10-17", onLeave: () => {},
     textSize: 22, saveTextSize: size => { sizes.push(size); return true; },

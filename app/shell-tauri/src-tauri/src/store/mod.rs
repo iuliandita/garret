@@ -1654,6 +1654,19 @@ impl Store {
         Ok(index)
     }
 
+    /// An index of the documents that hold notes, for a host that keeps no word
+    /// index and only needs `endnotes_in`.
+    pub fn note_index(&self) -> Result<WordIndex> {
+        let mut stmt = self.conn.prepare("SELECT item_id, body FROM doc WHERE instr(body, '\"endnote\"') > 0")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut index = WordIndex::default();
+        for row in rows {
+            let (item_id, body) = row?;
+            index.record(&item_id, &body);
+        }
+        Ok(index)
+    }
+
     /// Every stored body, keyed by item id. One pass, the shape `word_index`
     /// already uses -- a per-scene `load_doc` loop over 15,200 documents is
     /// 15,200 statements where one suffices.
