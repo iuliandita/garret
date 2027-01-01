@@ -892,8 +892,10 @@ fn equation(nodes: &[Node]) -> String {
         // `1/2` and then `x` would read as `1/(2x)`.
         let adjoins = |c: char| c.is_alphanumeric() || matches!(c, '(' | '√');
         // `x^2` and then `3` would read as `x^23`.
-        let digit = |c: char| c.is_ascii_digit();
-        if let Some(start) = fraction.filter(|_| text.starts_with(adjoins)).or(number.filter(|_| text.starts_with(digit))) {
+        let digit = |c: char| c.is_numeric();
+        // `.5` goes on with a number as `5` does.
+        let goes_on = text.strip_prefix(['.', ',', '٫']).unwrap_or(&text).starts_with(digit);
+        if let Some(start) = fraction.filter(|_| goes_on || text.starts_with(adjoins)).or(number.filter(|_| goes_on)) {
             out.insert(start, '(');
             out.push(')');
         }
@@ -1808,6 +1810,10 @@ mod tests {
             (sup(&x, &two), "x^2"),
             (format!("{}{}", sup(&x, &two), r("3")), "(x^2)3"),
             (format!("{two}{}", sup(&r("10"), &r("3"))), "2(10^3)"),
+            (format!("{}{}", sup(&x, &two), r(".5")), "(x^2).5"),
+            (format!("{}{}", f(&x, &two), r(".5")), "(x/2).5"),
+            (format!("{}{}", sup(&x, &two), r("٣")), "(x^2)٣"),
+            (format!("{}{}", sup(&x, &two), r(". So")), "x^2. So"),
             (format!("{}{x}", sup(&x, &two)), "x^2x"),
             (format!("<m:box><m:boxPr/><m:e>{}</m:e></m:box>{}", sup(&x, &two), r("3")), "(x^2)3"),
             (format!("<m:box><m:e>{}</m:e></m:box>{x}", f(&r("1"), &two)), "(1/2)x"),

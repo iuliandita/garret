@@ -314,7 +314,10 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         custom.focus();
         return;
       }
-      void mutate("analytics_custom_add", { name }, "analytics-custom-name", () => { activityName = ""; });
+      void mutate("analytics_custom_add", { name }, "analytics-custom-name", () => {
+        // Not the next one, typed while this one was being added.
+        if (activityName.trim() === name) activityName = "";
+      });
     }));
     // Its own choice: the one above moves a running recording.
     const current = view.selected_category?.id;

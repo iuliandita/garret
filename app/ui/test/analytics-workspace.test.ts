@@ -281,8 +281,9 @@ test("saving one correction keeps what was typed in another", async () => {
 
 test("what is not sent yet survives a repaint and ends when it is", async () => {
   const current = view();
+  let during = (): void => {};
   const workspace = createAnalyticsWorkspace({
-    invoke: async () => structuredClone(current),
+    invoke: async (command) => { if (command === "analytics_custom_add") during(); return structuredClone(current); },
     drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
   });
   await workspace.open();
@@ -297,6 +298,12 @@ test("what is not sent yet survives a repaint and ends when it is", async () => 
   field("analytics-custom-add").click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(values()).toEqual(["", "revision"]);
+  change("analytics-custom-name", "Research", "input");
+  during = () => { change("analytics-custom-name", "Translation", "input"); };
+  field("analytics-custom-add").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(values()).toEqual(["Translation", "revision"]);
+  change("analytics-custom-name", "", "input");
   field("analytics-record-toggle").click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(values()).toEqual(["", "drafting"]);

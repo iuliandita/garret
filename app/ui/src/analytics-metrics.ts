@@ -42,22 +42,25 @@ function add(target: Totals, source: Source, added: number, deleted: number): vo
   target[source].deleted += deleted;
 }
 
-function precedes(a: [number, number, string], b: [number, number, string]): boolean {
-  if (a[0] !== b[0]) return a[0] > b[0];
-  return a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
+type Rank = [events: number, corrected: number, complete: number, tie: string];
+
+function precedes(a: Rank, b: Rank): boolean {
+  const at = a.findIndex((value, i) => value !== b[i]);
+  return at >= 0 && a[at]! > b[at]!;
 }
 
 /** A restored book is a book of its own that carries the sessions it was made
  * with. Each session counts once, as the report that holds the most of it has it,
- * and then as it was corrected last. */
+ * then as it was corrected last, and then as it ended. */
 function distinctSessions(reports: readonly Report[]): Session[] {
-  const held = new Map<string, { session: Session; rank: [events: number, corrected: number, tie: string] }>();
+  const held = new Map<string, { session: Session; rank: Rank }>();
   for (const report of reports) for (const session of report.sessions) {
-    const rank: [number, number, string] = [
+    const rank: Rank = [
       session.segments.reduce((total, segment) => total + segment.minutes.length + segment.movements.length, 0),
       Math.max(0, ...session.segments.map((segment) => segment.adjustment?.changed_ms ?? 0)),
+      Number(session.ended_ms !== null) + Number(!session.gap) + Number(!session.segments.some((segment) => segment.gap)),
       // Whatever is left to differ, the order the books come in must not decide.
-      reports.length > 1 ? JSON.stringify(session.segments.map((segment) => segment.adjustment)) : "",
+      reports.length > 1 ? JSON.stringify([session.ended_ms, session.segments.map((segment) => [segment.ended_ms, segment.category, segment.adjustment])]) : "",
     ];
     const other = held.get(session.id);
     if (other === undefined || precedes(rank, other.rank)) held.set(session.id, { session, rank });
@@ -105,7 +108,8 @@ export function summarize(reports: readonly Report[], range: DateRange, category
       const minutes = segment.minutes.filter((minute) => inRange(minute.local_day));
       const movements = segment.movements.filter((movement) => inRange(movement.local_day));
       if (minutes.length === 0 && movements.length === 0 && (range.from !== "" || range.through !== "")) {
-        if (correction !== null) undatedCorrections++;
+        // One whose every observation is on another day belongs to that day.
+        if (correction !== null && segment.minutes.length + segment.movements.length === 0) undatedCorrections++;
         continue;
       }
       // One correction replaces this whole segment's minutes. They leave the
