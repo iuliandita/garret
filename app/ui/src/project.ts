@@ -3481,7 +3481,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       const { from, to } = editor.selection();
       return [session?.activeDocId(), from, to].join(" ");
     };
-    const where = (): string => `${caret()} ${outlinePicks + writerOpens}`;
+    const where = (): string => [caret(), outlinePicks + writerOpens].join(" ");
     let asked = where();
     const overtaken = (): boolean => pick !== savedPicks || where() !== asked;
     await flusher.drain();
