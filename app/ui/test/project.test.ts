@@ -1103,10 +1103,13 @@ describe("mountProject store path", () => {
       await settle();
       expect(figures()[1]).toBe("");
       locked = false;
+      const folderReads = h.of("mirror_status").length;
       mounted.refreshProgress();
       await settle();
       // The host double answers a larger total each time it is asked.
       expect(figures()).toEqual(["200 in the book", "40 of 500 typed today"]);
+      // So does the readable folder's state, which the lock refused as well.
+      expect(h.of("mirror_status").length).toBe(folderReads + 1);
     } finally { mounted.destroy(); }
   });
 
@@ -3353,7 +3356,7 @@ describe("comments reach the editor and the flush", () => {
           error: null,
           can_accept: true,
           store_underlined: 0,
-          file_hash: "h1",
+          blocked: null, seen: "h1",
         },
       ],
     });
@@ -3402,7 +3405,7 @@ describe("comments reach the editor and the flush", () => {
           error: null,
           can_accept: true,
           store_underlined: 0,
-          file_hash: "h1",
+          blocked: null, seen: "h1",
         },
       ],
     });
@@ -3424,7 +3427,7 @@ describe("comments reach the editor and the flush", () => {
   for (const [acceptedId, reloadFails] of [["scene-0", false], ["scene-0", true], ["scene-1", false]] as const) {
     test(`mirror acceptance holds editing through commit and affected reload (${acceptedId}, ${reloadFails})`, async () => {
       shell();
-      const h = host({ mirrorRows: [{ id: acceptedId, path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+      const h = host({ mirrorRows: [{ id: acceptedId, path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
       let entered!: () => void; let release!: () => void;
       let loading!: () => void; let releaseLoad!: () => void;
       const started = new Promise<void>((resolve) => { entered = resolve; });
@@ -3481,7 +3484,7 @@ describe("comments reach the editor and the flush", () => {
 
   test("mirror acceptance refuses a failed save without replacing the draft", async () => {
     shell();
-    const h = host({ reject: ["doc_flush"], mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+    const h = host({ reject: ["doc_flush"], mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
     const mounted = await mountProject(deps({ invoke: h.invoke }));
     try {
       await settle(); mounted.menuActions.openMirrorChanges(); await settle(); await settle();
@@ -3500,7 +3503,7 @@ describe("comments reach the editor and the flush", () => {
     let releaseFlush = (): void => undefined;
     const flushing = new Promise<void>((resolve) => { releaseFlush = resolve; });
     const h = host({
-      mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }],
+      mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }],
     });
     const invoke: Host["invoke"] = async (cmd, args) => {
       if (cmd === "doc_flush") await flushing;
@@ -3546,7 +3549,7 @@ describe("comments reach the editor and the flush", () => {
     let releaseOpen = (): void => undefined;
     let openerEntered = false;
     const opening = new Promise<void>((resolve) => { releaseOpen = resolve; });
-    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
     const invoke: Host["invoke"] = async (cmd, args) => {
       if (cmd === "doc_load" && args?.itemId === "scene-1") {
         openerEntered = true;
@@ -3577,7 +3580,7 @@ describe("comments reach the editor and the flush", () => {
 
   test("a failed drain refuses mirror undo and leaves the unsaved editor body alone", async () => {
     shell();
-    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
     const invoke: Host["invoke"] = async (cmd, args) => {
       if (cmd === "doc_flush") {
         await h.invoke(cmd, args);
@@ -3607,7 +3610,7 @@ describe("comments reach the editor and the flush", () => {
     let release = (): void => undefined;
     let entered = false;
     const reply = new Promise<void>((resolve) => { release = resolve; });
-    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
     const invoke: Host["invoke"] = async (cmd, args) => {
       if (cmd === "mirror_undo_accept") {
         entered = true;
@@ -3647,7 +3650,7 @@ describe("comments reach the editor and the flush", () => {
     let release = (): void => undefined;
     let entered = false;
     const reply = new Promise<void>((resolve) => { release = resolve; });
-    const h = host({ mirrorRows: [{ id: "scene-1", path: "b.md", was_path: null, state: "prose", title: "Departure", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+    const h = host({ mirrorRows: [{ id: "scene-1", path: "b.md", was_path: null, state: "prose", title: "Departure", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
     const invoke: Host["invoke"] = async (cmd, args) => {
       if (cmd === "mirror_undo_accept") { entered = true; await reply; }
       return h.invoke(cmd, args);
@@ -3675,7 +3678,7 @@ describe("comments reach the editor and the flush", () => {
 
   test("a host undo refusal unlocks the editor and keeps its handle", async () => {
     shell();
-    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
     const invoke: Host["invoke"] = async (cmd, args) => {
       if (cmd === "mirror_undo_accept") throw new Error("conflict");
       return h.invoke(cmd, args);
@@ -3702,7 +3705,7 @@ describe("comments reach the editor and the flush", () => {
     let release = (): void => undefined;
     let entered = false;
     const reply = new Promise<void>((resolve) => { release = resolve; });
-    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" }] });
+    const h = host({ mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }] });
     const invoke: Host["invoke"] = async (cmd, args) => {
       if (cmd === "mirror_undo_accept") { entered = true; await reply; }
       return h.invoke(cmd, args);
@@ -4651,7 +4654,7 @@ describe("mountProject: a timeline opens in the editor pane", () => {
           error: null,
           can_accept: true,
           store_underlined: 0,
-          file_hash: "h1",
+          blocked: null, seen: "h1",
         },
       ],
       mirrorAcceptBody: ACCEPTED,
@@ -4712,7 +4715,7 @@ describe("mountProject: a timeline opens in the editor pane", () => {
 });
 
 describe("saved-word statistics commands", () => {
-  const mirrorRow = { id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, file_hash: "h1" };
+  const mirrorRow = { id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" };
   const button = (id: string) => document.getElementById(id) as HTMLButtonElement | null;
 
   test("pause locks the editor, drains, then tells the host; scene opening waits it out", async () => {
@@ -5065,15 +5068,18 @@ describe("History persistence and operation ownership", () => {
 
   test("a version list cannot restore a different document after navigation", async () => {
     shell(); const h = storedHost(); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    const list = gate();
     try {
       await openHistory(mounted);
+      // The outgoing scene's list is on screen until the next one is read.
+      h.holds.set("doc_versions", list);
       mounted.navigator.selectById("scene-1"); mounted.navigator.activate(); await settle();
       expect(mounted.session!.activeDocId()).toBe("scene-1");
       const before = mounted.editor.serialize(); press("restore"); await settle();
       expect(h.of("doc_restore")).toHaveLength(0);
       expect(mounted.editor.serialize()).toBe(before);
       expect(document.getElementById("open-error")?.dataset.tone).toBe("problem");
-    } finally { mounted.destroy(); }
+    } finally { list.reply.release(); mounted.destroy(); }
   });
 
   test("a snapshot restore remains owned until its changed body reloads", async () => {
@@ -5860,6 +5866,40 @@ describe("mountProject: outline changes reach what is on screen", () => {
       expect(document.querySelector("#craft-links")!.textContent).not.toBe(before);
       openPassage(); await settle();
       expect(m.session!.activeDocId()).toBe("scene-1");
+    } finally { m.destroy(); }
+  });
+
+  test("a relationship keeps the passage that was selected through typing before it", async () => {
+    const h = host();
+    const inner = withKnowledge(h);
+    const drafts: { anchor: { from: number; to: number; quote: string; doc_rev: number } }[] = [];
+    let release = (): void => {};
+    let wait: Promise<void> | null = new Promise<void>((resolve) => { release = resolve; });
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_flush" && wait !== null) { const held = wait; wait = null; await held; }
+      if (cmd === "knowledge_link_create") { drafts.push((args as { draft: typeof drafts[number] }).draft); return {}; }
+      return inner(cmd, args);
+    } }));
+    try {
+      await settle();
+      m.editor.selectRange(1, 1); m.editor.typeChar("one one");
+      m.menuActions.openKnowledge(); await settle();
+      m.editor.selectRange(5, 8);
+      document.querySelector<HTMLInputElement>("#craft-knowledge input[type=checkbox]")!.checked = true;
+      document.getElementById("craft-add-link")!.click();
+      m.editor.selectRange(1, 1); m.editor.typeChar("one ");
+      release(); await settle(); await settle();
+      expect(drafts.map((draft) => draft.anchor)).toEqual([expect.objectContaining({ from: 9, to: 12, quote: "one" })]);
+    } finally { release(); m.destroy(); }
+  });
+
+  test("an open history panel lists the versions of the scene just opened", async () => {
+    const h = host();
+    const m = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      m.menuActions.openHistory(); await settle();
+      m.navigator.selectById("scene-1"); m.navigator.activate(); await settle();
+      expect(h.of("doc_versions").map((call) => call.args?.itemId)).toEqual(["scene-0", "scene-1"]);
     } finally { m.destroy(); }
   });
 

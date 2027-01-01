@@ -785,8 +785,12 @@ impl Store {
                     "UPDATE doc SET body = ?2, rev = rev + 1, updated_at = ?3 WHERE item_id = ?1",
                     rusqlite::params![item_id, body, now],
                 )?;
-                self.orphan_comment_anchors(item_id, now)?;
-                self.review_conflict_all(item_id, now)?;
+                // The same words in the same places, so what points into them
+                // stays: a file can differ in nothing but its line endings.
+                if !same_document(&was, body) {
+                    self.orphan_comment_anchors(item_id, now)?;
+                    self.review_conflict_all(item_id, now)?;
+                }
                 // COUNTED THE WAY THE INDEX COUNTS, through `document_text`, so
                 // the delta this subtracts from the baseline and the total the
                 // bar reads cannot be two different arithmetics. A body that
@@ -2331,6 +2335,17 @@ mod tests {
             let after = store.load_doc(&id).unwrap();
             assert_eq!(after.body, before.body);
             assert_eq!(after.rev, before.rev);
+        }
+    }
+
+    #[test]
+    fn taking_the_same_words_from_the_folder_keeps_what_points_into_them() {
+        for (taken, stays) in [("one two three", true), ("one two", false)] {
+            let (_dir, store, id, rev) = seeded("one two three");
+            store.comment_create(&id, "note", 0, 3, "one").unwrap();
+            store.accept_from_mirror(&[(id.clone(), rev, body(taken))], MIRROR_LABEL).unwrap();
+            let note = &store.comments(&id).unwrap()[0];
+            assert_eq!(note.anchor_from < note.anchor_to, stays, "{taken}");
         }
     }
 

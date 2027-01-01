@@ -823,14 +823,16 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     try {
       await addWord(requested);
       if (destroyed || generation !== dictGeneration) return;
-      dictInput.value = "";
+      // The writer may be on the next word by now.
+      if (dictInput.value.trim() === requested) dictInput.value = "";
     } catch (error: unknown) {
       // A resolution landing after teardown would report through a dead
       // project's callbacks, the same defect the outline slice shipped once.
       if (destroyed || generation !== dictGeneration) return;
       deps.onNotice(t("prefs.dict.error.add", { word: requested, error: messageOf(error) }));
     }
-    dictInput.focus();
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body || focused === dictAdd) dictInput.focus();
   }
 
   async function removeDictWord(word: string, button: HTMLElement): Promise<void> {

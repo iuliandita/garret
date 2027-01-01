@@ -203,6 +203,8 @@ export interface HistoryDeps {
 export interface History {
   open(): Promise<void>;
   isOpen(): boolean;
+  /** Another document is open: an open panel has to list that one's versions. */
+  documentChanged(): void;
   destroy(): void;
 }
 
@@ -666,7 +668,9 @@ export function createHistory(deps: HistoryDeps): History {
         }
         const restored = await deps.restore(itemId, versionId, baseRev);
         if (destroyed) return;
-        await deps.applyRestored(itemId, restored.body, restored.rev);
+        // The same text already: putting it in the editor again would clear the
+        // undo history for nothing.
+        if (restored.rev !== baseRev) await deps.applyRestored(itemId, restored.body, restored.rev);
         if (destroyed) return;
         setOpen(false);
         deps.onDismiss();
@@ -732,7 +736,7 @@ export function createHistory(deps: HistoryDeps): History {
         if (destroyed) return;
         const out = await deps.restoreSnapshot(snapshotId);
         if (destroyed) return;
-        await deps.reloadProject();
+        if (out.documents > 0) await deps.reloadProject();
         if (destroyed) return;
         // Same reason as a single restore, with more of it: every row in both
         // lists is stale and the writer's manuscript has just moved underneath
@@ -830,6 +834,11 @@ export function createHistory(deps: HistoryDeps): History {
     },
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    documentChanged(): void {
+      if (destroyed || panel.hidden) return;
+      closeDiff();
+      void refresh();
     },
     destroy(): void {
       destroyed = true;

@@ -53,9 +53,11 @@ export interface MirrorChangeRow {
    *  carried them and taking it cannot bring them back. Said on the row, above
    *  the control -- a notice afterwards would be an apology. */
   readonly store_underlined: number;
-  /** Hash of the file these words were read from, sent back with an
-   *  acceptance so the host can refuse one the folder has since outrun. */
-  readonly file_hash: string | null;
+  /** Why a change of words cannot be taken: "no-document" or "unsupported". */
+  readonly blocked: string | null;
+  /** The file and the revision of the book these words were read from, sent
+   *  back with an acceptance so the host can refuse one either has outrun. */
+  readonly seen: string | null;
 }
 
 /** The host's `AcceptOutcome`. */
@@ -299,6 +301,12 @@ export function createMirrorChanges(deps: MirrorChangesDeps): MirrorChanges {
      *  It moves down when the diff opens, which is what a disclosure does
      *  everywhere and is the point: the accept is what you do after looking. */
     const appendAccept = (): void => {
+      if (row.blocked === "no-document" || row.blocked === "unsupported") {
+        const why = document.createElement("div");
+        why.className = "mirror-change-blocked";
+        why.textContent = t(`mirror.changes.blocked.${row.blocked}`);
+        li.append(why);
+      }
       if (!row.can_accept) return;
       if (row.store_underlined > 0) {
         const loss = document.createElement("div");
@@ -423,7 +431,7 @@ export function createMirrorChanges(deps: MirrorChangesDeps): MirrorChanges {
     const labels = new Map(currentRows.map((row) => [row.id, rowLabel(row)]));
     const seen: Record<string, string> = {};
     for (const row of currentRows) {
-      if (ids.includes(row.id) && row.file_hash !== null) seen[row.id] = row.file_hash;
+      if (ids.includes(row.id) && row.seen !== null) seen[row.id] = row.seen;
     }
     actionPending = true;
     let committed = false;

@@ -938,6 +938,25 @@ describe("the project dictionary", () => {
     return button;
   }
 
+  test("a word typed while the last one is being added stays", async () => {
+    const add = deferred<string>();
+    const r = deferredRig({ add: () => add.promise, remove: async () => undefined });
+    r.control.open();
+    r.control.setDictionary([]);
+    r.dictInput().value = "Kethrani";
+    r.byId("prefs-dict-add").click();
+    r.dictInput().value = "Vaskmoor";
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    elsewhere.focus();
+    add.resolve("Kethrani");
+    await settle();
+    expect(r.dictWords()).toEqual(["Kethrani"]);
+    expect(r.dictInput().value).toBe("Vaskmoor");
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+    r.control.destroy();
+  });
+
   for (const rejectedFirst of ["add", "remove"] as const) {
     test(`dictionary drain waits for both writes when ${rejectedFirst} rejects first`, async () => {
       const add = deferred<string>();

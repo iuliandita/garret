@@ -949,6 +949,51 @@ describe("the panel", () => {
     rig.container.remove();
   });
 
+  test("an open panel follows the document, and a closed one reads nothing", async () => {
+    let active = "scene-1";
+    const rig = mount({ activeDocId: () => active }, { versions: rows() });
+    try {
+      rig.history.documentChanged();
+      await settle();
+      expect(rig.calls).toEqual([]);
+      await rig.history.open();
+      rig.container.querySelector<HTMLButtonElement>(".history-compare")?.click();
+      await settle(12);
+      active = "scene-2";
+      rig.history.documentChanged();
+      expect(rig.container.querySelector<HTMLElement>("#history-diff")?.hidden).toBe(true);
+      await settle(12);
+      rig.container.querySelector<HTMLButtonElement>(".history-restore")?.click();
+      await settle(12);
+      expect(rig.calls).toContain("restore:scene-2:3:7");
+    } finally {
+      rig.destroy();
+    }
+  });
+
+  test("restoring what is already there leaves the open document alone", async () => {
+    const snapshots: SnapshotRow[] = [{ id: 5, label: "act one", created_at: NOW - DAY, documents: 12 }];
+    const rig = mount({
+      restore: async (_item, _version, baseRev) => ({ rev: baseRev, body: body("same") }),
+      restoreSnapshot: async () => ({ documents: 0, covered: 12 }),
+    }, { versions: rows(), snapshots });
+    try {
+      await rig.history.open();
+      rig.container.querySelector<HTMLButtonElement>(".history-restore")?.click();
+      await settle(12);
+      await rig.history.open();
+      for (let press = 0; press < 2; press++) {
+        rig.container.querySelector<HTMLButtonElement>(".snapshot-row")?.click();
+        await settle(12);
+      }
+      expect(rig.applied).toEqual([]);
+      expect(rig.calls).not.toContain("reload");
+      expect(rig.done).toHaveLength(2);
+    } finally {
+      rig.destroy();
+    }
+  });
+
   test("a refresh takes the open diff down with the rows it described", async () => {
     // `renderVersions` replaces the list's children, so the button that owned
     // the diff is destroyed. A region left up is then describing a comparison

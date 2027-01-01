@@ -1254,6 +1254,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // being actionable during the switch.
         sceneNotes?.clear();
         openSceneBinned = false;
+        history?.documentChanged();
         // EVERYTHING BELOW IS PROSE-ONLY. A timeline has no scene word
         // count, no comment anchors and no cast marks -- `sessionEditor`'s
         // own `onTimelineDoc` branch is what actually mounted it, and
@@ -3182,8 +3183,17 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const item_id = session?.activeDocId();
         const range = editor.selection();
         if (item_id === null || item_id === undefined || range.from >= range.to) return null;
-        const quote = editor.textIn(range.from, range.to);
-        return quote ? { item_id, from: range.from, to: range.to, quote } : null;
+        if (editor.textIn(range.from, range.to) === "") return null;
+        const passage = editor.trackRange(range.from, range.to);
+        return {
+          saved: () => {
+            const at = passage.current();
+            const doc_rev = flusher.revOf(item_id);
+            if (at === null || doc_rev === undefined || session?.activeDocId() !== item_id || flusher.saveState() !== "saved") return null;
+            return { item_id, doc_rev, ...at, quote: editor.textIn(at.from, at.to) };
+          },
+          release: () => passage.release(),
+        };
       },
       openPassage: async ({ anchor, anchor_stale }) =>
         anchor !== null && !anchor_stale && await selectSaved(anchor, anchor.doc_rev, anchor.quote),
@@ -3370,6 +3380,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     refreshProgress: () => {
       void wordCount?.refreshProject();
       scheduleCountRefresh();
+      void mirrorIndicator?.refresh();
     },
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;

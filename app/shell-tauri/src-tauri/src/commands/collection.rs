@@ -1,5 +1,5 @@
 use crate::{
-    collection, locked, open_project, open_project_mut, with_outline_generation, StoreState,
+    collection, locked, mirrored_change, open_project, with_outline_generation, MirrorDirty, StoreState,
 };
 use tauri::State;
 
@@ -19,7 +19,9 @@ pub(crate) fn story_get(
 
 #[command_boundary::command]
 pub(crate) fn story_save(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     generation: u64,
     id: String,
     title: String,
@@ -27,15 +29,9 @@ pub(crate) fn story_save(
     status: Option<String>,
     base_rev: i64,
 ) -> Result<(), String> {
-    let mut guard = locked(&state);
-    with_outline_generation(open_project_mut(&mut guard)?, generation, |project| {
-        collection::save(
-            &project.store,
-            &id,
-            &title,
-            &author,
-            status.as_deref(),
-            base_rev,
-        )
+    mirrored_change(&window, &state, &dirty, |project| {
+        with_outline_generation(project, generation, |project| {
+            collection::save(&project.store, &id, &title, &author, status.as_deref(), base_rev)
+        })
     })
 }

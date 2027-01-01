@@ -15,6 +15,11 @@ interface Link { id: string; source: Endpoint; target: Endpoint; source_caption:
   anchor: { item_id: string; doc_rev: number; from: number; to: number; quote: string } | null; anchor_stale: boolean }
 interface Cast { id: string; name: string; aliases: string[] }
 
+export interface PassageDraft {
+  saved(): NonNullable<Link["anchor"]> | null;
+  release(): void;
+}
+
 /** What an imported copy stores when the writer names no file type: the
  *  host requires one, and "some bytes" is the honest default. */
 const UNKNOWN_FILE_TYPE = "application/octet-stream";
@@ -55,7 +60,10 @@ export function createCraftPanel(deps: {
   selectedId(): string | null;
   drain(): Promise<void>;
   failed(): boolean;
-  anchor(): { item_id: string; from: number; to: number; quote: string } | null;
+  /** The selected passage, followed through later edits. `saved` answers where
+   *  it is in the document as the book now holds it, and null once it is gone
+   *  or the document on screen is ahead of the book. */
+  anchor(): PassageDraft | null;
   openPassage(link: Link): Promise<boolean>;
   openFinding(finding: ReportFinding): Promise<boolean>;
   onNotice(message: string): void;
@@ -303,27 +311,26 @@ export function createCraftPanel(deps: {
   async function createLink(): Promise<void> {
     const ticket = lifecycle;
     const draft = { source: endpoint(source.value), target: endpoint(target.value),
-      label: label.value, note: note.value, citation: citation.value,
-      anchor: anchor.checked ? deps.anchor() : null };
+      label: label.value, note: note.value, citation: citation.value };
+    const linked = anchor.checked;
+    const selected = linked ? deps.anchor() : null;
     const sent = typed(linkFields);
     addLink.disabled = true;
     try {
       let passage: Link["anchor"] = null;
-      if (anchor.checked) {
-        const selected = draft.anchor;
+      if (linked) {
         if (selected === null) throw new Error(t("craft.no-passage"));
         await deps.drain();
         if (!active(ticket)) return;
         if (deps.failed()) throw new Error(t("craft.unsaved"));
-        const saved = await deps.invoke("doc_load", { itemId: selected.item_id }) as { rev: number };
-        if (!active(ticket)) return;
-        passage = { ...selected, doc_rev: saved.rev };
+        passage = selected.saved();
+        if (passage === null) throw new Error(t("craft.passage-moved"));
       }
       if (!active(ticket)) return;
       await deps.invoke("knowledge_link_create", { generation: deps.generation, draft: { ...draft, anchor: passage } });
       addedLink = sent;
       if (active(ticket)) { status.textContent = t("craft.linked"); api.invalidateAll(); await refresh(); }
-    } catch (reason) { currentError(reason, ticket); } finally { addLink.disabled = false; }
+    } catch (reason) { currentError(reason, ticket); } finally { selected?.release(); addLink.disabled = false; }
   }
   function renderWatch(): void {
     watchList.replaceChildren();

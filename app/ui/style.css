@@ -7907,6 +7907,12 @@ body.chrome-hidden #editor .ProseMirror .cast-mark {
    Markdown, and painting it red would make an ordinary accept look like one the
    writer should not make. Weighted rather than tinted, so it is not colour
    alone -- the rule this stylesheet keeps everywhere. */
+.mirror-change-blocked {
+  margin-top: 6px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 .mirror-change-loss {
   margin-top: 6px;
   font-size: var(--text-sm);

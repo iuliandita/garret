@@ -33,7 +33,7 @@ function row(over: Partial<MirrorChangeRow> = {}): MirrorChangeRow {
     error: null,
     can_accept: true,
     store_underlined: 0,
-    file_hash: "h1",
+    blocked: null, seen: "h1",
     ...over,
   };
 }
@@ -476,7 +476,7 @@ describe("the change set panel", () => {
   });
 
   test("a row with nothing to lose says nothing", async () => {
-    const rig = mount([row({ store_underlined: 0, file_hash: "h1" })]);
+    const rig = mount([row({ store_underlined: 0, blocked: null, seen: "h1" })]);
     await rig.unit.setOpen(true);
     expect(items(rig)[0]?.querySelector(".mirror-change-loss")).toBeNull();
     rig.unit.destroy();
@@ -652,12 +652,21 @@ describe("the change set panel", () => {
   });
 
   test("an accept carries the hash of the file each row was read from", async () => {
-    const rig = mount([row({ file_hash: "shown" }), row({ id: "it-2", path: "b.md", state: "title", can_accept: false })]);
+    const rig = mount([row({ blocked: null, seen: "shown" }), row({ id: "it-2", path: "b.md", state: "title", can_accept: false })]);
     await rig.unit.setOpen(true);
     items(rig)[0]?.querySelector<HTMLButtonElement>("button.mirror-change-accept")?.click();
     await Promise.resolve();
     await Promise.resolve();
     expect(rig.seen).toEqual([{ "it-1": "shown" }]);
+    rig.unit.destroy();
+  });
+
+  test("words that cannot be taken say why", async () => {
+    const rig = mount([row({ can_accept: false, blocked: "no-document" }), row({ id: "it-2", path: "b.md" })]);
+    await rig.unit.setOpen(true);
+    expect(items(rig)[0]?.querySelector(".mirror-change-blocked")?.textContent).toContain("Parts and chapters");
+    expect(items(rig)[0]?.querySelector(".mirror-change-accept")).toBeNull();
+    expect(items(rig)[1]?.querySelector(".mirror-change-blocked")).toBeNull();
     rig.unit.destroy();
   });
 

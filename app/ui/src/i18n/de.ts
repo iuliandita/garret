@@ -374,6 +374,7 @@ export const DE = {
   "craft.restore": "Wiederherstellen",
   "craft.imported": "Recherchekopie importiert.",
   "craft.no-passage": "Wählen Sie zuerst eine Textstelle im offenen Dokument aus.",
+  "craft.passage-moved": "Die Textstelle hat sich geändert, bevor die Beziehung gespeichert war. Wählen Sie sie erneut aus.",
   "craft.unsaved": "Die letzten Änderungen konnten nicht gesichert werden.",
   "craft.linked": "Beziehung gespeichert.",
   "craft.coverage": "{documents} und {words} gelesen; {findings}.",
@@ -2187,6 +2188,8 @@ export const DE = {
   "mirror.changes.diff.region.full": "{intro} {summary}",
 
   // ---- taking a change into the book --------------------------------
+  "mirror.changes.blocked.no-document": "Teile und Kapitel haben in Ihrem Buch keinen eigenen Text, daher kann dieser nicht übernommen werden.",
+  "mirror.changes.blocked.unsupported": "Diese Szene enthält in Ihrem Buch Endnoten, Bilder oder Szenentrenner, die aus der Datei nicht zurückkommen. Die Wörter können daher nicht übernommen werden.",
   "mirror.changes.accept": "Diese Wörter übernehmen",
   "mirror.changes.accept.name": "Die Wörter der Datei in {title} übernehmen",
   "mirror.changes.accept.all.one": "Die Wörter aus 1 Datei übernehmen",
