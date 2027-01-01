@@ -1322,6 +1322,28 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
+  test("appearances saved from a closed panel leave the report out of date", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one") } }); const landed = gate();
+    const cast = [{ id: "m-ada", kind: "character", name: "Ada", summary: null, fields: [], aliases: [], picture_path: null, position: "0", rev: 1, deleted_at: null }];
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "cast_list") return cast;
+      if (cmd === "appearances_set") await landed.wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+      expect(document.getElementById("craft-report-outdated")).toBeNull();
+      mounted.menuActions.openAppearances(); await settle(); await settle();
+      one<HTMLInputElement>("#appears-list input").checked = true; one("#appears-save").click();
+      one("#appears-panel").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      landed.open(); await settle(); await settle();
+      expect(document.getElementById("craft-report-outdated")).not.toBeNull();
+    } finally { landed.open(); mounted.destroy(); clearBanners(); }
+  });
+
   test("a finding pressed while a place is looked up again wins over that place", async () => {
     shell(); const h = host({ bodies: { "scene-0": body("one one last last") }, walks: [walk(), walk()] });
     const outline = gate(); const check = gate(); let wait = false; let fail = false;
@@ -7476,6 +7498,25 @@ describe("mountProject: outline changes reach what is on screen", () => {
       document.querySelector<HTMLButtonElement>("#nav-context-story")!.click(); await settle();
     } };
   }
+
+  test("open panels about a row follow an undone state and a rename", async () => {
+    const { m } = await collection();
+    try {
+      m.navigator.selectById("chapter-0");
+      m.menuActions.openRevisionState(); await settle();
+      const pressed = (): string => document.querySelector<HTMLElement>('#state-panel [aria-pressed="true"]')!.dataset.stateValue!;
+      document.querySelector<HTMLButtonElement>('[data-state-value="revised"], [data-state-value="draft"]')!.click(); await settle();
+      expect(pressed()).not.toBe("");
+      await m.outline!.undo(); await settle();
+      expect(pressed()).toBe("");
+      m.menuActions.openSynopsis(); await settle();
+      await m.outline!.rename("chapter-0", "Two"); await settle();
+      expect(document.querySelector("#synopsis-status")!.textContent).toContain("Two");
+      m.menuActions.openAppearances(); await settle();
+      await m.outline!.rename("chapter-0", "Three"); await settle();
+      expect(document.querySelector("#appears-status")!.textContent).toContain("Three");
+    } finally { m.destroy(); }
+  });
 
   test("open story fields take over a title changed in the outline and can still be saved", async () => {
     const { m, state, field, open } = await collection();

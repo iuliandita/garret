@@ -82,6 +82,8 @@ export interface RevisionPanel {
   isOpen(): boolean;
   /** Another row is selected. Nothing to do while the panel is closed. */
   selectionChanged(): void;
+  /** The outline was read again: the same row may have another state or name. */
+  itemsChanged(): void;
   /** Whether a task or a pass has typing the store has not taken. */
   hasUnsaved(): boolean;
   /** Whether a planning change is on its way to the store. */
@@ -184,10 +186,14 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
    *  current. */
   let generation = 0;
   let paintedId: string | null = null;
+  /** What was last shown of the row, so that only a change repaints it. */
+  const shownOf = (row: SelectedRow | null): string => JSON.stringify([row?.id, row?.title, row?.state]);
+  let painted = "";
 
   function paint(message?: string): void {
     const row = deps.selected();
     paintedId = row?.id ?? null;
+    painted = shownOf(row);
     const current = row !== null && isRevisionState(row.state) ? row.state : "";
     for (const [value, button] of buttons) {
       // aria-pressed on every button rather than a class on the chosen one: the
@@ -266,6 +272,11 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
       if (destroyed || panel.hidden || (deps.selected()?.id ?? null) === paintedId) return;
       // An answer about the row that was left must not be read as this one's.
       generation += 1;
+      paint();
+      planning?.selectionChanged();
+    },
+    itemsChanged(): void {
+      if (destroyed || panel.hidden || shownOf(deps.selected()) === painted) return;
       paint();
       planning?.selectionChanged();
     },
@@ -650,10 +661,16 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
     passDraftVersion += 1;
     renderSelectors();
   }
+  function showAllPasses(): void {
+    confirmPass = null;
+    removePass.textContent = t("planning.pass-remove");
+    passSelect.value = "all";
+  }
   newPass.addEventListener("click", () => {
     if (passDraftDirty) { message.textContent = t("planning.discard-pass-first"); return; }
-    passSelect.value = "all";
+    showAllPasses();
     clearPass();
+    renderTasks();
     passName.focus();
   });
   discardPass.addEventListener("click", clearPass);
@@ -686,9 +703,11 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
       removePass.textContent = t("planning.pass-confirm-remove");
       return;
     }
-    confirmPass = null;
-    removePass.textContent = t("planning.pass-remove");
-    void mutate(() => api.deletePass(id), () => { passSelect.value = "all"; });
+    void mutate(() => api.deletePass(id), () => {
+      // Typed while the removal ran: the words stay, as a new pass.
+      if (passDraftDirty && passDraftId === id) { passDraftId = null; passDraftLabel = t("planning.pass-new"); }
+      showAllPasses();
+    });
   });
   return {
     refresh,

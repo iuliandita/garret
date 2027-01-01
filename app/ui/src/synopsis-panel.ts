@@ -65,6 +65,8 @@ export interface SynopsisPanel {
   /** Put it away without saving. Typing is kept for the next open. */
   close(): void;
   isOpen(): boolean;
+  /** The outline was read again: the row may have been renamed. */
+  itemsChanged(titleOf: (itemId: string) => string): void;
   /** A row with typing the store has not taken, or null. */
   unsavedItem(): string | null;
   saving(): boolean;
@@ -529,6 +531,11 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    itemsChanged(titleOf): void {
+      if (editing === null) return;
+      editing.title = titleOf(editing.id);
+      status.textContent = t("synopsis.about", { title: editing.title });
     },
     unsavedItem: () => editing !== null && unsaved() ? editing.id : drafts.keys().next().value ?? null,
     saving: () => saving.size > 0,

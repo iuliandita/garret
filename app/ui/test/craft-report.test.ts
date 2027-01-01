@@ -14,6 +14,19 @@ const body = (...paragraphs: { text: string; mark?: string }[][]): string => JSO
 });
 
 describe("bounded craft reports", () => {
+  test("dialogue is counted in time that grows with the text", () => {
+    const count = (times: number): [number, number] => {
+      const run = createCraftReport(options({ quote_convention: "ascii_double", max_words: 200_000, max_findings: 1 }));
+      const began = performance.now();
+      run.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text: '"hi," she said. "No one'.concat(' two" ').repeat(times) }]) });
+      return [run.finish().metrics.dialogue_words, performance.now() - began];
+    };
+    expect(count(3)[0]).toBe(12);
+    const [words, took] = count(16_000);
+    expect(words).toBe(64_000);
+    expect(took).toBeLessThan(2_000);
+  });
+
   test("reports adjacent words, nearby repeated phrases and exact UTF-16 positions across marks", () => {
     const run = createCraftReport(options());
     expect(run.add({ item_id: "s1", title: "Scene", rev: 7, body: body([

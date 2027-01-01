@@ -57,6 +57,17 @@ export function closeOnOutsideClick(
   return () => doc.removeEventListener("click", onDocumentClick, true);
 }
 
+/** Close a menu once the keyboard has moved on to something else. Its arrow and
+ *  Enter keys would otherwise answer beside whatever was opened over it. */
+export function closeOnFocusElsewhere(menu: HTMLElement, isOpen: () => boolean, close: () => void): () => void {
+  const doc = menu.ownerDocument;
+  const onFocusIn = (event: Event): void => {
+    if (isOpen() && !(event.target instanceof Node && menu.contains(event.target))) close();
+  };
+  doc.addEventListener("focusin", onFocusIn);
+  return () => doc.removeEventListener("focusin", onFocusIn);
+}
+
 const OWNERS = ["dialog", '[role="dialog"]', '[role="menu"]'].join(",");
 
 /** Whether an Escape heard on the document is for `panel`: not when the key

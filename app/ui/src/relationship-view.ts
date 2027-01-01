@@ -1,4 +1,5 @@
 import { compareText, formatNumber, plural, t } from "./i18n";
+import { wholeCharacters } from "./find-locate";
 
 export interface RelationshipEndpoint { kind: string; id: string }
 export interface RelationshipPoint extends RelationshipEndpoint { caption: string; available: boolean }
@@ -91,7 +92,7 @@ export function createRelationshipView(container: HTMLElement) {
       for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
       svg.append(node); return node;
     };
-    const clip = (value: string, room: number): string => value.length > room ? value.slice(0, room - 1).trimEnd() + "\u2026" : value;
+    const clip = (value: string, room: number): string => value.length > room ? value.slice(...wholeCharacters(value, 0, room - 1)).trimEnd() + "\u2026" : value;
     const lastY = FIRST + shown.length * ROW - ROW / 2;
     add("path", { class: "relationship-trunk", d: ["M", TRUNK, TOP, "V", lastY].join(" ") });
     add("circle", { class: "relationship-hub", cx: TRUNK, cy: TOP, r: 4 });

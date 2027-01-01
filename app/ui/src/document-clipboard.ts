@@ -1,10 +1,19 @@
 import { Fragment, Slice, type Node as PmNode } from "prosemirror-model";
 import { validDocumentShape } from "./document-format";
 
+/** One long run of the base64 alphabet, or lines of it all cut to one length.
+ *  A column of one-word paragraphs uses the same letters and is neither. */
+function base64Block(value: string): boolean {
+  if (value.length < 256 || !/^[A-Za-z0-9+/\r\n]+={0,2}$/.test(value)) return false;
+  const lines = value.split(/\r?\n/);
+  const width = lines[0]!.length;
+  return width >= 60 && lines.every((line, at) => at === lines.length - 1 || line.length === width);
+}
+
 function imagePayload(text: string): boolean {
   const value = text.trim();
   if (/^data:(?:image\/[^,\s]*,|[^,;\s]+;base64,)/i.test(value)) return true;
-  if (value.length >= 256 && /^[A-Za-z0-9+/\r\n]+={0,2}$/.test(value)) return true;
+  if (base64Block(value)) return true;
   if (!value.startsWith("<") || !/<(?:svg|img|picture)\b/i.test(value)) return false;
   return value.replace(/<svg\b[^>]*>[\s\S]*?<\/svg\s*>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, "").replace(/&nbsp;|&#160;/gi, "").trim() === "";

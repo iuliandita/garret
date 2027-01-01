@@ -199,12 +199,48 @@ describe("revision planning", () => {
       deleteTask: async (id) => { tasks.splice(tasks.findIndex((t) => t.id === id), 1); },
     };
     const rig = mount({ selected: () => selected, planning: api, ...over });
-    return { rig, passes, tasks, created, select: (row: SelectedRow | null) => { selected = row; },
+    return { rig, api, passes, tasks, created, select: (row: SelectedRow | null) => { selected = row; },
       fail: (value: boolean) => { fail = value; },
       deferCreate: () => { pendingCreate = new Promise<void>((resolve) => { releaseCreate = resolve; }); },
       releaseCreate: () => { releaseCreate?.(); pendingCreate = null; },
     };
   }
+
+  const press = (p: ReturnType<typeof planningRig>, label: string): void =>
+    [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")].find((b) => b.textContent === label)!.click();
+
+  test("a pass name typed while its pass is removed can be added as a new one", async () => {
+    let release = (): void => undefined; const gone = new Promise<void>((resolve) => { release = resolve; });
+    const p = planningRig(); const remove = p.api.deletePass;
+    p.api.deletePass = async (id) => { await gone; await remove(id); };
+    try {
+      p.rig.panel.open(); await settle();
+      const pass = p.rig.el().querySelector<HTMLSelectElement>("#planning-pass-filter")!;
+      pass.value = "7"; pass.dispatchEvent(new Event("change"));
+      press(p, "Remove pass"); press(p, "Confirm: keep tasks ungrouped");
+      const name = p.rig.el().querySelector<HTMLInputElement>("#planning-pass-name")!;
+      name.value = "Voice"; name.dispatchEvent(new Event("input"));
+      release(); await settle(); await settle();
+      expect(name.value).toBe("Voice");
+      press(p, "Add pass"); await settle();
+      expect(p.passes.map((row) => row.name)).toEqual(["Voice"]);
+    } finally { teardown(p.rig); }
+  });
+
+  test("New pass lists the tasks of every pass again", async () => {
+    const p = planningRig();
+    p.passes.push({ id: 9, name: "Voice", purpose: null, open_count: 1, done_count: 0 });
+    p.tasks.push({ ...p.tasks[0]!, id: 13, pass_id: 9 });
+    try {
+      p.rig.panel.open(); await settle();
+      const shown = (): number => p.rig.el().querySelectorAll(".planning-task").length;
+      const pass = p.rig.el().querySelector<HTMLSelectElement>("#planning-pass-filter")!;
+      pass.value = "7"; pass.dispatchEvent(new Event("change"));
+      expect(shown()).toBe(1);
+      press(p, "New pass");
+      expect([pass.value, shown()]).toEqual(["all", 2]);
+    } finally { teardown(p.rig); }
+  });
 
   test("a failed draft keeps its text and original item through selection and pass changes", async () => {
     const p = planningRig();

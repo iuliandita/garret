@@ -1,4 +1,5 @@
 import { isCompositionKey } from "./composition-key";
+import { closeOnFocusElsewhere } from "./dismiss-outside";
 import { formatNumber, plural, t } from "./i18n";
 import { createIcon } from "./icons";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
@@ -654,6 +655,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
   };
   document.addEventListener("keydown", onDocumentKey);
   document.addEventListener("click", onDocumentClick, true);
+  const stopFocusElsewhere = closeOnFocusElsewhere(menu.element, () => menu.isOpen(), closeMenu);
 
   // DRAG TO REORDER. Pointer events with capture on the grip, not HTML5
   // drag and drop: WebKitGTK's native drag starts a toolkit drag session that
@@ -852,6 +854,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       cancelDrag();
       document.removeEventListener("keydown", onDocumentKey);
       document.removeEventListener("click", onDocumentClick, true);
+      stopFocusElsewhere();
       menu.destroy();
       element.remove();
     },

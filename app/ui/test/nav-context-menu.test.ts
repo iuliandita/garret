@@ -90,6 +90,18 @@ function press(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
   return event;
 }
 
+test("the menu goes when the keyboard moves to something opened over it", () => {
+  const rig = mount(); const field = document.createElement("input"); document.body.append(field);
+  try {
+    rig.menu.open("scene-1", 10, 10);
+    expect(rig.menu.isOpen()).toBe(true);
+    field.focus();
+    expect(rig.menu.isOpen()).toBe(false);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(field);
+  } finally { field.remove(); teardown(rig); }
+});
+
 describe("what the menu offers", () => {
   test("eight items on a scene, in the order a writer builds a manuscript in", () => {
     // Synopsis... and Who appears here... joined the six, ABOVE Rename -

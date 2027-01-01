@@ -113,9 +113,9 @@ interface LostPassage {
   readonly step: number;
   readonly from: number;
   readonly to: number;
-  /** How far into the removed range it began, and how long that range was. */
-  readonly offset: number;
-  readonly size: number;
+  /** The whole range that went with it. */
+  readonly start: number;
+  readonly end: number;
 }
 
 export interface MapResult {
@@ -170,7 +170,7 @@ export function mapAnchors(
       if (from < to) map.forEach?.((start, end) => {
         if (start > from || end < to) return;
         taken = true;
-        lost.push({ id: anchor.id, step, from, to, offset: from - start, size: end - start });
+        lost.push({ id: anchor.id, step, from, to, start, end });
       });
       const end = map.map(to, -1);
       from = taken ? end : map.map(from, 1);
@@ -183,18 +183,35 @@ export function mapAnchors(
 
 const passageText = (doc: PmNode, from: number, to: number): string => doc.textBetween(from, to, "\n", "\ufffc");
 
+/** Where the first text, note or other inline content of a range stands. The
+ *  paragraphs around it may have been opened or closed on the way to another
+ *  place; from there on a dropped range is laid out as it was. */
+function firstInline(doc: PmNode, from: number, to: number): number | null {
+  let found: number | null = null;
+  doc.nodesBetween(from, to, (node, pos) => {
+    if (found === null && node.isInline) found = Math.max(pos, from);
+    return found === null;
+  });
+  return found;
+}
+
 /** Put a note back on a passage that this drop took out and set down again. */
 function followDropped(tr: Transaction, result: MapResult): readonly CommentAnchor[] {
   const back = new Map<number, { from: number; to: number }>();
   for (const passage of result.lost) {
-    const text = passageText(tr.docs[passage.step]!, passage.from, passage.to);
+    const source = tr.docs[passage.step]!;
+    const text = passageText(source, passage.from, passage.to);
+    const taken = firstInline(source, passage.start, passage.end);
+    if (taken === null) continue;
     for (const [step, map] of tr.mapping.maps.entries()) {
       if (step <= passage.step) continue;
       map.forEach((_start, _end, start, end) => {
-        const from = start + passage.offset;
+        const after = tr.docs[step + 1] ?? tr.doc;
+        const given = firstInline(after, start, end);
+        if (given === null) return;
+        const from = given + passage.from - taken;
         const to = from + passage.to - passage.from;
-        if (end - start !== passage.size) return;
-        if (passageText(tr.docs[step + 1] ?? tr.doc, from, to) !== text) return;
+        if (from < start || to > end || passageText(after, from, to) !== text) return;
         const placed = mapAnchors([{ id: passage.id, from, to, resolved: false }], new Mapping(tr.mapping.maps.slice(step + 1))).anchors[0]!;
         if (!isOrphaned(placed)) back.set(passage.id, { from: placed.from, to: placed.to });
       });

@@ -319,6 +319,21 @@ describe("a passage that is dragged or replaced", () => {
     r.end();
   });
 
+  test("the note goes with whole paragraphs dropped into another one", () => {
+    const mount = document.createElement("div"); document.body.append(mount);
+    const editor = createEditor(mount, { kind: "blocks", blocks: ["abc", "DEF", "xyz"].map((text) => ({ type: "paragraph" as const, text })) });
+    try {
+      editor.setCommentAnchors([{ id: 1, from: 6, to: 9, resolved: false }]);
+      const on = (): string => { const at = editor.commentAnchors()[0]!; return editor.textIn(at.from, at.to); };
+      expect(on()).toBe("DEF");
+      drag(mount, editor, 1, 11, 12);
+      expect(editor.serialize()).toContain("xabc");
+      expect(on()).toBe("DEF");
+      editor.undo(); expect([on(), editor.commentAnchors()[0]!.from]).toEqual(["DEF", 6]);
+      editor.redo(); expect([on(), editor.commentAnchors()[0]!.from]).toEqual(["DEF", 7]);
+    } finally { editor.destroy(); mount.remove(); }
+  });
+
   test.each([7, 9, 11])("text dropped where it came from (%i) is not an edit", (at) => {
     const r = mounted([[1, 7, 11]]);
     drag(r.mount, r.editor, 7, 11, at);

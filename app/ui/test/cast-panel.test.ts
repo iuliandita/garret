@@ -350,6 +350,18 @@ describe("the cast panel", () => {
     expect(el<HTMLButtonElement>("cast-new").disabled).toBe(true);
   });
 
+  test("a second press for the same entry adds nothing, another name still does", async () => {
+    const r = rig();
+    await r.panel.open();
+    const add = (name: string): void => { type(el<HTMLInputElement>("cast-new-name"), name); el<HTMLButtonElement>("cast-new").click(); };
+    add("Ann"); add("Ann"); add("Ben");
+    await settle();
+    expect(r.creates.map((made) => made.name)).toEqual(["Ann", "Ben"]);
+    // Two people may share a name when that is what is asked for.
+    add("Ann"); await settle();
+    expect(r.creates).toHaveLength(3);
+  });
+
   test("adding one sends the kind and the name and selects what came back", async () => {
     const r = rig();
     await r.panel.open();

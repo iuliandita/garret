@@ -54,6 +54,20 @@ test.each([
   } finally { editor.destroy(); mount.remove(); }
 });
 
+test("a long column of one-word paragraphs pastes", () => {
+  for (const break_ of ["\n", "\n\n", "\r\n"]) {
+    const text = Array.from({ length: 60 }, (_, at) => at % 2 ? "December" : "November").join(break_);
+    const mount = document.createElement("div"); document.body.append(mount);
+    let refused = 0;
+    const editor = createEditor(mount, { kind: "blocks", blocks: [] }, { onClipboardRefused: () => refused++ });
+    try {
+      send(mount, "paste", transfer(text));
+      expect(refused).toBe(0);
+      expect(editor.serialize().split("December")).toHaveLength(31);
+    } finally { editor.destroy(); mount.remove(); }
+  }
+});
+
 test("ordinary long prose still pastes, including rich text offering an image", () => {
   const text = "The writer kept 12 pages, and revised the next chapter. ".repeat(4096).trim();
   for (const rich of [false, true]) {

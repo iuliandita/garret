@@ -1083,6 +1083,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     return true;
   }
 
+  const adding = new Set<string>();
+
   function onNew(): void {
     const wanted = newName.value.trim();
     if (wanted === "") {
@@ -1094,10 +1096,14 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       deps.onNotice(t("cast.error.no-name"));
       return;
     }
+    const chosen = newKind.value;
+    // A second press for the entry that is on its way.
+    const entry = JSON.stringify([chosen, wanted]);
+    if (adding.has(entry)) return;
+    adding.add(entry);
     disarm();
     generation += 1;
     const mine = generation;
-    const chosen = newKind.value;
     void deps
       .create(chosen, wanted)
       .then(async (made) => {
@@ -1120,7 +1126,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       .catch((err: unknown) => {
         if (destroyed || mine !== generation) return;
         deps.onNotice(t("cast.error.create", { error: String(err) }));
-      });
+      })
+      .finally(() => adding.delete(entry));
   }
 
   function onSave(): void {
