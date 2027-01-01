@@ -249,11 +249,17 @@ impl InlineMarkdown {
         for piece in self.pieces {
             match piece {
                 Piece::Text { text, strong, em } if strong || em => {
-                    let core = text.trim();
-                    let start = text.len() - text.trim_start().len();
-                    out.text(&text[..start], false, false);
-                    out.text(core, strong, em);
-                    out.text(&text[start + core.len()..], false, false);
+                    // An empty line ends the paragraph, and with it any mark.
+                    let mut rest = text.as_str();
+                    while !rest.is_empty() {
+                        let part = &rest[..empty_line(rest).unwrap_or(rest.len())];
+                        rest = &rest[part.len()..];
+                        let core = part.trim();
+                        let start = part.len() - part.trim_start().len();
+                        out.text(&part[..start], false, false);
+                        out.text(core, strong, em);
+                        out.text(&part[start + core.len()..], false, false);
+                    }
                 }
                 Piece::Text { text, strong, em } => out.text(&text, strong, em),
                 Piece::Raw(markup) => out.raw(markup),
@@ -266,7 +272,7 @@ impl InlineMarkdown {
         let pieces = self.spaces_outside().pieces;
         let marked = |piece: Option<&Piece>| matches!(piece, Some(Piece::Text { strong, em, .. }) if *strong || *em);
         let mut out = String::new();
-        let (mut alternate, mut turn) = ([ASTERISK, ASTERISK], 0);
+        let (mut joint, mut turn) = (None, 0);
         for (at, piece) in pieces.iter().enumerate() {
             let (text, strong, em) = match piece {
                 Piece::Raw(markup) => {
@@ -281,10 +287,10 @@ impl InlineMarkdown {
             let escaped = escape(text, line_start);
             if !strong && !em {
                 // `[^1]:` at the start of a line DEFINES a note.
-                let line = out.rsplit('\n').next().unwrap_or("");
                 if text.starts_with(':')
                     && at > 0
-                    && matches!(&pieces[at - 1], Piece::Raw(markup) if markup.as_str() == line.trim_start())
+                    && matches!(&pieces[at - 1], Piece::Raw(markup)
+                        if markup.as_str() == out.rsplit('\n').next().unwrap_or("").trim_start())
                 {
                     out.push('\\');
                 }
@@ -294,10 +300,18 @@ impl InlineMarkdown {
             // Two marked runs that touch take different delimiters, because
             // `*a***b**` is one run of three that the importer does not pair.
             if at == 0 || !marked(pieces.get(at - 1)) {
-                alternate = touching_delimiters(&pieces[at..], &out, marked);
+                joint = plain_joint(&pieces[at..], &out, marked);
                 turn = 0;
             }
-            let delimiter = alternate[turn % 2];
+            let from_joint = match joint {
+                Some(Joint::Everywhere) => 0,
+                Some(Joint::After(last)) if turn > last => turn - last - 1,
+                _ => turn,
+            };
+            let delimiter = match (from_joint % 2, joint) {
+                (0, Some(Joint::Reversed)) | (1, None | Some(Joint::After(_))) => UNDERSCORE,
+                _ => ASTERISK,
+            };
             turn += 1;
             let wrap = delimiter.repeat(usize::from(em) + 2 * usize::from(strong));
             out.push_str(&wrap);
@@ -311,20 +325,49 @@ impl InlineMarkdown {
 const ASTERISK: &str = "*";
 const UNDERSCORE: &str = "_";
 
-/// The delimiters the touching marked runs at the front of `pieces` take in
-/// turn. `_` cannot open or close against a letter, so an even number of runs
-/// has it on the end that meets none. With letters at both ends there is no such
-/// end; `*` throughout is then still what a CommonMark reader understands.
-fn touching_delimiters(pieces: &[Piece], before: &str, marked: impl Fn(Option<&Piece>) -> bool) -> [&'static str; 2] {
+/// Where an empty line begins after the first text of `text`: the end of the
+/// part before it, its line breaks included.
+fn empty_line(text: &str) -> Option<usize> {
+    let core = text.len() - text.trim_start().len();
+    let mut line = None;
+    for (at, c) in text[core..].char_indices() {
+        match c {
+            '\n' if line.is_some() => return Some(core + at + 1),
+            '\n' => line = Some(at),
+            c if c.is_whitespace() => {}
+            _ => line = None,
+        }
+    }
+    None
+}
+
+/// How touching marked runs depart from `*`, `_`, `*`, ... in turn.
+#[derive(Clone, Copy)]
+enum Joint {
+    /// They start with `_` instead.
+    Reversed,
+    /// This run and the next both take `*`: see `import::Closers`.
+    After(usize),
+    /// All take `*`. What a CommonMark reader still understands.
+    Everywhere,
+}
+
+/// `_` cannot open or close against a letter, so an even number of runs has it
+/// on the end that meets none. With letters at both ends there is no such end,
+/// and an italic and a bold one have to meet on one run of three.
+fn plain_joint(pieces: &[Piece], before: &str, marked: impl Fn(Option<&Piece>) -> bool) -> Option<Joint> {
     let run = pieces.iter().take_while(|piece| marked(Some(piece))).count();
     let letter_before = before.chars().next_back().is_some_and(char::is_alphanumeric);
     let letter_after = matches!(pieces.get(run), Some(Piece::Text { text, .. })
         if text.chars().next().is_some_and(char::is_alphanumeric));
-    match (run % 2 == 0 && letter_after, letter_before) {
-        (false, _) => [ASTERISK, UNDERSCORE],
-        (true, false) => [UNDERSCORE, ASTERISK],
-        (true, true) => [ASTERISK, ASTERISK],
+    if run % 2 == 1 || !letter_after {
+        return None;
     }
+    if !letter_before {
+        return Some(Joint::Reversed);
+    }
+    let single = |piece: &Piece| matches!(piece, Piece::Text { strong, em, .. } if strong != em);
+    (0..run).step_by(2).find(|&at| single(&pieces[at]) && single(&pieces[at + 1])).map(Joint::After).or(Some(Joint::Everywhere))
 }
 
 /// Which of `strong` and `em` the node carries. Marks are a SET on a text node,

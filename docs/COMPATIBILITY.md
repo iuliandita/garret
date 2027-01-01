@@ -275,11 +275,12 @@ before anything is written. PDF proofs are made on Linux and Windows only; on
 macOS the app says so before asking for a file name. On Windows they need the
 app window, so the command line refuses them.
 
-New pen names get an id with a random ending, and a book stays tied to its pen
-name only when the name or a later edit of it still matches, so a name added
-after another was removed is checked as a different person. The pen name check
-also covers the rights and imprint lines an export writes. Existing pen names
-and books keep their ids.
+New pen names get an id with a random ending, so no later pen name can take the
+id of a removed one. Older ids could be reused, so a book pinned to one is tied
+to its pen name only while the name, its sort form or an alias still matches.
+After renaming such a pen name, pin the book again or add the old name as an
+alias; until then the check reports the new name. The pen name check also covers
+the rights and imprint lines an export writes. Existing ids are not changed.
 
 Prepared DOCX publication uses the shared plan for native endnotes, scoped
 numbering, inline pictures, captions, alternative text, and scene breaks. Legacy

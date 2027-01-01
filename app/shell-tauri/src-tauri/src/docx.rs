@@ -21,7 +21,7 @@
 // table for the same reason `MARKDOWN_FIELDS` is empty -- there is nowhere in
 // this file identity metadata goes.
 
-use crate::epub::{xml_escape, zip, zip_checked, Entry};
+use crate::epub::{xml_escape, zip_checked, Entry};
 use crate::export::{heading_level, Book, Format, Manuscript};
 use std::collections::HashMap;
 
@@ -41,7 +41,7 @@ pub(crate) fn render_planned(
 ) -> Result<Manuscript, String> {
     match plan.filter(|plan| plan.has_new) {
         Some(plan) => publication::render(book, bodies, lang, plan),
-        None => Ok(render(book, bodies, lang)),
+        None => render_plain(book, bodies, lang),
     }
 }
 
@@ -347,13 +347,13 @@ fn document_xml(book: &Book, bodies: &HashMap<String, String>) -> String {
     )
 }
 
-/// The whole book as an OOXML package: STORED entries through `epub::zip`,
+/// The whole book as an OOXML package: STORED entries through `zip_checked`,
 /// which is valid for a DOCX exactly as it is for an EPUB. ORDER IS FIXED --
 /// `[Content_Types].xml` first, the two relationship parts, then the two
 /// document parts -- and pinned by a test, though nothing in the OOXML spec
 /// requires it; a fixed order is what makes two exports of an unchanged book
 /// diff cleanly, the reason `epub::zip`'s own order is load-bearing.
-pub fn render(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Manuscript {
+fn render_plain(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Result<Manuscript, String> {
     let entries = [
         Entry::text("[Content_Types].xml", &content_types_xml()),
         Entry::text("_rels/.rels", &package_rels_xml()),
@@ -361,16 +361,21 @@ pub fn render(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Manu
         Entry::text("word/styles.xml", &styles_xml(lang)),
         Entry::text("word/document.xml", &document_xml(book, bodies)),
     ];
-    Manuscript {
+    Ok(Manuscript {
         assets: Default::default(),
-        bytes: zip(&entries),
+        bytes: zip_checked(&entries)?,
         format: Format::Docx,
         // CARRIED, NOT DROPPED. Word has a real `<w:u>` and `run_xml` above
         // emits it on every underlined run, so this is a measurement and not
         // a default -- the same nought `epub::manuscript` reports and for
         // the same reason.
         underlined_runs: 0,
-    }
+    })
+}
+
+#[cfg(test)]
+pub fn render(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Manuscript {
+    render_plain(book, bodies, lang).unwrap()
 }
 
 /// The `(pStyle, text)` of every STYLED paragraph in `document.xml`, in

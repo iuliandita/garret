@@ -206,7 +206,7 @@ pub fn new_id(vault: &Vault) -> String {
         let number = format!("i{n}");
         if !vault.identities.iter().any(|i| i.id.split('-').next() == Some(number.as_str())) {
             let random = uuid::Uuid::now_v7().simple().to_string();
-            return format!("{number}-{}", &random[random.len() - 8..]);
+            return format!("{number}-{}", &random[random.len() - 16..]);
         }
         n += 1;
     }
@@ -652,18 +652,22 @@ pub struct PlanningText {
 
 /// Whether `identity` is the one this pin was taken from.
 ///
-/// The id is not enough: older builds reused the id of a removed pen name. At
-/// the pinned `rev` or below, the same id under another name is another person;
-/// above it, the writer may simply have renamed themselves.
+/// An id with a random tail says so by itself. A bare `i1` is from a build that
+/// gave a removed pen name's id to the next one, so there the name has to match
+/// as well. Nothing stored tells a rename from a reuse, and the check must not
+/// guess in favor of printing a name: a pen name renamed since is then reported
+/// until the book is pinned to it again, or the old name is added as an alias.
 fn is_pinned(pin: &Pin, identity: &Identity, clean: impl Fn(&str) -> String) -> bool {
+    let counted = identity.id.strip_prefix('i').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
     let same_name = || {
         let pinned = fold_name(&clean(&pin.public.name)).0;
-        [&identity.public.name, &identity.public.sort_name]
-            .into_iter()
-            .chain(identity.aliases.iter())
-            .any(|name| fold_name(&clean(name)).0 == pinned)
+        !pinned.is_empty()
+            && [&identity.public.name, &identity.public.sort_name]
+                .into_iter()
+                .chain(identity.aliases.iter())
+                .any(|name| fold_name(&clean(name)).0 == pinned)
     };
-    identity.id == pin.identity_id && (identity.rev > pin.rev || same_name())
+    identity.id == pin.identity_id && (!counted || same_name())
 }
 
 /// Which strings count as another identity's name.
@@ -1349,18 +1353,22 @@ mod tests {
     #[test]
     fn a_reused_id_does_not_make_another_name_the_books_own() {
         // Builds that counted ids gave a new pen name the one of a removed one.
-        let pin = pin_of(&identity("i1", "Ada Vane"), 10);
-        let vault = |rev: u64, name: &str, alias: Option<&str>| {
-            let mut one = identity("i1", name);
+        let found = |id: &str, pinned: &str, name: &str, alias: Option<&str>, rev: u64| {
+            let mut one = identity(id, name);
             one.rev = rev;
             one.aliases.extend(alias.map(str::to_string));
-            Vault { version: VAULT_VERSION, identities: vec![one] }
+            let vault = Vault { version: VAULT_VERSION, identities: vec![one] };
+            needles(&vault, Some(&pin_of(&identity(id, pinned), 10)))
         };
-        assert_eq!(needles(&vault(1, "Bram Kell", None), Some(&pin)), ["Bram Kell"]);
-        assert!(needles(&vault(1, "Ada Vane", None), Some(&pin)).is_empty());
-        // Renamed by the writer since: still the same person.
-        assert!(needles(&vault(2, "Ada Lane", None), Some(&pin)).is_empty());
-        assert!(needles(&vault(1, "Ada Lane", Some("Ada Vane")), Some(&pin)).is_empty());
+        for rev in [1, 2] {
+            assert_eq!(found("i1", "Ada Vane", "Bram Kell", None, rev), ["Bram Kell"]);
+            assert_eq!(found("i1", "", "Bram Kell", None, rev), ["Bram Kell"]);
+            assert!(found("i1", "Ada Vane", "Ada Vane", None, rev).is_empty());
+            assert!(found("i1", "Ada Vane", "Ada Lane", Some("Ada Vane"), rev).is_empty());
+            // An id that is never reused names one person, whatever they are
+            // called now and whichever of the two copies is older.
+            assert!(found("i1-77b9dd9c77b9dd9c", "Ada Vane", "Ada Lane", None, rev).is_empty());
+        }
     }
 
     #[test]

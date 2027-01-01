@@ -569,6 +569,7 @@ struct RunOut {
 struct NoteBody {
     body: String,
     formatted: bool,
+    guides: u64,
     drawings: bool,
     paragraphs: usize,
 }
@@ -581,7 +582,7 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
         match name.as_str() {
             "del" | "moveFrom" | "footnoteRef" | "endnoteRef" => {},
             "ruby" => {
-                result.formatted = true;
+                result.guides += 1;
                 for child in children {
                     if matches!(child, Node::Element { name, .. } if name == "rubyBase") {
                         flatten_note(std::slice::from_ref(child), result);
@@ -636,7 +637,7 @@ fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
                 Some(_) => return Err(format!("{part}: unsupported note type")),
             }
             let Some(id) = attr_val(attrs, "id") else { return Err(format!("{part}: note without ID")); };
-            let mut note = NoteBody { body: String::new(), formatted: false, drawings: false, paragraphs: 0 };
+            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0 };
             flatten_note(children, &mut note);
             if note.body.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES {
                 return Err(format!("{part}: note {id} exceeds the plain-text note limit"));
@@ -773,6 +774,7 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                             let key = (n2.clone(), attr_val(attrs, "id").unwrap_or("").to_string());
                             let body = if let Some(note) = notes.get(&key) {
                                 losses.note_formatting += u64::from(note.formatted);
+                                losses.phonetic_guides += note.guides;
                                 losses.note_drawings += u64::from(note.drawings);
                                 note.body.clone()
                             } else {
@@ -900,6 +902,8 @@ struct ParaClass {
     /// The paragraph's text whether or not it is a list, None when it holds a
     /// note. A collection's contents page is ordinary paragraphs.
     plain: Option<String>,
+    /// Whether none of its text carries a mark. A generated page has none.
+    unmarked: bool,
 }
 
 /// The style `docx::publication` gives an explicit scene break, by name: the
@@ -940,11 +944,12 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
     walk_para_content(children, &mut runs, losses, notes);
     settle_page_breaks(&mut runs);
     let merged = merge_runs(runs);
+    let unmarked = merged.iter().all(|run| !(run.strong || run.em || run.underline));
     let plain = merged.iter().all(|run| run.note.is_none()).then(|| plain_text(&merged));
     // The break is a node only a document with owned notes can hold; the older
     // policy keeps the asterisks.
     if notes.is_some() && plain.as_deref().is_some_and(|text| is_scene_break(style_id.as_deref(), styles, text)) {
-        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, plain: None };
+        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, plain: None, unmarked };
     }
     match kind {
         Some(_) => ParaClass {
@@ -956,6 +961,7 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             prose: notes.and_then(|_| build_pm_paragraph(&merged.iter().filter(|run| run.note.is_some()).cloned().collect::<Vec<_>>())),
             list_text: None,
             plain: None,
+            unmarked,
         },
         None => ParaClass {
             kind: None,
@@ -963,6 +969,7 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             prose: build_pm_paragraph(&merged),
             list_text: plain.clone().filter(|_| is_list),
             plain,
+            unmarked,
         },
     }
 }
@@ -1022,6 +1029,8 @@ struct DocxSection {
     /// The texts of every paragraph, list or not. None once one holds a note,
     /// a scene break or the heading's own prose.
     plain_entries: Option<Vec<String>>,
+    /// The first paragraph's text, where a story's author stands.
+    opening: Option<String>,
 }
 
 fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
@@ -1031,6 +1040,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
         paragraphs: Vec::new(),
         list_entries: Some(Vec::new()),
         plain_entries: Some(Vec::new()),
+        opening: None,
     }];
     for p in paras {
         match p.kind {
@@ -1040,6 +1050,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                 // A heading's own prose is its notes: written, not generated.
                 list_entries: p.prose.is_none().then(Vec::new),
                 plain_entries: p.prose.is_none().then(Vec::new),
+                opening: None,
                 paragraphs: p.prose.into_iter().collect(),
             }),
             None => {
@@ -1050,8 +1061,9 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                         (Some(entries), Some(text)) => entries.push(text),
                         (entries, _) => *entries = None,
                     }
+                    if last.paragraphs.len() == 1 { last.opening = p.plain.clone(); }
                     match (&mut last.plain_entries, p.plain) {
-                        (Some(entries), Some(text)) => entries.push(text),
+                        (Some(entries), Some(text)) if p.unmarked => entries.push(text),
                         (entries, _) => *entries = None,
                     }
                 }
@@ -1076,13 +1088,14 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
 /// A collection's page lists only some of the headings, as ordinary paragraphs,
 /// so it is found by `import::is_collection_contents` instead.
 fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses) -> Option<String> {
-    let headings: Vec<Option<(usize, String)>> = sections.iter().map(|s| {
+    let headings: Vec<Option<(usize, String, Option<String>)>> = sections.iter().map(|s| {
         let level = match s.kind? { HeadingKind::Title => 0, HeadingKind::Level(level) => level };
-        Some((level, s.heading_text.clone()?))
+        Some((level, s.heading_text.clone()?, s.opening.clone()))
     }).collect();
     let collection = sections.iter().enumerate().skip(1).take(2).position(|(at, s)| {
         s.plain_entries.as_deref().is_some_and(|entries| {
-            let following: Vec<(usize, &str)> = headings[at + 1..].iter().flatten().map(|(level, text)| (*level, text.as_str())).collect();
+            let following: Vec<import::Following> = headings[at + 1..].iter().flatten()
+                .map(|(level, text, opening)| import::Following { level: *level, text, opening: opening.as_deref() }).collect();
             s.heading_text.as_deref().is_some_and(|title| import::is_collection_contents(title, entries, &following))
         })
     });
@@ -1457,6 +1470,28 @@ mod tests {
             <w:p><w:r><w:t>one</w:t><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/><w:t>two</w:t></w:r></w:p>"#), None), "stem").unwrap();
         assert_eq!(crate::store::document_text(out.imported.items[0].body.as_ref().unwrap()).as_deref(), Some("To Tokyo! one two"));
         assert_eq!(out.losses, Losses { phonetic_guides: 1, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_phonetic_guide_in_a_note_is_counted_as_one() {
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:ruby><w:rt><w:r><w:t>toukyou</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>Tokyo</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p></w:footnote></w:footnotes>"#);
+        let bytes = crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &doc(r#"<w:p><w:r><w:t>See</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#)),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]);
+        let out = parse(&bytes, "stem").unwrap();
+        assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "Tokyo");
+        assert_eq!(out.losses, Losses { phonetic_guides: 1, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_scene_named_contents_is_not_mistaken_for_the_generated_page() {
+        let heading = |text: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        for run in ["<w:r><w:rPr><w:i/></w:rPr><w:t>Water</w:t></w:r>", "<w:r><w:t>Water (boil before drinking)</w:t></w:r>"] {
+            let out = parse(&package(&doc(&format!("{}<w:p>{run}</w:p>{}<w:p><w:r><w:t>Drink.</w:t></w:r></w:p>", heading("Contents"), heading("Water"))), None), "stem").unwrap();
+            assert_eq!(out.imported.derived_contents, None);
+            assert_eq!(out.imported.items.len(), 2);
+        }
     }
 
     #[test]
@@ -2038,7 +2073,7 @@ mod tests {
                 {"type": "text", "text": "First\nSecond"}
             ])
         );
-        let mut note = NoteBody { body: String::new(), formatted: false, drawings: false, paragraphs: 0 };
+        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0 };
         let nodes = build_tree("<w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t><w:cr/><w:t>end</w:t></w:r></w:p>").unwrap();
         flatten_note(&nodes, &mut note);
         assert_eq!(note.body, "co\u{2011}op\nend");
