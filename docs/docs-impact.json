@@ -15,46 +15,38 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
       "source_sha256": "f3caae385b96b492d161e2f90d8b16832477a9fb2fd10b5b0a0d381e96cc663d"
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
-      "source_sha256": "587781fdab60076b1c17de41afcb09681d0ef34a4a7f15a679b40c1183ac6e17"
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "source_sha256": "150393b35fba97112e39d50d1a8a07b0f14629e37b99bb6ba91f8d34c402d67b"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
-      "source_sha256": "80b092e484ee6ea7bd7ee740ebc68919414c85209e48097fdd5d7d977cf3a92e"
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "source_sha256": "3501fcc5b6ec861436e4841f5674e0dd18ea680e2ac9bb384a3163e052a67b5c"
     },
     "native-packaging": {
       "breaking": "none",
@@ -66,24 +58,18 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
       "source_sha256": "3e501eb93189f0e6bb68f14aacdf818a776c7015069d3c0e1153f4c819c033bf"
     },
     "schema": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "docs": {},
+      "migration": "",
+      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
+      "note": "focus, wording and language fixes, nothing the docs describe differently",
       "source_sha256": "aed8820cef9139a6052133b19f6bd2584febb27403c600ec48aa67dddca14cfc"
     }
   },
