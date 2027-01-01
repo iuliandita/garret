@@ -27,6 +27,9 @@ export interface ProofPageSetupDeps {
 export interface ProofPageSetup {
   show(): Promise<void>;
   hide(): void;
+  /** A change is being written, also after the controls were hidden. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -93,6 +96,7 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
   let generation = 0;
   let saving = false;
   let pendingSave: Promise<void> = Promise.resolve();
+  let writes = 0;
   let current: BookDesign | null = null;
   let view: BookDesignView | null = null;
   const disable = (value: boolean): void => {
@@ -119,6 +123,7 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
   const save = async (change: (design: BookDesign) => BookDesign): Promise<void> => {
     if (destroyed || group.hidden || saving || current === null || view === null) return;
     saving = true; disable(true);
+    writes += 1;
     const mine = generation;
     try {
       const latest = await deps.readDesign();
@@ -134,6 +139,7 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
       if (mine === generation) paint(true);
       deps.onNotice(t("proof.setup.error", { error: messageOf(error) }));
     } finally {
+      writes -= 1;
       if (!destroyed && mine === generation) { saving = false; disable(false); }
     }
   };
@@ -193,6 +199,8 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
       } catch (error) { if (!destroyed && mine === generation) { clear(); deps.onNotice(t("proof.setup.error", { error: messageOf(error) })); } }
     },
     hide(): void { generation += 1; clear(); group.hidden = true; },
+    saving: () => writes > 0,
+    settled: () => pendingSave,
     destroy(): void { destroyed = true; stopUnitSync(); generation += 1; clear(); group.remove(); },
   };
 }

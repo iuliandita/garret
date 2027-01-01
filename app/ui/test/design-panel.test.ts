@@ -56,6 +56,7 @@ interface Options {
   exportDesign?: () => Promise<string | null>;
   previewDesign?: () => Promise<DesignTransferPreview | null>;
   applyDesign?: (token: string) => Promise<DesignTransferPreview>;
+  onSaved?: () => void;
   onApplied?: () => void;
 }
 
@@ -82,6 +83,7 @@ function mount(options: Options = {}): Rig {
     exportDesign: () => options.exportDesign?.() ?? Promise.resolve(null),
     previewDesign: () => options.previewDesign?.() ?? Promise.resolve(null),
     applyDesign: (token) => options.applyDesign?.(token) ?? Promise.reject(new Error("no design preview")),
+    onSaved: options.onSaved,
     onApplied: options.onApplied,
     onDone: (message) => dones.push(message),
     onNotice: (m) => notices.push(m),
@@ -279,6 +281,34 @@ describe("the book design panel", () => {
     const readout = rig.el("design-page-readout")?.textContent ?? "";
     expect(readout).toContain("160");
     expect(readout).toContain("240");
+  });
+
+  test("a custom size from an applied design is named in the selector, and gone once replaced", async () => {
+    let stored = FICTION;
+    const preview: DesignTransferPreview = { source: "salvage", token: "t", changes: [{ field: "page", before: "a", after: "b" }], skipped: [] };
+    const rig = mount({ read: async () => view(stored), previewDesign: async () => preview,
+      applyDesign: async () => { stored = { ...FICTION, page: { width_um: 160_000, height_um: 240_000, name: null } }; return preview; } });
+    await rig.panel.open();
+    const select = rig.el("design-page-select") as HTMLSelectElement;
+    const first = (): string => select.options[0]!.value;
+    expect(first()).toBe("digest");
+    for (const step of ["preview", "apply"]) {
+      rig.container.querySelector<HTMLButtonElement>(`[data-design-transfer='${step}']`)!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect([select.value, first(), select.selectedOptions[0]?.textContent?.includes("160")]).toEqual(["", "", true]);
+    select.value = "a5"; select.dispatchEvent(new Event("change"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([select.value, first()]).toEqual(["a5", "digest"]);
+  });
+
+  test("a saved change is reported, a refused one is not", async () => {
+    let saved = 0; let refuse = true;
+    const rig = mount({ onSaved: () => { saved += 1; }, write: async (design) => { if (refuse) throw new Error("full"); return design; } });
+    await rig.panel.open();
+    const pick = async (): Promise<void> => { rig.button("font", "EB Garamond").click(); await new Promise((resolve) => setTimeout(resolve, 0)); };
+    await pick(); expect(saved).toBe(0);
+    refuse = false; await pick(); expect(saved).toBe(1);
   });
 
   test("a design that is not a preset lights no preset", async () => {

@@ -108,6 +108,15 @@ export function createDocumentAuthoring(view: EditorView, options: {
   function focusTarget(): void {
     if (target?.kind === "figure") alt.focus(); else if (target) field.focus(); else view.focus();
   }
+  /** Where the editor opens, never so low that its buttons end up outside the
+   *  window: what does not fit scrolls. */
+  function place(left: number, top: number): void {
+    panel.style.left = Math.max(8, left) + "px";
+    panel.style.top = Math.max(8, top) + "px";
+    panel.style.setProperty("--editor-top", panel.style.top);
+  }
+  /** A figure that never came up: there is nothing in it to save or keep. */
+  const failedFigure = (): boolean => target?.kind === "figure" && details === null && !busy;
   function showSaveError(): void {
     error.textContent = t(target?.kind === "figure" ? "figure.failed" : "authoring.failed");
   }
@@ -202,6 +211,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
   }
   return {
     async figure(pos) {
+      if (failedFigure()) finish(true);
       if (!options.canEdit() || target || !options.pickFigure || !options.figureDetails) return;
       const at = pos ?? view.state.selection.from;
       const node = pos !== undefined || view.state.selection instanceof NodeSelection ? view.state.doc.nodeAt(at) : null;
@@ -209,7 +219,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
       const captured = { kind: "figure" as const, pos: editing ? at : view.state.selection.to, id: editing ? node.attrs.id as string : crypto.randomUUID(),
         assetId: editing ? node.attrs.asset_id as string : undefined, inserted: editing, doc: view.state.doc, before: view.state };
       target = captured;
-      properties.hidden = false; label.hidden = field.hidden = hint.hidden = true;
+      properties.hidden = save.hidden = false; label.hidden = field.hidden = hint.hidden = true;
       error.textContent = ""; details = null; resolution.textContent = ""; originalWarning.textContent = "";
       question.textContent = t("figure.leave");
       shell.setTitle(t(editing ? "figure.properties" : "figure.insert-title"));
@@ -229,16 +239,22 @@ export function createDocumentAuthoring(view: EditorView, options: {
         alt.value = editing ? node.attrs.alt as string : "";
         originalWarning.textContent = details.original_warning ? t("figure.original-warning") : "";
         updateResolution();
-        panel.style.left = Math.max(8, (window.innerWidth - 360) / 2) + "px";
-        panel.style.top = "80px"; panel.hidden = false; alt.focus();
+        place((window.innerWidth - 360) / 2, Math.min(80, window.innerHeight / 10)); panel.hidden = false; alt.focus();
       } catch (errorValue) { if (alive && target === captured) {
-        const key = String(errorValue).includes("figure_symlink") ? "figure.symlink" : String(errorValue).includes("figure_retention_limit") ? "figure.retention-limit" : "figure.failed";
+        const key = String(errorValue).includes("figure_symlink") ? "figure.symlink" : String(errorValue).includes("figure_retention_limit") ? "figure.retention-limit" : "figure.open-failed";
+        // What the fields hold is from the figure before this one.
+        details = null; properties.hidden = save.hidden = true;
+        place((window.innerWidth - 360) / 2, Math.min(80, window.innerHeight / 10));
         error.textContent = t(key); panel.hidden = false;
       } }
-      finally { busy = false; save.disabled = !details; cancel.disabled = false; }
+      finally {
+        busy = false; save.disabled = !details; cancel.disabled = false;
+        if (alive && target === captured && !details) cancel.focus();
+      }
     },
     note(pos) {
       if (!options.canEdit()) return;
+      if (failedFigure()) finish(true);
       if (target) { focusTarget(); return; }
       const selected = view.state.selection;
       const at = pos ?? selected.from;
@@ -253,7 +269,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
       label.textContent = t("authoring.body", { number: formatNumber(number) });
       field.value = editing ? node.attrs.body as string : "";
       target = { kind: "endnote", pos: at, id: editing ? node.attrs.id as string : crypto.randomUUID(), inserted: editing, doc: view.state.doc, before: view.state };
-      label.hidden = field.hidden = false; properties.hidden = true;
+      label.hidden = field.hidden = save.hidden = false; properties.hidden = true;
       save.disabled = false;
       question.textContent = t("authoring.leave");
       error.textContent = "";
@@ -262,8 +278,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
       panel.hidden = false;
       let box;
       try { box = view.coordsAtPos(at); } catch { box = view.dom.getBoundingClientRect(); }
-      panel.style.left = String(Math.max(8, Math.min(box.left, window.innerWidth - 376))) + "px";
-      panel.style.top = String(Math.max(8, Math.min(box.bottom + 8, window.innerHeight - 360))) + "px";
+      place(Math.min(box.left, window.innerWidth - 376), Math.min(box.bottom + 8, window.innerHeight - 360));
       options.draftChanged();
       field.focus();
     },
@@ -285,6 +300,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
     },
     pending: () => target !== null,
     confirmLeave() {
+      if (failedFigure()) finish(true);
       if (!target) return Promise.resolve(true);
       if (leavePromise) return leavePromise;
       if (busy) return Promise.resolve(false);

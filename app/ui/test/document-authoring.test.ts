@@ -323,3 +323,50 @@ test("the caret after a scene break is before the text that follows", () => {
       .toEqual(["one", undefined, "x\u{1F600}two"]);
   } finally { authoring.destroy(); view.destroy(); }
 });
+
+test("a figure that cannot be added offers nothing of the one before it", async () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  let fail = false;
+  const editor = createEditor(mount, { kind: "pmjson", json: { type: "doc", content: [{ type: "paragraph" }] } }, {
+    authoring: true, onAtomCommit: async () => true,
+    pickFigure: async () => { if (fail) throw new Error("unreadable"); return asset; },
+    figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }),
+  });
+  editors.push(editor);
+  const panel = document.querySelector<HTMLElement>("#endnote-editor")!;
+  const alt = document.querySelector<HTMLTextAreaElement>("#figure-alt")!;
+  const shown = (el: HTMLElement): boolean => el.closest("[hidden]") === null;
+  const save = [...panel.querySelectorAll("button")].find((button) => button.textContent === t("authoring.save"))!;
+  editor.editFigure(); await tick();
+  alt.value = "A mountain"; press("authoring.save"); await tick();
+  fail = true; editor.editFigure(); await tick();
+  expect([shown(panel), shown(alt), shown(save), panel.textContent!.includes(t("figure.open-failed"))]).toEqual([true, false, false, true]);
+  expect(document.activeElement?.textContent).toBe(t("authoring.cancel"));
+  // Nothing was made, so nothing is asked and the next try starts over.
+  fail = false; editor.editFigure(); await tick();
+  expect([shown(alt), shown(save), alt.value]).toEqual([true, true, ""]);
+  press("authoring.cancel");
+  fail = true; editor.editFigure(); await tick();
+  expect(await editor.confirmAtomDraft()).toBe(true);
+  expect(shown(panel)).toBe(false);
+  editor.editFigure(); await tick();
+  editor.editEndnote();
+  expect([shown(field()), shown(save), document.activeElement === field()]).toEqual([true, true, true]);
+});
+
+test("the figure editor starts where its buttons can be reached in a low window", async () => {
+  const height = window.innerHeight; Object.assign(window, { innerHeight: 240 });
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  const editor = createEditor(mount, { kind: "pmjson", json: { type: "doc", content: [{ type: "paragraph" }] } }, {
+    authoring: true, pickFigure: async () => asset,
+    figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }),
+  });
+  editors.push(editor);
+  try {
+    editor.editFigure(); await tick();
+    const panel = document.querySelector<HTMLElement>("#endnote-editor")!;
+    expect([panel.style.top, panel.style.getPropertyValue("--editor-top")]).toEqual(["24px", "24px"]);
+  } finally { Object.assign(window, { innerHeight: height }); }
+});

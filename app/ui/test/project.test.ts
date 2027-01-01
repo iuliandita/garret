@@ -681,6 +681,17 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); }
   });
 
+  for (const covers of [true, false]) test(`a comment's place is not left behind the panel (covers ${covers})`, async () => {
+    shell(); const h = host({ comments: { "scene-0": [comment(42, "note")] } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); mounted.menuActions.openComments(); await settle();
+      reportSide("inspector", covers ? 2000 : null);
+      one(".comment-quote").click(); await settle();
+      expect(one("#comments-panel").hidden).toBe(covers);
+    } finally { reportSide("inspector", null); mounted.destroy(); clearBanners(); }
+  });
+
   test("saving one comment leaves the draft of the next alone", async () => {
     shell(); const h = host({ comments: { "scene-0": [comment(42, "note"), comment(43, "another")] } }); const held = gate();
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
@@ -2970,6 +2981,18 @@ describe("mountProject appearances", () => {
     expect(rows.map((r) => r.dataset.id)).toContain("scene-0");
     expect(rows.length).toBeGreaterThan(1);
     mounted.destroy();
+  });
+
+  test("a scene opened from the map is not left behind it", async () => {
+    shell(); const h = host({ cast: CAST, appearances: { "scene-1": ["m-ada"] } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); mounted.menuActions.openAppearancesMap(); await settle();
+      reportSide("inspector", 2000);
+      document.querySelector<HTMLButtonElement>('.appears-map-member-scene[data-id="scene-1"]')!.click(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(document.querySelector<HTMLElement>("#appears-map-panel")!.hidden).toBe(true);
+    } finally { reportSide("inspector", null); mounted.destroy(); }
   });
 
   test("both panels leave the page when the project is torn down", async () => {
@@ -7220,6 +7243,69 @@ describe("mountProject: outline changes reach what is on screen", () => {
       expect(document.querySelector("#craft-watchlist")!.textContent).toContain("harbor");
       expect(m.reviewPending()).toBe(false);
     } finally { release(); m.destroy(); }
+  });
+
+  test("leaving waits for a page size still being saved from the proof", async () => {
+    const h = host();
+    const page = { width_um: 1, height_um: 2, name: "a" };
+    let design = { font: "Crimson Text", page, glyph: "x", margins: { top_um: 1, bottom_um: 1, inner_um: 1, outer_um: 1 } };
+    let release = (): void => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "book_design_get") return { design, fonts: [design.font], page_sizes: [page, { width_um: 3, height_um: 4, name: "b" }], presets: [] };
+      if (cmd === "book_design_set" || cmd === "book_layout_set") { await wait; design = { ...design, page: { width_um: 3, height_um: 4, name: "b" } }; return design; }
+      if (cmd === "chapter_style_get") return { style: { glyph: null, new_page: false, caps_title: false, drop_cap: false, ornament_above: false, sink: "none" }, glyphs: [] };
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      m.menuActions.openPdfPreview(); await settle(); await settle();
+      const select = document.querySelector<HTMLSelectElement>("#proof-page-select")!;
+      select.value = "b"; select.dispatchEvent(new Event("change")); await settle();
+      expect(m.reviewPending()).toBe(true);
+      let left: boolean | null = null;
+      void m.prepareToLeave().then((answered) => { left = answered; });
+      await settle();
+      expect(left).toBeNull();
+      release(); await settle();
+      expect(left as boolean | null).toBe(true);
+      expect(design.page.name).toBe("b");
+    } finally { release(); m.destroy(); }
+  });
+
+  test("a design change shows in an open proof, and a deleted scene leaves an open map", async () => {
+    const h = host({ walks: [[...walk(), trash], binned()], appearances: { "scene-0": ["m-ada"] },
+      cast: [{ id: "m-ada", kind: "character", name: "Ada", summary: "", fields: [], aliases: [] }] });
+    let design = { font: "Crimson Text", page: { width_um: 1, height_um: 2, name: "a" }, glyph: "x", margins: { top_um: 1, bottom_um: 1, inner_um: 1, outer_um: 1 } };
+    const sizes = [design.page, { width_um: 3, height_um: 4, name: "b" }];
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "book_design_get") return { design, fonts: [design.font], page_sizes: sizes, presets: [] };
+      if (cmd === "book_design_set") { design = { ...design, page: args!.page as typeof design.page ?? sizes[1]! }; return design; }
+      if (cmd === "chapter_style_get") return { style: { glyph: null, new_page: false, caps_title: false, drop_cap: false, ornament_above: false, sink: "none" }, glyphs: [] };
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      m.menuActions.openPdfPreview(); await settle(); await settle();
+      const proof = (): string => document.querySelector<HTMLSelectElement>("#proof-page-select")!.value;
+      expect(proof()).toBe("a");
+      m.menuActions.openBookDesign(); await settle();
+      const select = document.querySelector<HTMLSelectElement>("#design-page-select")!;
+      select.value = "b"; select.dispatchEvent(new Event("change")); await settle();
+      expect(proof()).toBe("b");
+      const map = (): boolean => document.querySelector('.appears-map-row[data-id="scene-0"]') !== null;
+      m.menuActions.openAppearancesMap(); await settle();
+      expect(map()).toBe(true);
+      await m.outline!.remove("scene-0"); await settle();
+      expect(map()).toBe(false);
+    } finally { m.destroy(); }
+  });
+
+  test.each([[2000, true], [null, false]] as const)("a passage opened from a panel is not left behind it (panel %s)", async (wide, closes) => {
+    const h = host(); const m = await mountProject(deps({ invoke: withKnowledge(h, () => [passage]) }));
+    try {
+      m.menuActions.openKnowledge(); await settle(); reportSide("inspector", wide);
+      openPassage(); await settle(); await settle();
+      expect(document.querySelector<HTMLElement>("#craft-panel")!.hidden).toBe(closes);
+    } finally { reportSide("inspector", null); m.destroy(); }
   });
 
   test("leaving waits for book design changes still being saved", async () => {

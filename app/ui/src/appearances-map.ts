@@ -68,6 +68,8 @@ export interface AppearancesMapDeps {
 export interface AppearancesMap {
   open(): Promise<void>;
   close(): void;
+  /** The outline changed: an open map is read again. */
+  itemsChanged(items: readonly ProjectItem[]): void;
   isOpen(): boolean;
   destroy(): void;
 }
@@ -371,6 +373,31 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
     paintMembers(items, members_, perItem, new Set(totals.keys()));
   }
 
+  async function load(walk: readonly ProjectItem[]): Promise<void> {
+    generation += 1;
+    const mine = generation;
+    let cast: CastMemberRow[];
+    let perItem: ItemAppearances;
+    try {
+      [cast, perItem] = await Promise.all([deps.cast(), deps.read()]);
+    } catch (err) {
+      if (destroyed || mine !== generation) return;
+      // NOT either designed empty state, for the recorded `renderImports([])`
+      // reason: a store this panel could not read must not be reported as a
+      // book nobody has been placed in.
+      rows.replaceChildren();
+      members.replaceChildren();
+      status.textContent = "";
+      deps.onNotice(t("appears.map.error.read", { error: String(err) }));
+      return;
+    }
+    if (destroyed || mine !== generation) return;
+    const held = members.contains(document.activeElement);
+    paint(walk, cast, perItem);
+    // The button that had the keyboard was made again, or is gone.
+    if (held) panel.focus();
+  }
+
   // Close, Escape and a click elsewhere (the shell's).
   const shell = createPanelShell({
     panel,
@@ -383,8 +410,6 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
 
   return {
     async open(): Promise<void> {
-      generation += 1;
-      const mine = generation;
       // Painted BEFORE the reads resolve, so the panel says what it is from the
       // moment it appears rather than after a round trip.
       status.textContent = t("appears.map.reading");
@@ -394,23 +419,10 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
       // THE WALK IS READ HERE, not at construction and not held: an outline
       // edited with the panel closed must be the outline the panel shows the
       // next time it opens.
-      const walk = deps.items();
-      let members: CastMemberRow[];
-      let perItem: ItemAppearances;
-      try {
-        [members, perItem] = await Promise.all([deps.cast(), deps.read()]);
-      } catch (err) {
-        if (destroyed || mine !== generation) return;
-        // NOT either designed empty state, for the recorded `renderImports([])`
-        // reason: a store this panel could not read must not be reported as a
-        // book nobody has been placed in.
-        rows.replaceChildren();
-        status.textContent = "";
-        deps.onNotice(t("appears.map.error.read", { error: String(err) }));
-        return;
-      }
-      if (destroyed || mine !== generation) return;
-      paint(walk, members, perItem);
+      await load(deps.items());
+    },
+    itemsChanged(items): void {
+      if (!destroyed && !panel.hidden) void load(items);
     },
     close,
     isOpen(): boolean {

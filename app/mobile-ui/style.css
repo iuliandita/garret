@@ -66,6 +66,7 @@ body { margin: 0; }
 .mobile-book-name { font: 18px/1.3 Georgia, serif; }
 .mobile-library form { margin-block: 16px 24px; }
 .mobile-library label { display: grid; gap: 8px; }
+[hidden] { display: none !important; }
 .mobile-library input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--muted); border-radius: 8px; padding: 12px; width: 100%; min-height: 48px; }
 .mobile-library form button { margin-top: 16px; background: var(--selected); }
 @media (max-height: 480px) {
