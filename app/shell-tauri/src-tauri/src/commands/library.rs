@@ -103,6 +103,8 @@ pub struct LibraryOverview {
 #[derive(Debug, Serialize)]
 pub struct LibraryWords {
     pub words: u64,
+    /// Documents that could not be read and are missing from `words`.
+    pub unreadable_documents: u64,
     pub took_ms: u64,
 }
 
@@ -226,12 +228,14 @@ pub(crate) fn book_words(
     let words = store
         .word_index()
         .map_err(|e| format!("{path}: cannot count the project: {e}"))?;
-    let excluded = store
+    // Without the outline, deleted scenes would count as part of the book.
+    let items = store
         .items()
-        .map(|items| crate::store::excluded_from_book(&items))
-        .unwrap_or_default();
+        .map_err(|e| format!("{path}: cannot count the project: {e}"))?;
+    let counted = words.count_excluding(&crate::store::excluded_from_book(&items));
     Ok(LibraryWords {
-        words: words.count_excluding(&excluded).words,
+        words: counted.words,
+        unreadable_documents: counted.skipped,
         took_ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -698,6 +702,20 @@ mod tests {
         let store = Store::open_readonly(&path).unwrap();
         assert_eq!(answer.words, store.word_index().unwrap().count().words);
         assert!(answer.took_ms < 60_000, "{}", answer.took_ms);
+    }
+
+    #[test]
+    fn library_book_words_says_what_it_could_not_count_and_refuses_without_an_outline() {
+        let dir = tempdir().unwrap();
+        let library = projects::library_dir(dir.path());
+        std::fs::create_dir_all(&library).unwrap();
+        let path = book(&library, "damaged");
+        let count = || book_words(&library, None, &[], &path.to_string_lossy());
+        let damage = |sql: &str| rusqlite::Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+        damage("UPDATE doc SET body = '{';");
+        assert_eq!(count().unwrap().unreadable_documents, 1);
+        damage("ALTER TABLE item RENAME COLUMN title TO lost;");
+        assert!(count().unwrap_err().contains("cannot count the project"));
     }
 
     #[test]

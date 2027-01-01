@@ -15,40 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
-      "source_sha256": "66dd6a93a7a2b68682993957e4b3ba71e3fd7397c1ac7f6a88bcc137c893eb04"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "213d7a0edac0d9c3917f8c73cf5d4c9219fc7c058666a1fbd5acf3b33f328e11"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "de5c0b67760336e3ae2c4317046dbb5d71e02bb7dae8bf3877299cec6a786736"
+      "docs": {
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "e8fed5364491f6d147b0535d60624236504fb62d30c634bfa1e5c7a8cdb4b0f7"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
-      "source_sha256": "4853ba2cea85807c0fa3f22da82c91d3308d9d3bb1c3496d27e012a199715eb6"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "bd57602a7d455396bad982d47aaab7d75c70ab6a6c990c43e09309cdd3ae2cab"
     },
     "native-packaging": {
       "breaking": "none",
@@ -61,20 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
-      "source_sha256": "5cb7404c509cee100267a7765f62feca1fcf6220f993d305090d37ff2b405679"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "2ec57dc2e07d3bc7aabba574434986d1d9605e773858640e32c2db804cd4d811"
     },
     "schema": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "8d138fa10549addad29a1880a5066831baf2585be11e16ff57b95598dda40db0"
+      "docs": {
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "894e7ab9079bc03e15e11cfa7a44aee9380ac1e0a66a3517cdc8124392a868ea"
     }
   },
   "version": 1

@@ -778,6 +778,8 @@ pub struct ImportResult {
     pub losses: crate::docx_import::Losses,
     /// The heading of a generated contents page that was not imported.
     pub derived_contents: Option<String>,
+    /// Why the saved book is missing from the application's library.
+    pub registration_warning: Option<String>,
 }
 
 /// Import `source` into `library`, headlessly. Markdown or DOCX, decided by
@@ -805,12 +807,19 @@ pub fn import(
     let store =
         store::Store::open_readonly(Path::new(&outcome.summary.path)).map_err(|e| e.to_string())?;
     let items = store.items().map_err(|e| e.to_string())?.len() as u64;
+    // A book in the library's own folder is found there, registered or not.
+    let made = Path::new(&outcome.summary.path).canonicalize().unwrap_or_default();
+    let listed = projects::in_library(&projects::library_dir(data_home), &made);
+    let registration_warning = outcome.summary.registration_warning
+        .filter(|_| !listed)
+        .map(|w| w.error);
     Ok(ImportResult {
         path: outcome.summary.path,
         name: outcome.summary.name,
         items,
         losses: outcome.losses,
         derived_contents: outcome.derived_contents,
+        registration_warning,
     })
 }
 
@@ -839,6 +848,9 @@ fn print_import(r: &ImportResult) {
     }
     if let Some(title) = &r.derived_contents {
         println!("  left out the generated contents page {title:?}");
+    }
+    if let Some(why) = &r.registration_warning {
+        println!("  the book is saved, but the application's library does not list it: {why}");
     }
 }
 
@@ -1150,6 +1162,28 @@ struct Options {
     /// what this parses into.
     format: export::Format,
     positional: Vec<String>,
+    /// Every option given, to refuse the ones a command would ignore.
+    given: Vec<String>,
+}
+
+/// How many arguments a subcommand takes, and which options mean something to
+/// it. Anything else is refused: an ignored `--item` exports a whole book.
+fn accepts(command: &str) -> Option<(usize, &'static [&'static str])> {
+    Some(match command {
+        "inspect" | "analytics" | "validate" | "knowledge" | "mirror-preview" => (1, &["--json"]),
+        "search" => (2, &["--json", "--limit"]),
+        "export" => (2, &["--format", "--story"]),
+        "history" => (1, &["--json", "--item"]),
+        "salvage" | "import" | "design-preview" => (2, &["--json"]),
+        "restore" => (2, &["--allow-picture-gaps"]),
+        "preflight" => (1, &["--json", "--format"]),
+        "keygen" | "archive-stage-list" => (1, &[]),
+        "archive-encrypt" | "archive-restore" => (2, &["--key"]),
+        "archive-verify" => (1, &["--key"]),
+        "archive-stage-clean" | "design-export" => (2, &[]),
+        "design-apply" => (3, &["--json"]),
+        _ => return None,
+    })
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -1162,14 +1196,22 @@ fn parse(args: &[String]) -> Result<Options, String> {
         story: None,
         format: export::Format::Markdown,
         positional: Vec::new(),
+        given: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
+        if args[i].starts_with("--") {
+            if out.given.contains(&args[i]) {
+                return Err(format!("{} is given twice", args[i]));
+            }
+            out.given.push(args[i].clone());
+        }
+        let value = args.get(i + 1).filter(|next| !next.starts_with("--"));
         match args[i].as_str() {
             "--json" => out.json = true,
             "--allow-picture-gaps" => out.allow_picture_gaps = true,
             "--limit" => {
-                let raw = args.get(i + 1).ok_or("--limit needs a number")?;
+                let raw = value.ok_or("--limit needs a number")?;
                 // A limit of 0 is refused rather than honoured: it would return
                 // nothing from a search that matched, which reads as "no
                 // matches" and is the one answer a search must not fake.
@@ -1183,21 +1225,21 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 i += 1;
             }
             "--format" => {
-                let raw = args.get(i + 1).ok_or("--format needs a format")?;
+                let raw = value.ok_or("--format needs a format")?;
                 out.format = export::Format::from_id(raw)
                     .ok_or_else(|| format!("--format {raw:?} is not a format this build writes"))?;
                 i += 1;
             }
             "--story" => {
-                out.story = Some(args.get(i + 1).ok_or("--story needs a story id")?.clone());
+                out.story = Some(value.ok_or("--story needs a story id")?.clone());
                 i += 1;
             }
             "--item" => {
-                out.item = Some(args.get(i + 1).ok_or("--item needs an item id")?.clone());
+                out.item = Some(value.ok_or("--item needs an item id")?.clone());
                 i += 1;
             }
             "--key" => {
-                out.key = Some(args.get(i + 1).ok_or("--key needs a file or -")?.clone());
+                out.key = Some(value.ok_or("--key needs a file or -")?.clone());
                 i += 1;
             }
             other if other.starts_with("--") => {
@@ -1279,32 +1321,40 @@ pub fn run(argv: &[String]) -> i32 {
 }
 
 fn run_with(argv: &[String], data_home: &Path) -> i32 {
-    match dispatch(argv, data_home) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("{e}");
-            if matches!(e, Refusal::Usage(_)) {
-                eprintln!("\n{USAGE}");
-            }
-            e.code()
-        }
-    }
+    dispatch(argv, data_home).unwrap_or_else(|e| report(&e))
 }
 
-fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
+fn report(e: &Refusal) -> i32 {
+    eprintln!("{e}");
+    if matches!(e, Refusal::Usage(_)) {
+        eprintln!("\n{USAGE}");
+    }
+    e.code()
+}
+
+/// The exit code for a command line no profile or book needs to be opened for.
+pub(crate) fn refuse_usage(argv: &[String]) -> Option<i32> {
+    command_line(argv).err().map(|e| report(&e))
+}
+
+fn command_line(argv: &[String]) -> Result<(&String, Options), Refusal> {
     let Some(command) = argv.first() else {
         return Err(Refusal::Usage("no subcommand given".into()));
     };
     let opts = parse(&argv[1..]).map_err(Refusal::Usage)?;
-    if opts.story.is_some() && command != "export" {
-        return Err(Refusal::Usage("--story applies only to export".into()));
+    let (arguments, options) = accepts(command)
+        .ok_or_else(|| Refusal::Usage(format!("{command:?} is not a subcommand")))?;
+    if let Some(option) = opts.given.iter().find(|o| !options.contains(&o.as_str())) {
+        return Err(Refusal::Usage(format!("{option} does not apply to {command}")));
     }
-    if opts.allow_picture_gaps && command != "restore" {
-        return Err(Refusal::Usage("--allow-picture-gaps applies only to restore".into()));
+    if let Some(extra) = opts.positional.get(arguments) {
+        return Err(Refusal::Usage(format!("{command} does not take the extra argument {extra:?}")));
     }
-    if opts.key.is_some() && !matches!(command.as_str(), "archive-encrypt" | "archive-verify" | "archive-restore") {
-        return Err(Refusal::Usage("--key applies only to encrypted archive commands".into()));
-    }
+    Ok((command, opts))
+}
+
+fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
+    let (command, opts) = command_line(argv)?;
     let arg = |n: usize| -> Result<&String, Refusal> {
         opts.positional
             .get(n)
@@ -1318,7 +1368,6 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
 
     match command.as_str() {
         "design-export" => {
-            if opts.positional.len() != 2 { return Err(Refusal::Usage("design-export needs a project and destination".into())); }
             let project = PathBuf::from(arg(0)?);
             let dest = PathBuf::from(arg(1)?);
             read(&|| {
@@ -1329,7 +1378,6 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             })
         }
         "design-preview" => {
-            if opts.positional.len() != 2 { return Err(Refusal::Usage("design-preview needs a project and source".into())); }
             let project = PathBuf::from(arg(0)?);
             let source = PathBuf::from(arg(1)?);
             read(&|| {
@@ -1347,7 +1395,6 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             })
         }
         "design-apply" => {
-            if opts.positional.len() != 3 { return Err(Refusal::Usage("design-apply needs a project, source and preview token".into())); }
             let project = PathBuf::from(arg(0)?);
             let source = PathBuf::from(arg(1)?);
             let token = arg(2)?;
@@ -1357,7 +1404,11 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                     return Err("design-apply requires a current project schema; open it in the application first".into());
                 }
                 drop(preflight);
-                let store = store::Store::open(&project).map_err(|e| e.to_string())?;
+                // Opening a recovery point for writing breaks its checksum.
+                if crate::backup_bundle::marker_present_typed(&project).map_err(|e| e.to_string())? {
+                    return Err("this is a backup snapshot; restore its whole point folder into a new project".into());
+                }
+                let store = store::Store::open_existing(&project).map_err(|e| e.to_string())?;
                 let applied = crate::design_transfer::apply(&store, &project, &source, 0, token)?;
                 if opts.json {
                     println!("{}", serde_json::to_string_pretty(&serde_json::json!({
@@ -1602,7 +1653,11 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 let strings = crate::projects::read_settings(data_home).locale.strings();
                 let r = import(data_home, &source, &library, &strings)?;
                 emit(&r, opts.json, print_import);
-                Ok(EXIT_OK)
+                Ok(if r.registration_warning.is_some() {
+                    EXIT_ANSWER_IS_FAILURE
+                } else {
+                    EXIT_OK
+                })
             })
         }
         // PREFLIGHT. The vault the CLI reads is the same one the application
@@ -1652,6 +1707,73 @@ mod tests {
         assert_eq!(reader.user_version().unwrap(), 18);
         assert_eq!(reader.load_doc(&scene).unwrap().body, body);
         assert_eq!(reader.figure_assets().unwrap(), assets);
+    }
+
+    #[test]
+    fn design_apply_leaves_a_recovery_point_as_it_was() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("point.db");
+        let (store, _, _) = crate::store::test_support::reader_fixture(&db);
+        let design = dir.path().join("design.json");
+        crate::design_transfer::export(&store, &design).unwrap();
+        store.set_meta(crate::backup_bundle::MARKER_KEY, "{}").unwrap();
+        drop(store);
+        damage(&db, "PRAGMA journal_mode = DELETE;");
+        let before = std::fs::read(&db).unwrap();
+        let refused = dispatch(&argv(&["design-apply", db.to_str().unwrap(), design.to_str().unwrap(), "stale"]), dir.path());
+        assert!(matches!(refused, Err(Refusal::Unreadable(ref why)) if why.contains("backup snapshot")));
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+    }
+
+    #[test]
+    fn an_option_or_argument_a_command_would_ignore_is_refused_before_anything_opens() {
+        for command in SUBCOMMANDS {
+            let (arguments, _) = accepts(command).expect(command);
+            let mut line = vec![command];
+            line.resize(arguments + 2, "absent.db");
+            let Err(Refusal::Usage(why)) = dispatch(&argv(&line), Path::new("/nowhere")) else {
+                panic!("{command} took an extra argument");
+            };
+            assert!(why.contains("extra argument"), "{command}: {why}");
+        }
+        for (line, option) in [
+            (vec!["export", "book.db", "out.md", "--item", "i"], "--item"),
+            (vec!["export", "book.db", "out.md", "--json"], "--json"),
+            (vec!["inspect", "book.db", "--limit", "3"], "--limit"),
+            (vec!["search", "book.db", "sea", "--format", "epub"], "--format"),
+        ] {
+            let Err(Refusal::Usage(why)) = dispatch(&argv(&line), Path::new("/nowhere")) else {
+                panic!("{line:?} was accepted");
+            };
+            assert_eq!(why, format!("{option} does not apply to {}", line[0]));
+        }
+        // An option is never another one's value, and the last of two never wins silently.
+        for line in [
+            vec!["history", "book.db", "--item", "--json"],
+            vec!["export", "book.db", "out.md", "--story", "a", "--story", "b"],
+        ] {
+            assert!(matches!(dispatch(&argv(&line), Path::new("/nowhere")), Err(Refusal::Usage(_))), "{line:?}");
+            assert_eq!(refuse_usage(&argv(&line)), Some(EXIT_USAGE), "{line:?}");
+        }
+        assert_eq!(refuse_usage(&argv(&["history", "book.db", "--item", "a", "--json"])), None);
+    }
+
+    #[test]
+    fn an_import_the_library_cannot_list_says_so_and_does_not_exit_clean() {
+        let dir = tempdir().unwrap();
+        let source = write_manuscript(dir.path(), "book.md", "# Book\n\n## One\n\ntext\n");
+        std::fs::create_dir_all(projects::settings_path(dir.path()).with_extension("json.tmp")).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        let made = import(dir.path(), &source, &elsewhere).unwrap();
+        assert!(Path::new(&made.path).is_file());
+        assert!(made.registration_warning.is_some());
+        let code = |library: &Path| run_with(&argv(&["import", source.to_str().unwrap(), library.to_str().unwrap()]), dir.path());
+        assert_eq!(code(&dir.path().join("another")), EXIT_ANSWER_IS_FAILURE);
+        // The library's own folder is scanned, so that book is listed anyway.
+        let own = projects::library_dir(dir.path());
+        assert_eq!(code(&own), EXIT_OK);
+        std::fs::write(&source, "# Other\n\n## One\n\ntext\n").unwrap();
+        assert_eq!(code(&own.join("..").join(own.file_name().unwrap())), EXIT_OK);
     }
 
     #[test]
@@ -2281,7 +2403,7 @@ mod tests {
         let refused = dir.path().join("refused.md");
         for (command, id, code, message) in [
             ("export", scene.id.as_str(), EXIT_UNREADABLE, "not a story"),
-            ("inspect", first.id.as_str(), EXIT_USAGE, "--story applies only to export"),
+            ("inspect", first.id.as_str(), EXIT_USAGE, "--story does not apply to inspect"),
         ] {
             let error = dispatch(&argv(&[command, path.to_str().unwrap(), refused.to_str().unwrap(), "--story", id]), dir.path()).err().expect("scope must refuse");
             assert_eq!(error.code(), code);
@@ -3928,7 +4050,7 @@ mod tests {
         let source = write_manuscript(dir.path(), "book.md", "# The Harbour\n\n## One\n\ntext\n");
         let library = dir.path().join("library");
         let r = import(dir.path(), &source, &library).unwrap();
-        assert_eq!(keys_of(&r), vec!["derived_contents", "items", "losses", "name", "path"]);
+        assert_eq!(keys_of(&r), vec!["derived_contents", "items", "losses", "name", "path", "registration_warning"]);
         assert_eq!(
             keys_of(&r.losses),
             vec!["comments", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "phonetic_guides", "pictures", "revisions", "tables"]

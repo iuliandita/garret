@@ -202,6 +202,9 @@ export interface OutlineView {
   /** Saved text changed outside the editor: read-through shows it again. */
   sourceChanged(): void;
   selectById(id: string | null): void;
+  /** Select an item and put the keyboard on it, or on the heading of a view
+   *  that does not show it. */
+  focusItem(id: string): void;
   destroy(): void;
 }
 
@@ -816,6 +819,14 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     }
   }
 
+  function selectById(id: string | null): void {
+    selectedId = id;
+    if (currentMode !== "table" && currentMode !== "cards") return;
+    const index = manuscriptItemsIn(items).findIndex((item) => item.id === id);
+    if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1;
+    paint();
+  }
+
   return {
     element,
     show(mode) { ++readGeneration; if (currentMode === "manuscript") { synopsisCache.clear(); synopsisFailures.clear(); } currentMode = mode; page = 1; element.hidden = false; paint(); element.querySelector<HTMLElement>("h1")?.setAttribute("tabindex", "-1"); element.querySelector<HTMLElement>("h1")?.focus(); },
@@ -829,7 +840,12 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       rereadQueued = true;
       queueMicrotask(() => { rereadQueued = false; if (currentMode === "reading") readRows(); });
     },
-    selectById(id) { selectedId = id; if (currentMode === "table" || currentMode === "cards") { const index = manuscriptItemsIn(items).findIndex((item) => item.id === id); if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1; paint(); } },
+    selectById,
+    focusItem(id) {
+      selectById(id);
+      focusRow(id);
+      if (!element.contains(document.activeElement)) element.querySelector<HTMLElement>("h1")?.focus();
+    },
     destroy() {
       ++readGeneration;
       tableResize?.disconnect();

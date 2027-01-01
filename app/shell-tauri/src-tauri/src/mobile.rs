@@ -241,7 +241,11 @@ fn mobile_catalog(host: State<'_, MobileHost>) -> Result<Catalog, String> {
 }
 
 #[tauri::command]
-fn mobile_create(host: State<'_, MobileHost>, name: String) -> Result<Book, String> {
+fn mobile_create(host: State<'_, MobileHost>, name: String, locale: String) -> Result<Book, String> {
+    create_book(&host, &name, &locale)
+}
+
+fn create_book(host: &MobileHost, name: &str, locale: &str) -> Result<Book, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 120 {
         return Err("book name must contain 1 to 120 characters".into());
@@ -267,7 +271,7 @@ fn mobile_create(host: State<'_, MobileHost>, name: String) -> Result<Book, Stri
         .set_meta(NAME_KEY, name)
         .map_err(|error| error.to_string())?;
     store
-        .ensure_starter_structure(&strings::Strings::new(&strings::EN))
+        .ensure_starter_structure(&strings::Strings::new(strings::locale_for(locale)))
         .map_err(|error| error.to_string())?;
     store.checkpoint().map_err(|error| error.to_string())?;
     drop(store);
@@ -1545,6 +1549,18 @@ mod tests {
         assert_eq!(super::provider_error("saf_picker_unavailable".into()), "transfer_provider");
     }
     use super::*;
+
+    #[test]
+    fn a_new_book_is_named_in_the_language_of_the_device() {
+        for (locale, chapter, scene) in [("de", "Kapitel 1", "Szene 1"), ("en", "Chapter 1", "Scene 1")] {
+            let root = tempfile::tempdir().unwrap();
+            let (host, _) = host(root.path());
+            let made = create_book(&host, "Hafen", locale).unwrap();
+            let store = store::Store::open_readonly(&host.books.join(format!("{}.db", made.id))).unwrap();
+            let titles: Vec<_> = store.items().unwrap().into_iter().map(|item| item.title).collect();
+            assert_eq!(titles, [chapter, scene]);
+        }
+    }
 
     fn host(root: &std::path::Path) -> (MobileHost, String) {
         let books = root.join("books");
