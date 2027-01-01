@@ -6470,7 +6470,7 @@ describe("find and replace act on what the writer sees", () => {
         if (cmd === "project_find") return found("scene-1");
         const answer = extra(cmd);
         if (answer instanceof Error) throw answer;
-        return answer ?? h.invoke(cmd, args);
+        return answer === undefined ? h.invoke(cmd, args) : answer;
       },
     }));
     await settle();

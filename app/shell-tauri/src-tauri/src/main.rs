@@ -10637,7 +10637,9 @@ mod tests {
         let front = crate::pictures::attach(&pictures, &source).unwrap();
         crate::covers::set_cover(&project.store, "front", &front).unwrap();
         let mut bytes = std::fs::read(pictures.join(&front)).unwrap();
-        bytes.truncate(bytes.len() / 2);
+        // The header still gives a size; the pixels behind it do not decompress.
+        let pixels = bytes.windows(4).position(|kind| kind == b"IDAT").unwrap() + 4;
+        bytes[pixels] ^= 0xff;
         std::fs::write(pictures.join(&front), bytes).unwrap();
         let covers = crate::commands::covers::read_covers(&project).unwrap();
         assert!(covers.sides[0].view.data_uri.is_none());

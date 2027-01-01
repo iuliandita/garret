@@ -929,6 +929,7 @@ describe("mountTimeline", () => {
       const parsed = JSON.parse(dirty[0]!);
       expect(parsed.branches).toHaveLength(1);
       expect(parsed.branches[0].writing).toBe(true);
+      expect(document.activeElement?.id).toBe("timeline-lanes");
       m.destroy();
     });
 
@@ -1606,6 +1607,31 @@ describe("mountTimeline", () => {
         btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientY: endY, pointerId: 1 }));
         expect(dirty).toHaveLength(1);
         expect(JSON.parse(dirty[0]!).events[0].branch).toBe(to);
+        m.destroy();
+      });
+
+      test("an event of the writing branch keeps it while it moves between main lanes", () => {
+        const parsed = JSON.parse(branchDragBody("b1")) as { branches: { writing: boolean }[]; tracks: unknown[] };
+        parsed.branches[0]!.writing = true;
+        parsed.tracks.push({ id: "t2", name: "Danse", kind: "thread", colour: 2 });
+        const { mount: m, dirty } = mount(JSON.stringify(parsed));
+        const laneRows = [...container.querySelectorAll<HTMLElement>(".timeline-lane")];
+        laneRows.forEach((row, at) => { row.getBoundingClientRect = () => rect(800, 44, 0, at * 100); });
+        const btn = laneRows[0]!.querySelector<HTMLButtonElement>(".tl-event")!;
+        stubCapture(btn);
+        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 10, pointerId: 1 }));
+        btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 0, clientY: 110, pointerId: 1 }));
+        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientY: 110, pointerId: 1 }));
+        expect(JSON.parse(dirty.at(-1)!).events[0]).toMatchObject({ tracks: ["t2"], branch: "b1" });
+        m.destroy();
+      });
+
+      test("an event added to a shared lane after the fork belongs to the writing branch", () => {
+        const parsed = JSON.parse(branchDragBody(null)) as { branches: { writing: boolean }[] };
+        parsed.branches[0]!.writing = true;
+        const { mount: m, dirty } = mount(JSON.stringify(parsed));
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "+ Event")!.click();
+        expect(JSON.parse(dirty.at(-1)!).events[1].branch).toBe("b1");
         m.destroy();
       });
 
