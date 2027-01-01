@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
-      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
-      "source_sha256": "51483522fa8685d2640d6c57fcabab8db0baf31bfe2a833d5e2cf5427b5aed15"
+      "no_impact": "replace all, a timeline track rename and the goal forecast now behave as the docs already say",
+      "note": "replace all, a timeline track rename and the goal forecast now behave as the docs already say",
+      "source_sha256": "bc1dde35207475019607986b17b7c015b4532e442b6dd4b98719c317973ceac0"
     },
     "encryption": {
       "breaking": "none",
