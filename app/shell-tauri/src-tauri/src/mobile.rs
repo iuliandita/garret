@@ -347,13 +347,16 @@ fn open_book(host: &MobileHost, id: &str) -> Result<Book, String> {
         .get_meta(NAME_KEY)
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
-    next_generation(&mut session)?;
+    // The page closes a book by the generation in this answer. Once the session
+    // holds the book, nothing may fail before the page has it.
+    let scenes = scenes(&store)?;
+    let generation = next_generation(&mut session)?;
     session.open = Some(OpenBook {
         id: id.into(),
-        name,
+        name: name.clone(),
         store,
     });
-    book_view(&session)
+    Ok(Book { id: id.into(), name, generation, scenes })
 }
 
 #[tauri::command]
@@ -1577,6 +1580,18 @@ mod tests {
         let (host, id) = host(root.path());
         let book = open_book(&host, &id).unwrap();
         (root, host, book)
+    }
+
+    #[test]
+    fn mobile_open_that_cannot_read_the_outline_leaves_no_book_open() {
+        let root = tempfile::tempdir().unwrap();
+        let (host, damaged) = host(root.path());
+        let healthy = uuid::Uuid::now_v7().to_string();
+        fs::copy(book_path(&host, &damaged).unwrap(), book_path(&host, &healthy).unwrap()).unwrap();
+        rusqlite::Connection::open(book_path(&host, &damaged).unwrap()).unwrap()
+            .execute("UPDATE item SET title = CAST(x'ff' AS TEXT) WHERE type = 'scene'", []).unwrap();
+        assert!(open_book(&host, &damaged).is_err());
+        assert_eq!(open_book(&host, &healthy).unwrap().id, healthy);
     }
 
     #[test]

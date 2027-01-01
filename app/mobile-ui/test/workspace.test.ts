@@ -470,3 +470,30 @@ test("fixture atoms survive mobile flush, reopen and refused-save recovery", asy
     for (const text of ["unsaved", "A source.", "Second line: café 😀.", "Figure caption", "Figure description", "* * *", "originals are not included"]) expect(recovery).toContain(text);
   } finally { f.workspace.editor.destroy(); f.mount.remove(); }
 });
+
+test("a scene larger than a review proposal may be still opens", async () => {
+  // Two tokens a paragraph, over the 100,000 a proposal is held to.
+  const body = JSON.stringify({ type: "doc", content: Array.from({ length: 50_001 }, () => ({ type: "paragraph" })) });
+  const f = fixture({ initial: { ...doc("a", ""), body } });
+  expect(f.workspace.editor.wordCount()).toBe(0);
+  await f.workspace.close(); f.mount.remove();
+});
+
+test("native Back closes an open endnote before it leaves the book", async () => {
+  let left = 0;
+  const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Dawn" },
+    { type: "endnote", attrs: { id: "00000000-0000-4000-8000-000000000001", fmt: "text", body: "A source." } }] }] });
+  const f = fixture({ initial: { ...doc("a", ""), body }, onLeave: () => { left++; } });
+  const note = f.mount.querySelector<HTMLButtonElement>(".document-endnote-reader button")!;
+  note.click();
+  expect(note.getAttribute("aria-expanded")).toBe("true");
+  f.workspace.back();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(note.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(note);
+  expect(left).toBe(0);
+  f.workspace.back();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(left).toBe(1);
+  f.mount.remove();
+});

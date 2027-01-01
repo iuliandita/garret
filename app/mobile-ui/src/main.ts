@@ -48,7 +48,7 @@ async function open(command: "mobile_open" | "mobile_create", args: Record<strin
     try { position = readWritingPosition(localStorage, book.id); }
     catch { positionUnavailable = true; }
     const first = openingScene(book.scenes, position);
-    if (!first) throw new Error("No writing scene");
+    if (!first) throw new Error(m.noScenes);
     const generation = book.generation;
     const initial = await native.core.invoke<MobileDocument>("mobile_document", { generation, itemId: first.id });
     const { createMobileWorkspace } = await import("./workspace");
@@ -81,7 +81,7 @@ async function open(command: "mobile_open" | "mobile_create", args: Record<strin
         const now = new Date();
         return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       },
-      exportBook: () => showTransfer(container, { invoke: native.core.invoke, locale, theme, direction: "export", generation }),
+      exportBook: async () => { await showTransfer(container, { invoke: native.core.invoke, locale, theme, direction: "export", generation }); },
       beforeLeave: () => native.core.invoke<void>("mobile_close", { generation }),
       onLeave: () => {
         workspace = undefined;
@@ -94,7 +94,7 @@ async function open(command: "mobile_open" | "mobile_create", args: Record<strin
   } catch (error) {
     let failure = String(error) === "unsupported_schema" ? m.unsupportedSchema
       : String(error) === "unsupported_project_preset" ? m.unsupportedPreset
-      : error instanceof Error && error.message === m.unsupported ? m.unsupported : m.operationError;
+      : error instanceof Error && (error.message === m.unsupported || error.message === m.noScenes) ? error.message : m.operationError;
     if (opened) {
       try { await native.core.invoke("mobile_close", { generation: opened.generation }); }
       catch { failure = m.closeError; }
@@ -110,7 +110,14 @@ async function openFromLibrary(command: "mobile_open" | "mobile_create", args: R
   if (failure !== undefined) await library(failure, false);
 }
 
-async function library(errorText?: string, resumeOpen = true) {
+/** A book id carries the moment it was made, which for a copy is its import. */
+function importedAt(id: string): string {
+  const made = id[14] === "7" ? parseInt(id.slice(0, 8) + id.slice(9, 13), 16) : NaN;
+  return Number.isNaN(made) ? m.importedCopy
+    : `${m.importedCopy}, ${new Date(made).toLocaleString(locale, { dateStyle: "medium", timeStyle: "medium" })}`;
+}
+
+async function library(errorText?: string, resumeOpen = true, focusId?: string) {
   const root = element("section");
   root.className = "mobile-workspace mobile-library";
   root.dataset.theme = theme;
@@ -141,8 +148,8 @@ async function library(errorText?: string, resumeOpen = true) {
     const catalog = await native.core.invoke<Catalog>("mobile_catalog");
     if (catalog.transfer) {
       setBusy(false);
-      await showTransfer(root, { invoke: native.core.invoke, locale, theme, direction: catalog.current_id ? "export" : "import", generation: catalog.generation ?? 0, existing: catalog.transfer });
-      await library();
+      const added = await showTransfer(root, { invoke: native.core.invoke, locale, theme, direction: catalog.current_id ? "export" : "import", generation: catalog.generation ?? 0, existing: catalog.transfer });
+      await library(undefined, true, added);
       return;
     }
     if (catalog.current_id && resumeOpen) {
@@ -152,6 +159,7 @@ async function library(errorText?: string, resumeOpen = true) {
       return;
     }
     const list = element("nav"); list.setAttribute("aria-label", m.books);
+    let added: HTMLButtonElement | undefined;
     for (const book of catalog.books) {
       const button = element("button");
       button.type = "button";
@@ -160,13 +168,14 @@ async function library(errorText?: string, resumeOpen = true) {
       cover.setAttribute("aria-hidden", "true");
       const bookTitle = element("span", book.newer_schema ? m.unsupportedSchema : book.unsupported ? m.unsupportedPreset : book.unavailable ? m.unavailableBook : book.name || m.unnamedBook);
       bookTitle.className = "mobile-book-name";
-      if (book.imported) bookTitle.append(element("small", m.importedCopy));
+      if (book.imported) bookTitle.append(element("small", importedAt(book.id)));
       button.append(cover, bookTitle);
       if (book.unavailable) {
         button.dataset.unavailable = "true";
         button.disabled = true;
       } else button.addEventListener("click", () => { void openFromLibrary("mobile_open", { id: book.id }); });
       list.append(button);
+      if (book.id === focusId) added = button;
     }
     if (catalog.books.length === 0) root.append(element("p", m.empty));
     const form = element("form");
@@ -185,7 +194,7 @@ async function library(errorText?: string, resumeOpen = true) {
       if (busy) return;
       setBusy(true);
       void showTransfer(root, { invoke: native.core.invoke, locale, theme, direction: "import", generation: catalog.generation ?? 0 })
-        .then(() => library()).catch(error => message(transferError(error, locale))).finally(() => setBusy(false));
+        .then(id => library(undefined, true, id)).catch(error => message(transferError(error, locale))).finally(() => setBusy(false));
     });
     if (catalog.transfers_available === false) {
       transfer.dataset.unavailable = "true"; transfer.disabled = true;
@@ -203,6 +212,7 @@ async function library(errorText?: string, resumeOpen = true) {
       });
       root.append(discard);
     }
+    if (added) { setBusy(false); added.focus(); }
   } catch { message(m.operationError); }
   finally { setBusy(false); }
 }

@@ -15,38 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "05a8f9c24cf2b9f08a86bbbdb8ac4e27ec1c3f80ea193b262a9cad89a3280c38"
+      "docs": {
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
+      },
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "3cc1b6ff0e47067845460c008a87a8752f1659c56e7bf206f7e424664e7d5b65"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "53d059362e4336f7bc1e0199a482e0706407af419a0703fc889b778c95de7686"
+      "docs": {
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
+      },
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "c4c456fdeacb49279c03ca7aa061a769f18fabeb7723c5fa3f02a5558fa48a59"
     },
     "native-packaging": {
       "breaking": "none",
@@ -58,19 +62,23 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "5defb84d607fae9e8c074e33b67f62d75025f096f62662cb658e315dc823b0c7"
+      "docs": {
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
+      },
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "b3d6c3edc4c256423f1d4083cda22f423f493bcdf8b2a6da5f8891c167a2c10f"
     },
     "schema": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "1e3b97ec7fcc738085f4216430654abb7e3f07adae015fb1c904bd9f1a31deda"
+      "docs": {
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
+      },
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "024567fbf7c7281233cfc5db5e1c413ad81c369523b729f48836527f1cb7bd80"
     }
   },
   "version": 1
