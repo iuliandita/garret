@@ -5,7 +5,7 @@ import type { AnalyticsView } from "../src/analytics-metrics";
 import type { LibraryOverview } from "../src/library";
 import type { BookStats } from "../src/library-summary";
 import { HostCommandError } from "../src/command-error";
-import { formatShortDate, t } from "../src/i18n";
+import { formatShortDate, plural, t } from "../src/i18n";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
@@ -160,6 +160,56 @@ test("library scope rejects a report whose pin changed after the overview", asyn
   expect(document.activeElement).toBe(series());
   const copies = document.getElementById("analytics-copy-book-id") as HTMLSelectElement;
   expect([...copies.options].slice(1).map((option) => option.textContent)).toEqual(["Book (book.db)", "Book (copy.db)"]);
+  workspace.destroy();
+});
+
+test("a filter or a chosen copy that is gone stops leaving books out", async () => {
+  const book = { path: "a.db", name: "Book", modified_at: 0, opened_at: null,
+    identity_id: "pen", identity_name: "Name", book_id: "one", series: { id: "s", name: "Series", position: null }, universe: { id: "u", name: "World" },
+    membership_error: null, cover: { state: "none" as const, data_uri: null }, error: null, missing: false };
+  const copy = { ...book, path: "copy.db" };
+  const overview = { identities: [{ id: "pen", name: "Name" }], selected_identity: null, vault_error: null, settings_error: null,
+    books: [book, copy, { ...book, path: "third.db" }, { ...book, path: "b.db", book_id: "two", series: null, universe: null }], more: 0, took_ms: 0 } as unknown as LibraryOverview;
+  let asked: string[] = [];
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command, args) => {
+      if (command === "analytics_get") return view();
+      if (command === "library_overview") return overview;
+      if (command === "library_book_stats") asked.push((args as { path: string }).path);
+      throw new Error(command);
+    },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const choose = async (id: string, value: string) => {
+    asked = [];
+    const select = document.getElementById(id) as HTMLSelectElement;
+    select.value = value; select.dispatchEvent(new Event("change"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+  await choose("analytics-scope", "library");
+  await choose("analytics-copy-one", "copy.db");
+  expect(asked).toEqual(["copy.db", "b.db"]);
+  // The chosen copy is deleted: the two left are a question again, and one alone is none.
+  overview.books.splice(1, 1);
+  await choose("analytics-scope", "library");
+  expect(asked).toEqual(["b.db"]);
+  const copies = document.getElementById("analytics-copy-one") as HTMLSelectElement;
+  expect([copies.value, copies.selectedIndex]).toEqual(["", 0]);
+  expect(document.getElementById("analytics-workspace")?.textContent).toContain(plural("analytics.library.unknown.copies", 1));
+  overview.books.splice(1, 1);
+  await choose("analytics-scope", "library");
+  expect(asked).toEqual(["a.db", "b.db"]);
+  for (const [filter, value, lost] of [["series", "s", { series: null }], ["universe", "u", { universe: null }], ["identity", "pen", {}]] as const) {
+    const held = { ...overview, books: [...overview.books], identities: [...overview.identities] };
+    await choose(`analytics-scope-${filter}`, value);
+    expect(asked).toContain("a.db");
+    overview.books[0] = { ...overview.books[0]!, ...lost };
+    if (filter === "identity") { overview.identities = []; overview.books = overview.books.map((row) => ({ ...row, identity_id: null })); }
+    await choose("analytics-scope", "library");
+    expect(asked).toEqual(["a.db", "b.db"]);
+    Object.assign(overview, held);
+  }
   workspace.destroy();
 });
 

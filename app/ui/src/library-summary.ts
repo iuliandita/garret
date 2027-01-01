@@ -85,6 +85,13 @@ export interface SummarySelection {
   outsideScope: number;
 }
 
+/** The copy chosen to stand for a book, or null while there is none: also when
+ *  the chosen one has left the library and the others are a question again. */
+export function chosenCopy(copies: readonly LibraryBook[], representatives: ReadonlyMap<string, string>): string | null {
+  const path = representatives.get(copies[0]?.book_id ?? "");
+  return copies.some((copy) => copy.path === path) ? path! : null;
+}
+
 export function selectSummary(books: readonly LibraryBook[], scope: LibraryScope, representatives: ReadonlyMap<string, string>): SummarySelection {
   const duplicates = duplicateCopies(books);
   const candidates: LibraryBook[] = [];
@@ -98,8 +105,8 @@ export function selectSummary(books: readonly LibraryBook[], scope: LibraryScope
     if (book.error !== null) { failedUnknown++; continue; }
     if (book.book_id !== null && duplicates.has(book.book_id)) {
       const copies = duplicates.get(book.book_id)!;
-      const chosen = representatives.get(book.book_id);
-      if (chosen === undefined) {
+      const chosen = chosenCopy(copies, representatives);
+      if (chosen === null) {
         if (copies[0] === book) duplicateUnresolved.push(copies);
         continue;
       }

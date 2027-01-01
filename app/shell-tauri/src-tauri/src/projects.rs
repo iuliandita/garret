@@ -1621,7 +1621,21 @@ pub fn restore_point_with(
     now_ms: i64,
     copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<ProjectSummary, String> {
-    restore_point_impl(point, library, stem, now_ms, false, copy).map(|(summary, _)| summary)
+    restore_point_impl(point, library, stem, now_ms, false, point, copy).map(|(summary, _)| summary)
+}
+
+/// `restore_point_into` for a point unpacked from `archive`, which is the file
+/// the writer knows and the one the restored book has to name.
+#[cfg(not(target_os = "android"))]
+pub fn restore_unpacked_point(
+    point: &Path,
+    archive: &Path,
+    library: &Path,
+    stem: &str,
+    now_ms: i64,
+) -> Result<ProjectSummary, String> {
+    restore_point_impl(point, library, stem, now_ms, false, archive, crate::backup_bundle::copy_database)
+        .map(|(summary, _)| summary)
 }
 
 pub fn restore_point_with_picture_gaps(
@@ -1633,7 +1647,7 @@ pub fn restore_point_with_picture_gaps(
     if !point.is_dir() {
         return Err("picture-gap restore requires a whole point folder".into());
     }
-    restore_point_impl(point, library, stem, now_ms, true, crate::backup_bundle::copy_database)
+    restore_point_impl(point, library, stem, now_ms, true, point, crate::backup_bundle::copy_database)
 }
 
 fn restore_point_impl(
@@ -1642,6 +1656,7 @@ fn restore_point_impl(
     stem: &str,
     now_ms: i64,
     allow_picture_gaps: bool,
+    from: &Path,
     copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<(ProjectSummary, Vec<String>), String> {
     let bundled = point.is_dir();
@@ -1841,7 +1856,7 @@ fn restore_point_impl(
             .set_meta(NAME_KEY, &restored_name(&original, ordinal))
             .map_err(|e| format!("{}: cannot record the project name: {e}", path.display()))?;
         store
-            .set_meta(RECOVERED_FROM_KEY, &without_directory(point))
+            .set_meta(RECOVERED_FROM_KEY, &without_directory(from))
             .map_err(|e| format!("{}: cannot record the recovery source: {e}", path.display()))?;
         store
             .set_meta(RECOVERED_AT_KEY, &now_ms.to_string())

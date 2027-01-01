@@ -15,64 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
+        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
-      "source_sha256": "d24bca4eaa5a17ee30e494689dfc90adbf30dc68e754ff553f35284cce971451"
+      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "source_sha256": "8b844b1b31d46ec5930bcce33a99c78fdba597129b479435957b62fb2808ce33"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "source_sha256": "afbfad425035191764ae16095072f10de944f9ba59e6a11068bcb6551c38333f"
+      "docs": {
+        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "source_sha256": "81a85e18e81eff717ce0d964cac8d1d9da6cf6cb185697f0c8ff6622dccbf4ec"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
+        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
-      "source_sha256": "7d4f76e3dcc23e2d96752fcb04915c93de90962cc6e2ce92850021a492186e6c"
+      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "source_sha256": "be112eeb228e2dbc50c85fc7d89608e51b92d9ec86d121874cdaea9ead099eab"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "source_sha256": "108040c06e2f64c1cf0cb39e8e533b95f9ca326e35bc5e57f1eceaa8a5fd716d"
+      "docs": {
+        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "source_sha256": "e4426bb4947c1bb7e9c64e153f88c8cd12c6b7db47d8c61c0621326c109c85b9"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
+        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
+      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
       "source_sha256": "0d30d5cabc8b887b877e90e13f99fa4c7c1b767cdcd72d7c241d249beb68751e"
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "source_sha256": "bc782ab34266ee203978689f7f8a1df8834001424c585c2f9927692ef13cb64e"
+      "docs": {
+        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "source_sha256": "ee92338d53ae04f64a7bf5346130190b472da7aaa9226c26c0d68369e9bcc479"
     },
     "schema": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
-      "source_sha256": "587dbd8a5b5dfffba918c34686b88a082f5e606b28749f9e8892cb1367c04dde"
+      "docs": {
+        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "source_sha256": "b248f83249fe1ef74c9c739de65b81d1b96973db7e51fc6d693a3734bd428ee5"
     }
   },
   "version": 1

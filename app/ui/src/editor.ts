@@ -549,10 +549,10 @@ export interface Editor {
    *  occurrence, replaces nothing and selects the next one instead - which is
    *  what "Replace" means on a panel the writer has only just opened.
    *
-   *  Returns whether text was replaced. False with a match still selected is
-   *  the ordinary first press; false with nothing selected means the document
-   *  holds no occurrence at all. */
-  replaceMatch(query: string, replacement: string): boolean | null;
+   *  Returns whether text was replaced. False is the ordinary first press: a
+   *  match is now selected. "same" means the selected one already read that way
+   *  and was passed over. Null means the document holds no occurrence. */
+  replaceMatch(query: string, replacement: string): boolean | "same" | null;
   /** Replace EVERY occurrence in the open document, in ONE transaction, and
    *  report how many, plus how many were LEFT because they span a paragraph
    *  break (replacing one of those would merge the two blocks - see replace.ts).
@@ -562,9 +562,12 @@ export interface Editor {
    *  press undo forty times, and must not be able to stop half way through by
    *  accident.
    *
+   *  `outside` counts the matches in endnotes, captions and alt texts, which
+   *  this does not reach.
+   *
    *  The open document only. See replace.ts for why that is a safety decision
    *  rather than an unfinished one. */
-  replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number };
+  replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number; outside: number };
   /** Whether the query occurs in this document only in endnotes, captions or
    *  image descriptions, which neither replace touches. */
   matchesOutsideText(query: string): boolean;
@@ -967,7 +970,7 @@ export function createEditor(
       );
       return true;
     },
-    replaceMatch(query: string, replacement: string): boolean | null {
+    replaceMatch(query: string, replacement: string): boolean | "same" | null {
       const { state } = view;
       const hit = planSelected(state.doc, query, {
         from: state.selection.from,
@@ -1004,18 +1007,19 @@ export function createEditor(
         tr.setSelection(TextSelection.create(tr.doc, next.from, next.to)).scrollIntoView();
       }
       view.dispatch(tr);
-      return !same;
+      return same ? "same" : true;
     },
-    replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number } {
+    replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number; outside: number } {
       const { state } = view;
       const { replacements: plan, spanning } = planReplacements(state.doc, query);
+      const outside = locateFieldMatches(state.doc, query).filter((match) => match.locator.field !== "prose").length;
       // A COST guard, not a correctness one, and stated as such so a reader does
       // not credit it for a refusal it never makes: dispatching a transaction
       // with no steps leaves docChanged false, fires no onChange, records no
       // history event and serializes identically. Removing it is unobservable
       // through this interface, which a mutation confirmed. What it buys is not
       // building and dispatching a transaction to do nothing.
-      if (plan.length === 0) return { replaced: 0, spanning, unchanged: 0 };
+      if (plan.length === 0) return { replaced: 0, spanning, unchanged: 0, outside };
       const tr = closeHistory(state.tr).setMeta("wordSource", "unattributed");
       // BACK TO FRONT. Applied left to right, every replacement shifts the
       // positions of the ones after it by the length difference, and a
@@ -1036,7 +1040,7 @@ export function createEditor(
         );
       }
       view.dispatch(tr);
-      return { replaced: plan.length - unchanged, spanning, unchanged };
+      return { replaced: plan.length - unchanged, spanning, unchanged, outside };
     },
     matchesOutsideText(query: string): boolean {
       const found = locateFieldMatches(view.state.doc, query);
