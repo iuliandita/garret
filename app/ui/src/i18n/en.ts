@@ -1412,6 +1412,8 @@ export const EN = {
   "import.loss.note_drawings.other": "drawings in {count} notes",
   "import.loss.symbols.one": "{count} symbol only its font knows (marked \uFFFD in the text)",
   "import.loss.symbols.other": "{count} symbols only their fonts know (marked \uFFFD in the text)",
+  "import.loss.bylines.one": "{count} author line below a title",
+  "import.loss.bylines.other": "{count} author lines below titles",
   "import.loss.equations.one": "the layout of {count} equation (written on one line)",
   "import.loss.equations.other": "the layout of {count} equations (written on one line)",
   "import.loss.embedded.one": "{count} embedded or linked file",

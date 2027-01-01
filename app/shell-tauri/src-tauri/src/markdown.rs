@@ -300,7 +300,7 @@ mod tests {
             title: item.title.clone(),
             body: (item.item_type == "scene").then(|| store.load_doc(&item.id).unwrap().body),
         }).collect();
-        crate::import::Imported { name: outcome.summary.name, items: imported, derived_contents: outcome.derived_contents }
+        crate::import::Imported { name: outcome.summary.name, items: imported, derived_contents: outcome.derived_contents, bylines: outcome.losses.bylines }
     }
 
     #[test]

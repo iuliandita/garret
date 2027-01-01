@@ -99,7 +99,7 @@ struct Document {
 }
 
 fn scenes(store: &store::Store) -> Result<Vec<Scene>, String> {
-    let items = store.items().map_err(|error| error.to_string())?;
+    let items = store::reading_order(store.items().map_err(|error| error.to_string())?);
     let excluded = store::excluded_from_book(&items);
     let mut context: Vec<(i64, SceneContext)> = Vec::new();
     let mut scenes = Vec::new();
@@ -108,7 +108,7 @@ fn scenes(store: &store::Store) -> Result<Vec<Scene>, String> {
         if excluded.contains(&item.id) {
             continue;
         }
-        if item.item_type == "part" || item.item_type == "chapter" {
+        if matches!(item.item_type.as_str(), "part" | "chapter" | store::FRONT_MATTER_TYPE | store::BACK_MATTER_TYPE | store::MATTER_TYPE) {
             context.push((
                 item.depth,
                 SceneContext {
@@ -485,15 +485,7 @@ fn manuscript_items(store: &store::Store) -> Result<Vec<store::Item>, String> {
     let excluded = store::excluded_from_book(&items);
     Ok(items
         .into_iter()
-        .filter(|item| {
-            !excluded.contains(&item.id)
-                && matches!(
-                    item.item_type.as_str(),
-                    "part" | "chapter" | "scene"
-                        // A scene can sit in front or back matter.
-                        | store::FRONT_MATTER_TYPE | store::BACK_MATTER_TYPE | store::MATTER_TYPE
-                )
-        })
+        .filter(|item| !excluded.contains(&item.id))
         .collect())
 }
 fn writing_scene(store: &store::Store, id: &str) -> Result<(), String> {
@@ -1917,6 +1909,29 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+    #[test]
+    fn mobile_outline_reads_front_matter_first_and_offers_every_neighbour() {
+        let (_root, host, book) = drafting_host();
+        let scene = &book.scenes[0];
+        let (note, below, epigraph, afterword) = host.drafting(book.generation, |store| {
+            let note = store.item_create(None, store::NOTE_TYPE, "Loose note").unwrap();
+            let below = store.item_create(Some(&note.id), "scene", "Below").unwrap();
+            let back = store.item_create(None, store::BACK_MATTER_TYPE, "Back matter").unwrap();
+            let afterword = store.item_create(Some(&back.id), "scene", "Afterword").unwrap();
+            let front = store.item_create(None, store::FRONT_MATTER_TYPE, "Front matter").unwrap();
+            let page = store.item_create(Some(&front.id), store::MATTER_TYPE, "Dedication").unwrap();
+            let epigraph = store.item_create(Some(&page.id), "scene", "Epigraph").unwrap();
+            Ok((note, below, epigraph, afterword))
+        }).unwrap();
+        let listed = host.drafting(book.generation, scenes).unwrap();
+        assert_eq!(listed.iter().map(|row| &row.id).collect::<Vec<_>>(), [&epigraph.id, &scene.id, &below.id, &afterword.id]);
+        assert_eq!(listed[0].context.iter().map(|parent| parent.kind.as_str()).collect::<Vec<_>>(), ["front", "matter"]);
+        assert_eq!(listed[3].context[0].kind, "back");
+        // The parent is listed, so sending a scene's own place back keeps it.
+        assert!(host.drafting(book.generation, manuscript_items).unwrap().iter().any(|row| row.id == note.id));
+        let kept = host.move_scene(book.generation, &below.id, Some(&note.id), None, below.rev).unwrap();
+        assert_eq!(kept.iter().find(|row| row.id == below.id).unwrap().parent_id.as_deref(), Some(note.id.as_str()));
     }
     #[test]
     fn mobile_drafting_mutations_refuse_containers_excluded_destinations_and_older_sessions() {

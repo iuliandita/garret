@@ -1309,6 +1309,8 @@ export const DE = {
   "import.loss.note_drawings.other": "Zeichnungen in {count} Noten",
   "import.loss.symbols.one": "{count} Symbol, das nur seine Schriftart kennt (im Text als \uFFFD markiert)",
   "import.loss.symbols.other": "{count} Symbole, die nur ihre Schriftarten kennen (im Text als \uFFFD markiert)",
+  "import.loss.bylines.one": "{count} Autorenzeile unter einem Titel",
+  "import.loss.bylines.other": "{count} Autorenzeilen unter Titeln",
   "import.loss.equations.one": "der Aufbau von {count} Formel (in einer Zeile geschrieben)",
   "import.loss.equations.other": "der Aufbau von {count} Formeln (in einer Zeile geschrieben)",
   "import.loss.embedded.one": "{count} eingebettete oder verknüpfte Datei",

@@ -3545,8 +3545,8 @@ mod project_presets_tests {
         use crate::export::Format;
         let escaped = crate::epub::xml_escape(author);
         match format {
-            Format::Markdown => assert!(text.contains(&format!("#{} {title}\n\n{author}\n", if scoped { "" } else { "#" })), "{text}"),
-            Format::Docx => assert!(text.contains(&format!(">{}</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"Normal\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{escaped}</w:t>", crate::epub::xml_escape(title))), "{text}"),
+            Format::Markdown => assert!(text.contains(&format!("#{} {title}\n\n<!-- byline -->\n{author}\n", if scoped { "" } else { "#" })), "{text}"),
+            Format::Docx => assert!(text.contains(&format!(">{}</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"StoryByline\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{escaped}</w:t>", crate::epub::xml_escape(title))), "{text}"),
             Format::Epub | Format::Pdf => {
                 let class = if scoped && format == Format::Pdf { "proof-byline" } else { "story-byline" };
                 let before = text.split(&format!("<p class=\"{class}\">{escaped}</p>")).next().unwrap();
@@ -3675,6 +3675,8 @@ mod project_presets_tests {
                 if let Some(back) = back {
                     assert_eq!(back.derived_contents.as_deref(), Some("Contents"), "{format:?}");
                     assert!(back.items.iter().all(|item| item.title != "Contents"), "{format:?}");
+                    assert!(back.items.iter().all(|item| item.body.as_deref().is_none_or(|body| !body.contains("Ada"))), "{format:?}");
+                    assert_eq!(back.bylines, 1, "{format:?}");
                 }
                 let whole = text_of(whole, format);
                 for title in ["Collected tales", "The Harbour", "The Forest", "Dedication", "Afterword", "Harbour words remain.", "Forest words remain."] {
@@ -3718,6 +3720,70 @@ mod project_presets_tests {
             let dest = dir.path().join("refused.md");
             assert!(export_scope_into_with(path, "Collected tales", &dest, Dest::New, crate::export::Format::Markdown, &crate::identity::Vault::default(), crate::strings::Strings::english(), Some(&first_scene.id), Ok).is_err());
             assert!(!dest.exists());
+        }
+    }
+
+    #[test]
+    fn a_page_and_an_unheaded_scene_read_back_apart() {
+        for (chaptered, broken) in [(false, false), (true, false), (false, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("draft.db");
+            let store = store::Store::open(&path).unwrap();
+            let chapter = chaptered.then(|| store.item_create(None, "chapter", "Chapter 1").unwrap());
+            let scene = store.item_create(chapter.as_ref().map(|item| item.id.as_str()), "scene", "Scene 1").unwrap();
+            let front = store.item_create(None, store::FRONT_MATTER_TYPE, "Front matter").unwrap();
+            let page = store.item_create(Some(&front.id), "matter", "Dedication").unwrap();
+            for (id, text) in [(&scene.id, "The story."), (&page.id, "For everybody.")] {
+                store.flush(&[store::FlushEntry { item_id: id.clone(), body: crate::test_support::body(text), base_rev: store.load_doc(id).unwrap().rev, comments: None }]).unwrap();
+            }
+            drop(store);
+            // A scene break takes the other Word writer.
+            if broken {
+                let body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"The story."}]},{"type":"scene_break"},{"type":"paragraph","content":[{"type":"text","text":"More."}]}]}"#;
+                let conn = rusqlite::Connection::open(&path).unwrap();
+                conn.execute("UPDATE doc SET body = ?1 WHERE item_id = ?2", [body, scene.id.as_str()]).unwrap();
+                conn.pragma_update(None, "user_version", store::document_format::READ_SCHEMA_VERSION).unwrap();
+            }
+            for format in [crate::export::Format::Markdown, crate::export::Format::Docx] {
+                let written = render_scope_with(&path, "Draft", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, None).unwrap().0;
+                let back = match format {
+                    crate::export::Format::Markdown if broken => crate::markdown::parse(written.text(), "book", |_| Err("no pictures".into())).unwrap().imported,
+                    crate::export::Format::Markdown => crate::import::parse(written.text(), "book"),
+                    _ => crate::docx_import::parse(&written.bytes, "book").unwrap().imported,
+                };
+                let read: Vec<_> = back.items.iter().map(|item| (item.parent, item.title.as_str(), item.body.as_deref().is_some_and(|body| body.contains("The story.")))).collect();
+                assert_eq!(read, [(None, "Dedication", false), (None, "", true)], "{format:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_story_reads_back_without_its_author_in_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = crate::projects::create_in_preset(dir.path(), "Collected", &crate::strings::Strings::english(), Some("collection")).unwrap();
+        let path = Path::new(&made.path);
+        let store = store::Store::open(path).unwrap();
+        let items = store.items().unwrap();
+        let story = items.iter().find(|item| item.item_type == "chapter").unwrap();
+        let scene = items.iter().find(|item| item.item_type == "scene").unwrap();
+        crate::collection::save(&store, &story.id, "The Harbour", "Ada Lane", None, story.rev).unwrap();
+        store.flush(&[store::FlushEntry { item_id: scene.id.clone(), body: crate::test_support::body("Boats."), base_rev: store.load_doc(&scene.id).unwrap().rev, comments: None }]).unwrap();
+        for several in [false, true] {
+            if several {
+                let extra = store.item_create(Some(&story.id), "scene", "Later").unwrap();
+                store.flush(&[store::FlushEntry { item_id: extra.id, body: crate::test_support::body("Night."), base_rev: extra.doc_rev.unwrap(), comments: None }]).unwrap();
+            }
+            for format in [crate::export::Format::Markdown, crate::export::Format::Docx] {
+                let written = render_scope_with(path, "Collected", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, Some(&story.id)).unwrap().0;
+                let file = dir.path().join(if format == crate::export::Format::Docx { "story.docx" } else { "story.md" });
+                std::fs::write(&file, &written.bytes).unwrap();
+                let library = tempfile::tempdir().unwrap();
+                let back = crate::import_path(library.path(), library.path(), &file, &crate::strings::Strings::english()).unwrap();
+                assert_eq!(back.losses, crate::docx_import::Losses { bylines: 1, ..Default::default() });
+                let read = store::Store::open_readonly(Path::new(&back.summary.path)).unwrap();
+                assert_eq!(read.items().unwrap().len(), if several { 2 } else { 1 }, "{format:?}");
+                assert!(read.documents().unwrap().values().all(|body| !body.contains("Ada")), "{format:?}");
+            }
         }
     }
 

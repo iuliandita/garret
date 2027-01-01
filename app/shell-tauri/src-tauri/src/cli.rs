@@ -844,6 +844,7 @@ fn print_import(r: &ImportResult) {
         ("fields", r.losses.fields),
         ("lists", r.losses.lists),
         ("revisions", r.losses.revisions),
+        ("author lines left out", r.losses.bylines),
     ] {
         if n > 0 {
             println!("  {label:<10} {n}");
@@ -2425,7 +2426,7 @@ mod tests {
         let dest = dir.path().join("story.md");
         assert_eq!(run_isolated(&argv(&["export", path.to_str().unwrap(), dest.to_str().unwrap(), "--story", &first.id])), EXIT_OK);
         let text = std::fs::read_to_string(&dest).unwrap();
-        assert!(text.starts_with("# The Harbour\n\nAda Lane\n"), "{text}");
+        assert!(text.starts_with("# The Harbour\n\n<!-- byline -->\nAda Lane\n"), "{text}");
         let refused = dir.path().join("refused.md");
         for (command, id, code, message) in [
             ("export", scene.id.as_str(), EXIT_UNREADABLE, "not a story"),
@@ -4079,7 +4080,7 @@ mod tests {
         assert_eq!(keys_of(&r), vec!["derived_contents", "items", "losses", "name", "path", "registration_warning"]);
         assert_eq!(
             keys_of(&r.losses),
-            vec!["comments", "embedded", "equations", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "phonetic_guides", "pictures", "revisions", "symbols", "tables"]
+            vec!["bylines", "comments", "embedded", "equations", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "phonetic_guides", "pictures", "revisions", "symbols", "tables"]
         );
     }
 

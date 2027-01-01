@@ -16,7 +16,7 @@ import { countWords } from "./words";
 import { locateFirstMatch } from "./find-locate";
 import { nextMatchAfter, planReplacements, planSelected } from "./replace";
 import { focusPlugin, typewriterScrollTop } from "./writing-modes";
-import { type CommentAnchor, commentsKey, commentsPlugin, type UnreadEdits } from "./comments";
+import { type CommentAnchor, commentsKey, commentsPlugin, type FollowedPassage, followPassage, type UnreadEdits } from "./comments";
 import { type CastNamePair, CAST_MARK_CLASS, castMarksKey, castMarksPlugin } from "./cast-marks";
 import { isOneWord, wordAround, type WordRange } from "./word-at";
 import { numericSpellingPlugin, spellRedrawKey, spellRedrawPlugin } from "./spell-redraw";
@@ -623,6 +623,9 @@ function isEmptyDoc(doc: PmNode): boolean {
 
 export interface EditorOptions {
   authoring?: boolean;
+  /** Keep a paragraph last, as `authoring` does, so there is a place to write
+   *  after a closing scene break or figure. */
+  endsInText?: boolean;
   pickFigure?: () => Promise<import("./document-authoring").FigureAsset | null>;
   figureDetails?: (assetId: string) => Promise<import("./document-authoring").FigureDetails>;
   onAtomCommit?: () => Promise<boolean>;
@@ -713,6 +716,7 @@ export function createEditor(
     pane.scrollTop = typewriterScrollTop(box.top, box.height, pane.scrollTop, caretTop);
   }
 
+  const endsInText = opts.authoring === true || opts.endsInText === true;
   // Only the writer's editor keeps a textblock last. A read-only or review
   // body is shown and diffed as stored, so it gets neither plugin nor seeding.
   // The textblock it adds is not in the stored document, so the first report of
@@ -724,17 +728,17 @@ export function createEditor(
     return edits;
   };
   const createState = (base: PmNode): EditorState => {
-    const doc = opts.authoring ? withTrailingTextblock(base) : base;
+    const doc = endsInText ? withTrailingTextblock(base) : base;
     const end = base.content.size;
     seeded = doc.content.size === end ? null : [end, end, doc.content.size];
     return EditorState.create({
       doc,
-      plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(opts.authoring ? [trailingTextblockPlugin()] : [])],
+      plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(endsInText ? [trailingTextblockPlugin()] : [])],
     });
   };
   let editable = true;
   let pastingPlain = false;
-  const tracked = new Set<{ from: number; to: number }>();
+  const tracked = new Set<FollowedPassage>();
   let emptyHint: string | null = null;
   let authoring: DocumentAuthoring | undefined;
   let noteOffset = 0;
@@ -833,10 +837,7 @@ export function createEditor(
       // A transaction filter refused the edit: nothing to record or report.
       if (tr.docChanged && next === before) return;
       view.updateState(next);
-      if (tr.docChanged) for (const range of tracked) {
-        range.from = tr.mapping.map(range.from, 1);
-        range.to = tr.mapping.map(range.to, -1);
-      }
+      if (tr.docChanged) for (const passage of tracked) passage.edited(tr, before, view.state);
       if (tr.docChanged) refreshNoteReferences(view, noteOffset, opts.authoring);
       if (tr.docChanged) {
         const change = editSources.record(tr, before, view.state, () => countWordsIn(before.doc));
@@ -1014,17 +1015,21 @@ export function createEditor(
     },
     commentAnchors: () => commentsKey.getState(view.state)?.anchors ?? [],
     trackRange(from, to) {
-      const range = { from, to };
-      tracked.add(range);
+      const passage = followPassage(from, to);
+      tracked.add(passage);
+      const reached = () => {
+        if (!tracked.has(passage)) return null;
+        const at = passage.at();
+        // Text typed where the passage was leaves the ends reversed.
+        return at.from < at.to ? at : { from: at.to, to: at.to };
+      };
       return {
-        current: () => tracked.has(range) && range.from < range.to ? { ...range } : null,
-        reached: () => {
-          if (!tracked.has(range)) return null;
-          if (range.from < range.to) return { ...range };
-          // Text typed where the passage was leaves the ends reversed.
-          return { from: range.to, to: range.to };
+        current: () => {
+          const at = reached();
+          return at !== null && at.from < at.to ? at : null;
         },
-        release: () => { tracked.delete(range); },
+        reached,
+        release: () => { tracked.delete(passage); },
       };
     },
     commentsCapped: () => commentsKey.getState(view.state)?.capped ?? false,
