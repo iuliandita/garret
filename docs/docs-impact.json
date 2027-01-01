@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "0d5337dd4bddfb6da3ce4201a5f7dc1b3bc2848987aa1947d6ff07f58141c6e5"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "a pending proposal follows its own words or conflicts, and a thumbnail notices a changed size or date",
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "0d5337dd4bddfb6da3ce4201a5f7dc1b3bc2848987aa1947d6ff07f58141c6e5"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "a pending proposal follows its own words or conflicts, and a thumbnail notices a changed size or date",
-      "source_sha256": "773381efb056beedcd5cc6adce8e5310d76a511bdad7068491d9c547a3986863"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "60a47efb2e254e3d36fbb9c4de5b24c84331d1982611fb8f4f5b95227b75c974"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "0d5337dd4bddfb6da3ce4201a5f7dc1b3bc2848987aa1947d6ff07f58141c6e5"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "a pending proposal follows its own words or conflicts, and a thumbnail notices a changed size or date",
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "0d5337dd4bddfb6da3ce4201a5f7dc1b3bc2848987aa1947d6ff07f58141c6e5"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "a pending proposal follows its own words or conflicts, and a thumbnail notices a changed size or date",
-      "source_sha256": "9862ac5a87eece690f841cd0e3ef8859a92697cdb970df74490b91b946d1a6b3"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "66bf8dad9e66b82577efa9d145c0f32e10865ded1ebaa06eae01511a0805f5c2"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "0d5337dd4bddfb6da3ce4201a5f7dc1b3bc2848987aa1947d6ff07f58141c6e5"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "a pending proposal follows its own words or conflicts, and a thumbnail notices a changed size or date",
-      "source_sha256": "bbb1eb7cfe51b1066319e705908b57e827bc93bc83638aa64790178da3be9131"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "31471019be13a7f754ec14b83680be36eda4ddd9d5cb2f18e0bf8bef32c9039f"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "0d5337dd4bddfb6da3ce4201a5f7dc1b3bc2848987aa1947d6ff07f58141c6e5"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "a pending proposal follows its own words or conflicts, and a thumbnail notices a changed size or date",
-      "source_sha256": "5afbf3d5034c491217713d3dd2780a7d4f0b165ceb102a383f1892e449f54023"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "ffc19e71259f78883455ff12d25ec5a105ce76fea679b32dc80c69ace53568da"
     }
   },
   "version": 1
