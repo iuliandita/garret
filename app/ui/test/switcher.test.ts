@@ -36,6 +36,7 @@ const ZERO_LOSSES: ImportLosses = {
   missing_note_bodies: 0,
   note_drawings: 0,
   phonetic_guides: 0,
+  symbols: 0,
   comments: 0,
   links: 0,
   fields: 0,

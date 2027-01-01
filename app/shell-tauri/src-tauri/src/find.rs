@@ -264,18 +264,18 @@ pub fn search(items: &[SearchItem<'_>], corpus: &Corpus, query: &str, limit: usi
         if let Some(fields) = corpus.fields.get(item.id) {
             for field in fields {
                 let (folded, map) = fold_with_offsets(&field.text);
-                for (at, _) in folded.match_indices(&needle) {
-                    let start = map[at];
-                    let end = match_end(&map, at + needle.len());
+                let ranges: Vec<(usize, usize)> = folded.match_indices(&needle)
+                    .map(|(at, _)| (map[at], match_end(&map, at + needle.len()))).collect();
+                if let Some(&(start, end)) = ranges.first() {
                     field_snippet.get_or_insert_with(|| snippet(&field.text, start, end));
-                    locators.push(FieldLocator {
-                        item_id: item.id.into(),
-                        instance_id: field.instance_id.clone(),
-                        field: field.field,
-                        from: field.position(start, false),
-                        to: field.position(end, true),
-                    });
                 }
+                locators.extend(field.places(&ranges).into_iter().map(|(from, to)| FieldLocator {
+                    item_id: item.id.into(),
+                    instance_id: field.instance_id.clone(),
+                    field: field.field,
+                    from,
+                    to,
+                }));
             }
         }
         let text = corpus

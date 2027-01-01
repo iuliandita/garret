@@ -25,6 +25,10 @@ test("copies of one book show when they came in, the new one takes focus, and a 
     // The page runs on import, once per name, and another test file loads it too.
     const page: string = "../src/main.ts?library";
     await import(page); await settled();
+    app.querySelector<HTMLInputElement>("input[name=title]")!.value = "The Light";
+    press(app, m.importBook); await settled();
+    press(app.querySelector("dialog")!, m.cancel); await settled();
+    expect(app.querySelector<HTMLInputElement>("input[name=title]")!.value).toBe("The Light");
     press(app, m.importBook); await settled();
     press(app.querySelector("dialog")!, m.importBook); await settled();
     press(app.querySelector("dialog")!, m.close); await settled();

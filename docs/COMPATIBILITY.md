@@ -271,8 +271,12 @@ change; import the file again to get text an older version left out.
 Word import also keeps the base text under a phonetic guide and counts the
 dropped readings (`phonetic_guides` in the CLI loss object), reads a positional
 tab as a space, and ignores a page or column break at the edge of a paragraph.
+A character inserted from a symbol font is kept where its Unicode form is known:
+all of Symbol, and the arrows and faces Word puts in from Wingdings. Any other
+leaves U+FFFD in the text and is counted as `symbols` in the CLI loss object.
 A paragraph whose end is a tracked deletion joins the next one, as it does in
-Word once the change is accepted. The import report also counts tracked changes
+Word once the change is accepted, in notes too. A blank title or first heading
+leaves the book named after the file. The import report also counts tracked changes
 inside notes, comments placed at a point, and numbering that comes from a
 paragraph's style; a heading style's own numbering is not counted.
 Word exports that hold notes, pictures or explicit scene breaks mark each scene
@@ -280,7 +284,7 @@ break with a `scene break` paragraph style, which import turns back into a scene
 break; asterisks typed by hand stay text. The contents page of an exported collection
 carries a mark: a `contents entry` paragraph style in Word, a hidden comment in
 Markdown. Import leaves a marked page out while its lines still match the
-headings below it; a page you wrote or added to, or one exported by an older
+headings below it, and each name in brackets the line printed under that heading; a page you wrote or added to, or one exported by an older
 version, stays. Markdown
 exports separate touching bold and italic text with `*` and `_`, and escape a
 colon after a note that opens a line.

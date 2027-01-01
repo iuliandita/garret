@@ -836,6 +836,7 @@ fn print_import(r: &ImportResult) {
         ("missing note bodies", r.losses.missing_note_bodies),
         ("notes with dropped drawings", r.losses.note_drawings),
         ("phonetic guides", r.losses.phonetic_guides),
+        ("symbols replaced by a placeholder", r.losses.symbols),
         ("comments", r.losses.comments),
         ("links", r.losses.links),
         ("fields", r.losses.fields),
@@ -4076,7 +4077,7 @@ mod tests {
         assert_eq!(keys_of(&r), vec!["derived_contents", "items", "losses", "name", "path", "registration_warning"]);
         assert_eq!(
             keys_of(&r.losses),
-            vec!["comments", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "phonetic_guides", "pictures", "revisions", "tables"]
+            vec!["comments", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "phonetic_guides", "pictures", "revisions", "symbols", "tables"]
         );
     }
 

@@ -39,6 +39,27 @@ describe("knowledge and craft panel", () => {
     } finally { panel.destroy(); container.remove(); }
   });
 
+  test("an entry named only in a trashed scene has no appearance", async () => {
+    const container = document.createElement("span"); document.body.append(container);
+    const trash: ProjectItem = { ...scene, id: "trash", type: "trash", title: "Trash", position: "z" };
+    const gone: ProjectItem = { ...scene, id: "gone", parent_id: "trash", depth: 1 };
+    const entry = (id: string) => ({ id, name: id, aliases: [] });
+    const panel = createCraftPanel({ container, generation: 1, items: () => [scene, trash, gone], selectedId: () => scene.id, openItemId: () => scene.id,
+      drain: async () => undefined, failed: () => false, anchor: () => null, openPassage: async () => false,
+      openFinding: async () => true, onNotice: () => undefined, onDismiss: () => undefined,
+      invoke: async (cmd) => cmd === "doc_load" ? { body, rev: 1 } : cmd === "appearances_list" ? { s1: ["Ada"], gone: ["Ada", "Bruno"] }
+        : cmd === "cast_list" ? [entry("Ada"), entry("Bruno")] : [],
+    });
+    try {
+      await panel.open("reports");
+      [...container.querySelectorAll<HTMLButtonElement>("#craft-reports button")].find((button) => button.textContent?.includes("Run"))!.click();
+      await waitFor(() => container.querySelector("#craft-status")?.textContent?.includes("Report ready") === true);
+      const text = container.querySelector("#craft-reports")!.textContent!;
+      expect(text).toContain("Bruno");
+      expect(text).not.toContain("Ada");
+    } finally { panel.destroy(); container.remove(); }
+  });
+
   test("reads saved prose after draining and rejects a stale finding before navigation", async () => {
     const container = document.createElement("span"); document.body.append(container);
     const calls: string[] = [];

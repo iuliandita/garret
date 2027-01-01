@@ -117,7 +117,7 @@ function importedAt(id: string): string {
     : `${m.importedCopy}, ${new Date(made).toLocaleString(locale, { dateStyle: "medium", timeStyle: "medium" })}`;
 }
 
-async function library(errorText?: string, resumeOpen = true, focusId?: string) {
+async function library(errorText?: string, resumeOpen = true, focusId?: string, typedName = "") {
   const root = element("section");
   root.className = "mobile-workspace mobile-library";
   const header = element("header");
@@ -184,7 +184,7 @@ async function library(errorText?: string, resumeOpen = true, focusId?: string) 
     if (catalog.books.length === 0) root.append(element("p", m.empty));
     const form = element("form");
     const label = element("label", m.bookName);
-    const input = element("input"); input.name = "title"; input.required = true; input.maxLength = 120;
+    const input = element("input"); input.name = "title"; input.required = true; input.maxLength = 120; input.value = typedName;
     label.append(input);
     const submit = element("button", m.create); submit.type = "submit";
     form.append(element("h2", m.newBook), label, submit);
@@ -198,7 +198,7 @@ async function library(errorText?: string, resumeOpen = true, focusId?: string) 
       if (busy) return;
       setBusy(true);
       void showTransfer(root, { invoke: native.core.invoke, locale, theme, direction: "import", generation: catalog.generation ?? 0 })
-        .then(id => library(undefined, true, id)).catch(error => message(transferError(error, locale))).finally(() => setBusy(false));
+        .then(id => library(undefined, true, id, input.value)).catch(error => message(transferError(error, locale))).finally(() => setBusy(false));
     });
     if (catalog.transfers_available === false) {
       transfer.dataset.unavailable = "true"; transfer.disabled = true;
@@ -211,7 +211,7 @@ async function library(errorText?: string, resumeOpen = true, focusId?: string) 
       discard.addEventListener("click", () => {
         if (busy) return;
         setBusy(true);
-        void native.core.invoke("mobile_transfer_discard").then(() => library())
+        void native.core.invoke("mobile_transfer_discard").then(() => library(undefined, true, undefined, input.value))
           .catch(error => message(transferError(error, locale))).finally(() => setBusy(false));
       });
       root.append(discard);

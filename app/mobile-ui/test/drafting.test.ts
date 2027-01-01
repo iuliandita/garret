@@ -274,6 +274,22 @@ test("mobile book snippets omit the prose label while retaining attribute labels
   } finally { await finish(f); }
 });
 
+test("a failed book search leaves no results from the one before", async () => {
+  let calls = 0;
+  const f = fixture({ find: async () => {
+    if (calls++) throw new Error("store gone");
+    return { results: [{ item_id: "b", title: "Departure", snippet: "A different tide", matches: 1 }], truncated: false, skipped: 0 };
+  } });
+  try {
+    const dialog = await open(f, f.m.search); dialog.querySelector("input")!.value = "tide";
+    click(dialog, f.m.searchBook); await ready(f.mount);
+    expect(dialog.querySelectorAll("nav button")).toHaveLength(1);
+    dialog.querySelector("input")!.value = "harbour";
+    click(dialog, f.m.searchBook); await ready(f.mount);
+    expect(dialog.querySelectorAll("nav button")).toHaveLength(0);
+  } finally { await finish(f); }
+});
+
 test("mobile snippets center matches spanning joined paragraphs", async () => {
   const prefix = "opening ".repeat(12), suffix = " ending ".repeat(12);
   const initialBody = JSON.stringify({ type: "doc", content: [

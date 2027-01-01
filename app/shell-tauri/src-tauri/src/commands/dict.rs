@@ -1,6 +1,6 @@
-use super::spell::{apply_spell_checking, configured_languages, sync_project_dictionary};
+use super::spell::{configured_languages, reload_spell_checking, sync_project_dictionary};
 use crate::{
-    locked, mark_mirror_dirty, open_project, projects, store, DataHome, MirrorDirty, StoreState,
+    locked, mark_mirror_dirty, open_project, store, DataHome, MirrorDirty, StoreState,
     MIRROR_EVENT,
 };
 use tauri::{Emitter, State};
@@ -44,7 +44,7 @@ pub(crate) fn dict_add(
             project.store.dict_add(&word).map_err(|e| e.to_string())
         })?;
         sync_project_dictionary(&data_home.0, &project.store, &configured_languages());
-        reload_checker(&app, &data_home.0);
+        reload_spell_checking(&app);
         (added, emit)
     };
     if emit {
@@ -66,13 +66,6 @@ fn then_mirror<T>(
     Ok((value, mark_mirror_dirty(dirty)))
 }
 
-/// Make the live checker read the rendered `.dic` again, keeping the writer's
-/// on/off choice as it stands.
-fn reload_checker(app: &tauri::AppHandle, data_home: &std::path::Path) {
-    let enabled = projects::read_settings(data_home).spelling.enabled();
-    apply_spell_checking(app, enabled);
-}
-
 /// Remove a word from the open project's dictionary, and re-render the `.dic`
 /// files the same way `dict_add` does.
 #[command_boundary::command]
@@ -90,7 +83,7 @@ pub(crate) fn dict_remove(
             project.store.dict_remove(&word).map_err(|e| e.to_string())
         })?;
         sync_project_dictionary(&data_home.0, &project.store, &configured_languages());
-        reload_checker(&app, &data_home.0);
+        reload_spell_checking(&app);
         emit
     };
     if emit {

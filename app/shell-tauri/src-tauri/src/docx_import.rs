@@ -75,6 +75,9 @@ pub struct Losses {
     pub note_drawings: u64,
     /// `w:ruby`: the base text is kept, the reading printed above it is lost.
     pub phonetic_guides: u64,
+    /// `w:sym` whose character is known only to its font: a placeholder stands
+    /// in the text.
+    pub symbols: u64,
     /// `w:commentRangeStart`: the anchor is dropped. Word comments becoming
     /// this application's comments is its own slice.
     pub comments: u64,
@@ -401,9 +404,10 @@ fn decode_part(name: &str, bytes: &[u8]) -> Result<String, String> {
     text.ok_or_else(|| format!("{name}: the text encoding is not UTF-8 or UTF-16"))
 }
 
-/// Content the prose walk or its loss counters can act on.
-const READABLE: [&str; 12] = [
-    "p", "r", "t", "tbl", "br", "cr", "tab", "noBreakHyphen", "drawing", "pict",
+/// Content the prose walk or its loss counters can act on. A paragraph or a run
+/// is not on the list: it may hold only what this module cannot read.
+const READABLE: [&str; 11] = [
+    "t", "tbl", "sym", "br", "cr", "tab", "noBreakHyphen", "drawing", "pict",
     "footnoteReference", "endnoteReference",
 ];
 
@@ -597,7 +601,11 @@ struct NoteBody {
     formatted: bool,
     guides: u64,
     drawings: bool,
+    symbols: u64,
     paragraphs: usize,
+    /// The last paragraph's end is a tracked deletion, so the next one goes on
+    /// in the same line.
+    joins: bool,
     revisions: u64,
 }
 
@@ -605,7 +613,7 @@ type NoteBodies = HashMap<(String, String), NoteBody>;
 
 fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
     for node in nodes {
-        let Node::Element { name, children, .. } = node else { continue; };
+        let Node::Element { name, attrs, children } = node else { continue; };
         match name.as_str() {
             "del" | "moveFrom" | "footnoteRef" | "endnoteRef" => {},
             "ruby" => {
@@ -620,11 +628,16 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
             "t" => result.body.extend(children.iter().filter_map(text_of)),
             "br" | "cr" => result.body.push('\n'),
             "noBreakHyphen" => result.body.push(NO_BREAK_HYPHEN),
+            "sym" | "symEx" => result.body.push(symbol(attrs).unwrap_or_else(|| {
+                result.symbols += 1;
+                char::REPLACEMENT_CHARACTER
+            })),
             "tab" | "ptab" if !result.body.is_empty() => result.body.push(' '),
             "tab" | "ptab" => {},
             "p" => {
-                if result.paragraphs > 0 { result.body.push('\n'); }
+                if result.paragraphs > 0 && !result.joins { result.body.push('\n'); }
                 result.paragraphs += 1;
+                result.joins = end_deleted(children);
                 flatten_note(children, result);
             },
             "r" if children.iter().any(|node| matches!(node, Node::Element { name, .. } if matches!(name.as_str(), "footnoteRef" | "endnoteRef"))) => {
@@ -664,7 +677,7 @@ fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
                 Some(_) => return Err(format!("{part}: unsupported note type")),
             }
             let Some(id) = attr_val(attrs, "id") else { return Err(format!("{part}: note without ID")); };
-            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0, revisions: count_revisions(children) };
+            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, paragraphs: 0, joins: false, revisions: count_revisions(children) };
             flatten_note(children, &mut note);
             if note.body.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES {
                 return Err(format!("{part}: note {id} exceeds the plain-text note limit"));
@@ -725,6 +738,41 @@ fn run_marks(children: &[Node]) -> (bool, bool, bool) {
     (strong, em, underline)
 }
 
+/// The Symbol font's characters from 0x20 and from 0xA0, as Adobe published
+/// them. A space stands where the font has a piece of a larger sign.
+const SYMBOL_LOW: &str = " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_ αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼";
+const SYMBOL_HIGH: &str = "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…  ↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈®©™∑           〉∫";
+
+/// The character of a `w:sym` or `w16se:symEx`, or None when only its font
+/// knows. A font without Unicode names keeps its signs at U+F020 to U+F0FF. Of
+/// Wingdings this reads the signs Word itself puts in for `-->` and `:)`.
+fn symbol(attrs: &[(String, String)]) -> Option<char> {
+    let code = u32::from_str_radix(attr_val(attrs, "char")?.trim(), 16).ok()?;
+    let c = char::from_u32(code)?;
+    if c.is_control() || c.is_whitespace() { return None; }
+    let font = attr_val(attrs, "font").unwrap_or_default().trim().to_ascii_lowercase();
+    let own = matches!(font.as_str(), "symbol" | "webdings" | "wingdings" | "wingdings 2" | "wingdings 3");
+    let at = match code {
+        0xF020..=0xF0FF => code - 0xF000,
+        0xE000..=0xF8FF | 0xF0000.. => return None,
+        0x20..=0xFF if own => code,
+        _ => return Some(c),
+    };
+    match (font.as_str(), at) {
+        ("symbol", 0x20..=0x7E) => SYMBOL_LOW.chars().nth(at as usize - 0x20),
+        ("symbol", 0xA0..) => SYMBOL_HIGH.chars().nth(at as usize - 0xA0),
+        ("wingdings", 0x4A) => Some('☺'),
+        ("wingdings", 0x4B) => Some('\u{1f610}'),
+        ("wingdings", 0x4C) => Some('☹'),
+        ("wingdings", 0xDF) => Some('←'),
+        ("wingdings", 0xE0) => Some('→'),
+        ("wingdings", 0xE7) => Some('⇐'),
+        ("wingdings", 0xE8) => Some('⇒'),
+        ("wingdings", 0xF3) => Some('⇔'),
+        _ => None,
+    }.filter(|c| *c != ' ')
+}
+
 fn text_of(node: &Node) -> Option<&str> {
     match node {
         Node::Text(t) => Some(t.as_str()),
@@ -760,13 +808,23 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                     };
                     match n2.as_str() {
                         "rPr" => {}
-                        "t" if custom_mark => { custom_mark = false; }
+                        "t" | "sym" | "symEx" if custom_mark => { custom_mark = false; }
                         "t" => {
                             let text: String = cc.iter().filter_map(text_of).collect();
                             if !text.is_empty() {
                                 out.push(RunOut { note: None, text, strong, em, underline });
                             }
                         }
+                        "sym" | "symEx" => out.push(RunOut {
+                            note: None,
+                            text: symbol(attrs).unwrap_or_else(|| {
+                                losses.symbols += 1;
+                                char::REPLACEMENT_CHARACTER
+                            }).to_string(),
+                            strong,
+                            em,
+                            underline,
+                        }),
                         "noBreakHyphen" => out.push(RunOut {
                             note: None,
                             text: NO_BREAK_HYPHEN.to_string(),
@@ -803,6 +861,7 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                                 losses.note_formatting += u64::from(note.formatted);
                                 losses.phonetic_guides += note.guides;
                                 losses.note_drawings += u64::from(note.drawings);
+                                losses.symbols += note.symbols;
                                 note.body.clone()
                             } else {
                                 losses.missing_note_bodies += 1;
@@ -1163,7 +1222,9 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
 fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses) -> Option<String> {
     let collection = (1..sections.len().min(3)).find(|&at| {
         sections[at].marked_entries.as_deref().is_some_and(|entries| {
-            import::lists_a_collection(entries, sections[at + 1..].iter().filter_map(|s| s.heading_text.as_deref()))
+            import::lists_a_collection(entries, sections[at + 1..].iter().filter_map(|s| {
+                Some((s.heading_text.clone()?, s.paragraphs.first().map(words_of).unwrap_or_default()))
+            }))
         })
     });
     if let Some(at) = collection {
@@ -1187,6 +1248,10 @@ fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses)
     }
     losses.lists = losses.lists.saturating_sub(entries.len() as u64);
     sections.remove(at).heading_text
+}
+
+fn words_of(paragraph: &serde_json::Value) -> String {
+    paragraph["content"].as_array().into_iter().flatten().filter_map(|node| node["text"].as_str()).collect()
 }
 
 fn body_of(paragraphs: &[serde_json::Value]) -> Option<String> {
@@ -1267,7 +1332,7 @@ fn build_items(sections: Vec<DocxSection>, stem: &str) -> (String, Vec<import::I
                 // words -- and losing it would silently drop text that was
                 // never inside any chapter to begin with.
                 let title_text = s.heading_text.unwrap_or_default();
-                let names_book = name.is_none();
+                let names_book = name.is_none() && !title_text.trim().is_empty();
                 if names_book {
                     name = Some(title_text.clone());
                 }
@@ -1322,7 +1387,7 @@ fn build_items(sections: Vec<DocxSection>, stem: &str) -> (String, Vec<import::I
         }
     }
 
-    (name.unwrap_or_else(|| stem.to_string()), items)
+    (name.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| stem.to_string()), items)
 }
 
 // -------------------------------------------------------------------- parse
@@ -1555,13 +1620,14 @@ mod tests {
         let heading = |text: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
         let read = |style: &str, lines: &[&str]| {
             let lines: String = lines.iter().map(|line| format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{line}</w:t></w:r></w:p>"#)).collect();
-            let body = format!("{}{lines}{}{}<w:p><w:r><w:t>Drink.</w:t></w:r></w:p>", heading("Contents"), heading("Water"), heading("Salt"));
+            let body = format!("{}{lines}{}<w:p><w:r><w:t>Ada</w:t></w:r></w:p>{}<w:p><w:r><w:t>Drink.</w:t></w:r></w:p>", heading("Contents"), heading("Water"), heading("Salt"));
             let styles = styles_xml(&[("Entry9", crate::docx::CONTENTS_ENTRY_STYLE_NAME, None)]);
             let out = parse(&package(&doc(&body), Some(&styles)), "stem").unwrap().imported;
             assert_eq!(out.items.len(), if out.derived_contents.is_some() { 2 } else { 3 });
             out.derived_contents.is_some()
         };
         assert!(read("Entry9", &["Water (Ada)", "Salt"]));
+        assert!(!read("Entry9", &["Water (revised 2026)", "Salt"]));
         // The writer's own scene, which lists the scenes after it.
         assert!(!read("Normal", &["Water", "Salt"]));
         // A line added to the generated page in Word takes the same style.
@@ -1974,6 +2040,65 @@ mod tests {
     }
 
     #[test]
+    fn an_alternate_whose_run_holds_nothing_readable_gives_way_to_its_fallback() {
+        let bytes = package(&doc(r#"<w:p><mc:AlternateContent><mc:Choice Requires="x"><w:r><w:rPr><w:b/></w:rPr><x:new/></w:r></mc:Choice><mc:Fallback><w:r><w:t>kept</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>"#), None);
+        let out = parse(&bytes, "stem").unwrap();
+        assert!(out.imported.items[0].body.as_deref().unwrap().contains("kept"));
+    }
+
+    #[test]
+    fn inserted_symbols_are_kept_or_leave_a_counted_placeholder() {
+        let sym = |font: &str, code: &str| format!(r#"<w:sym w:font="{font}" w:char="{code}"/>"#);
+        for (font, code, expected) in [
+            ("Symbol", "F061", Some("α")), ("Symbol", "61", Some("α")), ("Symbol", "F0F2", Some("∫")), ("Symbol", "F0B7", Some("•")),
+            ("Symbol", "F0D0", Some("∠")), ("Symbol", "F0E5", Some("∑")), ("Symbol", "F07E", Some("∼")),
+            ("Wingdings", "F0E0", Some("→")), ("Wingdings", "F04A", Some("☺")), ("Arial", "2122", Some("™")), ("Arial", "00E9", Some("é")),
+            ("Wingdings", "F0FC", None), ("Symbol", "F0F4", None), ("Odd", "F041", None), ("Arial", "0007", None), ("Arial", "zz", None),
+        ] {
+            let bytes = crate::epub::zip(&[
+                crate::epub::Entry::text("word/document.xml", &doc(&format!(
+                    r#"<w:p><w:r><w:t>a</w:t>{}<w:footnoteReference w:id="1" w:customMarkFollows="1"/>{}</w:r></w:p>"#, sym(font, code), sym("Symbol", "F02A")))),
+                crate::epub::Entry::text("word/footnotes.xml", &format!(
+                    r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r>{}</w:r></w:p></w:footnote></w:footnotes>"#, sym(font, code))),
+            ]);
+            let out = parse(&bytes, "stem").unwrap();
+            let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+            let shown = expected.unwrap_or("\u{fffd}");
+            assert_eq!(words_of(&body["content"][0]), format!("a{shown}"), "{font} {code}");
+            assert_eq!(owned_notes(&out)[0]["attrs"]["body"], shown, "{font} {code}");
+            assert_eq!(out.losses, Losses { symbols: if expected.is_some() { 0 } else { 2 }, ..Losses::default() }, "{font} {code}");
+        }
+    }
+
+    #[test]
+    fn a_note_joins_paragraphs_whose_break_was_deleted() {
+        let ended = r#"<w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr>"#;
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p>{ended}<w:r><w:t>one </w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p><w:p><w:r><w:t>three</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        let bytes = crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &doc(r#"<w:p><w:r><w:t>See</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#)),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]);
+        assert_eq!(owned_notes(&parse(&bytes, "stem").unwrap())[0]["attrs"]["body"], "one two\nthree");
+    }
+
+    #[test]
+    fn a_blank_title_leaves_the_name_to_the_next_one_or_the_file() {
+        let styled = |id: &str, text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{id}"/></w:pPr><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#);
+        let style = |id: &str, name: &str| format!(r#"<w:style w:styleId="{id}"><w:name w:val="{name}"/></w:style>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}">{}{}</w:styles>"#, style("T", "Title"), style("H1", "heading 1"));
+        for (head, name) in [
+            (styled("T", " "), "stem"),
+            (format!("{}{}", styled("T", ""), styled("T", "The Book")), "The Book"),
+            (styled("H1", " "), "stem"),
+        ] {
+            let body = doc(&format!("{head}<w:p><w:r><w:t>Words.</w:t></w:r></w:p>"));
+            let out = parse(&package(&body, Some(&styles)), "stem").unwrap().imported;
+            assert_eq!(out.name, name);
+            assert_eq!(out.items.len(), 1);
+        }
+    }
+
+    #[test]
     fn a_heading_after_a_later_title_stays_after_it() {
         let styled = |id: &str, text: &str| format!(
             r#"<w:p><w:pPr><w:pStyle w:val="{id}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>{text} prose</w:t></w:r></w:p>"#
@@ -2214,7 +2339,7 @@ mod tests {
                 {"type": "text", "text": "First\nSecond"}
             ])
         );
-        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, paragraphs: 0, revisions: 0 };
+        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, paragraphs: 0, joins: false, revisions: 0 };
         let nodes = build_tree("<w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t><w:cr/><w:t>end</w:t></w:r></w:p>").unwrap();
         flatten_note(&nodes, &mut note);
         assert_eq!(note.body, "co\u{2011}op\nend");
