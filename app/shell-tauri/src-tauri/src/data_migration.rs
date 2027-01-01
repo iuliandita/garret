@@ -41,15 +41,11 @@ fn real_directory(path: &Path) -> Result<bool, String> {
             path.display()
         ));
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return Err(format!(
-                "application data is a reparse point: {}",
-                path.display()
-            ));
-        }
+    if crate::private_fs::is_reparse_point(&meta) {
+        return Err(format!(
+            "application data is a reparse point: {}",
+            path.display()
+        ));
     }
     Ok(true)
 }
@@ -175,7 +171,7 @@ fn source_identity(root: &Path) -> Result<Option<(u64, u64)>, String> {
         let file = OpenOptions::new()
             .read(true)
             .share_mode(0x0000_0007)
-            .custom_flags(0x0200_0000 | 0x0020_0000)
+            .custom_flags(0x0200_0000 | crate::private_fs::OPEN_REPARSE_POINT)
             .open(root)
             .map_err(|error| error.to_string())?;
         let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
