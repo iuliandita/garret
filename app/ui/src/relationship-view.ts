@@ -22,6 +22,23 @@ export function relationshipPoints(points: readonly RelationshipPoint[], links: 
   return [...all.values()].sort((a, b) => compareText(a.caption, b.caption) || compare(relationshipKey(a), relationshipKey(b)));
 }
 
+/** The end of the id, for each of several points a reader cannot tell apart. */
+export function distinctions(points: readonly RelationshipPoint[]): Map<string, string> {
+  const groups = new Map<string, RelationshipPoint[]>();
+  for (const point of points) {
+    const group = JSON.stringify([point.caption, point.kind]);
+    const members = groups.get(group) ?? []; members.push(point); groups.set(group, members);
+  }
+  const suffixes = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    let length = 4;
+    while (new Set(group.map((point) => point.id.slice(-length))).size < group.length) length++;
+    for (const point of group) suffixes.set(relationshipKey(point), point.id.slice(-length));
+  }
+  return suffixes;
+}
+
 export function createRelationshipView(container: HTMLElement) {
   const doc = container.ownerDocument;
   const searchLabel = doc.createElement("label"); searchLabel.textContent = t("relationships.search");
@@ -140,18 +157,7 @@ export function createRelationshipView(container: HTMLElement) {
   return {
     update(nextPoints: readonly RelationshipPoint[], nextLinks: readonly RelationshipLink[], preferred?: RelationshipEndpoint): void {
       links = nextLinks; points = relationshipPoints(nextPoints, links);
-      const groups = new Map<string, RelationshipPoint[]>();
-      for (const point of points) {
-        const group = JSON.stringify([point.caption, point.kind]);
-        const members = groups.get(group) ?? []; members.push(point); groups.set(group, members);
-      }
-      suffixes = new Map();
-      for (const group of groups.values()) {
-        if (group.length < 2) continue;
-        let length = 4;
-        while (new Set(group.map((point) => point.id.slice(-length))).size < group.length) length++;
-        for (const point of group) suffixes.set(relationshipKey(point), point.id.slice(-length));
-      }
+      suffixes = distinctions(points);
       if (!points.some((point) => relationshipKey(point) === selected)) {
         selected = preferred && points.some((point) => relationshipKey(point) === relationshipKey(preferred))
           ? relationshipKey(preferred) : points[0] ? relationshipKey(points[0]) : "";

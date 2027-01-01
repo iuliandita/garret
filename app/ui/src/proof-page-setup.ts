@@ -122,17 +122,17 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
     const mine = generation;
     try {
       const latest = await deps.readDesign();
-      if (destroyed || mine !== generation) return;
+      // Closing the preview meanwhile does not take the change back.
+      if (destroyed) return;
       const landed = await deps.writeDesign(change(latest.design));
       if (destroyed || mine !== generation) return;
       current = landed;
       paint(true);
       await deps.refresh();
     } catch (error) {
-      if (!destroyed && mine === generation) {
-        paint(true);
-        deps.onNotice(t("proof.setup.error", { error: messageOf(error) }));
-      }
+      if (destroyed) return;
+      if (mine === generation) paint(true);
+      deps.onNotice(t("proof.setup.error", { error: messageOf(error) }));
     } finally {
       if (!destroyed && mine === generation) { saving = false; disable(false); }
     }
@@ -159,7 +159,7 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
     if (destroyed || group.hidden || saving || current === null || view === null) return;
     const typed = input.value;
     const um = parse(typed);
-    if (um === null) { paint(true); deps.onNotice(t("design.error.margin", { typed })); return; }
+    if (um === null) { paint(true); deps.onNotice(t("design.error.margin.unit", { typed, unit: t(`design.margin.unit.${unit}`) })); return; }
     if (um !== marginOf(current.margins, axis)) pendingSave = save((design) => ({ ...design, margins: withMargin(design.margins, axis, um) }));
   });
   for (const input of fields.values()) input.addEventListener("keydown", (event) => {

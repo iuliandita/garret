@@ -163,8 +163,12 @@ function fragment(doc: PmNode, from: number, to: number): FragmentToken[] {
   return result;
 }
 
-/** One enclosing proposal; UTF-16 text, paragraph edges and whole atoms retain positions. */
-export function proposalBetween(before: PmNode, after: PmNode): ReviewHunk | null {
+/** One enclosing proposal; UTF-16 text, paragraph edges and whole atoms retain positions.
+ *
+ *  Beside repeated text one change fits several places and the comparison finds
+ *  the last of them. `firstEdit`, the earliest place the reviewer touched, says
+ *  which copy they meant. */
+export function proposalBetween(before: PmNode, after: PmNode, firstEdit?: number): ReviewHunk | null {
   validate(before);
   validate(after);
   if (before.type.schema !== after.type.schema) throw new Error("Review schemas differ");
@@ -173,6 +177,35 @@ export function proposalBetween(before: PmNode, after: PmNode): ReviewHunk | nul
   const end = before.content.findDiffEnd(after.content)!;
   // Repeated text can make the independently found prefix and suffix overlap.
   const overlap = Math.max(0, from - Math.min(end.a, end.b));
-  const to = end.a + overlap;
-  return { from, to, before: fragment(before, from, to), after: fragment(after, from, end.b + overlap) };
+  const to = end.a + overlap, newTo = end.b + overlap;
+  const back = firstEdit === undefined ? 0 : from - firstEdit;
+  const repeats = (doc: PmNode, upTo: number): boolean =>
+    sameTokens(fragment(doc, from - back, from), fragment(doc, upTo - back, upTo));
+  const shift = back > 0 && repeats(before, to) && repeats(after, newTo) ? back : 0;
+  return {
+    from: from - shift, to: to - shift,
+    before: fragment(before, from - shift, to - shift), after: fragment(after, from - shift, newTo - shift),
+  };
+}
+
+const sameTokens = (a: readonly FragmentToken[], b: readonly FragmentToken[]): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/** How much of the scene is shown on either side of a change. */
+const PASSAGE = 60;
+
+/** The words on either side of a change, so that two alike can be told apart.
+ *  Null when the change is not where it says. */
+export function passageAround(doc: PmNode, from: number, to: number, before: readonly FragmentToken[]): { lead: string; tail: string } | null {
+  const words = (tokens: readonly FragmentToken[]): string => tokens.map((token) => token.kind === "text" ? token.text : "").join("");
+  if (from > to || to > doc.content.size || words(fragment(doc, from, to)) !== words(before)) return null;
+  const start = doc.resolve(from), end = doc.resolve(to);
+  const lead = (start.depth > 0 ? start.parent.textBetween(0, start.parentOffset) : "")
+    || doc.resolve(start.depth > 0 ? start.before() : from).nodeBefore?.textContent || "";
+  const tail = (end.depth > 0 ? end.parent.textBetween(end.parentOffset, end.parent.content.size) : "")
+    || doc.resolve(end.depth > 0 ? end.after() : to).nodeAfter?.textContent || "";
+  const left = [...lead], right = [...tail];
+  return {
+    lead: left.length > PASSAGE ? "\u2026" + left.slice(-PASSAGE).join("") : lead,
+    tail: right.length > PASSAGE ? right.slice(0, PASSAGE).join("") + "\u2026" : tail,
+  };
 }

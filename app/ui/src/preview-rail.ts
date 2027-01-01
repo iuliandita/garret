@@ -155,6 +155,9 @@ export interface PreviewRail {
   /** Saved text changed without the editor saving it, as a book-wide replace
    *  or a restore does. */
   sourceChanged(): void;
+  /** The book's design changed somewhere else. A control here writes every
+   *  chapter setting it holds, so the old ones must not stay. */
+  designReplaced(): void;
   destroy(): void;
 }
 
@@ -1133,6 +1136,34 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
     updateStyleControls();
   }
 
+  /** Read what the controls show, then paint the book. */
+  async function settings(format: PreviewFormat, opening: number): Promise<void> {
+    const setupReady = format === "pdf"
+      ? (pageSetup ??= createProofPageSetup(rail, {
+          readDesign: deps.readDesign,
+          writeDesign: deps.writeDesign,
+          refresh: render,
+          onNotice: deps.onNotice,
+        }, note)).show()
+      : Promise.resolve();
+    try {
+      await setupReady;
+      await styleWrite;
+      if (destroyed || rail.hidden || opening !== lifecycle) return;
+      const answer = await deps.readStyle();
+      if (destroyed || rail.hidden || opening !== lifecycle) return;
+      style = answer.style;
+      glyphs = answer.glyphs;
+      buildOrnaments();
+      paintOptions();
+      updateStyleControls();
+    } catch (error: unknown) {
+      if (destroyed || rail.hidden || opening !== lifecycle) return;
+      deps.onNotice(t("preview.error.style", { error: messageOf(error) }));
+    }
+    await render();
+  }
+
   rail.addEventListener("click", onClick);
   rail.addEventListener("keydown", onKeyDown);
 
@@ -1174,32 +1205,15 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
       // THE RAIL, not a control inside it: landing on an option would look like
       // a setting had been reached for.
       rail.focus();
-      const setupReady = format === "pdf"
-        ? (pageSetup ??= createProofPageSetup(rail, {
-            readDesign: deps.readDesign,
-            writeDesign: deps.writeDesign,
-            refresh: render,
-            onNotice: deps.onNotice,
-          }, note)).show()
-        : Promise.resolve();
-      try {
-        await setupReady;
-        await styleWrite;
-        if (destroyed || rail.hidden || opening !== lifecycle) return;
-        const answer = await deps.readStyle();
-        if (destroyed || rail.hidden || opening !== lifecycle) return;
-        style = answer.style;
-        glyphs = answer.glyphs;
-        buildOrnaments();
-        paintOptions();
-        updateStyleControls();
-      } catch (error: unknown) {
-        if (destroyed || rail.hidden || opening !== lifecycle) return;
-        deps.onNotice(t("preview.error.style", { error: messageOf(error) }));
-      }
-      await render();
+      await settings(format, opening);
     },
     close,
+    designReplaced(): void {
+      if (destroyed || rail.hidden || showing === null) return;
+      style = null;
+      updateStyleControls();
+      void settings(showing, ++lifecycle);
+    },
     isOpen(): boolean {
       return !rail.hidden;
     },

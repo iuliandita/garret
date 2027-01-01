@@ -1,4 +1,4 @@
-import { createRelationshipView } from "./relationship-view";
+import { createRelationshipView, distinctions, relationshipKey, type RelationshipPoint } from "./relationship-view";
 import { createHelpTip } from "./help-tip";
 import { formatNumber, plural, t } from "./i18n";
 import { liveItemsIn, manuscriptItemsIn } from "./outline";
@@ -247,12 +247,16 @@ export function createCraftPanel(deps: {
       }
       resourcesList.append(row);
     }
+    const points = linkPoints();
+    const names = new Map(points.map((point) => [relationshipKey(point), point.caption]));
     for (const link of links) {
-      const text = [link.source_caption, link.target_caption, link.label, link.note, link.citation].join(" ");
+      const from = names.get(relationshipKey(link.source)) ?? link.source_caption;
+      const to = names.get(relationshipKey(link.target)) ?? link.target_caption;
+      const text = [from, to, link.label, link.note, link.citation].join(" ");
       if (query && !text.toLocaleLowerCase().includes(query)) continue;
       const row = doc.createElement("p");
       row.textContent = t(link.label.trim() === "" ? "craft.link-row.plain" : "craft.link-row", {
-        source: link.source_caption, target: link.target_caption, label: link.label });
+        source: from, target: to, label: link.label });
       const extra = [sourceLine(link.note, link.citation),
         !link.source_available || !link.target_available ? t("craft.unavailable") : "",
         link.anchor_stale ? t("craft.anchor-stale") : ""].filter((part) => part.trim() !== "").join(" ");
@@ -276,18 +280,44 @@ export function createCraftPanel(deps: {
     const previousSource = source.value;
     const previousTarget = target.value;
     source.replaceChildren(); target.replaceChildren();
-    const endpoints = [
-      ...liveItemsIn(deps.items()).map((item) => ({ value: `item:${item.id}`, title: item.title })),
-      ...casts.map((cast) => ({ value: `cast:${cast.id}`, title: cast.name })),
-      ...resources.filter((resource) => resource.removed_at === null).map((resource) => ({ value: `resource:${resource.id}`, title: resource.title })),
-    ];
-    for (const point of endpoints) {
+    for (const point of points) {
       for (const control of [source, target]) {
-        const option = doc.createElement("option"); option.value = point.value; option.textContent = point.title; control.append(option);
+        const option = doc.createElement("option"); option.value = `${point.kind}:${point.id}`; option.textContent = point.caption; control.append(option);
       }
     }
     source.value = previousSource || ["item", deps.selectedId() ?? ""].join(":");
     target.value = previousTarget;
+  }
+  /** What a link can join, each under a name that says which one it is: every
+   *  chapter may have its own "Scene 1". */
+  function linkPoints(): RelationshipPoint[] {
+    const items = liveItemsIn(deps.items());
+    const titles = new Map(items.map((item) => [item.id, item.title]));
+    const points: RelationshipPoint[] = [
+      ...items.map((item) => ({ kind: "item", id: item.id, caption: item.title, available: true })),
+      ...casts.map((cast) => ({ kind: "cast", id: cast.id, caption: cast.name, available: true })),
+      ...resources.filter((resource) => resource.removed_at === null)
+        .map((resource) => ({ kind: "resource", id: resource.id, caption: resource.title, available: true })),
+    ];
+    const shared = (list: readonly RelationshipPoint[]): Set<string> => {
+      const seen = new Set<string>(), twice = new Set<string>();
+      for (const { caption } of list) (seen.has(caption) ? twice : seen).add(caption);
+      return twice;
+    };
+    const parents = new Map(items.map((item) => [item.id, item.parent_id]));
+    const alike = shared(points);
+    const placed = points.map((point) => {
+      const parent = point.kind === "item" ? titles.get(parents.get(point.id) ?? "") : undefined;
+      return alike.has(point.caption) && parent !== undefined
+        ? { ...point, caption: t("craft.endpoint.in", { title: point.caption, parent }) } : point;
+    });
+    const still = shared(placed), ends = distinctions(placed);
+    return placed.map((point) => {
+      if (!still.has(point.caption)) return point;
+      const id = ends.get(relationshipKey(point));
+      return { ...point, caption: t("relationships.endpoint", { caption: point.caption, kind: t(`relationships.kind.${point.kind}`),
+        distinction: id === undefined ? "" : t("relationships.distinction", { id }), state: "" }).trim() };
+    });
   }
   async function refresh(): Promise<void> {
     const request = ++generation;

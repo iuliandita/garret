@@ -1474,8 +1474,10 @@ export function createOutline(deps: OutlineDeps): Outline {
           // with only the re-read failing did apply: the entry splits there.
           if (outcome !== "applied") {
             if (reverse === null && retry !== true) undoStack.clearRedo();
-            else {
-              const rest = entry.steps.slice(retry === true ? index : index + 1);
+            // Earlier steps did land: they need a way back, and the rest a
+            // second try. One that fails again has landed nothing and goes.
+            if (reverse !== null || retry === true || redoSteps.length > 0) {
+              const rest = entry.steps.slice(reverse === null ? index : index + 1);
               if (rest.length > 0) undoStack.pushUndoFromRedo({ label: entry.label, steps: rest });
               if (redoSteps.length > 0) undoStack.pushRedo({ label: entry.label, steps: redoSteps.reverse() });
             }
@@ -1518,8 +1520,8 @@ export function createOutline(deps: OutlineDeps): Outline {
           // so it is no more trustworthy than the entry that just failed.
           if (outcome !== "applied") {
             if (reverse === null && retry !== true) undoStack.clearRedo();
-            else {
-              const rest = entry.steps.slice(retry === true ? index : index + 1);
+            if (reverse !== null || retry === true || undoSteps.length > 0) {
+              const rest = entry.steps.slice(reverse === null ? index : index + 1);
               if (rest.length > 0) undoStack.pushRedo({ label: entry.label, steps: rest });
               if (undoSteps.length > 0) undoStack.pushUndoFromRedo({ label: entry.label, steps: undoSteps.reverse() });
             }

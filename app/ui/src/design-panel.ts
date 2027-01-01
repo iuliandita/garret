@@ -62,6 +62,8 @@ export interface DesignPanelDeps {
   exportDesign(): Promise<string | null>;
   previewDesign(): Promise<DesignTransferPreview | null>;
   applyDesign(token: string): Promise<DesignTransferPreview>;
+  /** An imported design landed: anything holding the old one must read again. */
+  onApplied?(): void;
   onDone(message: string): void;
   onNotice(message: string): void;
   /** Where focus goes when the panel is dismissed with Escape. */
@@ -313,6 +315,7 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
         await inTurn(async () => {
           if (destroyed) return;
           await deps.applyDesign(pending.token);
+          deps.onApplied?.();
           if (destroyed) return;
           if (mine === generation) {
             pendingPreview = null;

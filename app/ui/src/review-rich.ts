@@ -1,6 +1,13 @@
 import type { FragmentToken } from "./review-fragments";
 import { t } from "./i18n";
 
+/** Where a change sits: the words around it, with the change left out. */
+export function reviewPassage(passage: { lead: string; tail: string }): HTMLElement {
+  const line = document.createElement("p"); line.className = "review-passage";
+  line.textContent = t("review.passage", passage);
+  return line;
+}
+
 /** Fragment edges can be open, so show each visible run in a readable paragraph. */
 export function reviewRich(tokens: FragmentToken[]): HTMLElement {
   const view = document.createElement("div"); view.className = "review-rich";

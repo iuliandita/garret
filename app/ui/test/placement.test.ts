@@ -662,3 +662,12 @@ describe("planPlacement: a deleted row", () => {
     }
   }
 });
+
+describe("planPlacement: a chapter restored inside a bible note", () => {
+  const items = [...book(), item("bible", null, 0, BIBLE_TYPE), item("note", "bible", 1, NOTE_TYPE), item("inside", "note", 2, "chapter")];
+  for (const type of ["scene", "chapter", "part"]) {
+    test(`a new ${type} goes into the book, not beside it`, () => {
+      for (const row of ["inside", "note"]) expect(planPlacement(items, row, type)).toEqual(planPlacement(items, null, type));
+    });
+  }
+});

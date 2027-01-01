@@ -9,10 +9,12 @@ function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason:
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
 const before = [{ kind: "text" as const, text: "one" }];
 const after = [{ kind: "text" as const, text: "two" }];
+const scene = (text: string): string => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
 const exported = { token: "secret-1", item_id: "scene", scene_title: "Arrival", doc_rev: 7,
   authors: ["Mara", "Ari"], messages: [{ author_name: "Mara", body: "A private note" }] };
 const returned = { token: "secret-2", item_id: "scene", scene_title: "Arrival", doc_rev: 7,
-  decisions: [{ hunk_id: 10, decision: "accept" as const, proposal_author: "Mara", before, after }],
+  decisions: [{ hunk_id: 10, decision: "accept" as const, proposal_author: "Mara", from: 10, to: 13, before, after }],
+  body: scene("Day one, one"), decided_body: scene("one, two"),
   new_hunks: [{ author_name: "Word Writer", hunk: { from: 1, to: 4, before, after } }],
   new_messages: [{ group_id: 7, author_name: "Word Writer", body: "<script>keep</script>" }],
   source_authors: ["Word Writer"] };
@@ -189,4 +191,19 @@ test("a completed save or apply is success news, never the problem channel", asy
   r.click("#review-transport-save"); await tick();
   expect(r.calls.successes).toEqual([t("review.transport.saved")]);
   expect(r.calls.notices).toEqual([]);
+});
+
+test("a returned change shows where it is, in the scene it is about", async () => {
+  const r = rig(); await r.panel.setTarget("scene", "Arrival", []);
+  r.click("#review-transport-start-return"); await tick();
+  expect([...document.querySelectorAll(".review-passage")].map((line) => line.textContent)).toEqual([
+    t("review.passage", { lead: "Day one, ", tail: "" }), t("review.passage", { lead: "", tail: ", two" })]);
+});
+
+test("a returned review whose scene cannot be read here is still shown", async () => {
+  const r = rig({ returnPreview: async () => ({ ...returned, body: "{", decided_body: "{" }) });
+  await r.panel.setTarget("scene", "Arrival", []);
+  r.click("#review-transport-start-return"); await tick();
+  expect(document.querySelectorAll(".review-transport-change").length).toBe(2);
+  expect(document.querySelectorAll(".review-passage").length).toBe(0);
 });

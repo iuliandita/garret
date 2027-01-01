@@ -36,7 +36,7 @@ import { storyIds } from "./collection";
 // PURE, and in its own module rather than inside `outline.ts`, for the recorded
 // reason `loading.ts` and `flushAnchorsFor` exist: a rule that cannot be reached
 // by a test is a rule mutations survive.
-import { RESERVED_ROOT_TYPES, TRASH_TYPE } from "./item-types";
+import { BIBLE_TYPE, RESERVED_ROOT_TYPES, TRASH_TYPE } from "./item-types";
 import type { ProjectItem } from "./store/source";
 
 export interface Placement {
@@ -222,8 +222,10 @@ export function planPlacement(
   // A deleted row anchors nothing: a scene made beside it would open like any
   // other and never reach the book.
   if (selectedId !== null) {
-    const trash = items.find((row) => row.parent_id === null && row.type === TRASH_TYPE)?.id;
-    if (trash !== undefined && ancestorsOrSelf(items, selectedId).at(-1)?.id === trash) selectedId = null;
+    const root = ancestorsOrSelf(items, selectedId).at(-1);
+    // Nor does one in the reference section: a chapter that came back from the
+    // trash inside a note would take the new scene out of the book with it.
+    if (root?.parent_id === null && (root.type === TRASH_TYPE || (root.type === BIBLE_TYPE && itemType in HOLDERS))) selectedId = null;
   }
   // NOTHING SELECTED, or a selection the walk does not contain -- the caller
   // asked about a row that has since gone, which is the same answer. It appends

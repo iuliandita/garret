@@ -1,9 +1,9 @@
 import { createEditor, schema, type Editor } from "./editor";
-import { parseReviewBody, proposalBetween, type ReviewHunk } from "./review-fragments";
+import { parseReviewBody, passageAround, proposalBetween, type ReviewHunk } from "./review-fragments";
 import type { ReviewAuthor, ReviewDecision, ReviewGroup, ReviewMessage, ReviewState, ReviewSummary } from "./review-types";
 import { formatNumber, formatShortDateTime, messages, t } from "./i18n";
 import { isCompositionKey } from "./composition-key";
-import { reviewRich } from "./review-rich";
+import { reviewPassage, reviewRich } from "./review-rich";
 import { createPanelShell } from "./panel-shell";
 import { createReviewTransportPanel, type ReviewTransportDeps, type ReviewTransportPanel } from "./review-transport-panel";
 
@@ -112,8 +112,8 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   const controls = node("div"); controls.className = "review-actions";
   const history = node("input"); history.type = "checkbox"; history.id = "review-history";
   const refresh = button("review.refresh", () => { void reload(); }); refresh.id = "review-refresh";
-  const first = button("review.first", () => { cursor = null; void reload(); });
-  const next = button("review.next", () => { if (state?.page.before_id) { cursor = state.page.before_id; void reload(); } });
+  const first = button("review.first", () => turnTo(null));
+  const next = button("review.next", () => { if (state?.page.before_id) turnTo(state.page.before_id); });
   controls.append(check("review.history", history));
   // Paging and Refresh AFTER the list: the proposals lead.
   const paging = node("div"); paging.className = "review-actions"; paging.id = "review-paging";
@@ -145,7 +145,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   const submit = button("review.submit", () => {
     if (!editor || !baseline || !authorId || !target) return;
     try {
-      const hunk = proposalBetween(parseReviewBody(baseline.body, schema), parseReviewBody(editor.serialize(), schema));
+      const hunk = proposalBetween(parseReviewBody(baseline.body, schema), parseReviewBody(editor.serialize(), schema), firstEdit);
       if (!hunk) { notice(t("review.unchanged")); return; }
       const item = target, rev = baseline.rev, by = authorId;
       void mutate(async () => {
@@ -184,9 +184,13 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   // The scene under review, one line under the title.
   const title = shell.subtitle; title.classList.add("review-target");
   let target: string | null = null, state: ReviewState | null = null, selected: ReviewGroup | null = null;
+  /** The proposal the writer picked, its details loaded or not. */
+  let chosen: number | null = null;
   let authorId: number | null = null, cursor: number | null = null;
   let epoch = 0, reading = 0, selecting = 0, mutating = false, destroyed = false, leaving = false;
   let editor: Editor | null = null, baseline: ReviewState["document"] | null = null, draftDirty = false;
+  // The earliest place the draft was edited. Nothing before it has moved.
+  let firstEdit = Infinity;
   const messageDrafts = new Map<number, string>(); const checked = new Set<number>();
   let leaveResolve: ((answer: boolean) => void) | null = null;
   let leavePromise: Promise<boolean> | null = null;
@@ -224,7 +228,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     draftStatus.textContent = t(!draftDirty ? "review.saved-baseline" : outdated() ? "review.draft-outdated" : "review.unsaved");
   }
   function outdated(): boolean { return baseline !== null && state !== null && baseline.rev !== state.document.rev; }
-  function clearDraft(): void { editor?.destroy(); editor = null; baseline = null; draftDirty = false; mount.replaceChildren(); }
+  function clearDraft(): void { editor?.destroy(); editor = null; baseline = null; draftDirty = false; firstEdit = Infinity; mount.replaceChildren(); }
   function clearDrafts(): void { clearDraft(); messageDrafts.clear(); message.value = ""; update(); }
   function showDraft(show: boolean): void {
     if ((mutating && show) || leaving || destroyed || deps.isLocked?.() || transport?.busy()) return;
@@ -237,7 +241,11 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
         const parsed = parseReviewBody(state.document.body, schema);
         baseline = { ...state.document };
         editor = createEditor(mount, { kind: "pmjson", json: parsed.toJSON() }, {
-          onChange: () => { draftDirty = editor?.serialize() !== JSON.stringify(parsed.toJSON()); update(); },
+          onChange: ({ edits }) => {
+            draftDirty = editor?.serialize() !== JSON.stringify(parsed.toJSON());
+            firstEdit = draftDirty ? Math.min(firstEdit, ...(edits ?? []).map(([from]) => from)) : Infinity;
+            update();
+          },
           onStateChange: update,
         });
         const prose = mount.querySelector<HTMLElement>(".ProseMirror");
@@ -291,6 +299,8 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   function paintDetail(messages: ReviewMessage[]): void {
     detail.replaceChildren(); discussion.replaceChildren(); checked.clear();
     if (!selected) { update(); return; }
+    let scene: ReturnType<typeof parseReviewBody> | null = null;
+    try { if (state) scene = parseReviewBody(state.document.body, schema); } catch { /* The changes still show without their passage. */ }
     detail.append(node("h3", t("review.by", { author: selected.author_name })));
     for (const [index, hunk] of selected.hunks.entries()) {
       const article = node("article"); article.className = "review-hunk";
@@ -300,6 +310,9 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
       article.append(caption);
       if (hunk.decision_author_name) article.append(node("p", t("review.decided-by", { author: hunk.decision_author_name })));
       if (hunk.state === "conflicted") article.append(node("p", t("review.conflict")));
+      const passage = scene && hunk.state === "pending"
+        ? passageAround(scene, hunk.mapped_from, hunk.mapped_to, hunk.original.before) : null;
+      if (passage) article.append(reviewPassage(passage));
       article.append(node("h4", t("review.before")), reviewRich(hunk.original.before), node("h4", t("review.after")), reviewRich(hunk.original.after));
       detail.append(article);
     }
@@ -317,10 +330,16 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     }
     message.value = messageDrafts.get(selected.id) ?? ""; paintList(); update();
   }
+  /** Another page of proposals: the one that was open is not on it. */
+  function turnTo(before: number | null): void {
+    cursor = before; ++selecting; chosen = null; selected = null;
+    detail.replaceChildren(); discussion.replaceChildren(); paintSelected(); update();
+    void reload();
+  }
   async function selectGroup(id: number): Promise<void> {
     if (mutating || leaving || destroyed || transport?.hasPreview() || transport?.busy()) return;
     const mine = ++selecting, session = epoch;
-    selected = null; detail.replaceChildren(); discussion.replaceChildren(); paintSelected(); update();
+    chosen = id; selected = null; detail.replaceChildren(); discussion.replaceChildren(); paintSelected(); update();
     try {
       const [group, messages] = await Promise.all([deps.group(id), deps.messages(id)]);
       if (destroyed || session !== epoch || mine !== selecting) return;
@@ -330,14 +349,15 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   }
   async function reload(): Promise<void> {
     if (!target || destroyed) return;
-    const mine = ++reading, session = epoch, item = target, selectedId = selected?.id;
+    const mine = ++reading, session = epoch, item = target;
     try {
       const loaded = await deps.load(item, cursor, !history.checked);
       if (destroyed || session !== epoch || mine !== reading) return;
       if (loaded.document.item_id !== item || loaded.page.groups.length > 50) throw new Error("Wrong review snapshot");
       state = loaded; paintAuthors(); paintList(); status.textContent = ""; update();
       if (!draft.hidden && !draftDirty && outdated()) showDraft(true);
-      if (selectedId !== undefined) await selectGroup(selectedId);
+      // What is chosen now, not when the page was asked for.
+      if (chosen !== null) await selectGroup(chosen);
     } catch { if (!destroyed && session === epoch && mine === reading) notice(t("review.load-failed")); }
   }
   async function mutate(operation: () => Promise<void>): Promise<void> {
@@ -379,7 +399,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   }
   author.addEventListener("change", () => { authorId = author.value ? Number(author.value) : null; update(); });
   message.addEventListener("input", () => { if (selected) messageDrafts.set(selected.id, message.value); update(); });
-  history.addEventListener("change", () => { cursor = null; void reload(); });
+  history.addEventListener("change", () => turnTo(null));
   panel.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || isCompositionKey(event)) return;
     event.preventDefault(); event.stopPropagation();
@@ -387,7 +407,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   }, true);
   if (deps.transport) transport = createReviewTransportPanel({
     ...deps.transport, container: transportMount, onStateChange: update,
-    onDone: () => { selected = null; detail.replaceChildren(); discussion.replaceChildren(); void reload(); },
+    onDone: () => { chosen = null; selected = null; detail.replaceChildren(); discussion.replaceChildren(); void reload(); },
   });
   update();
   return {
@@ -396,7 +416,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
       if (!panel.hidden && target === itemId) { panel.focus(); return true; }
       if (hasUnsaved()) { notice(t("review.keep-target")); panel.focus(); return false; }
       await transport?.setTarget(itemId, caption, []);
-      ++epoch; ++selecting; target = itemId; shell.setSubtitle(caption); state = null; selected = null;
+      ++epoch; ++selecting; target = itemId; shell.setSubtitle(caption); state = null; chosen = null; selected = null;
       authorId = null; cursor = null; history.checked = false; clearDrafts(); detail.replaceChildren(); discussion.replaceChildren(); list.replaceChildren();
       panel.hidden = false; showDraft(false); panel.focus(); await reload(); return !destroyed && target === itemId;
     },
