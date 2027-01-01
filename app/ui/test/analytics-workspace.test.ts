@@ -231,3 +231,79 @@ test("correcting minutes keeps the retired activity a segment was recorded under
   expect(sent[0]!.adjustment).toMatchObject({ category: null, minutes: 4 });
   workspace.destroy();
 });
+
+function session(id: string, day: string, minutes: number): AnalyticsView["report"]["sessions"][number] {
+  return { id, started_ms: 1, ended_ms: 2, start_day: day, start_offset_min: 0, metric_version: 1, gap: false,
+    segments: [{ id: `seg-${id}`, category: { id: "drafting", name: "" }, started_ms: 1, ended_ms: 2, gap: false, adjustment: null,
+      movements: [{ item_id: "i", local_day: day, source: "typing", added: 140, deleted: 0 }] as never,
+      minutes: Array.from({ length: minutes }, (_, at) => ({ utc_minute: at, local_day: day, offset_min: 0 })) }] };
+}
+
+test("saving one correction keeps what was typed in another", async () => {
+  const current = view();
+  current.report.sessions = [session("a", "2026-09-24", 1), session("b", "2026-09-24", 1), session("c", "2026-09-24", 1)];
+  const workspace = createAnalyticsWorkspace({
+    invoke: async () => structuredClone(current),
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const minutes = (id: string) => document.getElementById(`analytics-minutes-seg-${id}`) as HTMLInputElement | null;
+  for (const id of ["a", "b", "c"]) document.getElementById(`analytics-correction-seg-${id}`)!.click();
+  minutes("a")!.value = "4"; minutes("b")!.value = "9";
+  const form = minutes("b")!.closest(".analytics-correction-form")!;
+  form.querySelector("select")!.value = "revision";
+  form.querySelector<HTMLInputElement>("[type=checkbox]")!.checked = true;
+  // What nobody touched follows the saved value.
+  current.report.sessions[2]!.segments[0]!.adjustment = { category: null, minutes: 7, source_totals: null, excluded: false, reason: null } as never;
+  document.getElementById("analytics-correction-save-seg-a")!.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(minutes("a")).toBeNull();
+  expect(minutes("b")!.value).toBe("9");
+  expect(minutes("c")!.value).toBe("7");
+  const again = minutes("b")!.closest(".analytics-correction-form")!;
+  expect(again.querySelector("select")!.value).toBe("revision");
+  expect(again.querySelector<HTMLInputElement>("[type=checkbox]")!.checked).toBe(true);
+  document.getElementById("analytics-correction-seg-b")!.click();
+  document.getElementById("analytics-correction-seg-b")!.click();
+  expect(minutes("b")!.value).toBe("");
+  workspace.destroy();
+});
+
+test("an activity is retired without moving the recording to it", async () => {
+  const current = view(); const sent: [string, Record<string, unknown> | undefined][] = [];
+  current.report.recording_enabled = true; current.session_id = "s";
+  current.selected_category = { id: "now", name: "Now" };
+  current.custom_categories = [{ category: { id: "now", name: "Now" }, retired: false }, { category: { id: "old", name: "Old" }, retired: false },
+    { category: { id: "gone", name: "Gone" }, retired: true }];
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command, args) => { if (command !== "analytics_get") sent.push([command, args]); return current; },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const choice = document.getElementById("analytics-retire-select") as HTMLSelectElement;
+  expect([...choice.options].map((option) => option.value)).toEqual(["old"]);
+  choice.dispatchEvent(new Event("change"));
+  document.getElementById("analytics-custom-retire")!.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent).toEqual([["analytics_custom_retire", { generation: 7, sessionId: "s", id: "old" }]]);
+  workspace.destroy();
+});
+
+test("starting streaks over leaves the forecast alone", async () => {
+  const current = view();
+  const yesterday = new Date(Date.now() - 86_400_000);
+  const day = [yesterday.getFullYear(), yesterday.getMonth() + 1, yesterday.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+  current.report.sessions = [session("a", day, 1)];
+  current.report.motivation_visible = true; current.report.forecast_goal_words = 1000;
+  const workspace = createAnalyticsWorkspace({
+    invoke: async () => current, drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  const line = () => [...document.querySelectorAll("p")].find((p) => p.textContent!.includes("over the last 14 days"))?.textContent;
+  await workspace.open();
+  const before = line();
+  expect(before).toBeDefined();
+  current.report.motivation_since_ms = Date.now();
+  workspace.close(); await workspace.open();
+  expect(line()).toBe(before);
+  workspace.destroy();
+});

@@ -445,9 +445,22 @@ impl Store {
         if ended != 1 {
             return Err(bad("analytics segment ended or changed; nothing was saved"));
         }
+        // A session is excluded through its segments, so the new one follows.
+        let excluded: bool = self.conn.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM analytics_segment s LEFT JOIN analytics_adjustment a ON a.segment_id=s.id
+             WHERE s.session_id=?1 AND COALESCE(a.excluded,0)=0)",
+            [&runtime.session_id],
+            |row| row.get(0),
+        )?;
         let segment_id = fresh();
         self.conn.execute("INSERT INTO analytics_segment(id,session_id,category_id,category_name,started_ms) VALUES(?1,?2,?3,?4,?5)",
             params![segment_id,runtime.session_id,category.id,canonical(category).name,stamp.utc_ms])?;
+        if excluded {
+            self.conn.execute(
+                "INSERT INTO analytics_adjustment(segment_id,excluded,changed_ms) VALUES(?1,1,?2)",
+                params![segment_id, stamp.utc_ms],
+            )?;
+        }
         Ok(Runtime {
             session_id: runtime.session_id.clone(),
             segment_id,
@@ -516,6 +529,23 @@ mod tests {
         let store = Store::open(&dir.path().join("book.db")).unwrap();
         let item = store.item_create(None, "scene", "First").unwrap().id;
         (dir, store, item)
+    }
+
+    #[test]
+    fn a_new_activity_stays_out_of_the_totals_only_while_its_whole_session_does() {
+        let (_dir, store, _item) = setup();
+        let revision = Category { id: "revision".into(), name: "Revision".into() };
+        let first = store.analytics_enable(&drafting(), None).unwrap();
+        store.analytics_exclude_session(&first.session_id, true).unwrap();
+        let second = store.analytics_change_category(&first, &revision).unwrap();
+        let excluded = || store.analytics_report(None).unwrap().sessions[0].segments.iter()
+            .map(|segment| segment.adjustment.as_ref().is_some_and(|a| a.excluded)).collect::<Vec<_>>();
+        assert_eq!(excluded(), [true, true]);
+        store.analytics_adjust(&second.segment_id, AdjustmentInput {
+            category: None, minutes: None, source_totals: None, excluded: false, reason: None,
+        }).unwrap();
+        store.analytics_change_category(&second, &drafting()).unwrap();
+        assert_eq!(excluded(), [true, false, false]);
     }
 
     fn drafting() -> Category {

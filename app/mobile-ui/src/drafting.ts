@@ -140,9 +140,9 @@ export function createDraftingTools(opts: Options) {
     }
     form.append(field(m.query, input), scene, button(m.searchBook, () => {
       const query = input.value.trim(); if (!query) return;
+      results.replaceChildren(); status.replaceChildren();
       run(async () => {
         const found = await opts.host.find(query, opts.activeId());
-        results.replaceChildren(); status.replaceChildren();
         for (const message of [found.results.length ? "" : m.noResults, found.truncated ? m.searchLimited : "", found.skipped ? m.searchSkipped : ""]) if (message) status.append(node("p", message));
         for (const hit of found.results) {
           const fields = new Set<string>();

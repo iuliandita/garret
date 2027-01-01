@@ -543,10 +543,13 @@ export function createCraftPanel(deps: {
         deps.invoke("cast_list"), deps.invoke("appearances_list"),
       ]);
       if (ticket !== runGeneration || destroyed) return;
+      // A scene in the trash is not where an entry appears.
+      const manuscript = new Set(manuscriptItemsIn(deps.items()).map((item) => item.id));
+      const printed = Object.fromEntries(Object.entries(appearances as Record<string, string[]>).filter(([id]) => manuscript.has(id)));
       // One more than fits, so a report that leaves some out can say so.
       const room = Math.max(0, options.max_findings - built.findings.length);
       const knowledge = knowledgeConsistency({ links: linkRows as Link[], resources: resourceRows as Resource[],
-        cast: castRows as Cast[], appearances: appearances as Record<string, string[]> },
+        cast: castRows as Cast[], appearances: printed },
       room + 1);
       built.knowledge = knowledge.slice(0, room);
       if (knowledge.length > room) built.coverage.truncated_by ??= "findings";

@@ -379,6 +379,13 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       results.replaceChildren();
       return;
     }
+    // The rows belong to the words they were found with, so they cannot wait
+    // under new ones. The same words again keep them until the answer comes.
+    if (query !== shownQuery) {
+      shownQuery = "";
+      shownSummary = "";
+      results.replaceChildren();
+    }
     status.textContent = t("find.searching");
     let found: FindResults;
     try {

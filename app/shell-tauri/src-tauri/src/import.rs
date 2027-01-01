@@ -498,13 +498,17 @@ fn contents_entries(lines: &[&str]) -> Option<Vec<String>> {
 /// Whether every line of a page marked as a collection's contents still names a
 /// heading below it, in order. A collection lists its stories and matter pages
 /// but neither the groups around them nor the scenes inside, and a story with an
-/// author of its own as `Title (Author)`. The mark says who wrote the page; this
-/// only keeps what a writer has typed into it since.
-pub(crate) fn lists_a_collection<'a>(entries: &[String], mut headings: impl Iterator<Item = &'a str>) -> bool {
-    !entries.is_empty() && entries.iter().all(|entry| headings.any(|heading| {
+/// author of its own as `Title (Author)`, the author being the line printed under
+/// that story's heading. The mark says who wrote the page; this only keeps what a
+/// writer has typed into it since.
+///
+/// `headings` are the titles below the page, each with the first paragraph under it.
+pub(crate) fn lists_a_collection(entries: &[String], mut headings: impl Iterator<Item = (String, String)>) -> bool {
+    !entries.is_empty() && entries.iter().all(|entry| headings.any(|(heading, first)| {
         entry.trim().strip_prefix(heading.trim()).is_some_and(|rest| {
             let rest = rest.trim_start();
-            rest.is_empty() || rest.starts_with('(') && rest.ends_with(')')
+            rest.is_empty() || rest.strip_prefix('(').and_then(|rest| rest.strip_suffix(')'))
+                .is_some_and(|author| author.trim() == first.trim())
         })
     }))
 }
@@ -556,7 +560,10 @@ fn drop_generated_contents(sections: &mut Vec<Section<'_>>) -> Option<String> {
         .filter_map(|s| s.heading.map(|(_, raw)| title_text(raw)))
         .collect();
     if entries == following
-        || marked.is_some() && lists_a_collection(&entries, following.iter().map(String::as_str))
+        || marked.is_some() && lists_a_collection(&entries, sections[at + 1..].iter().filter_map(|s| {
+            let (_, raw) = s.heading?;
+            Some((title_text(raw), paragraphs(&s.lines).first().map(|first| title_text(first)).unwrap_or_default()))
+        }))
     {
         return sections.remove(at).heading.map(|(_, raw)| title_text(raw));
     }
@@ -665,7 +672,7 @@ pub(crate) fn parse_with(source: &str, stem: &str, mut read: impl FnMut(&[String
 
     Ok(Imported {
         derived_contents,
-        name: name.unwrap_or_else(|| stem.to_string()),
+        name: name.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| stem.to_string()),
         items,
     })
 }
@@ -870,6 +877,7 @@ mod tests {
         assert!(!read(false, entries, rest));
         // Changed since: a line the writer added, and a sentence under the list.
         assert!(!read(true, "- Harbour (Ada)\n- Ask Ada about Forest", rest));
+        assert!(!read(true, "- Harbour (revised 2026)\n- Forest", rest));
         assert!(!read(true, "- Harbour (Ada)\n\nStill to come: Desert.", rest));
         assert!(!read(false, "- Water (boil before drinking)", "## Water\n\nboil before drinking\nor use a filter."));
         // A scene named like the next story is not that story.
@@ -893,6 +901,13 @@ mod tests {
     fn a_lone_shallowest_heading_names_the_project() {
         let out = parse("# The Winter Harbour\n\n## One\n\ntext\n", "whatever");
         assert_eq!(out.name, "The Winter Harbour");
+        assert_eq!(titles(&out), vec![("One", None, "scene")]);
+    }
+
+    #[test]
+    fn a_blank_first_heading_leaves_the_file_name() {
+        let out = parse("#  \n\n## One\n\ntext\n", "whatever");
+        assert_eq!(out.name, "whatever");
         assert_eq!(titles(&out), vec![("One", None, "scene")]);
     }
 

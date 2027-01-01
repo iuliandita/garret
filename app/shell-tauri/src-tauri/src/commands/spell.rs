@@ -35,6 +35,7 @@ use tauri::State;
 #[cfg(target_os = "linux")]
 pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
     use tauri::Manager;
+    APPLIED.store(enabled, std::sync::atomic::Ordering::SeqCst);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -60,6 +61,20 @@ pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
         }
     });
 }
+
+/// The choice this window is following. The saved one can differ: a choice that
+/// could not be written still applies until the window closes.
+#[cfg(target_os = "linux")]
+static APPLIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Make the live checker read the rendered `.dic` again, leaving it on or off.
+#[cfg(target_os = "linux")]
+pub(crate) fn reload_spell_checking(app: &tauri::AppHandle) {
+    apply_spell_checking(app, APPLIED.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn reload_spell_checking(_app: &tauri::AppHandle) {}
 
 // Other web engines have no switch the host can reach. They follow the page's
 // `spellcheck` attribute, which the page sets on every system.

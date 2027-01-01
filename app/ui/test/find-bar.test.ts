@@ -476,6 +476,22 @@ describe("searching", () => {
     expect(rig.status()).toContain("zzzz");
   });
 
+  test("new words clear the rows at once, the same words keep them", async () => {
+    const waiting = [deferred<FindResults>(), deferred<FindResults>()];
+    let call = 0;
+    const rig = mount({ find: () => call++ === 0 ? Promise.resolve(results({ results: [hit()], total: 1 })) : waiting[call - 2]!.promise });
+    rig.type("inn");
+    rig.runSearch();
+    await settle();
+    rig.runSearch();
+    await settle();
+    expect(rig.rows()).toHaveLength(1);
+    rig.type("harbour");
+    rig.runSearch();
+    await settle();
+    expect(rig.rows()).toHaveLength(0);
+  });
+
   test("a failure is reported and clears the stale list", async () => {
     // ONE rig across both searches, deliberately. An earlier version of this
     // test mounted a fresh bar for the failing search, so there was never a
