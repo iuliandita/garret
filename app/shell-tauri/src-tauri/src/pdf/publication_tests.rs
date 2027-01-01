@@ -203,3 +203,21 @@ fn pdf_new_content_cannot_bypass_the_plan_validation() {
         assert!(proof_document_planned(&proof, None, "Notes").is_err());
     }
 }
+
+#[test]
+fn a_blank_paragraph_takes_no_place_and_no_running_head_in_the_proof() {
+    let rows = vec![("one".into(), "One".into(), 0)];
+    let book = Book { publication: None, single_scene: false, name: "Book",
+        contents_title: "Contents", front: &[], chapters: &rows, back: &[] };
+    let bodies = HashMap::from([("one".into(), json!({"type":"doc","content":[
+        {"type":"paragraph"},
+        {"type":"paragraph","content":[{"type":"text","text":"Prose"}]},
+        {"type":"scene_break"},
+        {"type":"paragraph","content":[]}
+    ]}).to_string())]);
+    let plan = Plan::build(&book, &bodies, Scopes::book(&book), |_| unreachable!("no figures")).unwrap();
+    let mut flow = String::new();
+    super::publication::blocks(&plan, "one", &mut flow, &mut true, Some("Book")).unwrap();
+    assert_eq!(flow, "<p class=\"opening\" data-proof-running=\"Book\">Prose</p>\n\
+        <div class=\"proof-scene-break\" role=\"separator\"></div>\n");
+}

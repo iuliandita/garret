@@ -94,6 +94,8 @@ DOCX and PDF use the shared publication plan. Empty figure alternative text
 blocks publication; missing or changed originals refuse. DOCX and marked
 Markdown imports preserve plain-text endnotes and explicit breaks. Figure-package
 import verifies and retains relative originals before publishing the separate book.
+A figure without a caption has no caption line in the package; 0.0.12 and earlier
+refuse such a package, while older packages still open.
 New-format readable-folder copies require schema 18 and carry `document_format: 18`,
 notes, captions and relative hashed originals beside each scene. They are one-way:
 marker removal does not allow inbound replacement of atom-bearing scenes. Ordinary

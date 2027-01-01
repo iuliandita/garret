@@ -647,6 +647,15 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     sheetFields.hidden = member.fields.length === 0;
   }
 
+  /** Choosing is offered as "add" until the host has said there is a picture,
+   *  so nothing may act on one before that answer, or during another change. */
+  function setPictureBusy(busy: boolean): void {
+    chooseButton.disabled = busy;
+    sheetAddPicture.disabled = busy;
+    const clear = picture.querySelector<HTMLButtonElement>("#cast-picture-clear");
+    if (clear !== null) clear.disabled = busy;
+  }
+
   /** Ask the host about `id`'s picture and paint the answer, unless the writer
    *  has moved on. */
   function loadPicture(id: string, memberName: string): void {
@@ -659,12 +668,14 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     // writer is currently looking at.
     paintPicture({ state: "none", data_uri: null }, memberName);
     paintSheetPicture({ state: "none", data_uri: null }, memberName);
+    setPictureBusy(true);
     void deps
       .picture(id)
       .then((view) => {
         if (destroyed || mine !== pictureGeneration) return;
         paintPicture(view, memberName);
         paintSheetPicture(view, memberName);
+        setPictureBusy(false);
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
@@ -673,6 +684,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         // read as an absence.
         paintPicture({ state: "unreadable", data_uri: null }, memberName);
         paintSheetPicture({ state: "unreadable", data_uri: null }, memberName);
+        setPictureBusy(false);
         deps.onNotice(t("cast.error.picture", { error: String(err) }));
       });
   }
@@ -684,10 +696,12 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     const named = members.find((m) => m.id === id)?.name ?? "";
     pictureGeneration += 1;
     const mine = pictureGeneration;
+    setPictureBusy(true);
     void deps
       .pickPicture(id)
       .then(async (updated) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         // CANCELLED IS AN ANSWER. No notice, no announcement, no repaint --
         // `project_export_as`'s rule, and the writer did exactly what they
         // intended.
@@ -698,6 +712,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         deps.onNotice(t("cast.error.picture", { error: String(err) }));
       });
   }
@@ -740,16 +755,19 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     disarm();
     pictureGeneration += 1;
     const mine = pictureGeneration;
+    setPictureBusy(true);
     void deps
       .clearPicture(id)
       .then(async (updated) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         deps.onDone(t("cast.done.picture-removed", { name: updated.name }));
         if (!(await reload(generation))) return;
         if (editing === id) loadPicture(id, updated.name);
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         deps.onNotice(t("cast.error.picture", { error: String(err) }));
       });
   }

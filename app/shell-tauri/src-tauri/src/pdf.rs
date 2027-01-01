@@ -567,7 +567,7 @@ pub fn anchor_id(id: &str) -> String {
 /// `dist` would make a book depend on a build directory. It is small, it is
 /// tested through the rendered document and through the rigs, and it has one
 /// home.
-pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!("pdf/dashes.js"), r#"
+pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!("pdf/dashes.js"), include_str!("pdf/runhead.js"), r#"
 (function () {
   "use strict";
   var flow = document.getElementById("proof-flow");
@@ -636,7 +636,6 @@ pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!(
     var own = block.getAttribute("data-proof-leaf");
     if (block.hasAttribute("data-proof-running")) {
       running = block.getAttribute("data-proof-running");
-      if (block.tagName === "P") current.querySelector(".proof-runhead").textContent = running;
     }
     if (own !== null) {
       var group = own === "interior" ? companions(block, textOf(current).lastElementChild) : [];
@@ -648,6 +647,7 @@ pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!(
       textOf(current).appendChild(block);
       if (block.tagName === "FIGURE") fitFigure(current, block);
       if (full(current)) throw new Error("a proof leaf exceeds the page");
+      if (own === "interior") proofNameLeaf(block);
       if (i + 1 < blocks.length) current = next();
       continue;
     }
@@ -671,8 +671,8 @@ pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!(
     }
     textOf(current).appendChild(block);
     if (block.tagName === "FIGURE") fitFigure(current, block);
-    if (!full(current)) continue;
-    current = place(current, block);
+    if (full(current)) current = place(current, block);
+    proofNameLeaf(block);
   }
 
   function fitFigure(page, block) {

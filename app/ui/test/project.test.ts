@@ -4601,6 +4601,7 @@ describe("comments reach the editor and the flush", () => {
     mounted.menuActions.openHistory();
     await settle();
     await settle();
+    const numbered = h.of("endnote_context").length;
     const before = h.of("comment_list").length;
 
     // Armed, then confirmed: a snapshot restore rewrites the whole manuscript
@@ -4616,6 +4617,8 @@ describe("comments reach the editor and the flush", () => {
     expect(h.of("snapshot_restore").length).toBe(1);
     const asked = h.of("comment_list").slice(before).map((c) => c.args?.itemId);
     expect(asked).toContain("scene-0");
+    // Earlier scenes may hold other notes now.
+    expect(h.of("endnote_context").slice(numbered).map((c) => c.args?.itemId)).toContain("scene-0");
     // History is the inspector and shares the column, so opening it
     // closed the reference rail the restore would otherwise have marked stale.
     expect(document.querySelector<HTMLElement>("#reference-rail")?.hidden).toBe(true);

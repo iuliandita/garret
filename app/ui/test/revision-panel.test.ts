@@ -359,6 +359,43 @@ describe("revision planning", () => {
     } finally { teardown(p.rig); }
   });
 
+  test("a task open in the form is not removed under unsaved words, and removing it empties the form", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const press = (name: string): void => p.rig.el().querySelector<HTMLButtonElement>(`.planning-task [data-action="${name}"]`)!.click();
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      press("edit");
+      body.value = "Fix the turn"; body.dispatchEvent(new Event("input"));
+      press("remove"); press("remove"); await settle();
+      expect(p.tasks).toHaveLength(1);
+      expect(body.value).toBe("Fix the turn");
+      expect(p.rig.el().textContent).toContain("Save or discard the current task draft first");
+
+      [...p.rig.el().querySelectorAll("button")].find((b) => b.textContent === "Discard draft")!.click();
+      press("edit"); press("remove"); press("remove");
+      await settle();
+      expect(p.tasks).toHaveLength(0);
+      expect(body.value).toBe("");
+    } finally { teardown(p.rig); }
+  });
+
+  test("words typed while their task is being removed stay as a new task", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const press = (name: string): void => p.rig.el().querySelector<HTMLButtonElement>(`.planning-task [data-action="${name}"]`)!.click();
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      press("edit"); press("remove"); press("remove");
+      body.value = "Keep me"; body.dispatchEvent(new Event("input"));
+      await settle();
+      expect(body.value).toBe("Keep me");
+      [...p.rig.el().querySelectorAll("button")].find((b) => b.textContent === "Save task")!.click();
+      await settle();
+      expect(p.created.map((task) => task.body)).toEqual(["Keep me"]);
+    } finally { teardown(p.rig); }
+  });
+
   test("a pending save cannot duplicate a task or clear typing added while it waits", async () => {
     const p = planningRig();
     try {

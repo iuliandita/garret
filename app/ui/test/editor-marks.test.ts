@@ -527,6 +527,24 @@ describe("Editor.activeMarks and the three toggles", () => {
     editor.destroy();
   });
 
+  test("pressing a control over a partly marked selection marks the rest, and again unmarks it all", () => {
+    const editor = editorOn("alpha beta");
+    editor.selectRange(ALPHA_FROM, ALPHA_TO);
+    editor.toggleBold();
+    editor.selectRange(ALPHA_FROM, BETA_TO);
+    editor.toggleBold();
+    expect(editor.activeMarks().bold).toBe(true);
+    editor.toggleBold();
+    expect(editor.serialize()).not.toContain("strong");
+    // Marking leaves a selected space at the end alone, and it is not missing.
+    editor.selectRange(ALPHA_FROM, ALPHA_TO + 1);
+    editor.toggleBold();
+    expect(editor.activeMarks().bold).toBe(true);
+    editor.toggleBold();
+    expect(editor.serialize()).not.toContain("strong");
+    editor.destroy();
+  });
+
   test("onStateChange fires for a selection move as well as for an edit", () => {
     // onChange cannot serve the toolbar: it is guarded on `tr.docChanged`, so a
     // caret moved into an underlined word would leave the control unpressed

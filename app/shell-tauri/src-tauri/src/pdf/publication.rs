@@ -20,7 +20,7 @@ pub(super) fn blocks(
     mut running: Option<&str>,
 ) -> Result<(), String> {
     for block in plan.documents[item]["content"].as_array().unwrap() {
-        let run = running
+        let mut run = || running
             .take()
             .map(|title| format!(" data-proof-running=\"{}\"", xml_escape(title)))
             .unwrap_or_default();
@@ -46,13 +46,16 @@ pub(super) fn blocks(
                         ));
                     }
                 }
+                // A blank paragraph has no height on the page, and after a
+                // page-wide figure it would be a leaf with nothing on it.
+                if inline.is_empty() { continue; }
                 let class = if *opening && !inline.trim().is_empty() {
                     *opening = false;
                     " class=\"opening\""
                 } else {
                     ""
                 };
-                flow.push_str(&format!("<p{class}{run}>{inline}</p>\n"));
+                flow.push_str(&format!("<p{class}{}>{inline}</p>\n", run()));
             }
             "figure" => {
                 let attrs = &block["attrs"];
@@ -65,12 +68,13 @@ pub(super) fn blocks(
                 } else {
                     ""
                 };
+                let run = run();
                 flow.push_str(&format!("<figure class=\"proof-figure\"{own}{run} data-width=\"{}\" data-item=\"{}\" data-instance=\"{}\" data-pixels-width=\"{width}\" data-pixels-height=\"{height}\" data-orientation=\"{orientation}\"><img src=\"data:{};base64,{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n",
                     attrs["width"].as_str().unwrap(), xml_escape(item), attrs["id"].as_str().unwrap(), asset.mime,
                     crate::pictures::base64(&asset.bytes), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap())));
             }
             "scene_break" => flow.push_str(&format!(
-                "<div class=\"proof-scene-break\" role=\"separator\"{run}></div>\n"
+                "<div class=\"proof-scene-break\" role=\"separator\"{}></div>\n", run()
             )),
             _ => unreachable!("validated publication block"),
         }

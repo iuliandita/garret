@@ -2097,6 +2097,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
     replaceProse({ kind: "pmjson", json });
     flusher.register(itemId, doc.rev);
+    // The same restore may have changed the notes of earlier scenes.
+    void refreshNoteContext();
     // `replaceDoc` builds a fresh EditorState, so the comment plugin's anchors
     // are gone - the same reason an activation reloads them. Without this the
     // underlines vanish until the writer switches scenes and back, and the
