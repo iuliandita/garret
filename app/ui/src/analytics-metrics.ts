@@ -77,13 +77,16 @@ export function summarize(reports: readonly Report[], range: DateRange, category
         if (correction !== null) undatedCorrections++;
         continue;
       }
+      // One correction replaces this whole segment's minutes. They leave the
+      // count one segment at a time: another session can share a minute.
       const allInRange = segment.minutes.every((minute) => inRange(minute.local_day))
         && segment.movements.every((movement) => inRange(movement.local_day));
+      const replaced = allInRange && correction !== null && correction.minutes !== null;
       for (const minute of minutes) {
         const key = `${minute.utc_minute}`;
         observedMinutes.add(key);
         if (included) {
-          adjustedMinutes.add(key);
+          if (!replaced) adjustedMinutes.add(key);
           const day = days.get(minute.local_day) ?? { minutes: new Set<string>(), typingNet: 0 };
           day.minutes.add(key);
           days.set(minute.local_day, day);
@@ -114,14 +117,14 @@ export function summarize(reports: readonly Report[], range: DateRange, category
           undatedCorrections++;
         }
         if (included && correction.minutes !== null) {
-          manualMinutes += correction.minutes - new Set(segment.minutes.map((minute) => minute.utc_minute)).size;
+          manualMinutes += correction.minutes;
           undatedCorrections++;
         }
       }
     }
   }
   return {
-    observed, adjusted, observedMinutes: observedMinutes.size, adjustedMinutes: Math.max(0, adjustedMinutes.size + manualMinutes),
+    observed, adjusted, observedMinutes: observedMinutes.size, adjustedMinutes: adjustedMinutes.size + manualMinutes,
     days: [...days].map(([day, value]) => ({ day, minutes: value.minutes.size, typingNet: value.typingNet })).sort((a, b) => a.day.localeCompare(b.day)),
     sessions, gaps, corrections, undatedCorrections, coverageStart,
   };

@@ -356,6 +356,7 @@ export const DE = {
   "craft.watch.literal": "Genau",
   "craft.watch.folded": "Groß-/Kleinschreibung egal",
   "craft.watch-add": "Zur Beobachtungsliste hinzufügen",
+  "craft.watch-unread": "Die Beobachtungsliste konnte nicht gelesen werden und würde im Bericht fehlen. Versuchen Sie es noch einmal.",
   "craft.run": "Gespeicherten Text prüfen",
   "craft.cancel": "Lesen abbrechen",
   "craft.export-json": "Als JSON exportieren…",
@@ -364,6 +365,7 @@ export const DE = {
   "craft.included": "in vollständigen Sicherungen enthalten",
   "craft.missing": "die Kopie fehlt oder wurde verändert",
   "craft.removed": "entfernt, in Sicherungen weiter enthalten",
+  "craft.removed-missing": "entfernt, und die aufbewahrte Kopie fehlt oder wurde verändert",
   "craft.size.bytes.one": "{count} Byte",
   "craft.size.bytes.other": "{count} Byte",
   "craft.size.kb": "{size} KB",
@@ -401,6 +403,7 @@ export const DE = {
   "craft.structural": "genauer Treffer",
   "craft.suggestion": "Stilhinweis",
   "craft.stale": "Der Text hat sich geändert; prüfen Sie erneut, bevor Sie dies öffnen.",
+  "craft.outdated": "Der Text oder das Buch hat sich seit diesem Bericht geändert. Erstellen Sie ihn neu.",
   "craft.canceled": "Berichtserstellung abgebrochen.",
   "craft.reading": "{title} wird gelesen…",
   "craft.ready": "Bericht bereit, aus dem gespeicherten Text.",
@@ -685,6 +688,7 @@ export const DE = {
   "stats.panel.heading": "Statistik",
   "stats.panel.loading": "Wird gemessen…",
   "stats.panel.failed": "Die Wortzahlen konnten nicht gelesen werden, hier wäre also nichts davon wahr. Es wurde nichts geändert.",
+  "stats.error.unsaved": "Ihre letzten Änderungen konnten nicht gesichert werden, daher wären diese Zahlen veraltet.",
   "stats.panel.row.label": "{label}: {value}",
 
   // ---- comments-panel.ts --------------------------------------------------

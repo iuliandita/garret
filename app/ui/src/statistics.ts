@@ -320,6 +320,7 @@ export function computeStatistics(input: StatisticsInput): Statistics {
     if (own.words === 0) empty += 1;
   }
 
+  const ownWords = new Map(Object.entries(input.perDoc).map(([id, own]) => [id, own.words]));
   sceneWords.sort((a, b) => a - b);
   const manuscriptUnits = counted
     ? {
@@ -333,9 +334,11 @@ export function computeStatistics(input: StatisticsInput): Statistics {
     : null;
 
   return {
+    // ITS OWN WORDS, like its sentences and paragraphs: a scene can have others
+    // indented under it, and those are not this one.
     scene: scopeOf(
       input.openItemId === null ? null : (byId.get(input.openItemId) ?? null),
-      totals,
+      ownWords,
     ),
     chapter: scopeOf(nearestOfType(byId, input.openItemId, CHAPTER_TYPE), totals),
     part: scopeOf(nearestOfType(byId, input.openItemId, PART_TYPE), totals),

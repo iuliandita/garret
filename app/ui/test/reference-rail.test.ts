@@ -50,6 +50,8 @@ describe("saved reference", () => {
     expect(container.querySelector(".reference-body")?.textContent).toBe("bold italic under");
     rail.setItems([item("s2")]);
     expect(container.querySelector(".reference-revision")?.textContent).toContain("no longer available");
+    rail.sourceChanged("s1");
+    expect(container.querySelector(".reference-revision")?.textContent).toContain("no longer available");
     expect(container.querySelector<HTMLButtonElement>(".reference-head button")?.disabled).toBe(true);
     expect(container.querySelector(".reference-body")?.textContent).toBe("bold italic under");
     rail.setItems([item("s1"), item("s2")]);

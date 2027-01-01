@@ -48,6 +48,11 @@ pub const TIME_MINUTES_KEY: &str = "time_minutes";
 /// The last minute (epoch minutes) already counted, so a second edit in the
 /// same minute counts nothing.
 pub const TIME_LAST_MINUTE_KEY: &str = "time_last_minute";
+/// Which minutes were counted, for the days written in most recently, as JSON.
+/// The three keys above describe one day and one minute, which a corrected
+/// clock can go back behind. They are still written: an older version reads
+/// only those.
+pub const TIME_COUNTED_KEY: &str = "time_counted";
 
 /// The recovery point a project was restored from, as a FILE NAME and never a
 /// path. The design puts this in the project's OWN meta table beside the name:

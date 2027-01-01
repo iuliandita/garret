@@ -209,3 +209,25 @@ test("Escape during IME composition does not dismiss Analytics", async () => {
   expect(element.hidden).toBe(true);
   workspace.destroy();
 });
+
+test("correcting minutes keeps the retired activity a segment was recorded under", async () => {
+  const current = view(); const sent: Record<string, unknown>[] = [];
+  const worlds = { id: "w", name: "Worldbuilding" };
+  current.custom_categories = [{ category: worlds, retired: true }, { category: { id: "x", name: "Other" }, retired: true }];
+  current.report.sessions = [{ id: "s", started_ms: 1, ended_ms: 2, start_day: "2026-09-24", start_offset_min: 0, metric_version: 1, gap: false,
+    segments: [{ id: "seg", category: worlds, started_ms: 1, ended_ms: 2, gap: false, movements: [], adjustment: null,
+      minutes: [{ utc_minute: 1, local_day: "2026-09-24", offset_min: 0 }] }] }];
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command, args) => { if (command === "analytics_adjust") sent.push(args!); return current; },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  document.getElementById("analytics-correction-seg")?.click();
+  (document.getElementById("analytics-minutes-seg") as HTMLInputElement).value = "4";
+  const select = document.querySelector<HTMLSelectElement>(".analytics-correction-form select")!;
+  expect([...select.options].map((option) => option.value)).not.toContain("x");
+  document.getElementById("analytics-correction-save-seg")!.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent[0]!.adjustment).toMatchObject({ category: null, minutes: 4 });
+  workspace.destroy();
+});

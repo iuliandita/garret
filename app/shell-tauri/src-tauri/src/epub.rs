@@ -522,7 +522,11 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     }
     let mut previous_run = None;
     let mut opening_pending = false;
-    for (run_index, doc_index, opens, anchor, (id, title, depth)) in layout {
+    // The depth of a references page indented under another back page, while
+    // its own section is open. One that opens a document needs no second one.
+    let mut nested_references: Option<i64> = None;
+    let mut rows = layout.into_iter().peekable();
+    while let Some((run_index, doc_index, opens, anchor, (id, title, depth))) = rows.next() {
         if previous_run != Some(run_index) {
             previous_run = Some(run_index);
             opening_pending = false;
@@ -535,6 +539,15 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
             opening_pending = epub.book.chapters.last().is_some_and(|(last, _, _)| last == id);
         } else if opens || styled || page { opening_pending = styled; }
         let doc = &mut docs[doc_index];
+        if run_index == 2
+            && !opens
+            && nested_references.is_none()
+            && doc.section_type != BIBLIOGRAPHY_TYPE
+            && is_references_title(title)
+        {
+            nested_references = Some(*depth);
+            doc.body.push_str(&format!("<section epub:type=\"{BIBLIOGRAPHY_TYPE}\">\n"));
+        }
         let fragment = format!("h{anchor}");
         targets.insert(id.clone(), format!("{}#{fragment}", doc.href));
         // A spine document already begins on a new page, so only a typed
@@ -605,6 +618,16 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
                     String::new()
                 };
                 doc.body.push_str(&format!("<p{class}>{block}</p>\n"));
+            }
+        }
+        // Closed before the endnotes, which can be those of the page around it.
+        if let Some(references) = nested_references {
+            let ends = rows.peek().is_none_or(|(_, next_doc, _, _, (_, _, next_depth))| {
+                *next_doc != doc_index || *next_depth <= references
+            });
+            if ends {
+                nested_references = None;
+                doc.body.push_str("</section>\n");
             }
         }
         for (scope, notes) in plan.endnotes.get(id).into_iter().flat_map(|scopes| scopes.iter().rev()) {
@@ -2267,8 +2290,12 @@ mod tests {
     }
 
     fn back_section(title: &str) -> String {
+        back_page(&[("r", title, 0)])
+    }
+
+    fn back_page(pages: &[(&str, &str, i64)]) -> String {
         let body = chapters(&[("a", "One", 0)]);
-        let back = chapters(&[("r", title, 0)]);
+        let back = chapters(pages);
         let book = Book {
             publication: None,
             name: "N",
@@ -2294,6 +2321,24 @@ mod tests {
             assert!(page.contains("<p>Austen, J. Emma. 1815.</p>"), "{page}");
             assert!(page.contains("<p>Woolf, V. The Waves. 1931.</p>"), "{page}");
         }
+    }
+
+    #[test]
+    fn a_references_page_under_another_back_page_is_its_own_bibliography_section() {
+        let nested = |tail: &[(&str, &str, i64)]| {
+            let mut pages = vec![("w", "Afterword", 0), ("r", "References", 1), ("s", "Letters", 2)];
+            pages.extend(tail);
+            back_page(&pages)
+        };
+        for page in [nested(&[]), nested(&[("t", "Thanks", 1)]), nested(&[("t", "Thanks", 0)])] {
+            assert_eq!(page.matches("<section").count(), page.matches("</section>").count(), "{page}");
+        }
+        let page = nested(&[("t", "Thanks", 1)]);
+        let (outer, rest) = page.split_once("<section epub:type=\"bibliography\">").expect("a bibliography");
+        let (inner, after) = rest.split_once("</section>").unwrap();
+        assert!(outer.contains("<section epub:type=\"backmatter\">") && outer.contains("Afterword"), "{page}");
+        assert!(["References", "Woolf", "Letters"].iter().all(|text| inner.contains(text)), "{page}");
+        assert!(after.contains("Thanks") && !after.contains("bibliography"), "{page}");
     }
 
     #[test]

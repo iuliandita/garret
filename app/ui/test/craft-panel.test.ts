@@ -20,7 +20,7 @@ describe("knowledge and craft panel", () => {
     const container = document.createElement("span"); document.body.append(container);
     const plain = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Quiet harbour." }] }] });
     const resource = (id: string) => ({ id, title: id, original_name: id, media_type: "text/plain", bytes: 1, available: false, removed_at: null });
-    const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id,
+    const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id, openItemId: () => scene.id,
       drain: async () => undefined, failed: () => false, anchor: () => null, openPassage: async () => false,
       openFinding: async () => true, onNotice: () => undefined, onDismiss: () => undefined,
       invoke: async (cmd) => cmd === "doc_load" ? { body: plain, rev: 1 } : cmd === "appearances_list" ? {}
@@ -43,7 +43,7 @@ describe("knowledge and craft panel", () => {
     const container = document.createElement("span"); document.body.append(container);
     const calls: string[] = [];
     let nav = 0;
-    const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id,
+    const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id, openItemId: () => scene.id,
       drain: async () => { calls.push("drain"); panel.sourceChanged(scene.id); }, failed: () => false, anchor: () => null,
       openPassage: async () => false,
       openFinding: async () => { nav++; return true; }, onNotice: () => undefined, onDismiss: () => undefined,
@@ -75,7 +75,7 @@ describe("knowledge and craft panel", () => {
     const container = document.createElement("span"); document.body.append(container);
     let finish: (value: { body: string; rev: number }) => void = () => undefined;
     let reads = 0;
-    const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id,
+    const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id, openItemId: () => scene.id,
       drain: async () => undefined, failed: () => false, anchor: () => null,
       openPassage: async () => false,
       openFinding: async () => true, onNotice: () => undefined, onDismiss: () => undefined,
@@ -113,7 +113,7 @@ describe("knowledge and craft panel", () => {
     const writes: Record<string, unknown>[] = [];
     const notices: string[] = [];
     let gone = false, released = 0;
-    const panel = createCraftPanel({ container, generation: 7, items: () => [scene], selectedId: () => scene.id,
+    const panel = createCraftPanel({ container, generation: 7, items: () => [scene], selectedId: () => scene.id, openItemId: () => scene.id,
       drain: async () => { drains++; await new Promise<void>((resolve) => { finishDrain = resolve; }); },
       failed: () => false, anchor: () => {
         // Words typed before the passage while the save was under way.
@@ -161,7 +161,7 @@ describe("knowledge and craft panel", () => {
     let rejectImport: (reason: Error) => void = () => undefined;
     const notices: string[] = [];
     let watchWrites = 0;
-    const panel = createCraftPanel({ container, generation: 9, items: () => [scene], selectedId: () => scene.id,
+    const panel = createCraftPanel({ container, generation: 9, items: () => [scene], selectedId: () => scene.id, openItemId: () => scene.id,
       drain: async () => undefined, failed: () => false, anchor: () => null,
       openPassage: async () => false, openFinding: async () => false,
       onNotice: (message) => notices.push(message), onDismiss: () => undefined,
@@ -201,7 +201,7 @@ test("relationships reread on switch, disclose changed anchors and discard close
   const rows = () => [{ id: "l1", source: { kind: "item", id: scene.id }, target: { kind: "cast", id: "c1" },
     source_caption: scene.title, target_caption: caption, source_available: true, target_available: true,
     label: "knows", note: "", citation: "", anchor: { item_id: scene.id, quote: "before", doc_rev: 1, from: 1, to: 2 }, anchor_stale: false }];
-  const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id,
+  const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id, openItemId: () => scene.id,
     drain: async () => undefined, failed: () => false, anchor: () => null,
     openPassage: async () => false, openFinding: async () => false, onNotice: () => undefined, onDismiss: () => undefined,
     invoke: async (cmd) => {
@@ -228,4 +228,98 @@ test("relationships reread on switch, disclose changed anchors and discard close
     panel.destroy(); pending!(rows()); await destroyed;
     expect(container.querySelector("#craft-panel") !== null).toBe(false);
   } finally { panel.destroy(); container.remove(); }
+});
+
+const prose = (text: string): string => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
+function reports(extra: { items?: ProjectItem[]; open?: () => string | null; selected?: string; invoke?: (cmd: string, args?: Record<string, unknown>) => unknown } = {}) {
+  const container = document.createElement("span"); document.body.append(container);
+  const loaded: string[] = []; const exported: unknown[] = [];
+  const panel = createCraftPanel({ container, generation: 1, items: () => extra.items ?? [scene], selectedId: () => extra.selected ?? scene.id,
+    openItemId: extra.open ?? (() => scene.id), drain: async () => undefined, failed: () => false, anchor: () => null,
+    openPassage: async () => false, openFinding: async () => true, onNotice: () => undefined, onDismiss: () => undefined,
+    invoke: async (cmd, args) => {
+      const answer = await extra.invoke?.(cmd, args);
+      if (answer !== undefined) return answer;
+      if (cmd === "doc_load") { loaded.push(String(args?.itemId)); return { body: prose("alpha"), rev: 1 }; }
+      if (cmd === "craft_report_export_as") exported.push(args);
+      return cmd === "appearances_list" ? {} : [];
+    } });
+  const press = (label: string): void => {
+    [...container.querySelectorAll<HTMLButtonElement>("#craft-reports button")].find((button) => button.textContent === label)!.click();
+  };
+  const status = (): string => container.querySelector("#craft-status")!.textContent!;
+  return { container, panel, loaded, exported, press, status, end: () => { panel.destroy(); container.remove(); } };
+}
+
+test("a report with no findings says when the text has changed", async () => {
+  const r = reports();
+  try {
+    await r.panel.open("reports"); r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    r.panel.sourceChanged("elsewhere"); expect(r.container.querySelector("#craft-report-outdated")).toBeNull();
+    r.panel.sourceChanged(scene.id);
+    expect([r.status(), r.container.querySelector("#craft-report-outdated")?.textContent]).toEqual(Array(2).fill("The text or the book changed since this report. Run it again."));
+    r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    expect(r.container.querySelector("#craft-report-outdated")).toBeNull();
+  } finally { r.end(); }
+});
+
+test("no report is made without the watchlist as it now is", async () => {
+  let fail = false; const r = reports({ invoke: (cmd) => { if (cmd === "craft_watchlist_get" && fail) throw new Error("newer"); return undefined; } });
+  try {
+    await r.panel.open("reports"); r.panel.close(); fail = true; await r.panel.open("reports");
+    r.press("Run on saved text"); await waitFor(() => r.status().includes("watchlist could not be read"));
+    expect([r.loaded, r.container.querySelector(".craft-metrics")]).toEqual([[], null]);
+    fail = false; r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+  } finally { r.end(); }
+});
+
+test("current is the open scene and its chapter, as they were when the report was asked for", async () => {
+  const at = (id: string, type: string, parent_id: string | null): ProjectItem => ({ ...scene, id, type, parent_id });
+  let open = "a"; const r = reports({ selected: "c", open: () => open,
+    items: [at("one", "chapter", null), at("a", "scene", "one"), at("b", "scene", "one"), at("two", "chapter", null), at("c", "scene", "two")] });
+  try {
+    await r.panel.open("reports"); const scope = r.container.querySelector<HTMLSelectElement>("#craft-reports select")!;
+    for (const [value, read] of [["document", ["a"]], ["chapter", ["a", "b"]]] as const) {
+      scope.value = value; r.loaded.length = 0; open = "a"; r.press("Run on saved text"); open = "c";
+      await waitFor(() => r.loaded.length >= read.length && r.status().includes("Report ready")); expect(r.loaded).toEqual([...read]);
+    }
+  } finally { r.end(); }
+});
+
+test("an original that was removed and then lost is not called kept", async () => {
+  const resource = (id: string, available: boolean) => ({ id, title: id, original_name: id, media_type: "text/plain", bytes: 1, available, removed_at: 1, source_note: "", citation: "" });
+  const r = reports({ invoke: (cmd) => cmd === "research_list" ? [resource("lost", false), resource("kept", true)] : undefined });
+  try {
+    await r.panel.open("knowledge");
+    const rows = [...r.container.querySelectorAll("#craft-knowledge p")].map((row) => row.textContent!);
+    expect(rows.find((row) => row.includes("lost"))).toContain("missing or has changed");
+    expect(rows.find((row) => row.includes("lost"))).not.toContain("still kept in backups");
+    expect(rows.find((row) => row.startsWith("kept"))).toContain("still kept in backups");
+  } finally { r.end(); }
+});
+
+test("a watchlist saved while the panel was closed makes the report outdated", async () => {
+  let release = (): void => undefined; let terms: unknown = [];
+  const r = reports({ invoke: (cmd, args) => {
+    if (cmd === "craft_watchlist_get") return terms;
+    if (cmd !== "craft_watchlist_set") return undefined;
+    terms = args!.terms; return new Promise((resolve) => { release = () => resolve(null); });
+  } });
+  try {
+    await r.panel.open("reports"); r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    const text = r.container.querySelector<HTMLInputElement>("#craft-watch-text")!; text.value = "alpha"; r.press("Add to watchlist");
+    r.panel.close(); release(); await new Promise((resolve) => setTimeout(resolve, 0));
+    await r.panel.open("reports"); r.press("Export as JSON…");
+    expect([r.exported, r.status()]).toEqual([[], "The text or the book changed since this report. Run it again."]);
+  } finally { r.end(); }
+});
+
+test("a report that covered no document is outdated by a change all the same", async () => {
+  const r = reports({ invoke: (cmd) => cmd === "doc_load" ? { body: prose("alpha beta"), rev: 1 } : cmd === "research_list" ? [{ id: "x", title: "x", original_name: "x", media_type: "text/plain", bytes: 1, available: false, removed_at: null, source_note: "", citation: "" }] : undefined });
+  try {
+    await r.panel.open("reports"); r.container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")[1]!.value = "1";
+    r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    r.panel.invalidateAll(); r.press("Export as JSON…"); await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(r.exported).toEqual([]); expect(r.container.querySelector("#craft-report-outdated")).not.toBeNull();
+  } finally { r.end(); }
 });

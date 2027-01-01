@@ -195,6 +195,12 @@ describe("per-scope totals", () => {
     expect(nested.units.part).toEqual({ sentences: 70, paragraphs: 28 });
   });
 
+  test("a scene with others indented under it counts its own words", () => {
+    const items = input().items.map((item) => item.id === "s2" ? { ...item, parent_id: "s1", depth: item.depth + 1 } : item);
+    const alone = computeStatistics(input({ openItemId: "s1" })); const stats = computeStatistics(input({ items, openItemId: "s1" }));
+    expect([stats.scene.words, stats.chapter.words]).toEqual([alone.scene.words, alone.chapter.words]);
+  });
+
   test("the manuscript is every live document, loose scenes included", () => {
     const stats = computeStatistics(input());
     expect(stats.manuscript.words).toBe(650);

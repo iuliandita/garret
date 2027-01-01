@@ -95,7 +95,7 @@ export function knowledgeConsistency(input: {
   }
   for (const resource of input.resources) {
     if (!resource.available) push({ kind: "missing_resource", class: "structural", caption: resource.title,
-      detail: resource.removed_at === null ? t("craft.missing") : t("craft.removed") });
+      detail: t(resource.removed_at === null ? "craft.missing" : "craft.removed-missing") });
   }
   const aliases = new Map<string, string>();
   const used = new Set(Object.values(input.appearances).flat());

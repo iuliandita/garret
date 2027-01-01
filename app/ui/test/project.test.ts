@@ -1,11 +1,12 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
-import { IDLE_REFRESH_MS } from "../src/preview-rail";
+import { localDate } from "../src/goals";
+import { IDLE_REFRESH_MS, RAIL_AUTO_KEY } from "../src/preview-rail";
 import { mountProject, type MountDeps, type MountedProject } from "../src/project";
 import type { FlushEntry } from "../src/store/flush";
 import type { ProjectItem } from "../src/store/source";
@@ -1163,6 +1164,67 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
+  for (const act of ["nothing", "a caret", "another finding"] as const) {
+    test(`a slow jump from a report gives way to ${act} chosen meanwhile`, async () => {
+      shell(); const h = host({ bodies: { "scene-0": body("one one last last") } }); const held = gate(); let wait = false;
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+        if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+        const answer = await h.invoke(cmd, args);
+        if (cmd === "doc_load" && wait) { wait = act === "another finding"; await held.wait; }
+        return answer;
+      } }));
+      try {
+        mounted.menuActions.openCraftReports(); await settle(); await settle();
+        pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+        const found = document.querySelectorAll<HTMLElement>(".craft-finding"); expect(found.length).toBe(2);
+        wait = true; found[0]!.click(); await settle();
+        if (act === "a caret") mounted.editor.restoreSelection(18, 18);
+        if (act === "another finding") { found[1]!.click(); await settle(); await settle(); }
+        held.open(); await settle(); await settle();
+        const { from, to } = mounted.editor.selection();
+        const at = { from, to };
+        if (act === "nothing") expect(mounted.editor.textIn(from, to)).toContain("one");
+        else if (act === "a caret") expect(at).toEqual({ from: 18, to: 18 });
+        else expect(mounted.editor.textIn(from, to)).toContain("last");
+        expect(one("#craft-status").textContent).not.toContain("changed");
+      } finally { mounted.destroy(); clearBanners(); }
+    });
+  }
+
+  test("figures are not exported or shown while the text cannot be saved", async () => {
+    shell(); const h = host({ reject: ["doc_flush"] }); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); typeAt(mounted, 1, "more "); mounted.menuActions.openStatistics(); await settle(); await settle();
+      expect(one("#stats-status").textContent).toContain("could not be saved");
+      const json = [...document.querySelectorAll<HTMLButtonElement>("#stats-panel button")].find((entry) => entry.textContent?.includes("JSON"))!;
+      json.click(); await settle(); await settle();
+      expect(h.of("statistics_export_as")).toHaveLength(0); expect(notice()).toContain("could not be saved");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("today's words are read again once the date has changed", async () => {
+    shell(); const h = host(); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); const before = h.of("project_progress").length;
+      window.dispatchEvent(new Event("focus")); await settle(); expect(h.of("project_progress")).toHaveLength(before);
+      const tomorrow = new Date(Date.now() + 86_400_000); setSystemTime(tomorrow); window.dispatchEvent(new Event("focus")); await settle();
+      expect(h.of("project_progress")).toHaveLength(before + 1);
+      expect(h.of("project_progress").at(-1)!.args).toEqual({ today: localDate(tomorrow) });
+    } finally { setSystemTime(); mounted.destroy(); }
+  });
+
+  test("an automatic preview is made again when a scene is deleted", async () => {
+    shell(); localStorage.setItem(RAIL_AUTO_KEY, "1"); const h = host({ walks: [walk(), binned("scene-1")] });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); mounted.menuActions.openEpubPreview(); await settle(); await settle(); const before = h.of("epub_preview").length;
+      expect(before).toBe(1);
+      mounted.navigator.selectById("scene-1"); mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      await new Promise((done) => setTimeout(done, 3100));
+      expect(h.of("epub_preview")).toHaveLength(2);
+    } finally { mounted.destroy(); localStorage.removeItem(RAIL_AUTO_KEY); clearBanners(); }
+  });
+
   test("a list that fails after another scene opened says nothing about that one", async () => {
     shell(); const r = noted(); r.ctl.fail = false; const held = gate();
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
@@ -1202,6 +1264,57 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
+  for (const act of ["nothing", "a caret", "a finding in the open scene", "another scene"] as const) {
+    test(`a jump to another scene gives way to ${act} chosen while it loads`, async () => {
+      shell(); const h = host({ bodies: { "scene-0": body("one one last last"), "scene-1": body("two two") },
+        walks: [[...walk(), { ...walk()[3]!, id: "scene-2", title: "Return", position: "0002" }]] });
+      const held = gate(); const second = gate(); let loads = 0; let found: HTMLElement[] = [];
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+        if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+        const answer = await h.invoke(cmd, args);
+        // The first load checks the revision, the second is the one shown.
+        if (cmd === "doc_load" && loads > 0 && args!.itemId === "scene-1" && --loads === 0) await held.wait;
+        if (cmd === "doc_load" && act === "a finding in the open scene" && args!.itemId === "scene-0" && found.length > 0) await second.wait;
+        return answer;
+      } }));
+      try {
+        mounted.menuActions.openCraftReports(); await settle(); await settle();
+        const scope = one<HTMLSelectElement>("#craft-reports select"); scope.value = "book";
+        pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 60)); await settle();
+        found = [...document.querySelectorAll<HTMLElement>(".craft-finding")];
+        const there = found.find((row) => row.textContent!.includes("two"))!;
+        loads = 2; there.click(); await settle(); await settle(); expect(loads).toBe(0);
+        if (act === "a caret") mounted.editor.restoreSelection(7, 7);
+        if (act === "a finding in the open scene") { found[1]!.click(); await settle(); await settle(); }
+        if (act === "another scene") { mounted.navigator.selectById("scene-2"); mounted.navigator.activate(); await settle(); }
+        held.open(); await settle(); await settle(); second.open(); await settle(); await settle();
+        expect(mounted.session!.activeDocId()).toBe(act === "nothing" ? "scene-1" : act === "another scene" ? "scene-2" : "scene-0");
+        const { from, to } = mounted.editor.selection();
+        if (act === "nothing") expect(mounted.editor.textIn(from, to)).toContain("two");
+        if (act === "a caret") expect({ from, to }).toEqual({ from: 7, to: 7 });
+        if (act === "a finding in the open scene") expect(mounted.editor.textIn(from, to)).toContain("last");
+        expect(one("#craft-status").textContent).not.toContain("changed");
+      } finally { mounted.destroy(); clearBanners(); }
+    });
+  }
+  test("a jump that has to read the outline again gives way to a caret placed meanwhile", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") }, walks: [walk(), walk()] }); const held = gate(); let wait = false; let fail = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "project_items" && fail) { fail = false; throw new Error("busy"); }
+      if (cmd === "project_items" && wait) await held.wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.navigator.selectById("scene-1"); fail = true; mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+      wait = true; document.querySelector<HTMLElement>(".craft-finding")!.click(); await settle(); await settle();
+      mounted.editor.restoreSelection(18, 18);
+      held.open(); await settle(); await settle(); await settle();
+      const { from, to } = mounted.editor.selection(); expect({ from, to }).toEqual({ from: 18, to: 18 });
+    } finally { mounted.destroy(); clearBanners(); }
+  });
   for (const act of ["typing in a panel", "choosing a part"] as const) {
     test(`a slow new scene does not interrupt ${act}`, async () => {
       shell(); const h = host({ walks: [walk(), withNew()] }); const held = gate();
@@ -1757,6 +1870,10 @@ describe("mountProject store path", () => {
       const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
       editor.dispatchEvent(tab);
       expect(tab.defaultPrevented).toBe(false);
+      for (const [key, held] of [["Backspace", true], ["Delete", true], ["d", true], ["f", false], ["Alt", false]] as const) {
+        const alt = new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true });
+        editor.dispatchEvent(alt); expect([key, alt.defaultPrevented]).toEqual([key, held]);
+      }
       const input = document.createElement("input");
       document.body.append(input);
       const typing = new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true });

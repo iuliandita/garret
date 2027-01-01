@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { t } from "../src/i18n";
 import { craftReportCsv, createCraftReport, knowledgeConsistency, type ReportOptions } from "../src/craft-report";
 
 const options = (over: Partial<ReportOptions> = {}): ReportOptions => ({
@@ -84,6 +85,9 @@ describe("bounded craft reports", () => {
   });
 
   test("reports retained unavailable links, missing originals, alias collisions and untagged entries", () => {
+    expect(knowledgeConsistency({ links: [], cast: [], appearances: {}, resources: [
+      { title: "a", available: false, removed_at: 1 }, { title: "b", available: false, removed_at: null }, { title: "c", available: true, removed_at: 1 },
+    ] }).map((row) => [row.caption, row.detail])).toEqual([["a", t("craft.removed-missing")], ["b", t("craft.missing")]]);
     const found = knowledgeConsistency({
       links: [{ source_caption: "Ada", target_caption: "Old note", source_available: true, target_available: false }],
       resources: [{ title: "Map", available: false, removed_at: null }],
