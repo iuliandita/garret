@@ -7259,6 +7259,22 @@ describe("mountProject: outline changes reach what is on screen", () => {
     } finally { m.destroy(); }
   });
 
+  test("a byline the host never got stays in the story fields", async () => {
+    const { m, state, field, open } = await collection();
+    try {
+      await open();
+      // The outline falls behind, and the read before the save fails as well.
+      state.failRead = true;
+      await m.outline!.rename("chapter-0", "Two");
+      field("author").value = "Jane Campbell";
+      field("save").click(); await settle();
+      expect(state.author).toBe("A");
+      expect(field("author").value).toBe("Jane Campbell");
+      expect(document.querySelector<HTMLElement>("#story-panel")!.hidden).toBe(false);
+      expect(m.reviewPending()).toBe(true);
+    } finally { m.destroy(); }
+  });
+
   test("opening the story fields again keeps what was typed", async () => {
     const { m, field, open } = await collection();
     try {

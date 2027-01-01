@@ -1,5 +1,5 @@
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
 fn unsafe_path() -> io::Error {
@@ -142,6 +142,13 @@ impl Directory {
         }
     }
 
+    fn discard(&self, name: &str) -> io::Result<()> {
+        match self.remove(name, false) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     fn entries(&self) -> io::Result<Vec<(String, bool)>> {
         let mut out = Vec::new();
         #[cfg(unix)]
@@ -235,11 +242,56 @@ pub(crate) fn read_text(root: &Path, relative: &str) -> io::Result<String> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+/// A file on its way to its place. One a crash left behind goes with the next.
+pub(crate) const WRITE_TEMP: &str = ".readable-mirror-write.tmp";
+
+/// Replace a file whole: whoever reads it finds the old text or the new one.
 pub(crate) fn write(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    write_if(root, relative, bytes, || Ok(true)).map(|_| ())
+}
+
+/// The same, unless `still` says otherwise once the new text is ready. It is
+/// asked last because writing a file takes long enough for somebody to save.
+pub(crate) fn write_if(
+    root: &Path,
+    relative: &str,
+    bytes: &[u8],
+    still: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
     let (directory, name) = parent(root, relative, true)?;
+    // A rename would take the place of a link or a device without a word.
+    match directory.open_file(name, false, false) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let root = Directory::open(root)?;
+    root.discard(WRITE_TEMP)?;
+    let mut file = root.open_file(WRITE_TEMP, true, true)?;
+    let placed = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| {
+        drop(file);
+        if !still()? { return Ok(false); }
+        #[cfg(unix)]
+        rustix::fs::renameat(&root.handle, WRITE_TEMP, &directory.handle, name)?;
+        #[cfg(not(unix))]
+        fs::rename(root.path.join(WRITE_TEMP), directory.path.join(name))?;
+        Ok(true)
+    });
+    if !matches!(placed, Ok(true)) { let _ = root.remove(WRITE_TEMP, false); }
+    placed
+}
+
+pub(crate) fn append(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    let (directory, name) = parent(root, relative, false)?;
     let mut file = directory.open_file(name, true, false)?;
-    file.set_len(0)?;
+    file.seek(io::SeekFrom::End(0))?;
     file.write_all(bytes)
+}
+
+/// Remove a file of this application's own that may not be there.
+pub(crate) fn discard(root: &Path, relative: &str) -> io::Result<()> {
+    let (directory, name) = parent(root, relative, false)?;
+    directory.discard(name)
 }
 
 pub(crate) fn remove(root: &Path, relative: &str, directory: bool) -> io::Result<()> {
@@ -247,14 +299,14 @@ pub(crate) fn remove(root: &Path, relative: &str, directory: bool) -> io::Result
     parent.remove(name, directory)
 }
 
-/// Rename within one directory. The caller has checked that `to` is free.
+/// The caller has checked that `to` is free, or another spelling of `from`.
 pub(crate) fn rename(root: &Path, from: &str, to: &str) -> io::Result<()> {
     let (directory, name) = parent(root, from, false)?;
-    let (_, new_name) = parent(root, to, false)?;
+    let (new_directory, new_name) = parent(root, to, true)?;
     #[cfg(unix)]
-    rustix::fs::renameat(&directory.handle, name, &directory.handle, new_name)?;
+    rustix::fs::renameat(&directory.handle, name, &new_directory.handle, new_name)?;
     #[cfg(not(unix))]
-    fs::rename(directory.path.join(name), directory.path.join(new_name))?;
+    fs::rename(directory.path.join(name), new_directory.path.join(new_name))?;
     Ok(())
 }
 

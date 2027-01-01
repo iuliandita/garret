@@ -306,6 +306,14 @@ impl Store {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Keep what a change is about to replace, under the same limit as any
+    /// other automatic version. Inside the caller's transaction.
+    pub(super) fn keep_version(&self, item_id: &str, body: &str, at: i64) -> Result<()> {
+        self.insert_version(item_id, body, at, None)?;
+        self.prune_versions(item_id, at)?;
+        Ok(())
+    }
+
     /// Apply the retention policy to ONE document's automatic versions, and
     /// free any blob that nothing references afterwards.
     ///
@@ -592,7 +600,7 @@ impl Store {
                     &body,
                 )
             });
-            self.insert_version(item_id, &current_body, now, None)?;
+            self.keep_version(item_id, &current_body, now)?;
             self.conn.execute(
                 "UPDATE doc SET body = ?2, rev = rev + 1, updated_at = ?3 WHERE item_id = ?1",
                 rusqlite::params![item_id, body, now],
@@ -985,7 +993,7 @@ impl Store {
                     &body,
                 )
             });
-            self.insert_version(item_id, &current_body, now, None)?;
+            self.keep_version(item_id, &current_body, now)?;
             self.conn.execute(
                 "UPDATE doc SET body = ?2, rev = rev + 1, updated_at = ?3 WHERE item_id = ?1",
                 rusqlite::params![item_id, body, now],
@@ -1102,7 +1110,7 @@ impl Store {
                         &was,
                     ));
                 }
-                self.insert_version(item_id, current, now, None)?;
+                self.keep_version(item_id, current, now)?;
                 self.conn.execute(
                     "UPDATE doc SET body = ?2, rev = rev + 1, updated_at = ?3 WHERE item_id = ?1",
                     rusqlite::params![item_id, was, now],
@@ -1262,6 +1270,24 @@ mod tests {
         assert_eq!(bodies(&store, &id), [body("first and more"), body("first")]);
         // Already the newest version, so there is nothing to add.
         assert_eq!(keep(&store, &save("gone"), DAY), 0);
+    }
+
+    #[test]
+    fn restoring_back_and_forth_keeps_to_the_limit() {
+        let (_dir, store, id, _) = seeded("first");
+        let snapshot = |text: &str| {
+            let rev = store.load_doc(&id).unwrap().rev;
+            store.flush(&[FlushEntry { item_id: id.clone(), body: body(text), base_rev: rev, comments: None }]).unwrap();
+            store.snapshot_create(text).unwrap();
+            store.doc_versions(&id).unwrap()[0].id
+        };
+        let named = [snapshot("summer"), snapshot("winter")];
+        for i in 0..MAX_AUTO_VERSIONS + 5 {
+            store.doc_restore(&id, named[i % 2], store.load_doc(&id).unwrap().rev).unwrap();
+        }
+        let versions = store.doc_versions(&id).unwrap();
+        assert_eq!(versions.iter().filter(|version| version.snapshot_id.is_none()).count(), MAX_AUTO_VERSIONS);
+        assert_eq!(versions.len(), MAX_AUTO_VERSIONS + 2);
     }
 
     #[test]

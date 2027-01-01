@@ -1649,7 +1649,7 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 println!("restored {} as {:?}", summary.path, summary.name);
                 if !point.is_dir() {
                     eprintln!("This older database-only point did not include original pictures or covers.");
-                } else if opts.allow_picture_gaps {
+                } else if !gaps.is_empty() {
                     eprintln!("Restored with picture gaps: {}. Missing references remain in the project.", gaps.join(", "));
                 }
                 Ok(EXIT_OK)

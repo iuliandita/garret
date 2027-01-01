@@ -105,7 +105,9 @@ pub(crate) fn finish_stage(stage: &Path, keep_uncertain: bool) -> Result<(), Str
     if !stage.exists() {
         return Ok(());
     }
-    if keep_uncertain && stage.join(WRITE_MARKER).is_file() {
+    // Without the archive there is nothing to keep: the write was the key's,
+    // and nothing was encrypted with it yet.
+    if keep_uncertain && stage.join(WRITE_MARKER).is_file() && stage.join("archive.out").is_file() {
         for entry in fs::read_dir(stage).map_err(|_| "transfer_cleanup")? {
             let entry = entry.map_err(|_| "transfer_cleanup")?;
             if entry.file_name() == "archive.out" || entry.file_name() == WRITE_MARKER {

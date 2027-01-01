@@ -97,6 +97,8 @@ export const EN = {
   "collection.save": "Save story",
   "collection.export": "Save and export this story",
   "collection.inheritance": "An empty author uses the book's pen name for single-story export. Collection covers and front/back matter are left out. Changes are saved before exporting.",
+  "collection.error.closed": "the book is no longer open",
+  "collection.error.outline": "the outline could not be read from your book",
   "collection.error": "The story could not be saved or opened: {error}",
   "preflight.at.story-heading": "story heading",
   "preflight.at.story-contents": "story contents entry",
@@ -1881,10 +1883,14 @@ export const EN = {
   "preview.option.ornament_above": "Ornament above the chapter title",
   "preview.option.sink_third": "Chapters start a third of the way down the text area",
   "preview.option.sink_half": "Chapters start halfway down the text area",
-  "preview.epub.summary.one": "{items} section, {words} words.",
-  "preview.epub.summary.other": "{items} sections, {words} words.",
-  "preview.pdf.summary.one": "{leaves} page, {items} sections, {words} words.",
-  "preview.pdf.summary.other": "{leaves} pages, {items} sections, {words} words.",
+  "preview.count.pages.one": "{count} page",
+  "preview.count.pages.other": "{count} pages",
+  "preview.count.sections.one": "{count} section",
+  "preview.count.sections.other": "{count} sections",
+  "preview.count.words.one": "{count} word",
+  "preview.count.words.other": "{count} words",
+  "preview.epub.summary": "{sections}, {words}.",
+  "preview.pdf.summary": "{pages}, {sections}, {words}.",
   // THE FONT GAP, CLOSED BY SAYING IT. This application ships no font files, so
   // a book naming a face the machine does not have is set in something else --
   // and a proof copy that quietly lies about its own type is worse than none.

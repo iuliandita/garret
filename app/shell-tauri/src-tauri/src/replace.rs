@@ -56,9 +56,9 @@ pub fn replace_in_body(body: &str, query: &str, replacement: &str) -> Option<Bod
     // others, overlapping one that crosses its edge, and those are not matches.
     let mut reported = std::collections::HashMap::new();
     for field in fields.iter().filter(|field| field.field == "prose") {
-        let (folded, _) = find::fold_with_offsets(&field.text);
-        total += find::count_matches(&folded, query);
-        reported.extend(field.places(&matches_in(&field.text, query)));
+        let matches = matches_in(&field.text, query);
+        total += matches.len();
+        reported.extend(field.places(&matches));
     }
 
     let mut tally = Tally::default();
@@ -374,6 +374,16 @@ mod tests {
         assert_eq!(out.replaced, 0);
         assert_eq!(out.spanning, 1);
         assert_eq!(out.body, None);
+    }
+
+    #[test]
+    fn a_match_that_shares_a_letter_with_the_one_before_spans_nothing() {
+        // Each of these capitals folds into an i and a dot above it.
+        let body = serde_json::json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "\u{130}\u{130}\u{130}X"}]}
+        ]}).to_string();
+        let out = replace_in_body(&body, "\u{307}i", "").unwrap();
+        assert_eq!((out.replaced, out.spanning), (1, 0));
     }
 
     #[test]

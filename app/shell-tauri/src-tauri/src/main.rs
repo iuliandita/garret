@@ -434,6 +434,19 @@ fn mirrored_change<T>(
     Ok(out)
 }
 
+/// Ask for a pass of the captured project, if it is still the open one.
+fn owe_mirror_pass_if_current(
+    state: &StoreState,
+    paused: &MirrorPaused,
+    dirty: &MirrorDirty,
+    context: &MirrorContext,
+) -> bool {
+    let guard = locked(state);
+    guard.as_ref().is_some_and(|project| project.generation == context.generation)
+        && paused_handle(paused).is_some_and(|handle| std::sync::Arc::ptr_eq(&handle, &context.paused))
+        && mark_mirror_dirty(dirty)
+}
+
 fn mirror_pending(dirty: &MirrorDirty) -> bool {
     dirty.0.load(Ordering::Relaxed) || dirty.1.load(Ordering::Relaxed)
 }
@@ -3354,10 +3367,11 @@ fn confirm_close(
 fn spawn_mirror_scan(app: &tauri::AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
-        let (Some(state), Some(home), Some(root), Some(pause), Some(passing)) = (
+        let (Some(state), Some(home), Some(root), Some(dirty), Some(pause), Some(passing)) = (
             handle.try_state::<StoreState>(),
             handle.try_state::<DataHome>(),
             handle.try_state::<MirrorRoot>(),
+            handle.try_state::<MirrorDirty>(),
             handle.try_state::<MirrorPaused>(),
             handle.try_state::<MirrorPassing>(),
         ) else {
@@ -3377,7 +3391,10 @@ fn spawn_mirror_scan(app: &tauri::AppHandle) {
         };
         let found = if let Some(dir) = dir {
             let (found, error, moved) = detect_mirror(&dir, &context.paused);
-            if moved {
+            // A run that was stopped may have left the folder behind the book,
+            // and nothing but a pass can tell.
+            let owed = owe_mirror_pass_if_current(&state, &pause, &dirty, &context);
+            if moved || owed {
                 let _ = handle.emit(MIRROR_EVENT, ());
             }
             if error.is_some() {
@@ -6266,6 +6283,9 @@ mod tests {
         assert!(begin_mirror_pass_if_current(&state, &paused, &dirty, &context));
         assert!(mirror_pending(&dirty));
         assert!(!begin_mirror_pass_if_current(&state, &paused, &dirty, &context));
+        assert!(reset_mirror_dirty_if_current(&state, &paused, &dirty, &context));
+        assert!(super::owe_mirror_pass_if_current(&state, &paused, &dirty, &context));
+        assert!(dirty.0.load(Ordering::Relaxed));
         set_open_project(&state, &paused, &dirty, open_for_test(&a));
         assert!(
             !reset_mirror_dirty_if_current(&state, &paused, &dirty, &context),
@@ -6276,6 +6296,7 @@ mod tests {
         set_open_project(&state, &paused, &dirty, open_for_test(&b));
         assert!(!mirror_pending(&dirty));
         assert!(!begin_mirror_pass_if_current(&state, &paused, &dirty, &context));
+        assert!(!super::owe_mirror_pass_if_current(&state, &paused, &dirty, &context));
         assert!(!mirror_pending(&dirty), "a stale pass marked the new book pending");
     }
 
