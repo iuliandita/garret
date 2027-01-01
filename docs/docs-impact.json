@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
       "source_sha256": "12f8546b50364c577bf641573ad2e42b15e2162730d00d267ba976dd0cedb6d2"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "704f0631ae6ea14fdfdeb7ff46d9145f889c2313576fca0d6fae0884323739b9"
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "77a32109dce8d4307e307c88c9feb1ee136f2ff544e114e346fe1f7a3445f520"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "cf74c5055e16f62a43c8c77738f5e4c2bc208857a65de1ba7a0742f06367d966"
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "6dab9db74004103f9ec8492d431b25b67e9fa11a6776a9a23e42998ac1cc03da"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "c63c15845898c1e80a1b5282d479abb2644d487c2d0306dbd83168eb0345af67"
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "357e8a4f7faf2a8328ab26d529be99679af8b12c8d9a4cef7ae4bbe9eb0748e0"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "74ca2b576cdf1a9c50cf8f0ac04533411db9ef52d829497a9380d62e91589f02"
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "8d6563147cb52e602dc70967a8c9a1b590afa24652bad57fa169385109c8d9a1"
     }
   },
   "version": 1
