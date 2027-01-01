@@ -24,6 +24,7 @@ import {
   BIBLE_FOLDER_TYPE,
   BIBLE_TYPE,
   FRONT_MATTER_TYPE,
+  MATTER_ROOT_TYPES,
   MATTER_TYPE,
   NON_MANUSCRIPT_ROOT_TYPES,
   NOTE_TYPE,
@@ -91,8 +92,9 @@ export function sectionChange(
       if (parent === null) break;
       root = parent;
     }
-    if (root === found[FRONT_MATTER_TYPE]) return "front";
-    if (root === found[BACK_MATTER_TYPE]) return "back";
+    const type = byId.get(root)?.type;
+    if (type === FRONT_MATTER_TYPE) return "front";
+    if (type === BACK_MATTER_TYPE) return "back";
     if (root === found[BIBLE_TYPE] || root === found[TRASH_TYPE]) return "outside";
     return "body";
   };
@@ -110,9 +112,9 @@ function siblingsOf(items: ProjectItem[], parentId: string | null): ProjectItem[
   return items.filter((i) => i.parent_id === parentId);
 }
 
-/** Place the first front and back section roots where their contents print.
- *  Subtrees remain contiguous; duplicate and nested section types stay in the
- *  ordinary run, matching the store's first-root book walk. */
+/** Place every top-level front and back section where its contents print,
+ *  matching the store's book walk. Subtrees remain contiguous; nested section
+ *  types stay in the ordinary run. */
 export function readingOrderItems(
   items: readonly ProjectItem[],
   sectionRoots: readonly ProjectItem[] = items,
@@ -126,15 +128,17 @@ export function readingOrderItems(
     const id = sectionRoots.find((item) => item.parent_id === null && item.type === type)?.id;
     return groups.findIndex((group) => group[0]?.id === id);
   };
-  const front = first(FRONT_MATTER_TYPE);
-  const back = first(BACK_MATTER_TYPE);
+  const all = (type: string): ProjectItem[][] =>
+    groups.filter(([head]) => head!.parent_id === null && head!.type === type);
+  const front = all(FRONT_MATTER_TYPE);
+  const back = all(BACK_MATTER_TYPE);
   const bible = first(BIBLE_TYPE);
   const trash = first(TRASH_TYPE);
-  const special = new Set([front, back, bible, trash].filter((index) => index >= 0));
+  const special = new Set([...front, ...back, groups[bible], groups[trash]]);
   const order = [
-    ...(front >= 0 ? [groups[front]!] : []),
-    ...groups.filter((_, index) => !special.has(index)),
-    ...(back >= 0 ? [groups[back]!] : []),
+    ...front,
+    ...groups.filter((group) => !special.has(group)),
+    ...back,
     ...groups.filter((_, index) => index === bible || index === trash),
   ];
   return order.flat();
@@ -143,11 +147,11 @@ export function readingOrderItems(
 export function isReferencesPage(items: readonly ProjectItem[], id: string | undefined): boolean {
   const item = items.find(row => row.id === id);
   if (item?.type !== "matter" || !Object.values(CATALOGS).some(catalog => catalog["item.matter.references"].toLowerCase() === item.title.trim().toLowerCase())) return false;
-  const back = items.find(row => row.parent_id === null && row.type === BACK_MATTER_TYPE);
+  const backs = new Set(items.filter(row => row.parent_id === null && row.type === BACK_MATTER_TYPE).map(row => row.id));
   let parent = item.parent_id;
   const seen = new Set<string>();
   while (parent !== null && !seen.has(parent)) {
-    if (parent === back?.id) return true;
+    if (backs.has(parent)) return true;
     seen.add(parent);
     parent = items.find(row => row.id === parent)?.parent_id ?? null;
   }
@@ -208,13 +212,13 @@ export function planMove(
   const firstReserved = (candidate: ProjectItem): boolean =>
     candidate.parent_id === null &&
     [...RESERVED_ROOT_TYPES, ...NON_MANUSCRIPT_ROOT_TYPES].includes(candidate.type) &&
-    items.find((item) => item.parent_id === null && item.type === candidate.type)?.id === candidate.id;
-  const isFirstSection = firstReserved(row) &&
-    (row.type === FRONT_MATTER_TYPE || row.type === BACK_MATTER_TYPE);
+    (MATTER_ROOT_TYPES.includes(candidate.type) ||
+      items.find((item) => item.parent_id === null && item.type === candidate.type)?.id === candidate.id);
+  const isSection = firstReserved(row) && MATTER_ROOT_TYPES.includes(row.type);
 
   switch (direction) {
     case "up": {
-      if (isFirstSection) return INERT;
+      if (isSection) return INERT;
       if (idx <= 0) return INERT;
       if (parentId === null) {
         const previous = sibs[idx - 1]!;
@@ -229,7 +233,7 @@ export function planMove(
       return moveTo(parentId, idx >= 2 ? sibs[idx - 2]!.id : null);
     }
     case "down": {
-      if (isFirstSection) return INERT;
+      if (isSection) return INERT;
       if (idx >= sibs.length - 1) return INERT;
       if (parentId === null) {
         const next = sibs[idx + 1]!;
@@ -469,6 +473,14 @@ export interface Outline {
    *  is which section they are in. */
   createMatter(kind: MatterKind): Promise<OutlineOutcome>;
   rename(id: string, title: string): Promise<OutlineOutcome>;
+  /** Save a row's title and state together with fields the outline does not
+   *  hold, through `write`. One undo step, or an older one would put back a
+   *  title from before it. Rejects when `write` does. */
+  saveFields(
+    id: string,
+    fields: { title: string; state: string | null },
+    write: () => Promise<unknown>,
+  ): Promise<OutlineOutcome>;
   /** Mark where an item stands, or clear the mark with `null`.
    *
    *  Any item, not only a scene: a writer marks a whole chapter `revising`, and
@@ -594,6 +606,9 @@ export function createOutline(deps: OutlineDeps): Outline {
   // to a body the teardown has already swept.
   let destroyed = false;
   let queued = 0;
+  /** The last re-read failed or was refused by a lock, so the walk may be
+   *  behind the store. Read again before the next operation plans on it. */
+  let behind = false;
   const canMutate = (): boolean => !destroyed && (deps.canMutate?.() ?? true);
   const reload = (items: ProjectItem[]): void => {
     if (destroyed) return;
@@ -618,7 +633,17 @@ export function createOutline(deps: OutlineDeps): Outline {
     if (!canMutate()) return Promise.resolve("inert");
     queued++;
     // Both arms: a rejected predecessor must not cancel the queue behind it.
-    const enter = (): Promise<OutlineOutcome> => canMutate() ? op() : Promise.resolve("inert");
+    const enter = async (): Promise<OutlineOutcome> => {
+      if (behind && canMutate()) {
+        try {
+          await refresh();
+        } catch (err: unknown) {
+          fail(t("outline.failed.reread", { error: String(err) }));
+          return "failed";
+        }
+      }
+      return canMutate() ? op() : "inert";
+    };
     const next = pending.then(enter, enter).finally(() => { queued--; });
     // Deliberately not `next` itself. Nothing awaits `pending` for a value, and
     // a rejection parked here would be delivered to whatever queued next
@@ -631,6 +656,7 @@ export function createOutline(deps: OutlineDeps): Outline {
   }
 
   async function refresh(): Promise<void> {
+    behind = true;
     if (!canMutate()) return;
     const next = (await deps.invoke("project_items")) as ProjectItem[];
     if (!canMutate()) return;
@@ -645,6 +671,7 @@ export function createOutline(deps: OutlineDeps): Outline {
     // tree the navigator was not showing. Loudly, but still two views of one
     // manuscript.
     walk = next;
+    behind = false;
   }
 
   // What the writer reads in the red bar. `item_move failed: conflict: item
@@ -1120,6 +1147,34 @@ export function createOutline(deps: OutlineDeps): Outline {
           });
         }
         return outcome;
+      });
+    },
+
+    saveFields(id, fields, write): Promise<OutlineOutcome> {
+      return serialized(async () => {
+        const row = walk.find((i) => i.id === id);
+        await write();
+        const steps: UndoStep[] = [];
+        if (row !== undefined && row.title !== fields.title) steps.push({ kind: "rename", id, title: row.title });
+        const oldState = row?.state ?? null;
+        if (row !== undefined && oldState !== fields.state) {
+          steps.push({ kind: "state", id, title: row.title, state: oldState });
+        }
+        if (steps.length > 0) {
+          undoStack.push({
+            label: steps[0]!.kind === "rename"
+              ? t("outline.undo.label.rename", { title: fields.title })
+              : t("outline.undo.label.state", { title: fields.title }),
+            steps,
+          });
+        }
+        try {
+          await refresh();
+        } catch (err: unknown) {
+          fail(t("outline.failed.reread", { error: String(err) }));
+          return "failed";
+        }
+        return "applied";
       });
     },
 
