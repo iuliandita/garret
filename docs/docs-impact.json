@@ -15,69 +15,71 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "4cd1474bbc0006712876d8ba7812b9f17c91e17bf5afa048cdac6242d673f4fa"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
+      "note": "exports cannot replace a book, a swapped book is refused, an interrupted move is finished at the next start, epub titles and captions",
       "source_sha256": "12f8546b50364c577bf641573ad2e42b15e2162730d00d267ba976dd0cedb6d2"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "4cd1474bbc0006712876d8ba7812b9f17c91e17bf5afa048cdac6242d673f4fa"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "704f0631ae6ea14fdfdeb7ff46d9145f889c2313576fca0d6fae0884323739b9"
+      "note": "exports cannot replace a book, a swapped book is refused, an interrupted move is finished at the next start, epub titles and captions",
+      "source_sha256": "95e5966d2594e5cd6a9471d98f1546bb18959312d30433b91c2c6ca0b997e44b"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "4cd1474bbc0006712876d8ba7812b9f17c91e17bf5afa048cdac6242d673f4fa"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
+      "note": "exports cannot replace a book, a swapped book is refused, an interrupted move is finished at the next start, epub titles and captions",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "4cd1474bbc0006712876d8ba7812b9f17c91e17bf5afa048cdac6242d673f4fa"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "cf74c5055e16f62a43c8c77738f5e4c2bc208857a65de1ba7a0742f06367d966"
+      "note": "exports cannot replace a book, a swapped book is refused, an interrupted move is finished at the next start, epub titles and captions",
+      "source_sha256": "359e7666e0ff0ad579ee3f2be0660a091a9c3bc8dc94ea0378125968a583c4cb"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "syn is used only while compiling; the built application and its formats do not change.",
-      "note": "syn is used only while compiling; the built application and its formats do not change.",
-      "source_sha256": "57eb066da1fdcd500b8c3b14e8e39b7b6f49f45f0ed33ec3e36eacfcae7ad7e3"
+      "docs": {
+        "docs/COMPATIBILITY.md": "4cd1474bbc0006712876d8ba7812b9f17c91e17bf5afa048cdac6242d673f4fa"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "exports cannot replace a book, a swapped book is refused, an interrupted move is finished at the next start, epub titles and captions",
+      "source_sha256": "31cab43bd50c839e1849420f90f4f46b0d26aa69d3c4dc7279d15f2b3e780faf"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "4cd1474bbc0006712876d8ba7812b9f17c91e17bf5afa048cdac6242d673f4fa"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "c63c15845898c1e80a1b5282d479abb2644d487c2d0306dbd83168eb0345af67"
+      "note": "exports cannot replace a book, a swapped book is refused, an interrupted move is finished at the next start, epub titles and captions",
+      "source_sha256": "4766796fa7639d237fe2acbe2530b4979999ed6c96c06f674c44bd5a5fb1bff9"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "4cd1474bbc0006712876d8ba7812b9f17c91e17bf5afa048cdac6242d673f4fa"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
+      "note": "exports cannot replace a book, a swapped book is refused, an interrupted move is finished at the next start, epub titles and captions",
       "source_sha256": "74ca2b576cdf1a9c50cf8f0ac04533411db9ef52d829497a9380d62e91589f02"
     }
   },
