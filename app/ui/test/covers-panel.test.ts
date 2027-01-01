@@ -53,6 +53,7 @@ interface Rig {
   dismissals: number;
   failRead: boolean;
   /** Hold the next read open, so a test can act while it is in flight. */
+  holdPick: Promise<void> | null;
   hold: { wait: Promise<void>; release: (() => void) | undefined } | null;
 }
 
@@ -77,6 +78,7 @@ function rig(answer: CoversView = view()): Rig {
     dismissals: 0,
     failRead: false,
     hold: null,
+    holdPick: null,
   };
   r.panel = createCoversPanel({
     container,
@@ -87,6 +89,7 @@ function rig(answer: CoversView = view()): Rig {
     },
     pick: async (s) => {
       r.picks.push(s);
+      if (r.holdPick !== null) await r.holdPick;
       if (r.picked === "fail") throw new Error("that file is not a PNG or a JPEG");
       if (r.picked !== null) r.answer = r.picked;
       return r.picked;
@@ -480,6 +483,22 @@ describe("the covers panel", () => {
     await r.panel.open();
 
     expect(panel().querySelector("[data-weight=\"danger\"]")).toBe(null);
+  });
+
+  test("a slow pick is shown though another change was answered first", async () => {
+    const present = { view: { state: "present" as const, data_uri: THUMB } };
+    const r = rig(view({}, present));
+    let go = (): void => {};
+    r.holdPick = new Promise<void>((resolve) => { go = resolve; });
+    r.picked = view(present, {});
+    await r.panel.open();
+    control("front", "pick")!.click();
+    control("back", "clear")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(block("front").querySelector("img")).not.toBeNull();
+    expect(block("back").querySelector("img")).toBeNull();
   });
 
   test.each(["full", "pick"])("a removal still shows when %s is pressed on the other cover", async (action) => {

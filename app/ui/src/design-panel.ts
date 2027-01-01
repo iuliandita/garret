@@ -80,6 +80,9 @@ export interface DesignPanel {
   open(): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Changes not in the book yet. They need its project open to get there. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -307,26 +310,33 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       } else {
         const pending = pendingPreview;
         if (pending === null) return;
-        await writing;
-        await deps.applyDesign(pending.token);
-        if (destroyed || mine !== generation) return;
-        pendingPreview = null;
-        review.hidden = true;
-        applyButton.hidden = true;
-        deps.onDone(t("design.transfer.applied"));
-        let next: BookDesignView;
-        try {
-          next = await deps.read();
-        } catch (error: unknown) {
-          if (!destroyed && mine === generation) {
-            deps.onNotice(t("design.transfer.refresh-error", { error: messageOf(error) }));
+        await inTurn(async () => {
+          if (destroyed) return;
+          await deps.applyDesign(pending.token);
+          if (destroyed) return;
+          if (mine === generation) {
+            pendingPreview = null;
+            review.hidden = true;
+            applyButton.hidden = true;
+            deps.onDone(t("design.transfer.applied"));
           }
-          return;
-        }
-        if (destroyed || mine !== generation) return;
-        view = next;
-        current = next.design;
-        paint();
+          // Whatever was pressed meanwhile is built on what was applied.
+          let next: BookDesignView;
+          try {
+            next = await deps.read();
+          } catch (error: unknown) {
+            // Unknown now, and a change built on the old design would undo it.
+            current = null;
+            if (!destroyed && mine === generation) {
+              deps.onNotice(t("design.transfer.refresh-error", { error: messageOf(error) }));
+            }
+            return;
+          }
+          if (destroyed) return;
+          view = next;
+          current = next.design;
+          if (mine === generation) paint();
+        });
       }
     } catch (error: unknown) {
       if (!destroyed && mine === generation) deps.onNotice(t("design.transfer.error", { error: messageOf(error) }));
@@ -457,10 +467,14 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
    *  saved must not put the old value back. Null is nothing to change. */
   function commit(change: (design: BookDesign) => BookDesign | null): Promise<void> {
     const mine = generation;
-    const run = (): Promise<void> => commitNow(change, mine);
+    return inTurn(() => commitNow(change, mine));
+  }
+
+  function inTurn(run: () => Promise<void>): Promise<void> {
     const next = writing === null ? run() : writing.then(run);
-    writing = next;
-    return next.finally(() => { if (writing === next) writing = null; });
+    const ended: Promise<void> = next.catch(() => undefined).then(() => { if (writing === ended) writing = null; });
+    writing = ended;
+    return next;
   }
 
   async function commitNow(change: (design: BookDesign) => BookDesign | null, mine: number): Promise<void> {
@@ -669,6 +683,10 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    saving: () => writing !== null,
+    async settled(): Promise<void> {
+      while (writing !== null) await writing;
     },
     destroy(): void {
       if (destroyed) return;

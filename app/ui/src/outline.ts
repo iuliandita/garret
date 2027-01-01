@@ -606,6 +606,9 @@ export function createOutline(deps: OutlineDeps): Outline {
   // to a body the teardown has already swept.
   let destroyed = false;
   let queued = 0;
+  /** The last re-read failed or was refused by a lock, so the walk may be
+   *  behind the store. Read again before the next operation plans on it. */
+  let behind = false;
   const canMutate = (): boolean => !destroyed && (deps.canMutate?.() ?? true);
   const reload = (items: ProjectItem[]): void => {
     if (destroyed) return;
@@ -630,7 +633,17 @@ export function createOutline(deps: OutlineDeps): Outline {
     if (!canMutate()) return Promise.resolve("inert");
     queued++;
     // Both arms: a rejected predecessor must not cancel the queue behind it.
-    const enter = (): Promise<OutlineOutcome> => canMutate() ? op() : Promise.resolve("inert");
+    const enter = async (): Promise<OutlineOutcome> => {
+      if (behind && canMutate()) {
+        try {
+          await refresh();
+        } catch (err: unknown) {
+          fail(t("outline.failed.reread", { error: String(err) }));
+          return "failed";
+        }
+      }
+      return canMutate() ? op() : "inert";
+    };
     const next = pending.then(enter, enter).finally(() => { queued--; });
     // Deliberately not `next` itself. Nothing awaits `pending` for a value, and
     // a rejection parked here would be delivered to whatever queued next
@@ -643,6 +656,7 @@ export function createOutline(deps: OutlineDeps): Outline {
   }
 
   async function refresh(): Promise<void> {
+    behind = true;
     if (!canMutate()) return;
     const next = (await deps.invoke("project_items")) as ProjectItem[];
     if (!canMutate()) return;
@@ -657,6 +671,7 @@ export function createOutline(deps: OutlineDeps): Outline {
     // tree the navigator was not showing. Loudly, but still two views of one
     // manuscript.
     walk = next;
+    behind = false;
   }
 
   // What the writer reads in the red bar. `item_move failed: conflict: item

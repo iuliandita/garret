@@ -117,9 +117,10 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
    *  repaint: the writer would be shown a book they are no longer looking at.
    *  A writer can dismiss the panel while the OS dialog is up. */
   let generation = 0;
-  /** Changes asked for, and the newest one painted. */
+  /** Changes asked for, those not answered yet, and reads after them. */
   let asked = 0;
-  let shown = 0;
+  let waiting = 0;
+  let reads = 0;
   /** The newest press. A full-size picture opens only for that one. */
   let pressed = 0;
 
@@ -276,6 +277,7 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
   ): Promise<void> {
     const mine = generation;
     const order = ++asked;
+    const alone = waiting++ === 0;
     try {
       const landed = await run();
       if (destroyed || mine !== generation) return;
@@ -283,16 +285,23 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
       // `project_export_as`'s rule, and the writer did exactly what they
       // intended.
       if (landed === null) return;
-      // Each answer holds both covers, so only a newer one may replace it.
-      if (order > shown) {
-        shown = order;
-        current = landed;
-        paint();
+      // Each answer holds both covers as they were when it was made. With
+      // another change on its way that may be out of date by now, and the order
+      // they were asked for is not the order they were made in.
+      if (alone && order === asked) current = landed;
+      else {
+        const read = ++reads;
+        const now = await deps.read();
+        if (destroyed || mine !== generation) return;
+        if (read === reads) current = now;
       }
+      paint();
       deps.onDone(t(done, { side: sideName(side) }));
     } catch (error: unknown) {
       if (destroyed || mine !== generation) return;
       deps.onNotice(t("covers.error.change", { error: messageOf(error) }));
+    } finally {
+      waiting -= 1;
     }
   }
 

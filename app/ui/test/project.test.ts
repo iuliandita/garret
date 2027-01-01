@@ -5832,6 +5832,79 @@ describe("mountProject: outline changes reach what is on screen", () => {
     } finally { release(); m.destroy(); }
   });
 
+  test("a passage deleted while it is being opened stays closed", async () => {
+    const h = host({ walks: [[...walk(), trash], binned()] });
+    let release = (): void => {};
+    let wait: Promise<void> | null = null;
+    const inner = withKnowledge(h, () => [passage]);
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_load" && args?.itemId === "scene-0" && wait !== null) await wait;
+      return inner(cmd, args);
+    } }));
+    try {
+      m.navigator.selectById("scene-1"); m.navigator.activate(); await settle();
+      m.menuActions.openKnowledge(); await settle();
+      wait = new Promise<void>((resolve) => { release = resolve; });
+      openPassage(); await settle();
+      await m.outline!.remove("scene-0"); await settle();
+      release(); await settle();
+      expect(m.session!.activeDocId()).toBe("scene-1");
+    } finally { release(); m.destroy(); }
+  });
+
+  test("a watch term saved after Knowledge was closed is no longer unsaved", async () => {
+    const h = host();
+    let release = (): void => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    let terms: unknown[] = [];
+    const inner = withKnowledge(h);
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get") return terms;
+      if (cmd === "craft_watchlist_set") { await wait; terms = args!.terms as unknown[]; return null; }
+      return inner(cmd, args);
+    } }));
+    try {
+      m.menuActions.openCraftReports(); await settle();
+      const input = document.querySelector<HTMLInputElement>("#craft-watch-text")!;
+      input.value = "harbor";
+      [...document.querySelectorAll<HTMLButtonElement>("#craft-reports button")].find((b) => b.textContent === "Add to watchlist")!.click();
+      await settle();
+      document.querySelector("#craft-panel")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      m.menuActions.openCraftReports(); await settle();
+      release(); await settle();
+      expect(document.querySelector("#craft-watchlist")!.textContent).toContain("harbor");
+      expect(m.reviewPending()).toBe(false);
+    } finally { release(); m.destroy(); }
+  });
+
+  test("leaving waits for book design changes still being saved", async () => {
+    const h = host();
+    let design = { font: "Crimson Text", page: { width_um: 1, height_um: 2, name: "a" }, glyph: "x",
+      margins: { top_um: 1, bottom_um: 1, inner_um: 1, outer_um: 1 } } as Record<string, unknown>;
+    const first = design;
+    let release = (): void => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "book_design_get") return { design, fonts: ["EB Garamond", "Alegreya"], page_sizes: [first.page], presets: [] };
+      if (cmd === "book_design_set") { await wait; design = { ...design, font: args!.font }; return design; }
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      m.menuActions.openBookDesign(); await settle();
+      for (const font of ["EB Garamond", "Alegreya"]) {
+        document.querySelector<HTMLButtonElement>(`[data-design-kind="font"][data-design-value="${font}"]`)!.click();
+      }
+      expect(m.reviewPending()).toBe(true);
+      let left: boolean | null = null;
+      void m.prepareToLeave().then((answered) => { left = answered; });
+      await settle();
+      expect(left).toBeNull();
+      release(); await settle();
+      expect(left as boolean | null).toBe(true);
+      expect(design.font).toBe("Alegreya");
+    } finally { release(); m.destroy(); }
+  });
+
   test("leaving asks about a source or link typed in Knowledge, and not once it was added", async () => {
     const h = host();
     const inner = withKnowledge(h);
@@ -5863,9 +5936,9 @@ describe("mountProject: outline changes reach what is on screen", () => {
   /** A collection whose first chapter's fields the host keeps. */
   async function collection() {
     const h = host({ preset: "collection" });
-    const state = { rows: walk(), author: "A" };
+    const state = { rows: walk(), author: "A", failRead: false };
     const m = await mountProject(deps({ invoke: async (cmd, args) => {
-      if (cmd === "project_items") return state.rows;
+      if (cmd === "project_items") { if (state.failRead) throw new Error("no answer"); return state.rows; }
       if (cmd === "story_get") return { ...state.rows[1]!, author: state.author };
       if (cmd === "story_save" || cmd === "item_rename" || cmd === "item_set_state") {
         const row = state.rows[1]!;
@@ -5908,6 +5981,33 @@ describe("mountProject: outline changes reach what is on screen", () => {
       field("title").value = "Four";
       field("save").click(); await settle();
       expect(m.outline!.canRedo()).toBe(false);
+    } finally { m.destroy(); }
+  });
+
+  test("undo after a save whose outline could not be read again steps back from that save", async () => {
+    const { m, state, field, open } = await collection();
+    try {
+      await m.outline!.rename("chapter-0", "Two");
+      await open();
+      field("title").value = "Three";
+      state.failRead = true;
+      field("save").click(); await settle();
+      state.failRead = false;
+      await m.outline!.undo();
+      expect(state.rows[1]!.title).toBe("Two");
+      await m.outline!.undo();
+      expect(state.rows[1]!.title).toBe("One");
+    } finally { m.destroy(); }
+  });
+
+  test("opening the story fields again keeps what was typed", async () => {
+    const { m, field, open } = await collection();
+    try {
+      await open();
+      field("author").value = "Jane Campbell";
+      await open();
+      expect(field("author").value).toBe("Jane Campbell");
+      expect(m.reviewPending()).toBe(true);
     } finally { m.destroy(); }
   });
 

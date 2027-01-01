@@ -352,7 +352,9 @@ export function createCraftPanel(deps: {
     watchPending = true; addWatch.disabled = true; renderWatch();
     try {
       await deps.invoke("craft_watchlist_set", { generation: deps.generation, terms: next });
-      if (!active(ticket)) return false;
+      if (destroyed) return false;
+      // Opened again meanwhile: that list may have been read before this save.
+      if (!active(ticket)) { if (!panel.hidden) await loadWatch(lifecycle); return true; }
       watchlist = next; api.invalidateAll();
       return true;
     } catch (reason) { currentError(reason, ticket); return false; }

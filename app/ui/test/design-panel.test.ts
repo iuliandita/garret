@@ -581,6 +581,32 @@ describe("the book design panel", () => {
     expect(rig.writes().at(-1)!.margins.inner_um).toBe(Math.round(Number(before) * 1000));
   });
 
+  test("a change made while a design is applied keeps what was applied", async () => {
+    let go = (): void => {};
+    const wait = new Promise<void>((resolve) => { go = resolve; });
+    let stored = FICTION;
+    const preview: DesignTransferPreview = { source: "salvage", token: "t", skipped: [],
+      changes: [{ field: "font", before: FICTION.font, after: "EB Garamond" }] };
+    const rig = mount({
+      read: async () => view(stored),
+      previewDesign: async () => preview,
+      applyDesign: async () => { stored = { ...stored, font: "EB Garamond" }; await wait; return preview; },
+      write: async (next) => { stored = next; return next; },
+    });
+    const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+    await rig.panel.open();
+    const transfer = (action: string): void => rig.container.querySelector<HTMLButtonElement>(`[data-design-transfer="${action}"]`)!.click();
+    transfer("preview"); await tick();
+    transfer("apply"); await tick();
+    const margin = rig.field("inner");
+    margin.value = "24";
+    margin.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(rig.panel.saving()).toBe(true);
+    go();
+    await rig.panel.settled();
+    expect([stored.font, stored.margins.inner_um, rig.panel.saving()]).toEqual(["EB Garamond", 24000, false]);
+  });
+
   test("nothing it does touches the document root", async () => {
     // THE RULE THIS SLICE EXISTS NOT TO BREAK. `applyTypography` writes on the
     // live editor root; a book's page size must never reach the element the

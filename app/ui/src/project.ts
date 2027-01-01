@@ -2627,7 +2627,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Once the writer has answered, nothing more may be typed there: the last
    *  writes are still running and the answer covered only what was there. */
   function setPanelsInert(inert: boolean): void {
-    for (const id of ["state-panel", "cast-panel", "comments-panel", "craft-panel", "story-panel"]) {
+    for (const id of ["state-panel", "cast-panel", "comments-panel", "craft-panel", "story-panel", "design-panel"]) {
       document.getElementById(id)?.toggleAttribute("inert", inert);
     }
   }
@@ -3140,12 +3140,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     await flusher.drain();
     if (flusher.failed() || projectDestroyed) return false;
     const id = place.item_id;
-    if (!liveItemsIn(outline?.items() ?? latestItems).some((item) => item.id === id)) return false;
+    const live = (): boolean => liveItemsIn(latestItems).some((item) => item.id === id);
+    if (!live()) return false;
     const savedRev = async (): Promise<number> => (await invoke!("doc_load", { itemId: id }) as { rev: number }).rev;
-    if (await savedRev() !== rev) return false;
+    if (await savedRev() !== rev || projectDestroyed || !live()) return false;
     showManuscript();
     if (!(await jumpTo(id))) return false;
-    return await savedRev() === rev && !projectDestroyed && session?.activeDocId() === id && flusher.saveState() === "saved"
+    return await savedRev() === rev && !projectDestroyed && live() && session?.activeDocId() === id && flusher.saveState() === "saved"
       && editor.textIn(place.from, place.to) === text
       && editor.selectRange(place.from, place.to);
   }
@@ -3348,7 +3349,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
     reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false) ||
-      (revisionPanel?.busy() ?? false) || unsavedPanels().length > 0,
+      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || unsavedPanels().length > 0,
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
     refreshProgress: () => {
       void wordCount?.refreshProject();
@@ -3361,6 +3362,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       editor.setEditable(false);
       setPanelsInert(true);
       try {
+        if (designPanel?.saving()) await designPanel.settled();
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(
           t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),

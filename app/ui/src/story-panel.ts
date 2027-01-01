@@ -124,9 +124,16 @@ export function createStoryPanel(deps: {
   for (const format of EXPORT_FORMATS) {
     exports.append(button(`story-export-${format}`, exportFormatName(format), () => { void save(format); }));
   }
+  const hasUnsaved = (): boolean => story !== null && !panel.hidden &&
+    (title.value !== story.title || author.value !== (story.author ?? "") || status.value !== (story.state ?? ""));
   return {
     async open(id): Promise<void> {
       if (busy || destroyed) return;
+      if (hasUnsaved()) {
+        if (id !== story?.id) deps.notice(t("collection.unsaved", { title: story!.title }));
+        title.focus();
+        return;
+      }
       const request = ++epoch;
       try {
         const read = await deps.read(id);
@@ -144,8 +151,7 @@ export function createStoryPanel(deps: {
         if (!destroyed && request === epoch) deps.notice(t("collection.error", { error: String(error) }));
       }
     },
-    hasUnsaved: () => story !== null && !panel.hidden &&
-      (title.value !== story.title || author.value !== (story.author ?? "") || status.value !== (story.state ?? "")),
+    hasUnsaved,
     focus: () => title.focus(),
     destroy(): void { destroyed = true; epoch++; shell.destroy(); panel.remove(); },
   };
