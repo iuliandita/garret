@@ -15,46 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3e9ce924af5eb4ae10606bf8d64f4e9f35bf7a54cee01c53191dfa881014f5cd"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "note": "word imports join paragraphs whose end was deleted and count changes in notes, point comments and style numbering; markdown keeps mixed emphasis; untitled scenes have words in the epub contents; the phone numbers endnotes across scenes and reopens any scene it saved; the pdf check covers the covers; nested quotations are not dialogue",
       "source_sha256": "f3caae385b96b492d161e2f90d8b16832477a9fb2fd10b5b0a0d381e96cc663d"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3e9ce924af5eb4ae10606bf8d64f4e9f35bf7a54cee01c53191dfa881014f5cd"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
-      "source_sha256": "587781fdab60076b1c17de41afcb09681d0ef34a4a7f15a679b40c1183ac6e17"
+      "note": "word imports join paragraphs whose end was deleted and count changes in notes, point comments and style numbering; markdown keeps mixed emphasis; untitled scenes have words in the epub contents; the phone numbers endnotes across scenes and reopens any scene it saved; the pdf check covers the covers; nested quotations are not dialogue",
+      "source_sha256": "55cce301e6761fa9114437a7ddca1a850b2e795ec31063c0b5e258390cc383e5"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3e9ce924af5eb4ae10606bf8d64f4e9f35bf7a54cee01c53191dfa881014f5cd"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "note": "word imports join paragraphs whose end was deleted and count changes in notes, point comments and style numbering; markdown keeps mixed emphasis; untitled scenes have words in the epub contents; the phone numbers endnotes across scenes and reopens any scene it saved; the pdf check covers the covers; nested quotations are not dialogue",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3e9ce924af5eb4ae10606bf8d64f4e9f35bf7a54cee01c53191dfa881014f5cd"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
-      "source_sha256": "80b092e484ee6ea7bd7ee740ebc68919414c85209e48097fdd5d7d977cf3a92e"
+      "note": "word imports join paragraphs whose end was deleted and count changes in notes, point comments and style numbering; markdown keeps mixed emphasis; untitled scenes have words in the epub contents; the phone numbers endnotes across scenes and reopens any scene it saved; the pdf check covers the covers; nested quotations are not dialogue",
+      "source_sha256": "411de8f6694f80ead087751698acad56760672d5050f69c8eb210e871f9e398a"
     },
     "native-packaging": {
       "breaking": "none",
@@ -67,24 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3e9ce924af5eb4ae10606bf8d64f4e9f35bf7a54cee01c53191dfa881014f5cd"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
-      "source_sha256": "3e501eb93189f0e6bb68f14aacdf818a776c7015069d3c0e1153f4c819c033bf"
+      "note": "word imports join paragraphs whose end was deleted and count changes in notes, point comments and style numbering; markdown keeps mixed emphasis; untitled scenes have words in the epub contents; the phone numbers endnotes across scenes and reopens any scene it saved; the pdf check covers the covers; nested quotations are not dialogue",
+      "source_sha256": "beb4bdf426f71932b4c6c38c6b098dc2500382144c2f612afe50c777469e7847"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "3e9ce924af5eb4ae10606bf8d64f4e9f35bf7a54cee01c53191dfa881014f5cd"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
-      "source_sha256": "aed8820cef9139a6052133b19f6bd2584febb27403c600ec48aa67dddca14cfc"
+      "note": "word imports join paragraphs whose end was deleted and count changes in notes, point comments and style numbering; markdown keeps mixed emphasis; untitled scenes have words in the epub contents; the phone numbers endnotes across scenes and reopens any scene it saved; the pdf check covers the covers; nested quotations are not dialogue",
+      "source_sha256": "4062c14cdb79baff49f009d92f5596779ef0bd6b0e7d67625b2c893d185329a5"
     }
   },
   "version": 1
