@@ -5619,6 +5619,8 @@ describe("a slow scene, and what the writer does meanwhile", () => {
         await settle();
         await choose();
         expect((document.activeElement as HTMLElement).dataset.itemId).toBe(chapter.id);
+        // The table's rows take the arrow keys themselves; a card has only its buttons.
+        expect(document.activeElement instanceof HTMLButtonElement).toBe(show === mounted.menuActions.showOutlineCards);
       }
       mounted.menuActions.showReadThrough();
       await settle();
