@@ -15,42 +15,38 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "50e04335fd73e3990e0e33c9c20837b914511b4e8f00808377a87794ad2ace06"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "213d7a0edac0d9c3917f8c73cf5d4c9219fc7c058666a1fbd5acf3b33f328e11"
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "37c1f8f90e34ba1c917d4ab581cd412109c0f894961e178d908cceeac9f0f786"
+      "docs": {},
+      "migration": "",
+      "no_impact": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "note": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "source_sha256": "e8a7b8631aee1977c8eb5c2db08e801159eb10ef7957006bdb30ae44cca36a73"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "dc3ad1fd5a0d763a96fcfed600e365d1c0ff8ca0eda216671720b1dc70eb9d90"
+      "docs": {},
+      "migration": "",
+      "no_impact": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "note": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "source_sha256": "7ded604f1939da66203c02d72f8c3344fa006d228627bb34c59e06869402c3f4"
     },
     "native-packaging": {
       "breaking": "none",
@@ -62,23 +58,19 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "7259ae8ce6bb489ed262699b79d400b4e20edc98979282fdd23dfe7d01ea3a61"
+      "docs": {},
+      "migration": "",
+      "no_impact": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "note": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "source_sha256": "e6d9801fc4dd7b4b458e7f16475c990c477453bac83d20be47412357cce1ae7e"
     },
     "schema": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
-      "source_sha256": "9e50a8c06e18026d235f60090f101983ef4d6e787d4e9966c1496d37c85ebc5c"
+      "docs": {},
+      "migration": "",
+      "no_impact": "comments, synopsis drafts and the outline stay on the scene they belong to",
+      "note": "comments, synopsis drafts and the outline stay on the scene they belong to",
+      "source_sha256": "894e7ab9079bc03e15e11cfa7a44aee9380ac1e0a66a3517cdc8124392a868ea"
     }
   },
   "version": 1
