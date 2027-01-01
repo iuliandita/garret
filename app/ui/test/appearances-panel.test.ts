@@ -374,6 +374,21 @@ describe("saving", () => {
     other.remove();
   });
 
+  test("a tick added during a save is the only one still unsaved", async () => {
+    const r = rig();
+    await r.panel.open("ch1", "Chapter One");
+    boxFor("m-bo").checked = true;
+    r.holdWrite = { release: () => undefined };
+    save().click();
+    await Promise.resolve();
+    boxFor("m-ada").checked = true;
+    r.holdWrite?.release();
+    await r.panel.settled();
+    expect([r.panel.isOpen(), r.panel.hasUnsaved()]).toEqual([true, true]);
+    boxFor("m-ada").checked = false;
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
   test("a save that fails after the writer went to another row is still reported", async () => {
     const r = rig();
     r.fail.write = true;
