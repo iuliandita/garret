@@ -1062,7 +1062,7 @@ pub fn record_move_checked(
             s.last_project = Some(to_s.clone());
         }
         for location in &mut s.book_locations {
-            if location.path == from_s || (follow_last && location.book_id == book_id) {
+            if location.book_id == book_id && (follow_last || location.path == from_s) {
                 let old = std::mem::replace(&mut location.path, to_s.clone());
                 if old != to_s && !occupied(Path::new(&old)) {
                     s.books.retain(|b| b != &old);
@@ -3983,6 +3983,17 @@ mod tests {
         let s = read_settings(home.path());
         assert_eq!(canonical_book_path(&s, "book-1"), Some(third.as_path()));
         assert_eq!(s.books, vec![text(&first), text(&third)]);
+
+        // Moving that newer book leaves the older one's location alone.
+        update_settings(home.path(), |s| {
+            record_book_location(s, "book-1", &first);
+            record_book_location(s, "book-2", &first);
+        })
+        .unwrap();
+        record_move(home.path(), &first, &second, "book-2", true);
+        let s = read_settings(home.path());
+        assert_eq!(canonical_book_path(&s, "book-1"), Some(first.as_path()));
+        assert_eq!(canonical_book_path(&s, "book-2"), Some(second.as_path()));
     }
 
     #[test]

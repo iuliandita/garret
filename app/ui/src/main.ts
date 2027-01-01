@@ -286,6 +286,9 @@ async function main(): Promise<void> {
         : await mountAt(window.__appGeneration ?? 1);
   } catch (error: unknown) {
     if (run !== "interactive" || projectPath === "") throw error;
+    // Only over a clean page. A manuscript that got as far as the screen would
+    // stay there, editable, under the next one.
+    if (document.querySelector("#nav > *, #editor .ProseMirror") !== null) throw error;
     // The book opens first at every launch, so a writer who cannot get past it
     // could never reach another one.
     openFailure = error ?? new Error("the book could not be mounted");
@@ -1411,6 +1414,11 @@ function wireFailedClose(): void {
       if (!invoke) return false;
       const status = await invoke("privacy_status") as PrivacyStatus;
       return status.locked || status.recovery;
+    },
+    drafts: {
+      pending: () => started?.reviewPending() ?? false,
+      prepareClose: async () => await started?.prepareToLeave() ?? true,
+      cancelClose: () => started?.cancelLeave(),
     },
     promptUnsavedClose: (dirtyCount) => closePrompt.open(dirtyCount),
   });

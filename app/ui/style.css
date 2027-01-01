@@ -6221,6 +6221,11 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   background: var(--bg);
 }
 
+/* The one question this screen can still be asked. */
+#startup-failure ~ #close-prompt-panel {
+  z-index: 1001;
+}
+
 #startup-failure h1 {
   margin: 0;
   font-size: var(--text-xl);

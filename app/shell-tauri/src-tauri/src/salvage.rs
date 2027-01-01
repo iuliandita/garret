@@ -756,7 +756,12 @@ fn unknown_parts(body: &str) -> std::collections::BTreeSet<String> {
             out.insert("text without its words".into());
         }
         for field in node.as_object().into_iter().flatten().map(|(field, _)| field) {
-            if !matches!(field.as_str(), "type" | "content" | "text" | "marks" | "attrs") {
+            let read = match field.as_str() {
+                "text" => kind == "text",
+                "content" => matches!(kind, "doc" | "paragraph"),
+                field => matches!(field, "type" | "marks" | "attrs"),
+            };
+            if !read {
                 out.insert(format!("a field named {}", field.chars().take(40).collect::<String>()));
             }
         }
@@ -3688,6 +3693,8 @@ pub(crate) mod tests {
             (whole.replace("\"content\"", "\"contant\"").replacen("\"contant\"", "\"content\"", 1), true),
             (r#"{"type":"doc","content":{}}"#.into(), true),
             (r#"{"type":"doc"}"#.into(), true),
+            (r#"{"type":"doc","content":[{"type":"paragraph","text":"words"}]}"#.into(), true),
+            (whole.replacen("\"text\":\"words\"", "\"text\":\"words\",\"content\":[{\"type\":\"text\",\"text\":\"more\"}]", 1), true),
             (r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into(), false),
             (whole.clone(), false),
         ] {

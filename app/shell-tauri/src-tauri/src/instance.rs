@@ -62,8 +62,15 @@ fn library_key(data_home: &Path) -> u64 {
 fn resolved(data_home: &Path) -> PathBuf {
     for existing in data_home.ancestors() {
         if let Ok(real) = existing.canonicalize() {
-            let rest = data_home.strip_prefix(existing).unwrap_or(Path::new(""));
-            return real.join(rest).components().collect();
+            let mut whole = real;
+            // Nothing past here exists, so no link can change what `..` means.
+            for part in data_home.strip_prefix(existing).into_iter().flat_map(Path::components) {
+                match part {
+                    std::path::Component::ParentDir => { whole.pop(); }
+                    part => whole.push(part),
+                }
+            }
+            return whole;
         }
     }
     data_home.components().collect()
@@ -380,6 +387,8 @@ mod tests {
         let root = tempdir().unwrap();
         let home = root.path().join("data/share");
         let before = socket_path(run, &home);
+        let roundabout = root.path().join("missing/../data/share");
+        assert_eq!(socket_path(run, &roundabout), before);
         std::fs::create_dir_all(&home).unwrap();
         std::os::unix::fs::symlink(root.path().join("data"), root.path().join("link")).unwrap();
         let mut slash = home.clone().into_os_string();

@@ -269,8 +269,8 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     composeTarget = next;
   }
 
-  function targetRange(): PassageRange | null {
-    return composeTarget?.itemId === deps.activeDocId() ? composeTarget.range.current() : null;
+  function targetRange(target = composeTarget): PassageRange | null {
+    return target?.itemId === deps.activeDocId() ? target.range.current() : null;
   }
 
   function setOpen(open: boolean): void {
@@ -488,8 +488,9 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     // holds, and until the pending keystrokes are in it the two are different
     // documents.
     await deps.drain();
-    if (destroyed || composeTarget !== target) return;
-    const sent = targetRange();
+    if (destroyed) return;
+    // This note was sent, also when the writer has started another one since.
+    const sent = targetRange(target);
     if (sent === null) {
       deps.onNotice(t("comments.target-gone"));
       paintCompose();
