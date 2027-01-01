@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
+        "docs/COMPATIBILITY.md": "e957963ef144cc2bd73525ac71c4eafdb4b4c438cad35b8f75e085a41f1c2042"
       },
-      "migration": "",
+      "migration": "no stored data changes",
       "no_impact": "",
-      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "note": "how proposals follow saved edits, and what a thumbnail records about its picture",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
+        "docs/COMPATIBILITY.md": "e957963ef144cc2bd73525ac71c4eafdb4b4c438cad35b8f75e085a41f1c2042"
       },
-      "migration": "",
+      "migration": "no stored data changes",
       "no_impact": "",
-      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
-      "source_sha256": "60a47efb2e254e3d36fbb9c4de5b24c84331d1982611fb8f4f5b95227b75c974"
+      "note": "how proposals follow saved edits, and what a thumbnail records about its picture",
+      "source_sha256": "78ae54db02bd844193477c60e85abd64e4a754e94aa2fe6d07216fd19902b24f"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
+        "docs/COMPATIBILITY.md": "e957963ef144cc2bd73525ac71c4eafdb4b4c438cad35b8f75e085a41f1c2042"
       },
-      "migration": "",
+      "migration": "no stored data changes",
       "no_impact": "",
-      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "note": "how proposals follow saved edits, and what a thumbnail records about its picture",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
+        "docs/COMPATIBILITY.md": "e957963ef144cc2bd73525ac71c4eafdb4b4c438cad35b8f75e085a41f1c2042"
       },
-      "migration": "",
+      "migration": "no stored data changes",
       "no_impact": "",
-      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
-      "source_sha256": "66bf8dad9e66b82577efa9d145c0f32e10865ded1ebaa06eae01511a0805f5c2"
+      "note": "how proposals follow saved edits, and what a thumbnail records about its picture",
+      "source_sha256": "311b166a7c2ec5afa21b5824c17a4ed976cfa8b9bef4ea0493587c0533fb5f02"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
+        "docs/COMPATIBILITY.md": "e957963ef144cc2bd73525ac71c4eafdb4b4c438cad35b8f75e085a41f1c2042"
       },
-      "migration": "",
+      "migration": "no stored data changes",
       "no_impact": "",
-      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
-      "source_sha256": "31471019be13a7f754ec14b83680be36eda4ddd9d5cb2f18e0bf8bef32c9039f"
+      "note": "how proposals follow saved edits, and what a thumbnail records about its picture",
+      "source_sha256": "2b29d16e97cb6486ddb1c3232df830e2017955755bde289df10736fb28c0d777"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
+        "docs/COMPATIBILITY.md": "e957963ef144cc2bd73525ac71c4eafdb4b4c438cad35b8f75e085a41f1c2042"
       },
-      "migration": "",
+      "migration": "no stored data changes",
       "no_impact": "",
-      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
-      "source_sha256": "ffc19e71259f78883455ff12d25ec5a105ce76fea679b32dc80c69ace53568da"
+      "note": "how proposals follow saved edits, and what a thumbnail records about its picture",
+      "source_sha256": "323cd1d98c4f2c868649d390169666dd473f0721be18fdd6dda48f5995b3162a"
     }
   },
   "version": 1
