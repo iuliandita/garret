@@ -1218,6 +1218,15 @@ describe("mountTimeline", () => {
         container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
         await Promise.resolve();
         field().value = "The harbour"; field().setSelectionRange(3, 5);
+        // A browser blurs a field that leaves the page, and may forget its selection.
+        const lanes = field().closest<HTMLElement>(".timeline-lane")!.parentElement!;
+        const clear = lanes.replaceChildren.bind(lanes);
+        lanes.replaceChildren = (...nodes) => {
+          const input = field();
+          input?.dispatchEvent(new FocusEvent("blur"));
+          input?.setSelectionRange(0, 0);
+          clear(...nodes);
+        };
         for (const ctrlKey of [false, true]) {
           root.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, ctrlKey, bubbles: true, cancelable: true }));
           await painted();
