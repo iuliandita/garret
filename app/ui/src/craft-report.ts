@@ -212,6 +212,9 @@ function dialogueRanges(text: string, convention: ReportOptions["quote_conventio
   const ranges: [number, number][] = [];
   let start = -1;
   let unmatched = 0;
+  // Curly quotes opened inside one that is still open. None of that group is dialogue.
+  let nested = 0;
+  let uncertain = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (convention === "ascii_double") {
@@ -219,10 +222,12 @@ function dialogueRanges(text: string, convention: ReportOptions["quote_conventio
       if (start < 0) start = i + 1;
       else { ranges.push([start, i]); start = -1; }
     } else if (ch === "“") {
-      if (start >= 0) unmatched++;
-      start = i + 1;
+      if (start >= 0) { nested++; uncertain = true; unmatched++; }
+      else { start = i + 1; uncertain = false; }
     } else if (ch === "”") {
       if (start < 0) unmatched++;
+      else if (nested > 0) nested--;
+      else if (uncertain) start = -1;
       else { ranges.push([start, i]); start = -1; }
     }
   }

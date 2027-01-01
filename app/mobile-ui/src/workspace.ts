@@ -1,7 +1,7 @@
 import { createDraftingTools, type MobileDrafting } from "./drafting";
 import { createEditor, schema, countWordsIn, readableBody, plaintextLabels, type Editor } from "../../ui/src/editor";
 import { flushAnchorsFor, MAX_MAPPED_COMMENTS, type CommentAnchor } from "../../ui/src/comments";
-import { parseReviewBody } from "../../ui/src/review-fragments";
+import { parseSceneBody } from "../../ui/src/review-fragments";
 import { createSession, type Session } from "../../ui/src/session";
 import { createFlushScheduler, type FlushEntry, type FlushAck, type FlushAttribution, type FlushEdits } from "../../ui/src/store/flush";
 import { plaintext } from "../../ui/src/document-projections";
@@ -14,6 +14,8 @@ export interface MobileDocument {
   body: string;
   rev: number;
   comments: readonly CommentAnchor[];
+  /** Notes in the scenes before this one, under the book's numbering. */
+  note_offset: number;
 }
 export interface MobileContext { id: string; title: string; kind: "part" | "chapter" }
 export interface MobileScene { id: string; title: string; depth: number; context?: readonly MobileContext[] }
@@ -59,7 +61,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     try {
       const json = readableBody(doc.body);
       if (!json) throw new Error(m.unsupported);
-      const parsed = parseReviewBody(JSON.stringify(json), schema, Infinity);
+      const parsed = parseSceneBody(JSON.stringify(json), schema);
       const ids = new Set<number>();
       if (doc.comments.length > MAX_MAPPED_COMMENTS) throw new Error(m.unsupported);
       const end = parsed.content.size;
@@ -213,6 +215,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
   });
   flusher.register(opts.initial.item_id, opts.initial.rev);
   editor.setCommentAnchors(initial.comments);
+  editor.setNoteOffset(opts.initial.note_offset);
   save.textContent = m.saved;
   save.dataset.state = "saved";
   const actions: [string, string, () => void, string?][] = [
@@ -349,6 +352,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
       const loaded = loadedDocument();
       if (result === "switched" && loaded) {
         editor.setCommentAnchors(loaded.comments);
+        editor.setNoteOffset(loaded.note_offset);
         page.scrollTop = 0;
       }
       error.hidden = true;

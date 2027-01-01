@@ -1,4 +1,4 @@
-use crate::{locked, mirrored_change, open_project, publication_plan::{Numbering, Scopes}, store, MirrorDirty, StoreState};
+use crate::{locked, mirrored_change, open_project, publication_plan::{note_offset, Numbering}, store, MirrorDirty, StoreState};
 use tauri::State;
 
 #[derive(serde::Serialize)]
@@ -7,18 +7,7 @@ pub(crate) struct NoteContext { offset: usize }
 /// Asked at every scene switch with the store held, so the notes of the earlier
 /// scenes come from the open book's own counts rather than from their text.
 fn context(store: &store::Store, words: &store::WordIndex, item_id: &str) -> Result<NoteContext, String> {
-    let walk = store::book_walk(store.items().map_err(|error| error.to_string())?);
-    let collection = store.project_preset().map_err(|error| error.to_string())? == "collection";
-    let mode = store.get_meta("notes.numbering").map_err(|error| error.to_string())?;
-    let scopes = Scopes::of(&walk, Numbering::parse(mode.as_deref(), collection)?, collection);
-    let Some(scope) = scopes.by_item.get(item_id) else { return Ok(NoteContext { offset: 0 }); };
-    let mut offset = 0;
-    for item in walk.front.iter().chain(&walk.chapters).chain(&walk.back) {
-        if item.id == item_id { break; }
-        if scopes.by_item.get(&item.id) != Some(scope) { continue; }
-        offset += words.endnotes_in(&item.id)?;
-    }
-    Ok(NoteContext { offset })
+    Ok(NoteContext { offset: note_offset(store, words, item_id)? })
 }
 
 #[command_boundary::command]
@@ -56,6 +45,7 @@ mod tests {
         store.flush(&[store::FlushEntry { item_id: first.id.clone(), base_rev: 1, body, comments: None }]).unwrap();
         assert_eq!(context(&store, &store.word_index().unwrap(), &second.id).unwrap().offset, 1);
         assert_eq!(context(&store, &store.word_index().unwrap(), &third.id).unwrap().offset, 1);
+        assert_eq!(context(&store, &store.note_index().unwrap(), &third.id).unwrap().offset, 1);
         store.set_meta("notes.numbering", "chapter").unwrap();
         assert_eq!(context(&store, &store.word_index().unwrap(), &second.id).unwrap().offset, 1);
         assert_eq!(context(&store, &store.word_index().unwrap(), &third.id).unwrap().offset, 0);

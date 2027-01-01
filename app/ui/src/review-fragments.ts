@@ -16,8 +16,9 @@ export interface ReviewHunk {
   after: FragmentToken[];
 }
 
-const MAX_BYTES = 16 * 1024 * 1024;
-const MAX_TOKENS = 100_000;
+interface Limits { readonly bytes: number; readonly tokens: number }
+/** What a proposal may carry. */
+const REVIEW: Limits = { bytes: 16 * 1024 * 1024, tokens: 100_000 };
 const MAX_ATTRIBUTE_BYTES = 64 * 1024;
 const encoder = new TextEncoder();
 
@@ -29,7 +30,7 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
   return value as Record<string, unknown>;
 }
 
-function unicode(value: unknown, limit = MAX_BYTES): string {
+function unicode(value: unknown, limit: number): string {
   if (typeof value !== "string" || encoder.encode(value).length > limit
     || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value)) {
     throw new Error("Invalid review text");
@@ -46,7 +47,7 @@ function uuid(value: unknown): string {
 }
 
 /** Validate before ProseMirror can discard properties. Assets resolve at the host. */
-function validateRaw(value: unknown, maxTokens = MAX_TOKENS): void {
+function validateRaw(value: unknown, limits: Limits): void {
   const root = object(value, ["type", "content"]);
   if (root.type !== "doc" || !Array.isArray(root.content) || !root.content.length) {
     throw new Error("Review document needs blocks");
@@ -84,7 +85,7 @@ function validateRaw(value: unknown, maxTokens = MAX_TOKENS): void {
         if ((child as { type?: unknown } | null)?.type !== "text") atom(child, true);
         else {
           const node = object(child, ["type", "text", "marks"]);
-          if (!unicode(node.text) || ("marks" in node && !Array.isArray(node.marks))) throw new Error("Unsupported review text");
+          if (!unicode(node.text, limits.bytes) || ("marks" in node && !Array.isArray(node.marks))) throw new Error("Unsupported review text");
           const names = new Set<string>();
           for (const entry of (node.marks ?? []) as unknown[]) {
             const mark = object(entry, ["type"]);
@@ -94,37 +95,45 @@ function validateRaw(value: unknown, maxTokens = MAX_TOKENS): void {
           }
           tokens++;
         }
-        if (tokens > maxTokens) throw new Error("Review document exceeds limit");
+        if (tokens > limits.tokens) throw new Error("Review document exceeds limit");
       }
     }
-    if (tokens > maxTokens) throw new Error("Review document exceeds limit");
+    if (tokens > limits.tokens) throw new Error("Review document exceeds limit");
   }
 }
 
-/** `maxTokens` bounds what a proposal may carry. A reader that only opens a
- *  scene passes Infinity, or a scene it saved could not be opened again. */
-export function parseReviewBody(body: string, schema: Schema, maxTokens = MAX_TOKENS): PmNode {
-  if (body.length > MAX_BYTES || encoder.encode(body).length > MAX_BYTES) throw new Error("Review document exceeds limit");
+export function parseReviewBody(body: string, schema: Schema): PmNode {
+  return parseWithin(body, schema, REVIEW);
+}
+
+/** A scene opened to be read or edited. It has no size limit: one that was
+ *  saved has to open again. */
+export function parseSceneBody(body: string, schema: Schema): PmNode {
+  return parseWithin(body, schema, { bytes: Infinity, tokens: Infinity });
+}
+
+function parseWithin(body: string, schema: Schema, limits: Limits): PmNode {
+  if (body.length > limits.bytes || encoder.encode(body).length > limits.bytes) throw new Error("Review document exceeds limit");
   const raw: unknown = JSON.parse(body);
-  validateRaw(raw, maxTokens);
+  validateRaw(raw, limits);
   const doc = schema.nodeFromJSON(raw);
-  validate(doc, maxTokens);
+  validate(doc, limits);
   return doc;
 }
 
-function validate(doc: PmNode, maxTokens = MAX_TOKENS): void {
+function validate(doc: PmNode, limits = REVIEW): void {
   const schema = doc.type.schema;
   if (Object.keys(schema.nodes).some((name) => !["doc", "paragraph", "text", "endnote", "figure", "scene_break"].includes(name))
     || Object.keys(schema.marks).sort().join() !== "em,strong,underline") throw new Error("Unsupported review schema");
   doc.check();
   const raw: unknown = doc.toJSON();
-  validateRaw(raw, maxTokens);
+  validateRaw(raw, limits);
   doc.descendants((node) => {
     if (["endnote", "figure", "scene_break"].includes(node.type.name) && (!node.isLeaf || node.nodeSize !== 1)) {
       throw new Error("Review atoms must have width one");
     }
   });
-  if (encoder.encode(JSON.stringify(raw)).length > MAX_BYTES) throw new Error("Review document exceeds limit");
+  if (encoder.encode(JSON.stringify(raw)).length > limits.bytes) throw new Error("Review document exceeds limit");
 }
 
 function atomToken(node: PmNode): FragmentToken {

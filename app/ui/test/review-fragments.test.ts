@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { Schema, type Node as PmNode, type NodeSpec, type MarkSpec } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
 import { schema } from "../src/editor";
-import { parseReviewBody, proposalBetween, type FragmentToken, type ReviewHunk, type ReviewAtom } from "../src/review-fragments";
+import { parseReviewBody, parseSceneBody, proposalBetween, type FragmentToken, type ReviewHunk, type ReviewAtom } from "../src/review-fragments";
 
 const doc = (...paragraphs: string[]): PmNode => schema.node("doc", null,
   paragraphs.map((text) => schema.node("paragraph", null, text ? schema.text(text) : undefined)));
@@ -116,6 +116,12 @@ describe("proposalBetween", () => {
     expect(() => proposalBetween(node, node)).toThrow();
     expect(() => proposalBetween(doc("\ud800"), doc("x"))).toThrow();
     expect(() => proposalBetween(schema.node("doc"), doc(""))).toThrow();
+  });
+
+  test("a scene past a proposal's size still opens", () => {
+    const body = JSON.stringify(doc("x".repeat(16 * 1024 * 1024)).toJSON());
+    expect(parseSceneBody(body, schema).textContent.length).toBe(16 * 1024 * 1024);
+    expect(() => parseReviewBody(body, schema)).toThrow("exceeds limit");
   });
 
   test("large text uses run fragments and host size bounds", () => {

@@ -61,6 +61,17 @@ describe("bounded craft reports", () => {
     expect(partial.finish().findings).toEqual([]);
   });
 
+  test.each([
+    ["“outside “inside words” end” “real words”", 2, 1],
+    ["“one” “two", 1, 1],
+    ["“a “b” c “d” e” then “f”", 1, 2],
+  ])("nested quotations are uncertain, not dialogue: %s", (text, words, uncertain) => {
+    const run = createCraftReport(options({ quote_convention: "curly_double" }));
+    run.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text }]) });
+    const { dialogue_words, unmatched_quotes } = run.finish().metrics;
+    expect([dialogue_words, unmatched_quotes]).toEqual([words, uncertain]);
+  });
+
   test("states quotation ambiguity and refuses English readability for another manuscript language", () => {
     const run = createCraftReport(options({ language: "de", quote_convention: "ascii_double" }));
     run.add({ item_id: "s1", title: "Szene", rev: 1, body: body([{ text: '"Hallo" hier "offen. Dr. X.' }]) });

@@ -29,9 +29,9 @@ test("a long Library exposes New book before its list and loads the device's rem
       if (command === "mobile_transfer_discard") { retained = 0; discarded++; return; }
       if (command === "mobile_open") return { id: args!.id, name: "Book 99", generation: 1, scenes };
       if (command === "mobile_document") {
-        if (refuse) return { item_id: args!.itemId, rev: 1, comments: [], body: "{" };
+        if (refuse) return { item_id: args!.itemId, rev: 1, comments: [], note_offset: 0, body: "{" };
         requested.push(String(args!.itemId));
-        return { item_id: args!.itemId, rev: 1, comments: [], body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "At sea after dawn" }] }] }) };
+        return { item_id: args!.itemId, rev: 1, comments: [], note_offset: 0, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "At sea after dawn" }] }] }) };
       }
       if (command === "mobile_scene_create") {
         created.push(args!);

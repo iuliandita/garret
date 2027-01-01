@@ -152,7 +152,8 @@ struct Run {
     strong: bool,
 }
 
-/// Emphasis delimiters, by run length. A run of four or more is literal: past
+/// Emphasis delimiters, by run length. A run of four or more is literal unless
+/// two marks meet in it (see `Closers`): past
 /// three there is no combination of this schema's two marks left to express.
 fn marks_for(width: usize) -> Option<(bool, bool)> {
     match width {
@@ -218,7 +219,8 @@ fn can_close(text: &str, at: usize, width: usize, c: u8) -> bool {
 /// visible, which is the stated floor.
 ///
 /// One run is split, because two touching marks leave no other spelling when
-/// letters stand on both sides: `a*b***c**d` is an italic `b` and a bold `c`.
+/// letters stand on both sides: `a*b***c**d` is an italic `b` and a bold `c`,
+/// and `a*b****c***d` has both marks on `c`.
 /// Only that exact shape is read so, with no other `*` between its runs.
 struct Closers {
     positions: [Vec<usize>; 6],
@@ -256,11 +258,11 @@ impl Closers {
                     out.positions[Self::key(width, c)].push(i);
                 }
                 if c == b'*' {
-                    if let [Some((first, opens)), Some((middle, 3))] = before {
-                        if opens + width == 3
+                    if let [Some((first, opens)), Some((middle, both))] = before {
+                        if opens + width == both && opens != width && opens.max(width) <= 3
                             && can_close(text, i, width, c)
-                            && can_close(text, middle, 3, c)
-                            && can_open(text, bytes, middle, 3, c)
+                            && can_close(text, middle, both, c)
+                            && can_open(text, bytes, middle, both, c)
                         {
                             out.splits.insert(first + opens, middle);
                         }
@@ -1275,7 +1277,7 @@ mod tests {
     fn touching_and_partly_underlined_emphasis_reads_back_as_it_was() {
         let run = |text: &str, marks: &[&str]| serde_json::json!({"type": "text", "text": text,
             "marks": marks.iter().map(|m| serde_json::json!({"type": m})).collect::<Vec<_>>()});
-        let (em, strong) = (&["em"][..], &["strong"][..]);
+        let (em, strong, both) = (&["em"][..], &["strong"][..], &["strong", "em"][..]);
         // What is written, and the runs it must read back as: (text, strong, em).
         type Runs<'a> = Vec<(&'a str, bool, bool)>;
         let cases: Vec<(Vec<serde_json::Value>, Runs)> = vec![
@@ -1287,6 +1289,11 @@ mod tests {
             (vec![run("a", &[]), run("b", em), run("c", strong), run("d", &[])], vec![("a", false, false), ("b", false, true), ("c", true, false), ("d", false, false)]),
             (vec![run("a", &[]), run("b", strong), run("c", em), run("d", strong), run("e", em), run("f", &[])],
                 vec![("a", false, false), ("b", true, false), ("c", false, true), ("d", true, false), ("e", false, true), ("f", false, false)]),
+            (vec![run("a", &[]), run("b", em), run("c", both), run("d", &[])], vec![("a", false, false), ("b", false, true), ("c", true, true), ("d", false, false)]),
+            (vec![run("a", &[]), run("b", both), run("c", em), run("d", &[])], vec![("a", false, false), ("b", true, true), ("c", false, true), ("d", false, false)]),
+            (vec![run("a", &[]), run("b", strong), run("c", both), run("d", &[])], vec![("a", false, false), ("b", true, false), ("c", true, true), ("d", false, false)]),
+            (vec![run("a", &[]), run("b", both), run("c", strong), run("d", both), run("e", strong), run("f", &[])],
+                vec![("a", false, false), ("b", true, true), ("c", true, false), ("d", true, true), ("e", true, false), ("f", false, false)]),
         ];
         for (content, expected) in cases {
             let doc = serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": content}]}).to_string();
@@ -1316,6 +1323,9 @@ mod tests {
         let read = |text: &str| inline(text).into_iter().map(|r| (r.text, r.strong, r.em)).collect::<Vec<_>>();
         assert_eq!(read("*x **y***z and **w**").iter().map(|r| r.0.as_str()).collect::<String>(), "*x y***z and **w");
         assert_eq!(read("***both***"), [("both".to_string(), true, true)]);
+        for text in ["****a****", "*a****b*", "**a****b**", "*a*****b****"] {
+            assert!(read(text).iter().map(|r| r.0.as_str()).collect::<String>().contains("****"), "{text}");
+        }
         assert_eq!(read("*a***b*"), [("a***b".to_string(), false, true)]);
     }
 

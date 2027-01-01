@@ -739,9 +739,12 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     // empty list.
     let nav_heading = if epub.book.single_scene { String::new() }
         else { format!("<h1>{}</h1>\n", xml_escape(epub.book.contents_title)) };
+    // Readers refuse a contents entry without words.
+    let untitled = crate::strings::Strings::new(crate::strings::locale_for(epub.language)).t("book.untitled");
+    let label = |title: &str| xml_escape(if title.trim().is_empty() { &untitled } else { title });
     let mut nav = format!(
         "<nav epub:type=\"toc\" id=\"toc\">{nav_heading}<ol>\n<li><a href=\"{TITLE_HREF}\">{}</a>",
-        xml_escape(epub.book.name),
+        label(epub.book.name),
     );
     let item_order: HashMap<_, _> = epub.book.front.iter().chain(epub.book.chapters).chain(epub.book.back)
         .enumerate().map(|(index, row)| (row.0.as_str(), index)).collect();
@@ -781,7 +784,7 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         }
         nav.push_str(&format!(
             "<a href=\"{href}\">{}</a>",
-            xml_escape(&title)
+            label(&title)
         ));
     }
     while open > 0 {
@@ -1344,6 +1347,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_untitled_scene_has_words_in_the_contents() {
+        let rows = chapters(&[("a", "", 0), ("b", " ", 0)]);
+        let archive = render(&input(&plain("My Novel", &rows), &bodies(&[])));
+        let nav = named(&archive, &format!("{OEBPS}/{NAV_HREF}"));
+        assert_eq!(nav.matches(">Untitled</a>").count(), 2, "{nav}");
     }
 
     #[test]

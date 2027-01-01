@@ -95,6 +95,7 @@ struct Document {
     body: String,
     rev: i64,
     comments: Vec<CommentAnchor>,
+    note_offset: usize,
 }
 
 fn scenes(store: &store::Store) -> Result<Vec<Scene>, String> {
@@ -403,7 +404,18 @@ fn mobile_document(
             resolved: comment.resolved,
         })
         .collect();
+    // A scene that cannot be counted must not keep this one from opening.
+    let note_offset = open
+        .store
+        .note_index()
+        .map_err(|error| error.to_string())
+        .and_then(|notes| crate::publication_plan::note_offset(&open.store, &notes, &item_id))
+        .unwrap_or_else(|error| {
+            eprintln!("notes: could not number this scene: {error}");
+            0
+        });
     Ok(Document {
+        note_offset,
         item_id,
         body: doc.body,
         rev: doc.rev,
