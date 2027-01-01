@@ -44,23 +44,21 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
-      },
-      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
-      "no_impact": "",
-      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
-      "source_sha256": "d8a46eb26d8af0bf9414c5b66ba2fcaea5be36b0c6df8977d603653945c714d6"
+      "docs": {},
+      "migration": "",
+      "no_impact": "Android build input check only; nothing a writer sees changes.",
+      "note": "Android build input check only; nothing a writer sees changes.",
+      "source_sha256": "8dab329274d519725b75b783ae4a9e20b74f77f5d22ec8e5cc51b5b93ae6f1e0"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+        "scripts/android/README.md": "d2c8eec2cda9eeab969ad3e8337bcfa621bb63bfefe5d478fda1dd831ca5a49b"
       },
-      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "",
       "no_impact": "",
-      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
-      "source_sha256": "8aa818cc0ccf8f31d17ff26dce36cea909fa2fe5a729cb1caf49a60b872af2c1"
+      "note": "The Android build now refuses Gradle downloads with unlisted checksums; the readme says how to refresh the list.",
+      "source_sha256": "2be81c0da058b56a7f494654aab4249a1a618e305c8f167cc2ec6aa91aed1286"
     },
     "project-format": {
       "breaking": "none",

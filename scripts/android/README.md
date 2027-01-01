@@ -166,7 +166,10 @@ file-provider round trips require their own runtime checks.
 
 The builder also pins Bun 1.5.0 and Node 26.15.1 with archive checksums, the
 Tauri CLI through `tauri-cli/package-lock.json`, and Gradle by its distribution
-checksum. Debian and Android SDK packages are not pinned by digest. The
+checksum. Gradle also refuses any downloaded library or plugin whose SHA-256 is
+not listed in `verification-metadata.xml`. After changing the Tauri or Android
+versions, run `scripts/package-android --write-verification-metadata` and review
+the difference. Debian and Android SDK packages are not pinned by digest. The
 shared `scripts/android/build-release` installs the frozen Bun lockfile inside
 the container, remaps Rust/C/C++ source paths, fixes locale/timezone and derives
 `SOURCE_DATE_EPOCH` from the source commit. Generated Gradle archives use stable
