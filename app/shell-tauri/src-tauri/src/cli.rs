@@ -808,8 +808,10 @@ pub fn import(
         store::Store::open_readonly(Path::new(&outcome.summary.path)).map_err(|e| e.to_string())?;
     let items = store.items().map_err(|e| e.to_string())?.len() as u64;
     // A book in the library's own folder is found there, registered or not.
+    let made = Path::new(&outcome.summary.path).canonicalize().unwrap_or_default();
+    let listed = projects::in_library(&projects::library_dir(data_home), &made);
     let registration_warning = outcome.summary.registration_warning
-        .filter(|w| w.kind != crate::book_registration::WarningKind::DestinationPreference)
+        .filter(|_| !listed)
         .map(|w| w.error);
     Ok(ImportResult {
         path: outcome.summary.path,
@@ -1199,13 +1201,17 @@ fn parse(args: &[String]) -> Result<Options, String> {
     let mut i = 0;
     while i < args.len() {
         if args[i].starts_with("--") {
+            if out.given.contains(&args[i]) {
+                return Err(format!("{} is given twice", args[i]));
+            }
             out.given.push(args[i].clone());
         }
+        let value = args.get(i + 1).filter(|next| !next.starts_with("--"));
         match args[i].as_str() {
             "--json" => out.json = true,
             "--allow-picture-gaps" => out.allow_picture_gaps = true,
             "--limit" => {
-                let raw = args.get(i + 1).ok_or("--limit needs a number")?;
+                let raw = value.ok_or("--limit needs a number")?;
                 // A limit of 0 is refused rather than honoured: it would return
                 // nothing from a search that matched, which reads as "no
                 // matches" and is the one answer a search must not fake.
@@ -1219,21 +1225,21 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 i += 1;
             }
             "--format" => {
-                let raw = args.get(i + 1).ok_or("--format needs a format")?;
+                let raw = value.ok_or("--format needs a format")?;
                 out.format = export::Format::from_id(raw)
                     .ok_or_else(|| format!("--format {raw:?} is not a format this build writes"))?;
                 i += 1;
             }
             "--story" => {
-                out.story = Some(args.get(i + 1).ok_or("--story needs a story id")?.clone());
+                out.story = Some(value.ok_or("--story needs a story id")?.clone());
                 i += 1;
             }
             "--item" => {
-                out.item = Some(args.get(i + 1).ok_or("--item needs an item id")?.clone());
+                out.item = Some(value.ok_or("--item needs an item id")?.clone());
                 i += 1;
             }
             "--key" => {
-                out.key = Some(args.get(i + 1).ok_or("--key needs a file or -")?.clone());
+                out.key = Some(value.ok_or("--key needs a file or -")?.clone());
                 i += 1;
             }
             other if other.starts_with("--") => {
@@ -1315,19 +1321,23 @@ pub fn run(argv: &[String]) -> i32 {
 }
 
 fn run_with(argv: &[String], data_home: &Path) -> i32 {
-    match dispatch(argv, data_home) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("{e}");
-            if matches!(e, Refusal::Usage(_)) {
-                eprintln!("\n{USAGE}");
-            }
-            e.code()
-        }
-    }
+    dispatch(argv, data_home).unwrap_or_else(|e| report(&e))
 }
 
-fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
+fn report(e: &Refusal) -> i32 {
+    eprintln!("{e}");
+    if matches!(e, Refusal::Usage(_)) {
+        eprintln!("\n{USAGE}");
+    }
+    e.code()
+}
+
+/// The exit code for a command line no profile or book needs to be opened for.
+pub(crate) fn refuse_usage(argv: &[String]) -> Option<i32> {
+    command_line(argv).err().map(|e| report(&e))
+}
+
+fn command_line(argv: &[String]) -> Result<(&String, Options), Refusal> {
     let Some(command) = argv.first() else {
         return Err(Refusal::Usage("no subcommand given".into()));
     };
@@ -1340,6 +1350,11 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
     if let Some(extra) = opts.positional.get(arguments) {
         return Err(Refusal::Usage(format!("{command} does not take the extra argument {extra:?}")));
     }
+    Ok((command, opts))
+}
+
+fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
+    let (command, opts) = command_line(argv)?;
     let arg = |n: usize| -> Result<&String, Refusal> {
         opts.positional
             .get(n)
@@ -1389,8 +1404,11 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                     return Err("design-apply requires a current project schema; open it in the application first".into());
                 }
                 drop(preflight);
-                // Refuses a recovery point, whose bytes its checksum covers.
-                let store = projects::open_existing_for_writing(&project).map_err(|e| e.to_string())?;
+                // Opening a recovery point for writing breaks its checksum.
+                if crate::backup_bundle::marker_present_typed(&project).map_err(|e| e.to_string())? {
+                    return Err("this is a backup snapshot; restore its whole point folder into a new project".into());
+                }
+                let store = store::Store::open_existing(&project).map_err(|e| e.to_string())?;
                 let applied = crate::design_transfer::apply(&store, &project, &source, 0, token)?;
                 if opts.json {
                     println!("{}", serde_json::to_string_pretty(&serde_json::json!({
@@ -1729,6 +1747,15 @@ mod tests {
             };
             assert_eq!(why, format!("{option} does not apply to {}", line[0]));
         }
+        // An option is never another one's value, and the last of two never wins silently.
+        for line in [
+            vec!["history", "book.db", "--item", "--json"],
+            vec!["export", "book.db", "out.md", "--story", "a", "--story", "b"],
+        ] {
+            assert!(matches!(dispatch(&argv(&line), Path::new("/nowhere")), Err(Refusal::Usage(_))), "{line:?}");
+            assert_eq!(refuse_usage(&argv(&line)), Some(EXIT_USAGE), "{line:?}");
+        }
+        assert_eq!(refuse_usage(&argv(&["history", "book.db", "--item", "a", "--json"])), None);
     }
 
     #[test]
@@ -1743,7 +1770,10 @@ mod tests {
         let code = |library: &Path| run_with(&argv(&["import", source.to_str().unwrap(), library.to_str().unwrap()]), dir.path());
         assert_eq!(code(&dir.path().join("another")), EXIT_ANSWER_IS_FAILURE);
         // The library's own folder is scanned, so that book is listed anyway.
-        assert_eq!(code(&projects::library_dir(dir.path())), EXIT_OK);
+        let own = projects::library_dir(dir.path());
+        assert_eq!(code(&own), EXIT_OK);
+        std::fs::write(&source, "# Other\n\n## One\n\ntext\n").unwrap();
+        assert_eq!(code(&own.join("..").join(own.file_name().unwrap())), EXIT_OK);
     }
 
     #[test]

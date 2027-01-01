@@ -448,6 +448,8 @@ describe("createLibrary", () => {
     r.currentPath = "/open/book.db";
     r.answer = overview([book()], { identities: [{ id: "i1", name: "Ada", sort_name: "Ada", bio: "" }] });
     r.library.open();
+    // No book can be made before the saved pen name is known.
+    expect(document.getElementById("library-new-book-tile") === null).toBe(true);
     await flush();
     document.getElementById("library-new-book-tile")?.click();
     (document.getElementById("library-new-book-name") as HTMLInputElement).value = "The Harb";
@@ -459,8 +461,8 @@ describe("createLibrary", () => {
     expect(kind()).toBe("collection");
     r.library.close();
     r.library.open();
-    await flush();
     expect(document.getElementById("library-new-book-name") === null).toBe(true);
+    await flush();
     expect(document.getElementById("library-new-book-tile") instanceof HTMLButtonElement).toBe(true);
   });
 

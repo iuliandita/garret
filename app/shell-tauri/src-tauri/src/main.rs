@@ -4158,6 +4158,9 @@ fn main() {
     // opened only when NO subcommand was given, which is this one condition.
     if let Some(command) = argv.get(1) {
         if cli::is_subcommand(command) {
+            if let Some(code) = cli::refuse_usage(&argv[1..]) {
+                process::exit(code);
+            }
             if cli::uses_profile(command) {
                 let home = data_home();
                 if let Err(error) = data_migration::check_cli(&home) {

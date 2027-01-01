@@ -450,7 +450,7 @@ fn harmless_folder(root: &Path) -> Result<bool, String> {
         } else {
             match path.file_name().and_then(|name| name.to_str()) {
                 Some("settings.json") => harmless_settings(root)?,
-                Some("instance.lock" | "focus.request") => true,
+                Some("instance.lock" | "focus.request" | "settings.json.lock") => true,
                 Some(
                     "hsts-storage.sqlite" | "hsts-storage.sqlite-wal" | "hsts-storage.sqlite-shm",
                 ) => true,
@@ -1375,6 +1375,7 @@ mod tests {
                         "hsts-storage.sqlite-shm",
                         "instance.lock",
                         "focus.request",
+                        "settings.json.lock",
                     ] {
                         fs::write(new.join(name), b"").unwrap();
                     }

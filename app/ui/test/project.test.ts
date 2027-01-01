@@ -5600,15 +5600,30 @@ describe("a slow scene, and what the writer does meanwhile", () => {
   test("a chapter chosen in Go to takes the keyboard to its row", async () => {
     const { mounted, release } = await slow();
     try {
-      const chapter = mounted.navigator.rows().find((row) => row.type !== "scene" && row.type !== "trash")!;
-      mounted.menuActions.openQuickOpen();
-      const field = one<HTMLInputElement>("#quick-open-query");
-      field.value = chapter.title;
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-      await settle();
+      const chapter = mounted.navigator.rows().find((row) => row.itemType === "chapter")!;
+      const choose = async () => {
+        mounted.menuActions.openQuickOpen();
+        const field = one<HTMLInputElement>("#quick-open-query");
+        field.value = chapter.title;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await settle();
+      };
+      await choose();
       expect(chosen(mounted)).toBe(chapter.id);
       expect(document.activeElement?.id).toBe("nav");
+      // A narrow window hides the navigator beside the outline table and cards.
+      one("#nav").focus = () => {};
+      for (const show of [mounted.menuActions.showOutlineTable, mounted.menuActions.showOutlineCards]) {
+        show();
+        await settle();
+        await choose();
+        expect((document.activeElement as HTMLElement).dataset.itemId).toBe(chapter.id);
+      }
+      mounted.menuActions.showReadThrough();
+      await settle();
+      await choose();
+      expect(document.activeElement?.closest(".outline-view, h1") !== null).toBe(true);
     } finally { release(); mounted.destroy(); }
   });
 

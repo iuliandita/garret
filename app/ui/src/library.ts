@@ -562,7 +562,6 @@ export function createLibrary(deps: LibraryDeps): Library {
     root.addEventListener("keydown", onKeydown);
     root.tabIndex = -1;
     root.focus();
-    resetNewBook();
     void refresh();
   }
 
@@ -589,6 +588,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     // A prompt or the newly mounted project may already own focus.
     if (restoreFocus) target?.focus();
     previousFocus = null;
+    if (newBookArea.querySelector("#library-new-book-name") !== null) resetNewBook();
     // Cancels any word-count fetch still in flight: a later answer arriving
     // after close must not paint into a screen that is not there.
     generation += 1;

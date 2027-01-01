@@ -1987,8 +1987,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // unless the outline is out of sight.
       selectItem: (id) => {
         showInOutline(id);
+        outlineView?.selectById(id);
         navEl.focus();
-        if (document.activeElement !== navEl) editor.focus();
+        if (document.activeElement === navEl) return;
+        if (outlineView !== null && outlineView.mode() !== "manuscript") outlineView.focusItem(id);
+        else if (timelineMount !== null) timelineMount.focus();
+        else editor.focus();
       },
       onDismiss: () => editor.focus(),
     });

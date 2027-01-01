@@ -2940,8 +2940,9 @@ pub fn update_settings_checked(
     write_settings(data_home, &settings)
 }
 
-/// Held until the returned file is dropped. `None` where the platform has no
-/// file locks; only the application itself writes its settings there.
+/// Held until the returned file is dropped. `None` where the file system has no
+/// locks: losing one of two writes that meet is rare, and refusing every
+/// preference and every new book there would not be.
 fn lock_settings_file(data_home: &Path) -> Result<Option<fs::File>, String> {
     let path = settings_path(data_home).with_extension("json.lock");
     let failed = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
