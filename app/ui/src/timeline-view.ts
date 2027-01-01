@@ -1055,7 +1055,11 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     const focused = focusedRoving();
     const tabStops = [...lanes.querySelectorAll<HTMLButtonElement>(".tl-event[tabindex='0'], .tl-dot[tabindex='0']")]
       .map(rovingAddress);
+    const typing = renameField !== null && document.activeElement === renameField.input ? renameField.input : null;
+    const caret = typing === null ? null : [typing.selectionStart, typing.selectionEnd] as const;
+    repainting = true;
     lanes.replaceChildren();
+    repainting = false;
     for (const tip of dotTooltips) tip.destroy();
     dotTooltips = [];
 
@@ -1085,6 +1089,11 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       const next = matchingRovingItem(focused, items) ?? items[0] ?? rovingItemsInGroup("")[0];
       if (next !== undefined) focusRovingItem(next.el);
       else lanes.focus();
+    }
+
+    if (typing !== null && caret !== null && typing.isConnected) {
+      typing.focus();
+      typing.setSelectionRange(caret[0], caret[1]);
     }
 
     paintStatus();
@@ -1234,6 +1243,10 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
    *  a THREAD track only (plan item 3: a cast track's header "is not
    *  renamable; rename the member"). Cleared by Enter, Escape or a blur. */
   let renamingTrackId: string | null = null;
+  /** That input. Every repaint makes the lanes again and puts it back, with
+   *  what was typed. */
+  let renameField: { trackId: string; input: HTMLInputElement } | null = null;
+  let repainting = false;
 
   function addThreadTrack(): void {
     if (timeline === null) return;
@@ -1321,6 +1334,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (tr === undefined) return;
     const next = commitTrackName(input.value, tr.name);
     renamingTrackId = null;
+    renameField = null;
     if (next !== tr.name) doEntry([{ kind: "set", entity: "track", id: trackId, field: "name", value: next }]);
     else render();
   }
@@ -1430,8 +1444,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (header === null) return;
 
     if (tr.kind === "thread" && renamingTrackId === tr.id) {
+      if (renameField?.trackId === tr.id) {
+        header.replaceChildren(renameField.input);
+        return;
+      }
       header.textContent = "";
       const input = document.createElement("input");
+      renameField = { trackId: tr.id, input };
       input.type = "text";
       input.value = tr.name;
       input.className = "timeline-lane-rename";
@@ -1449,12 +1468,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
           e.preventDefault();
           finished = true;
           renamingTrackId = null;
+          renameField = null;
           render();
           focusTrackAction(tr.id);
         }
       });
       input.addEventListener("blur", (event) => {
-        if (finished) return;
+        if (finished || repainting) return;
         finished = true;
         const destination = event.relatedTarget;
         const laneButton = destination instanceof HTMLButtonElement && lanes.contains(destination) ? destination : null;
@@ -1699,7 +1719,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   let dragStartX = 0;
   let dragStartOrigin = 0;
   const onPointerDown = (event: PointerEvent): void => {
-    if (event.target instanceof HTMLElement && event.target.closest(".tl-event, .tl-dot, button")) return;
+    if (event.target instanceof HTMLElement && event.target.closest(".tl-event, .tl-dot, button, input")) return;
     armed = true;
     dragging = false;
     dragStartX = event.clientX;

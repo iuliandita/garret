@@ -1209,6 +1209,37 @@ describe("mountTimeline", () => {
       }
     });
 
+    test("a name being typed outlives a scroll, a zoom and a drag inside the field", async () => {
+      const { mount: m, dirty } = mount(baseBody());
+      const field = (): HTMLInputElement => container.querySelector<HTMLInputElement>(".timeline-lane-rename")!;
+      const painted = (): Promise<unknown> => new Promise((resolve) => requestAnimationFrame(resolve));
+      const root = container.querySelector<HTMLElement>("#timeline-view")!;
+      try {
+        container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        await Promise.resolve();
+        field().value = "The harbour"; field().setSelectionRange(3, 5);
+        for (const ctrlKey of [false, true]) {
+          root.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, ctrlKey, bubbles: true, cancelable: true }));
+          await painted();
+          expect([field().value, field().selectionStart, field().selectionEnd, document.activeElement === field()]).toEqual(["The harbour", 3, 5, true]);
+        }
+        const before = m.view();
+        field().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 10 }));
+        field().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 90 }));
+        field().dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 90 }));
+        expect(m.view()).toEqual(before);
+        expect(dirty).toEqual([]);
+        field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        expect(JSON.parse(dirty.at(-1)!).tracks[0].name).toBe("The harbour");
+        // The next rename starts from the stored name.
+        container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        expect(field().value).toBe("The harbour");
+        field().value = "No"; field().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        expect(field().value).toBe("The harbour");
+      } finally { m.destroy(); }
+    });
+
     test("double-click on a thread track's header opens an inline field; Enter commits", () => {
       const { mount: m, dirty } = mount(baseBody());
       const header = container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!;

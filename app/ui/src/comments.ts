@@ -153,7 +153,8 @@ export interface MapResult {
  *
  *  REPLACING THE WHOLE PASSAGE is the same loss. Mapping alone would set the
  *  note on whatever was put in its place, so each step is asked whether it took
- *  everything the note was about.
+ *  everything the note was about, or the last that was left of it: Replace All
+ *  can take a passage word by word.
  */
 export function mapAnchors(
   anchors: readonly CommentAnchor[],
@@ -165,6 +166,8 @@ export function mapAnchors(
   const lost: LostPassage[] = [];
   const out = anchors.map((anchor) => {
     let { from, to } = anchor;
+    // What is left of the passage as it was before these steps.
+    let kept = steps.length > 1 ? [{ from, to }] : null;
     for (const [step, map] of steps.entries()) {
       let taken = false;
       if (from < to) map.forEach?.((start, end) => {
@@ -172,6 +175,10 @@ export function mapAnchors(
         taken = true;
         lost.push({ id: anchor.id, step, from, to, start, end });
       });
+      if (kept !== null && from < to && !taken) {
+        kept = kept.flatMap((piece) => remaining(piece, map));
+        taken = kept.length === 0;
+      }
       const end = map.map(to, -1);
       from = taken ? end : map.map(from, 1);
       to = end;
@@ -179,6 +186,20 @@ export function mapAnchors(
     return { id: anchor.id, from, to, resolved: anchor.resolved };
   });
   return { anchors: out, mapped: true, lost };
+}
+
+/** The parts of a range one step leaves alone, where they stand after it. */
+function remaining(piece: { from: number; to: number }, map: StepMapping): { from: number; to: number }[] {
+  const left: { from: number; to: number }[] = [];
+  let at = piece.from;
+  const keep = (to: number): void => { if (at < to) left.push({ from: map.map(at, 1), to: map.map(to, -1) }); };
+  map.forEach?.((start, end) => {
+    if (end <= at || start >= piece.to) return;
+    keep(start);
+    at = end;
+  });
+  keep(piece.to);
+  return left;
 }
 
 const passageText = (doc: PmNode, from: number, to: number): string => doc.textBetween(from, to, "\n", "\ufffc");
