@@ -88,7 +88,7 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
   rig.panel = createCommentsPanel({
     container,
     drain: async () => { await rig.holdDrain; },
-    failed: () => rig.saveFailed === true,
+    blocked: () => rig.saveFailed === true ? "not saved" : null,
     activeDocId: () => rig.scene ?? "scene-0",
     list: async () => { const rows = rig.rows; await rig.holdList; return rows; },
     create: async (_itemId, body, from, to, quote) => {

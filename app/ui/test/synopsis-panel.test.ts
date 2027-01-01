@@ -128,6 +128,23 @@ describe("typing that was not saved", () => {
     expect(r.writes).toEqual([{ itemId: "i2", body: "draft two" }]);
   });
 
+  test("typed back to the stored text while a save is on its way is still a draft", async () => {
+    const r = rig(); r.stored.set("i1", "one"); holdWrite(r);
+    await r.panel.open("i1", "One"); edit().click(); field().value = "two"; save().click(); field().value = "one";
+    r.panel.close(); r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+    await r.panel.open("i1", "One");
+    expect([mode(), field().value]).toEqual(["edit", "one"]);
+  });
+
+  test("is shown, and can be given up, when the stored text cannot be read", async () => {
+    const r = rig();
+    await r.panel.open("i1", "One"); field().value = "draft"; r.panel.close();
+    r.fail.read = true; await r.panel.open("i1", "One");
+    expect([field().value, field().readOnly, save().disabled, r.panel.unsavedItem()]).toEqual(["draft", true, true, "i1"]);
+    cancel().click();
+    expect(r.panel.unsavedItem()).toBeNull();
+  });
+
   test("Cancel on a row with nothing stored gives the draft up", async () => {
     const r = rig();
     await r.panel.open("i1", "One"); field().value = "draft"; cancel().click();

@@ -2083,6 +2083,19 @@ describe("createOutline: undo", () => {
       });
     }
 
+    test("an undo whose bin was made but not yet seen can be tried again", async () => {
+      const reject: string[] = [];
+      const made = (): ProjectItem[] => [...walk(), item("made-1", "c1", 2)];
+      const r = await seeded({ walks: [walk(), made(), [...made(), item("bin", null, 0, 1, "Bin", "trash")]], selected: "s2", rejectOn: reject });
+      await r.outline.create("scene");
+      reject.push("project_items");
+      expect(await r.outline.undo()).toBe("failed");
+      expect(r.outline.behind()).toBe(true);
+      reject.length = 0;
+      expect(await r.outline.undo()).toBe("applied");
+      expect(movesOf(r).at(-1)?.args).toMatchObject({ id: "made-1", newParentId: "bin" });
+    });
+
     test("an undo that landed can be redone", async () => {
       const reject: string[] = [];
       const r = await seeded({ walks: [walk(), afterMove(), walk(), afterMove()], rejectOn: reject });

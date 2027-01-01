@@ -215,6 +215,17 @@ function unreadMapping(edits: UnreadEdits): Mapping {
   return all;
 }
 
+export function hasUnreadEdits(edits: UnreadEdits | null): edits is UnreadEdits {
+  return edits !== null && unreadSteps(edits).length > 0;
+}
+
+/** Where a list read from the store belongs after `edits`, or null when it is
+ *  too long to follow. */
+export function placeUnread(listed: readonly CommentAnchor[], edits: UnreadEdits): readonly CommentAnchor[] | null {
+  const placed = mapAnchors(listed, unreadMapping(edits));
+  return placed.mapped ? placed.anchors : null;
+}
+
 /** Edits made to a scene while its notes could not be read, carried over to the
  *  next time it is open. They were saved without the notes' new places, so the
  *  store's positions are from before them. */

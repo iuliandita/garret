@@ -105,8 +105,8 @@ export interface CommentsDeps {
    *  against an unflushed keystroke would be anchored to positions the store has
    *  not seen. */
   drain(): Promise<void>;
-  /** Whether saving has failed, so that `drain` left typing unsaved. */
-  failed(): boolean;
+  /** After `drain`: why a note cannot be added now, or null. */
+  blocked(): string | null;
   activeDocId(): string;
   list(itemId: string): Promise<CommentRow[]>;
   create(
@@ -511,8 +511,9 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     // documents.
     await deps.drain();
     if (destroyed) return;
-    if (deps.failed()) {
-      deps.onNotice(t("comments.error.unsaved"));
+    const blocked = deps.blocked();
+    if (blocked !== null) {
+      deps.onNotice(blocked);
       return;
     }
     // This note was sent, also when the writer has started another one since.

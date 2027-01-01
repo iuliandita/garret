@@ -697,6 +697,7 @@ export const DE = {
   "comments.capped": "Diese Szene hat mehr Notizen, als sich beim Tippen mitführen lassen, ihre Positionen wandern deshalb nicht mehr mit Ihren Änderungen. Erledigen Sie einige, oder öffnen Sie die Szene erneut, um sie dort zu sehen, wo sie zuletzt standen.",
   "comments.no-selection": "Markieren Sie zuerst die Stelle, die Sie kommentieren wollen, und legen Sie dann die Notiz an.",
   "comments.compose.other-scene": "Diese Notiz gehört zu einer anderen Szene. Öffnen Sie diese Szene wieder, um Ihre Änderungen zu sichern, oder verwerfen Sie sie mit Abbrechen.",
+  "comments.error.unread": "Die Notiz wurde nicht angelegt, weil die anderen Notizen dieser Szene nicht gelesen werden konnten. Ihr Text bleibt hier stehen; versuchen Sie es gleich noch einmal.",
   "comments.error.unsaved": "Die Notiz wurde nicht angelegt, weil diese Szene nicht gesichert werden konnte. Ihr Text bleibt hier stehen.",
   "comments.row.quote.label": "zu dieser Stelle gehen: {passage}",
   "comments.target-gone": "Die Stelle, zu der diese Notiz gehört, ist in der geöffneten Szene nicht mehr vorhanden. Markieren Sie eine Stelle und legen Sie die Notiz erneut an; Ihr Text bleibt hier stehen.",

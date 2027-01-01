@@ -545,6 +545,8 @@ export interface Outline {
    *  the row was never deleted, only moved, and redo just moves it back. */
   redo(): Promise<OutlineOutcome>;
   busy(): boolean;
+  /** Whether a change reached the store that `items()` does not show yet. */
+  behind(): boolean;
   canUndo(): boolean;
   canRedo(): boolean;
   /** What `undo()` would name in its banner, or null with nothing to undo.
@@ -774,7 +776,12 @@ export function createOutline(deps: OutlineDeps): Outline {
    *  an ordinary move once the bin exists, and its reverse is the row's
    *  current position - which is also what lets a REDO of a binned create put
    *  the row back with no second `item_create`. See outline-undo.ts's header. */
-  async function applyUndoStep(step: UndoStep): Promise<{ outcome: OutlineOutcome; reverse: UndoStep | null }> {
+  async function applyUndoStep(step: UndoStep): Promise<{
+    outcome: OutlineOutcome;
+    reverse: UndoStep | null;
+    /** The step itself never ran: only making the bin for it did. */
+    retry?: boolean;
+  }> {
     const row = walk.find((i) => i.id === step.id);
     if (row === undefined) {
       fail(t("outline.undo.gone", { title: step.title, id: step.id }));
@@ -816,7 +823,7 @@ export function createOutline(deps: OutlineDeps): Outline {
           walk,
         );
         const bin = await ensureBin();
-        if (bin === null) return { outcome: "failed", reverse: null };
+        if (bin === null) return { outcome: "failed", reverse: null, retry: landed };
         // `ensureBin()` may have re-read the walk; re-look-up rather than
         // trust the `row` captured above, exactly as `remove()` re-reads the
         // rev after its own bin-create.
@@ -1453,7 +1460,7 @@ export function createOutline(deps: OutlineDeps): Outline {
         }
         const redoSteps: UndoStep[] = [];
         for (const [index, step] of entry.steps.entries()) {
-          const { outcome, reverse } = await applyUndoStep(step);
+          const { outcome, reverse, retry } = await applyUndoStep(step);
           if (reverse) redoSteps.push(reverse);
           // A FAILED STEP STOPS THE ENTRY AND DROPS IT: it has
           // already been popped, so there is nothing left to retry, and
@@ -1461,11 +1468,11 @@ export function createOutline(deps: OutlineDeps): Outline {
           // one this unit refuses to reason about further. One that landed
           // with only the re-read failing did apply: the entry splits there.
           if (outcome !== "applied") {
-            if (reverse === null) undoStack.clearRedo();
+            if (reverse === null && retry !== true) undoStack.clearRedo();
             else {
-              const rest = entry.steps.slice(index + 1);
+              const rest = entry.steps.slice(retry === true ? index : index + 1);
               if (rest.length > 0) undoStack.pushUndoFromRedo({ label: entry.label, steps: rest });
-              undoStack.pushRedo({ label: entry.label, steps: redoSteps.reverse() });
+              if (redoSteps.length > 0) undoStack.pushRedo({ label: entry.label, steps: redoSteps.reverse() });
             }
             return outcome;
           }
@@ -1498,18 +1505,18 @@ export function createOutline(deps: OutlineDeps): Outline {
         }
         const undoSteps: UndoStep[] = [];
         for (const [index, step] of entry.steps.entries()) {
-          const { outcome, reverse } = await applyUndoStep(step);
+          const { outcome, reverse, retry } = await applyUndoStep(step);
           if (reverse) undoSteps.push(reverse);
           // Mirrors undo's own failure branch: the failed entry is already
           // popped, and whatever is left below it in the redo stack was
           // built against a tree this same failure says has moved under us,
           // so it is no more trustworthy than the entry that just failed.
           if (outcome !== "applied") {
-            if (reverse === null) undoStack.clearRedo();
+            if (reverse === null && retry !== true) undoStack.clearRedo();
             else {
-              const rest = entry.steps.slice(index + 1);
+              const rest = entry.steps.slice(retry === true ? index : index + 1);
               if (rest.length > 0) undoStack.pushRedo({ label: entry.label, steps: rest });
-              undoStack.pushUndoFromRedo({ label: entry.label, steps: undoSteps.reverse() });
+              if (undoSteps.length > 0) undoStack.pushUndoFromRedo({ label: entry.label, steps: undoSteps.reverse() });
             }
             return outcome;
           }
@@ -1523,6 +1530,7 @@ export function createOutline(deps: OutlineDeps): Outline {
     },
 
     busy: () => queued > 0,
+    behind: () => behind,
     canUndo: () => undoStack.canUndo(),
     canRedo: () => undoStack.canRedo(),
     undoLabel: () => undoStack.undoLabel(),

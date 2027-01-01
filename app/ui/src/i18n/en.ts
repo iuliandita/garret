@@ -702,6 +702,7 @@ export const EN = {
   "comments.capped": "This scene has more comments than can be followed while you type, so their positions have stopped moving with your edits. Resolve some, or reopen the scene to see them where they last were.",
   "comments.no-selection": "Select the passage you want to comment on first, then add the note.",
   "comments.compose.other-scene": "This comment belongs to another scene. Open that scene again to save your changes, or press Cancel to drop them.",
+  "comments.error.unread": "The comment was not added, because the other comments of this scene could not be read. Your text stays here; try again in a moment.",
   "comments.error.unsaved": "The comment was not added, because this scene could not be saved. Your text stays here.",
   "comments.row.quote.label": "go to this passage: {passage}",
   "comments.target-gone": "The words this comment is about are no longer in the open scene. Select a passage and choose Add comment again; your text stays here.",

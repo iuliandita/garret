@@ -185,6 +185,8 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
   /** Typing put away unsaved, by row. Only Save and Cancel end one: another
    *  panel opening in this one's place is not the writer giving it up. */
   const drafts = new Map<string, string>();
+  /** What the last save still on its way sends, by row. */
+  const sending = new Map<string, { body: string }>();
   /** An answer that resolves after a newer open, or after the panel closed,
    *  must not repaint or report: the writer would be told about a row they are
    *  no longer looking at. */
@@ -262,8 +264,11 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
   }
 
   function unsaved(): boolean {
-    return editing !== null && panel.dataset.mode === "edit" && !field.readOnly && !field.disabled &&
-      field.value.trim() !== (stored ?? "").trim();
+    if (editing === null || panel.dataset.mode !== "edit" || field.readOnly || field.disabled) return false;
+    // Neither what is stored nor, once a save lands, what will be.
+    const typed = field.value.trim();
+    const sent = sending.get(editing.id)?.body;
+    return typed !== (stored ?? "").trim() || (sent !== undefined && typed !== sent.trim());
   }
 
   /** Before the field is handed to another row, or put away. */
@@ -300,9 +305,13 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     const trimmed = body.trim();
     generation += 1;
     const mine = generation;
+    const before = (stored ?? "").trim();
+    const sent = { body };
+    sending.set(row.id, sent);
     void deps
       .write(row.id, body)
       .then(() => {
+        if (sending.get(row.id) === sent) sending.delete(row.id);
         if (drafts.get(row.id) === body) drafts.delete(row.id);
         if (destroyed) return;
         if (mine !== generation) {
@@ -352,6 +361,9 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         editButton.focus();
       })
       .catch((err: unknown) => {
+        if (sending.get(row.id) === sent) sending.delete(row.id);
+        // Typed back to what is still stored.
+        if (drafts.get(row.id)?.trim() === before) drafts.delete(row.id);
         if (destroyed || mine !== generation) return;
         // LEFT OPEN, with the text still in the field. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are
@@ -383,6 +395,7 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
   function onCancelClick(): void {
     const row = editing;
     if (row === null) return;
+    drafts.delete(row.id);
     if (stored === null) {
       field.value = "";
       close();
@@ -456,8 +469,15 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         // written about, and the writer would then type over prose they still
         // have - the recorded `renderImports([])` defect. Every control is
         // disabled so an empty body cannot be saved over it.
-        field.disabled = true;
-        cancelButton.disabled = true;
+        // A draft of it can be read and copied, and given up with Cancel.
+        const kept = drafts.get(itemId);
+        if (kept !== undefined) {
+          fillField(kept);
+          autosize();
+        } else {
+          field.disabled = true;
+          cancelButton.disabled = true;
+        }
         saveButton.disabled = true;
         deps.onNotice(t("synopsis.error.read", { error: String(err) }));
         return;

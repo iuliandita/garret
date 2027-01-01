@@ -798,6 +798,161 @@ describe("captured review integration", () => {
     });
   }
 
+  /** Two scenes whose notes the store keeps and whose lists can be held or fail. */
+  function noted() {
+    const h = host({ bodies: { "scene-0": body("alpha beta gamma") } });
+    const docs: Record<string, { body: string; rev: number }> = {
+      "scene-0": { body: body("alpha beta gamma"), rev: 7 }, "scene-1": { body: body("other"), rev: 7 } };
+    const notes: Record<string, ReturnType<typeof comment>[]> = { "scene-0": [comment(42, "note")], "scene-1": [] };
+    const ctl = { fail: true, hold: null as Promise<void> | null, conflicts: 0 };
+    const invoke: Host["invoke"] = async (cmd, args) => {
+      if (cmd === "comment_list") {
+        if (ctl.fail) throw new Error("busy");
+        const rows = notes[String(args?.itemId)]!.map((row) => ({ ...row })); await ctl.hold; return rows;
+      }
+      if (cmd === "comment_create") {
+        const made = { ...comment(50 + notes["scene-0"]!.length, String(args?.body)), item_id: String(args?.itemId),
+          anchor_from: Number(args?.anchorFrom), anchor_to: Number(args?.anchorTo) };
+        notes[made.item_id]!.push(made); return { ...made };
+      }
+      if (cmd === "doc_load") return { ...docs[String(args?.itemId)]! };
+      if (cmd === "doc_versions") return [{ id: 1, created_at: 0, label: null, words: 1, bytes: 1 }];
+      if (cmd === "doc_flush") return (args!.entries as (FlushEntry & { comments?: { id: number; from: number; to: number }[] })[]).map((entry) => {
+        const doc = docs[entry.item_id]!;
+        if (entry.base_rev !== doc.rev) { ctl.conflicts++; throw new Error("Conflict"); }
+        doc.body = entry.body;
+        for (const at of entry.comments ?? []) {
+          const row = notes[entry.item_id]!.find((note) => note.id === at.id)!; row.anchor_from = at.from; row.anchor_to = at.to;
+        }
+        return { item_id: entry.item_id, rev: ++doc.rev };
+      });
+      return h.invoke(cmd, args);
+    };
+    const places = (id = "scene-0"): number[][] => notes[id]!.map((row) => [row.anchor_from, row.anchor_to]);
+    return { h, invoke, ctl, docs, places };
+  }
+  const clearBanners = (): void => document.querySelectorAll(".app-banner").forEach((el) => el.remove());
+  const typeAt = (mounted: MountedProject, at: number, text: string): void => {
+    mounted.editor.restoreSelection(at, at); mounted.editor.typeChar(text);
+  };
+
+  for (const readable of [true, false]) {
+    test(`a note added while the others were unread ${readable ? "leaves them in place" : "waits for them"}`, async () => {
+      shell(); const r = noted(); const mounted = await mountProject(deps({ invoke: r.invoke }));
+      try {
+        await settle(); typeAt(mounted, 1, "ZZ"); await mounted.session!.flushPending(); await settle();
+        await openScene(mounted, "scene-1"); await openScene(mounted, "scene-0");
+        mounted.editor.selectRange(9, 13); mounted.menuActions.addComment(); await settle();
+        r.ctl.fail = !readable; type("#comments-compose", "second"); one("#comments-add").click(); await settle(); await settle();
+        await mounted.session!.flushPending();
+        expect(r.places()).toEqual(readable ? [[3, 8], [9, 13]] : [[1, 6]]);
+        expect(one<HTMLTextAreaElement>("#comments-compose").value).toBe(readable ? "" : "second");
+      } finally { mounted.destroy(); clearBanners(); }
+    });
+  }
+
+  test("an older list does not take a new note out of the editor", async () => {
+    shell(); const r = noted(); const mounted = await mountProject(deps({ invoke: r.invoke })); const held = gate();
+    try {
+      await settle(); r.ctl.fail = false; r.ctl.hold = held.wait; typeAt(mounted, 1, "Z"); await mounted.session!.flushPending(); await settle();
+      r.ctl.hold = null; mounted.editor.selectRange(8, 12); mounted.menuActions.addComment(); await settle();
+      type("#comments-compose", "second"); one("#comments-add").click(); await settle(); await settle();
+      held.open(); await settle();
+      expect(mounted.editor.commentAnchors().map((at) => at.id)).toEqual([42, 51]);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("notes read while a restore runs do not bring the old text back", async () => {
+    shell(); const r = noted(); const list = gate(); const restore = gate();
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_restore") { await restore.wait; r.docs["scene-0"] = { body: body("restored"), rev: r.docs["scene-0"]!.rev + 1 }; return { ...r.docs["scene-0"] }; }
+      if (cmd === "doc_version_body") return body("restored");
+      return r.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); mounted.menuActions.openHistory(); await settle(); await settle();
+      r.ctl.fail = false; r.ctl.hold = list.wait; typeAt(mounted, 1, "Z"); await mounted.session!.flushPending(); await settle();
+      one(".history-restore").click(); await settle(); await settle();
+      list.open(); await settle(); restore.open(); await settle(); await settle(); await settle();
+      typeAt(mounted, 1, "N"); await mounted.session!.flushPending();
+      expect([r.ctl.conflicts, r.docs["scene-0"]!.body]).toEqual([0, body("Nrestored")]);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  for (const away of [true, false]) {
+    test(`closing the book settles notes that were never read (${away ? "another scene open" : "same scene"})`, async () => {
+      shell(); const r = noted(); const mounted = await mountProject(deps({ invoke: r.invoke }));
+      try {
+        await settle(); typeAt(mounted, 1, "ZZ"); await mounted.session!.flushPending(); await settle();
+        if (away) await openScene(mounted, "scene-1");
+        r.ctl.fail = false;
+        expect(await mounted.prepareToLeave()).toBe(true); await mounted.session!.flushPending();
+        expect([r.places(), r.ctl.conflicts]).toEqual([[[3, 8]], 0]);
+      } finally { mounted.destroy(); clearBanners(); }
+    });
+  }
+
+  test("a list that fails after another scene opened says nothing about that one", async () => {
+    shell(); const r = noted(); r.ctl.fail = false; const held = gate();
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "comment_list" && args?.itemId === "scene-0") { await held.wait; throw new Error("busy"); }
+      return r.invoke(cmd, args);
+    } }));
+    try { await openScene(mounted, "scene-1"); held.open(); await settle(); expect(notice()).toBe(""); }
+    finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("a new scene taken back while it loads is not opened", async () => {
+    shell(); const gone = [...withNew().slice(0, -1), ...binned().slice(-1), { ...withNew().at(-1)!, parent_id: "bin", depth: 1 }];
+    const h = host({ walks: [walk(), withNew(), gone] }); const held = gate();
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_load" && args?.itemId === "scene-2") await held.wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.menuActions.create("scene"); await settle(); mounted.menuActions.outlineUndo(); await settle(); await settle();
+      held.open(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("a place is looked up again when the outline missed a change", async () => {
+    shell(); const h = host({ walks: [walk(), binned("scene-1")] }); let fail = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "project_items" && fail) { fail = false; throw new Error("busy"); }
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.navigator.selectById("scene-1"); fail = true; mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      mounted.menuActions.openQuickOpen(); await settle();
+      const query = one<HTMLInputElement>("#quick-open-query"); query.value = "Departure"; query.dispatchEvent(new Event("input"));
+      query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  for (const act of ["typing in a panel", "choosing a part"] as const) {
+    test(`a slow new scene does not interrupt ${act}`, async () => {
+      shell(); const h = host({ walks: [walk(), withNew()] }); const held = gate();
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+        if (cmd === "item_create") await held.wait;
+        return h.invoke(cmd, args);
+      } }));
+      try {
+        mounted.menuActions.create("scene"); await settle();
+        if (act === "typing in a panel") { mounted.menuActions.openSynopsis(); await settle(); one("#synopsis-field").focus(); }
+        else {
+          mounted.menuActions.openQuickOpen(); await settle();
+          const query = one<HTMLInputElement>("#quick-open-query"); query.value = "Part One"; query.dispatchEvent(new Event("input"));
+          query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle();
+        }
+        held.open(); await settle(); await settle();
+        if (act === "typing in a panel") expect(document.activeElement?.id).toBe("synopsis-field");
+        else expect(selected(mounted)).toBe("part-0");
+      } finally { mounted.destroy(); clearBanners(); }
+    });
+  }
+
   test("an unsaved synopsis outlives another panel and holds the book open", async () => {
     shell(); const mounted = await mountProject(deps({ invoke: host().invoke }));
     try {
