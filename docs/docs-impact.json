@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "phone import, export and back behaviour, damaged synopses",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "phone import, export and back behaviour, damaged synopses",
-      "source_sha256": "ac6ccd3795ff339039492ca4e3a7974d74c4eafac87a8dc3eaad2ff31eb1e4b2"
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "aa1bc96f794f27eaf18da4c185d806c3fba6cf5e5a58756c3042e95a5ac77bc4"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "phone import, export and back behaviour, damaged synopses",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "phone import, export and back behaviour, damaged synopses",
-      "source_sha256": "3981983473cd585c28a92d6bebc9e96815f50dd48621902f9457ff7342fec038"
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "1475bf1713d0e76351ffe954c270793e3e02ae57049d7225c41c44987c6ef29f"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "phone import, export and back behaviour, damaged synopses",
-      "source_sha256": "0260e601c64bc48f02404eede06a76bdcd138fb3dff026b5f21c74f796dbbb38"
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "3a19755b84dadb19af86c12e2d96cfb3b64b2971c2f7a77a792e4c67934f00c5"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "phone import, export and back behaviour, damaged synopses",
-      "source_sha256": "024567fbf7c7281233cfc5db5e1c413ad81c369523b729f48836527f1cb7bd80"
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
     }
   },
   "version": 1

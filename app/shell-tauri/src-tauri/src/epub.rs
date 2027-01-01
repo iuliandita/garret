@@ -28,7 +28,7 @@ use std::collections::HashMap;
 /// The one media type an OCF container declares, byte for byte.
 pub const MIMETYPE: &str = "application/epub+zip";
 
-pub use crate::package_format::{crc32, iso8601_utc, read_zip, zip, Entry};
+pub use crate::package_format::{crc32, iso8601_utc, read_zip, zip, zip_checked, Entry};
 #[cfg(test)]
 use crate::package_format::MAX_ENTRY_BYTES;
 
@@ -820,7 +820,7 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         ),
     ));
     entries.extend(later);
-    Ok(zip(&entries))
+    zip_checked(&entries)
 }
 
 /// The book as a `Manuscript`, which is what every caller of a renderer in this
