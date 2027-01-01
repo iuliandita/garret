@@ -388,7 +388,7 @@ async function main(): Promise<void> {
         focus: window.__appFocusMode,
         typewriter: window.__appTypewriter,
       });
-      const bookCopyPrompt = createBookCopyPrompt(document.body);
+      const bookCopyPrompt = createBookCopyPrompt(document.body, () => privacyStatus.shortcut);
 
       let upgradeConfirmed = false;
       const performProjectSwitch = createProjectSwitcher<MountedProject>({
@@ -695,8 +695,14 @@ async function main(): Promise<void> {
         if (currentPath !== "") current.editor.focus();
         else document.getElementById("empty-open-library")?.focus();
       };
+      const applySpellingAttribute = (on: boolean): void => {
+        if (on) document.body.removeAttribute("spellcheck");
+        else document.body.setAttribute("spellcheck", "false");
+      };
+      applySpellingAttribute(window.__appSpelling !== "off");
       preferences = createPreferences({
         openPrivacy: async () => { await invoke("privacy_settings"); },
+        privacyAvailable: privacyStatus.available !== false,
         container: prefsBar,
         root: document.documentElement,
         initialTheme: themeFrom(window.__appTheme),
@@ -746,6 +752,10 @@ async function main(): Promise<void> {
           // The host both records this AND applies it to the live webview: the
           // underlines belong to WebKitWebContext, which the page cannot reach.
           await invoke("settings_set_spelling", { spelling });
+        },
+        onSpelling: (on) => {
+          applySpellingAttribute(on);
+          current.editor.redrawSpelling(0, Number.MAX_SAFE_INTEGER);
         },
         spellingMissing: async () => (await invoke("spelling_missing")) as string | null,
         initialSidebarWordCounts: sidebarWordCounts,

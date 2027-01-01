@@ -38,6 +38,7 @@ function rig(
     zoomPersistence?: ZoomPersistence;
     sidebar?: (value: SidebarWordCounts) => Promise<void>;
   },
+  privacyAvailable?: boolean,
 ) {
   const container = document.createElement("div");
   const root = document.createElement("html");
@@ -50,6 +51,7 @@ function rig(
   const announced: DailyTarget[] = [];
   const writingModes: WritingModes[] = [];
   const spellings: string[] = [];
+  const spellingMarks: boolean[] = [];
   const palettes: string[] = [];
   const dismissals: string[] = [];
   const dictAdds: string[] = [];
@@ -126,6 +128,8 @@ function rig(
       spellings.push(mode);
       if (reject !== null) throw new Error(reject);
     },
+    onSpelling: (on) => spellingMarks.push(on),
+    privacyAvailable,
     spellingMissing: async () => spellingMissing,
     initialMarkCastNames: true,
     persistMarkCastNames: async (on) => {
@@ -196,6 +200,7 @@ function rig(
     typographies,
     targets,
     spellings,
+    spellingMarks,
     palettes,
     writingModes,
     announced,
@@ -843,6 +848,7 @@ describe("the spelling group", () => {
     r.control.open();
     r.byId("prefs-spelling-off").click();
     expect(r.spellings).toEqual(["off"]);
+    expect(r.spellingMarks).toEqual([false]);
     expect(r.byId("prefs-spelling-off").getAttribute("aria-pressed")).toBe("true");
     expect(r.byId("prefs-spelling-on").getAttribute("aria-pressed")).toBe("false");
   });
@@ -1378,6 +1384,13 @@ test("privacy preferences routes to native settings and states the file boundary
   expect(calls).toBe(1);
 });
 
+
+test("a system without the lock says so instead of offering its settings", () => {
+  rig(undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    async () => undefined, undefined, undefined, undefined, false);
+  expect(document.getElementById("prefs-privacy-open")).toBeNull();
+  expect(document.getElementById("prefs-privacy")?.textContent).toBe(t("privacy.not-on-system"));
+});
 
 test("ambiguous writing modes describe each group once", () => {
   const r = rig();

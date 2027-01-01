@@ -1031,7 +1031,7 @@ export function createEditor(
       return { from: start + inBlock.from, to: start + inBlock.to, text: inBlock.text };
     },
     redrawSpelling(from: number, to: number): void {
-      view.dispatch(view.state.tr.setMeta(spellRedrawKey, { from, to }));
+      view.dispatch(view.state.tr.setMeta(spellRedrawKey, { from, to: Math.min(to, view.state.doc.content.size) }));
       view.dispatch(view.state.tr.setMeta(spellRedrawKey, { clear: true }));
     },
     textIn(from: number, to: number): string {

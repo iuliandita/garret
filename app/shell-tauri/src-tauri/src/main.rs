@@ -2016,15 +2016,15 @@ impl WritingLog {
 
     /// Adds what an older version counted. It kept a number and the last
     /// minute, so that minute is known and the others are not.
-    fn adopt(&mut self, day: &str, minutes: u64, last: Option<u64>) -> bool {
+    fn adopt(&mut self, day: &str, minutes: u64, last: Option<u64>) {
         let same_day = self.day == day;
         if minutes == 0 || (same_day && minutes == self.minutes && last == Some(self.last)) {
-            return false;
+            return;
         }
-        // It starts again at zero after showing another date, and then a
-        // smaller number is all new.
+        // It starts again at zero after showing another date. A number that did
+        // not grow while the last minute changed is such a fresh count.
         let gained = match minutes.checked_sub(self.minutes) {
-            Some(more) if same_day => more,
+            Some(more) if same_day && more > 0 => more,
             _ => minutes,
         };
         let mut counted = self.take(day);
@@ -2037,7 +2037,6 @@ impl WritingLog {
         };
         counted.earlier = counted.earlier.saturating_add(gained.saturating_sub(named));
         self.days.push(counted);
-        true
     }
 }
 
@@ -2058,9 +2057,9 @@ impl WritingDay {
         })
     }
 
-    fn add(&mut self, minute: u64) -> bool {
+    fn add(&mut self, minute: u64) {
         if self.runs.iter().any(|(from, to)| (*from..=*to).contains(&minute)) {
-            return false;
+            return;
         }
         self.runs.push((minute, minute));
         self.runs.sort_unstable();
@@ -2072,7 +2071,6 @@ impl WritingDay {
             }
         }
         self.runs = joined;
-        true
     }
 }
 
@@ -2124,18 +2122,22 @@ fn counted_writing_time(
     let mut log: WritingLog = meta(projects::TIME_COUNTED_KEY)?
         .and_then(|value| serde_json::from_str(&value).ok())
         .unwrap_or_default();
-    let adopted = match meta(projects::TIME_DAY_KEY)? {
-        Some(day) => log.adopt(
-            &day,
-            number(projects::TIME_MINUTES_KEY)?.unwrap_or(0),
-            number(projects::TIME_LAST_MINUTE_KEY)?,
-        ),
-        None => false,
-    };
+    let older = (
+        meta(projects::TIME_DAY_KEY)?,
+        number(projects::TIME_MINUTES_KEY)?,
+        number(projects::TIME_LAST_MINUTE_KEY)?,
+    );
+    if let Some(day) = &older.0 {
+        log.adopt(day, older.1.unwrap_or(0), older.2);
+    }
     let mut current = log.take(today);
-    let added = note && current.add(minute);
+    if note {
+        current.add(minute);
+    }
     let minutes = current.minutes();
-    if added || (note && adopted) {
+    // Also when this minute counted before: an older version goes by these three
+    // alone, and may have put another day there.
+    if note && older != (Some(today.to_string()), Some(minutes), Some(minute)) {
         log.days.push(current);
         log.days.drain(..log.days.len().saturating_sub(WRITING_DAYS_KEPT));
         (log.day, log.minutes, log.last) = (today.to_string(), minutes, minute);
@@ -4411,6 +4413,7 @@ fn main() {
     // match immediately below.
     let startup_settings = projects::read_settings(&data_home);
     let startup_strings = startup_settings.locale.strings();
+    let launch_locale = privacy_host::LaunchLocale(startup_settings.locale.clone());
     let startup_privacy = privacy::Privacy::load(&data_home);
     let privacy_locked = startup_privacy.locked();
     #[cfg(target_os = "macos")]
@@ -4918,6 +4921,7 @@ fn main() {
                 opened.as_ref().map(|project| project.book_id.as_str()),
             );
             app.manage(startup_privacy);
+            app.manage(launch_locale);
             app.manage(privacy_host::Barrier(AtomicBool::new(privacy_locked)));
             app.manage(privacy_host::Epoch(AtomicU64::new(0)));
             app.manage(privacy_host::PageReady(AtomicBool::new(false)));
@@ -9911,7 +9915,7 @@ mod tests {
         const B: &str = "2026-09-03";
         // (older version, day, minute, note), then what day A must read.
         type Step = (bool, &'static str, u64, bool);
-        let cases: [(&str, &[Step], u64); 5] = [
+        let cases: [(&str, &[Step], u64); 8] = [
             ("its minute outlives a day written after it",
              &[(false, A, 1000, true), (false, A, 1001, true), (true, A, 1002, true), (false, B, 2500, true)], 3),
             ("a minute it counted again is one minute",
@@ -9920,6 +9924,12 @@ mod tests {
              &[(false, A, 1000, true), (false, A, 1001, true), (true, B, 0, false), (true, A, 1002, true)], 3),
             ("and can reach the number it had before",
              &[(false, A, 1000, true), (true, B, 0, false), (true, A, 1002, true)], 2),
+            ("or reach it with a minute nobody named",
+             &[(false, A, 1000, true), (false, A, 1001, true), (true, B, 0, false), (true, A, 1002, true), (true, A, 1003, true)], 4),
+            ("a minute counted again before it is still one",
+             &[(false, A, 1000, true), (false, A, 1002, true), (false, A, 1000, true), (true, A, 1000, true), (true, A, 1001, true)], 3),
+            ("a minute counted again after it showed another date",
+             &[(false, A, 1000, true), (true, B, 0, false), (false, A, 1000, true), (true, A, 1001, true), (true, A, 1002, true)], 3),
             ("its minutes are taken over once",
              &[(true, A, 1000, true), (true, A, 1001, true), (false, A, 1001, true), (false, A, 1002, true)], 3),
         ];

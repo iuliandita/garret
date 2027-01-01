@@ -1,6 +1,7 @@
 import { isCompositionKey } from "./composition-key";
 import { closeOnOutsideClick } from "./dismiss-outside";
 import { t } from "./i18n";
+import { isPrivacyChord, type PrivacyShortcut } from "./privacy";
 import type { ProjectOpenDecision } from "./project-switch";
 
 export interface BookCopyConflict {
@@ -14,7 +15,7 @@ export interface BookCopyPrompt {
   destroy(): void;
 }
 
-export function createBookCopyPrompt(container: HTMLElement): BookCopyPrompt {
+export function createBookCopyPrompt(container: HTMLElement, privacyShortcut: () => PrivacyShortcut = () => "ctrl_alt_l"): BookCopyPrompt {
   const panel = document.createElement("section");
   panel.id = "book-copy-prompt";
   panel.setAttribute("role", "dialog");
@@ -80,7 +81,7 @@ export function createBookCopyPrompt(container: HTMLElement): BookCopyPrompt {
   const onCancel = (): void => finish(null);
   const onKeyDown = (event: KeyboardEvent): void => {
     if (isCompositionKey(event)) return;
-    if (resolve === null) return;
+    if (resolve === null || isPrivacyChord(event, privacyShortcut())) return;
     if (event.key === "Escape" || (event.key === "Enter" && (event.target === panel || event.target === cancel))) {
       event.preventDefault();
       event.stopPropagation();

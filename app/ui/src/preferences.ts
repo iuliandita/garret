@@ -88,6 +88,8 @@ export interface PreferencesDeps {
    *  something it owns. */
   root: HTMLElement;
   openPrivacy?: () => Promise<void>;
+  /** False where the host has no lock to offer. */
+  privacyAvailable?: boolean;
   /** What the host injected, already narrowed. */
   initialTheme: Theme;
   initialThemeFamily: ThemeFamily;
@@ -150,6 +152,9 @@ export interface PreferencesDeps {
   persistSpelling: (spelling: SpellingMode) => Promise<void>;
   /** The language no dictionary was found for, or null when spelling works. */
   spellingMissing?: () => Promise<string | null>;
+  /** Turns the page's own marks on or off. Web engines the host cannot switch
+   *  still follow the page. */
+  onSpelling?: (on: boolean) => void;
   /** A plain bool at the host, unlike every other row here: there is no
    *  misspelling of on/off to refuse. */
   persistMarkCastNames: (on: boolean) => Promise<void>;
@@ -602,8 +607,8 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   focusLegend.removeAttribute("aria-hidden");
   focusLegend.replaceChildren(focusLabel, focusHelp.anchor);
   // NOT applied to the root by this unit. The underlines belong to the web
-  // engine, which the host turns on and off through WebKitWebContext - there is
-  // no attribute and no stylesheet rule for the page to write.
+  // engine: the host switches WebKitGTK's checker, and `onSpelling` tells the
+  // page, which the other engines follow.
   const spellingGroup = buildGroup<SpellingMode>({
     id: "prefs-spelling",
     legend: t("prefs.legend.spelling"),
@@ -979,8 +984,10 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       void deps.openPrivacy?.().catch(() => deps.onNotice(t("privacy.error")));
     });
     const note = document.createElement("p");
-    note.textContent = t("privacy.boundary");
-    privacy.append(button, note);
+    const available = deps.privacyAvailable !== false;
+    note.textContent = t(available ? "privacy.boundary" : "privacy.not-on-system");
+    if (available) privacy.append(button);
+    privacy.append(note);
     pages[2].append(privacy);
   }
   container.append(panel);
@@ -1162,6 +1169,8 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       if (!(SPELLING_MODES as readonly string[]).includes(value)) return;
       spelling = value as SpellingMode;
       paint();
+      // In this window whether or not the file takes it, as below.
+      deps.onSpelling?.(spelling === "on");
       void record(() => deps.persistSpelling(spelling), t("prefs.what.spelling")).then(refreshSpellingNote);
       return;
     }

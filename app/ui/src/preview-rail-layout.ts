@@ -8,6 +8,8 @@
 // monitor does not swallow the prose after the window shrinks, and the
 // request itself survives to the next large window.
 
+import { MIN_PROSE_PANE } from "./side-layout";
+
 /** The rail has always been this wide; it is also the smallest it may be. */
 export const RAIL_MIN_WIDTH = 420;
 /** The half-window snap needs room for the navigator and a readable column. */
@@ -22,9 +24,11 @@ export type RailPref = { readonly kind: "half" } | { readonly kind: "width"; rea
 export const canSnapHalf = (windowWidth: number): boolean => windowWidth >= HALF_MIN_WINDOW;
 export const halfWidth = (windowWidth: number): number => Math.floor(windowWidth / 2);
 
-/** About half the window, never below the minimum. */
+/** About half the window, never below the minimum. Nor so wide that the rail
+ *  would take the whole workspace, divider included: nothing could then make it
+ *  narrower again. */
 export function maxWidth(windowWidth: number): number {
-  return Math.max(RAIL_MIN_WIDTH, halfWidth(windowWidth));
+  return Math.max(RAIL_MIN_WIDTH, Math.min(halfWidth(windowWidth), windowWidth - MIN_PROSE_PANE));
 }
 
 export function clampWidth(px: number, windowWidth: number): number {

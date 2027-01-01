@@ -12,7 +12,8 @@
 // reader announces the two differently.
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
-import type { PrivacyShortcut } from "./privacy";
+import { isPrivacyChord, type PrivacyShortcut } from "./privacy";
+import { COVERED_BY_SIDE, onSideLayout, sideCoversWorkspace } from "./side-layout";
 
 export interface ClosePromptDeps {
   /** Appended directly to this element. document.body, in production - the
@@ -92,9 +93,15 @@ export function createClosePrompt(deps: ClosePromptDeps): ClosePrompt {
     }
   }
   const observer = new MutationObserver(() => { if (!panel.hidden) isolateBackground(); });
+  const stopSideLayout = onSideLayout(() => { if (!panel.hidden) isolateBackground(); });
   function releaseBackground(): void {
     observer.disconnect();
-    for (const [element, inert] of isolated) element.inert = inert;
+    // A side surface can cover or uncover the page while the question is open.
+    // The library keeps everything behind it inert itself.
+    const library = document.getElementById("library")?.hidden === false;
+    for (const [element, inert] of isolated) {
+      element.inert = !library && COVERED_BY_SIDE.includes(element.id) ? sideCoversWorkspace() : inert;
+    }
     isolated.clear();
   }
   const canFocus = (element: HTMLElement | null): element is HTMLElement => {
@@ -124,11 +131,8 @@ export function createClosePrompt(deps: ClosePromptDeps): ClosePrompt {
   const onKeyDown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent)) return;
     const shortcut = deps.privacyShortcut?.() ?? "ctrl_alt_l";
-    const privacyChord = shortcut !== "off" && !isCompositionKey(event) && !event.repeat &&
-      event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey &&
-      event.key.toLowerCase() === (shortcut === "ctrl_alt_p" ? "p" : "l");
     // Only the configured lock remains global while the writer decides.
-    if (privacyChord) return;
+    if (isPrivacyChord(event, shortcut)) return;
     event.stopPropagation();
     if (isCompositionKey(event)) return;
     if (event.key === "Escape") {
@@ -195,6 +199,7 @@ export function createClosePrompt(deps: ClosePromptDeps): ClosePrompt {
       if (destroyed) return;
       destroyed = true;
       finish("stay");
+      stopSideLayout();
       panel.removeEventListener("keydown", onKeyDown);
       panel.remove();
     },

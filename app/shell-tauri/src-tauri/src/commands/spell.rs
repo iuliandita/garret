@@ -61,7 +61,8 @@ pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
     });
 }
 
-// Other web engines have no application-controlled spelling integration yet.
+// Other web engines have no switch the host can reach. They follow the page's
+// `spellcheck` attribute, which the page sets on every system.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn apply_spell_checking(_app: &tauri::AppHandle, _enabled: bool) {}
 
@@ -84,13 +85,12 @@ pub(crate) fn settings_set_spelling(
 ) -> std::result::Result<(), String> {
     let parsed = projects::Spelling::parse(&spelling)
         .ok_or_else(|| format!("{spelling:?} is not a spelling setting this application offers"))?;
-    // PERSIST FIRST, then apply. A writer whose preference reached the file and
-    // not the window sees it take effect on the next launch; one whose
-    // preference reached the window and not the file watches it revert, with
-    // nothing saying why - and would reasonably conclude the setting is broken.
-    projects::update_settings(&data_home.0, |settings| settings.spelling = parsed)?;
+    // APPLIED EITHER WAY. The switch already shows the choice, and a failed
+    // write is reported as one: this window does what the switch says, and the
+    // writer knows it may not last.
+    let saved = projects::update_settings(&data_home.0, |settings| settings.spelling = parsed);
     apply_spell_checking(&app, parsed.enabled());
-    Ok(())
+    saved.map(|_| ())
 }
 
 /// The languages to check in, most preferred first.

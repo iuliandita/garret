@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "reports, statistics, jumps and previews follow the open book; counted writing minutes are kept per day",
-      "note": "reports, statistics, jumps and previews follow the open book; counted writing minutes are kept per day",
-      "source_sha256": "48c1d9ca5fffddf92b25dcf021b31fd972b38a5b9bffe09d49c691ca844d7b5d"
+      "no_impact": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "note": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "source_sha256": "e8a7b8631aee1977c8eb5c2db08e801159eb10ef7957006bdb30ae44cca36a73"
     },
     "encryption": {
       "breaking": "none",
@@ -44,9 +44,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "reports, statistics, jumps and previews follow the open book; counted writing minutes are kept per day",
-      "note": "reports, statistics, jumps and previews follow the open book; counted writing minutes are kept per day",
-      "source_sha256": "315ffc3a0928696781ca0697664cc0cdf8235ee7a7a1aa7867e90c9befaaa127"
+      "no_impact": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "note": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "source_sha256": "7ded604f1939da66203c02d72f8c3344fa006d228627bb34c59e06869402c3f4"
     },
     "native-packaging": {
       "breaking": "none",
@@ -60,8 +60,8 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "reports, statistics, jumps and previews follow the open book; counted writing minutes are kept per day",
-      "note": "reports, statistics, jumps and previews follow the open book; counted writing minutes are kept per day",
+      "no_impact": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
+      "note": "the lock key, warnings, side panels and the spelling switch work in every window; counted minutes survive changing versions",
       "source_sha256": "e6d9801fc4dd7b4b458e7f16475c990c477453bac83d20be47412357cce1ae7e"
     },
     "schema": {

@@ -22,6 +22,8 @@ pub fn locked(app: &tauri::AppHandle) -> bool {
 
 #[derive(Serialize)]
 pub struct Status {
+    /// False where this build has no lock to offer.
+    available: bool,
     enabled: bool,
     locked: bool,
     recovery: bool,
@@ -32,6 +34,7 @@ pub struct Status {
 pub fn privacy_status(app: tauri::AppHandle) -> Status {
     let state = app.state::<privacy::Privacy>().status().state;
     Status {
+        available: cfg!(any(target_os = "linux", windows)),
         enabled: state != privacy::LockState::Disabled,
         locked: locked(&app),
         recovery: state == privacy::LockState::Recovery,
@@ -122,10 +125,12 @@ fn show_save_failure(app: &tauri::AppHandle) {
     crate::privacy_windows::save_failed(app);
 }
 
+/// The language this launch started in. A new choice waits for the next one, and
+/// the lock's window is built once: reading the setting again would mix the two.
+pub struct LaunchLocale(pub crate::projects::LocaleTag);
+
 pub fn strings(app: &tauri::AppHandle) -> crate::strings::Strings {
-    crate::projects::read_settings(&app.state::<DataHome>().0)
-        .locale
-        .strings()
+    app.state::<LaunchLocale>().0.strings()
 }
 
 pub fn changed(app: &tauri::AppHandle) {

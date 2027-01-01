@@ -6,6 +6,7 @@ import { join } from "node:path";
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
 import { localDate } from "../src/goals";
+import { reportSide } from "../src/side-layout";
 import { IDLE_REFRESH_MS, RAIL_AUTO_KEY } from "../src/preview-rail";
 import { mountProject, type MountDeps, type MountedProject } from "../src/project";
 import type { FlushEntry } from "../src/store/flush";
@@ -1191,6 +1192,103 @@ describe("captured review integration", () => {
     });
   }
 
+  test("the menu leaves a manuscript alone that a panel covers", async () => {
+    const width = window.innerWidth; shell(); const h = host(); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); typeAt(mounted, 1, "more "); const text = JSON.stringify(mounted.editor.serialize());
+      reportSide("inspector", 2000); mounted.menuActions.undo();
+      expect(JSON.stringify(mounted.editor.serialize())).toBe(text); expect(notice()).toContain("panel covers");
+      reportSide("inspector", null);
+      Object.assign(window, { innerWidth: 360 }); mounted.navigator.selectById("scene-1"); mounted.menuActions.openReference(); await settle();
+      mounted.menuActions.undo(); expect(JSON.stringify(mounted.editor.serialize())).toBe(text);
+      // The outline over one side and the reference over the other.
+      const backdrop = document.createElement("button"); backdrop.id = "outline-backdrop"; document.body.append(backdrop);
+      Object.assign(window, { innerWidth: 650 }); mounted.menuActions.undo(); backdrop.remove();
+      expect(JSON.stringify(mounted.editor.serialize())).toBe(text);
+      // Its source opens in front of the writer, not behind it.
+      pressIn("#reference-rail", "Open source"); await settle(); expect(one("#reference-rail").hidden).toBe(false);
+      Object.assign(window, { innerWidth: 360 }); mounted.navigator.selectById("scene-0"); mounted.menuActions.openReference(); await settle();
+      pressIn("#reference-rail", "Open source"); await settle(); expect(one("#reference-rail").hidden).toBe(true);
+      Object.assign(window, { innerWidth: 900 }); mounted.menuActions.undo();
+      expect(JSON.stringify(mounted.editor.serialize())).not.toBe(text);
+    } finally { Object.assign(window, { innerWidth: width }); reportSide("inspector", null); mounted.destroy(); clearBanners(); }
+  });
+
+  test("a finding keeps its selection when an earlier search result gives up", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") } }); const scene = gate(); const check = gate(); let wait = false;
+    const hit = { item_id: "scene-1", title: "Departure", kind: "scene", snippet: "alpha", matches: 1, title_match: false, openable: true };
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "project_find") return { results: [hit], total: 1, truncated: false, scanned: 2, skipped: 0 };
+      const answer = await h.invoke(cmd, args);
+      if (cmd === "doc_load" && wait) await (args!.itemId === "scene-1" ? scene : check).wait;
+      return answer;
+    } }));
+    try {
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+      mounted.menuActions.openFind(); one<HTMLTextAreaElement>("#find-query").value = "alpha"; one("#find-run").click(); await settle(); await settle();
+      mounted.editor.restoreSelection(1, 4); wait = true; one('#find-results [data-item-id="scene-1"]').click(); await settle();
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      document.querySelectorAll<HTMLElement>(".craft-finding")[1]!.click(); await settle(); scene.open(); await settle(); await settle(); check.open(); await settle(); await settle(); await settle();
+      const { from, to } = mounted.editor.selection(); expect(mounted.editor.textIn(from, to)).toContain("last");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("a finding pressed while a place is looked up again wins over that place", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") }, walks: [walk(), walk()] });
+    const outline = gate(); const check = gate(); let wait = false; let fail = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "project_items" && fail) { fail = false; throw new Error("busy"); }
+      if (cmd === "project_items" && wait) await outline.wait;
+      const answer = await h.invoke(cmd, args);
+      if (cmd === "doc_load" && wait && args!.itemId === "scene-0") await check.wait;
+      return answer;
+    } }));
+    try {
+      mounted.navigator.selectById("part-0"); fail = true; mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 60)); await settle();
+      wait = true; await quickOpen(mounted, "Departure"); await settle();
+      [...document.querySelectorAll<HTMLElement>(".craft-finding")].find((row) => row.textContent!.includes("one"))!.click(); await settle();
+      outline.open(); await settle(); await settle(); check.open(); await settle(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      const { from, to } = mounted.editor.selection(); expect(mounted.editor.textIn(from, to)).toContain("one");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("a finding pressed while another scene loads wins over that scene", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") } });
+    const scene = gate(); const check = gate(); let wait = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      const answer = await h.invoke(cmd, args);
+      if (cmd === "doc_load" && wait) await (args!.itemId === "scene-1" ? scene : check).wait;
+      return answer;
+    } }));
+    try {
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+      wait = true; await quickOpen(mounted, "Departure"); await settle();
+      document.querySelector<HTMLElement>(".craft-finding")!.click(); await settle();
+      scene.open(); await settle(); await settle(); check.open(); await settle(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      const { from, to } = mounted.editor.selection(); expect(mounted.editor.textIn(from, to)).toContain("one");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("the chrome does not fade under an outline lying over the page", async () => {
+    shell(); const backdrop = document.createElement("button"); backdrop.id = "outline-backdrop"; document.body.append(backdrop);
+    const mounted = await mountProject(deps({ invoke: host().invoke }));
+    const enter = async (): Promise<void> => { document.documentElement.setAttribute("data-focus", "paragraph"); await settle(); };
+    try {
+      await enter(); expect(document.body.classList.contains("chrome-hidden")).toBe(false);
+      document.documentElement.removeAttribute("data-focus"); await settle(); backdrop.hidden = true;
+      await enter(); expect(document.body.classList.contains("chrome-hidden")).toBe(true);
+    } finally { document.documentElement.removeAttribute("data-focus"); mounted.destroy(); backdrop.remove(); clearBanners(); }
+  });
+
   test("figures are not exported or shown while the text cannot be saved", async () => {
     shell(); const h = host({ reject: ["doc_flush"] }); const mounted = await mountProject(deps({ invoke: h.invoke }));
     try {
@@ -1870,9 +1968,19 @@ describe("mountProject store path", () => {
       const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
       editor.dispatchEvent(tab);
       expect(tab.defaultPrevented).toBe(false);
-      for (const [key, held] of [["Backspace", true], ["Delete", true], ["d", true], ["f", false], ["Alt", false]] as const) {
+      for (const [key, held] of [["Backspace", true], ["Delete", true], ["d", false], ["f", false], ["Alt", false]] as const) {
         const alt = new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true });
         editor.dispatchEvent(alt); expect([key, alt.defaultPrevented]).toEqual([key, held]);
+      }
+      const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+      Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+      try {
+        // Option+D deletes there, and types another letter.
+        const option = new KeyboardEvent("keydown", { key: "\u2202", keyCode: 68, altKey: true, bubbles: true, cancelable: true } as KeyboardEventInit);
+        editor.dispatchEvent(option); expect(option.defaultPrevented).toBe(true);
+      } finally {
+        if (platform === undefined) Reflect.deleteProperty(navigator, "platform");
+        else Object.defineProperty(navigator, "platform", platform);
       }
       const input = document.createElement("input");
       document.body.append(input);
