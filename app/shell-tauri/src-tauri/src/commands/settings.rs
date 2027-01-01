@@ -336,17 +336,28 @@ pub(crate) fn record_window_size<R: tauri::Runtime>(window: &tauri::Window<R>) {
     let Some(data_home) = window.try_state::<DataHome>() else {
         return;
     };
-    if let Some(pending) = window.try_state::<PendingWindow>() {
-        // Nothing to write if this is the size already on disk. A launch that
-        // opens at the recorded size and is never touched must not rewrite the
-        // file, and a settle that fires twice for one drag must write once.
-        let mut held = pending.last.lock().unwrap_or_else(|e| e.into_inner());
-        if *held == Some(wanted) {
-            return;
+    let write = || projects::update_settings(&data_home.0, |settings| settings.window = wanted);
+    match window.try_state::<PendingWindow>() {
+        Some(pending) => write_size_once(&pending.last, wanted, write),
+        None => {
+            let _ = write();
         }
+    }
+}
+
+/// Nothing to write if this is the size already on disk. A launch that opens at
+/// the recorded size and is never touched must not rewrite the file, and a
+/// settle that fires twice for one drag must write once. A write that failed
+/// leaves the old size on record, so that closing the window tries again.
+fn write_size_once<E>(
+    last: &std::sync::Mutex<Option<projects::WindowSize>>,
+    wanted: projects::WindowSize,
+    write: impl FnOnce() -> std::result::Result<(), E>,
+) {
+    let mut held = last.lock().unwrap_or_else(|e| e.into_inner());
+    if *held != Some(wanted) && write().is_ok() {
         *held = Some(wanted);
     }
-    let _ = projects::update_settings(&data_home.0, |settings| settings.window = wanted);
 }
 
 /// How long the window must sit still before its size is worth writing down.
@@ -406,9 +417,21 @@ fn set_typography(
 mod tests {
     use super::{
         set_bible_rows, set_daily_target, set_home_identity, set_locale, set_mark_cast_names, set_start,
-        set_theme, set_typography, set_writing_modes, set_zoom, size_to_record,
+        set_theme, set_typography, set_writing_modes, set_zoom, size_to_record, write_size_once,
     };
     use tempfile::tempdir;
+
+    #[test]
+    fn a_window_size_that_could_not_be_written_is_tried_again() {
+        let size = |width| crate::projects::WindowSize { width, height: 840 };
+        let last = std::sync::Mutex::new(Some(size(1024)));
+        let mut writes = 0;
+        for (wanted, outcome) in [(1280, Err(())), (1280, Ok(())), (1280, Ok(())), (1024, Ok(()))] {
+            write_size_once(&last, size(wanted), || { writes += 1; outcome });
+        }
+        assert_eq!(writes, 3);
+        assert_eq!(*last.lock().unwrap(), Some(size(1024)));
+    }
 
     #[test]
     fn setting_a_theme_records_it_without_disturbing_the_open_project() {

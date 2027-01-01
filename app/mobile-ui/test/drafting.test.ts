@@ -135,6 +135,21 @@ test("a move dialog left as it opened keeps a scene in front matter", async () =
   await finish(f);
 });
 
+test("at the top a scene can only go after what the book prints between its front and back matter", async () => {
+  const top = (id: string, type: string) => ({ id, parent_id: null, type, title: id, rev: 1, depth: 0 });
+  const calls: unknown[] = [];
+  const f = fixture({
+    structure: async () => [top("first", "chapter"), top("front", "front"), { ...scenes[0]!, depth: 0, parent_id: null, type: "scene", rev: 4 }, top("back", "back")],
+    move: async (...args) => { calls.push(args); return scenes; },
+  });
+  const move = await open(f, f.m.move);
+  const after = move.querySelectorAll("select")[1]!;
+  expect([...after.options].map(option => option.value)).toEqual(["", "first"]);
+  move.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); await task(); await task();
+  expect(calls).toEqual([["a", null, "first", 4]]);
+  await finish(f);
+});
+
 test("mobile search selects occurrences without writing and opens book results with the desktop match locator", async () => {
   for (const locale of ["en", "de"] as const) {
     let search: unknown;

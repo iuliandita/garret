@@ -14,10 +14,9 @@
 // and MIGRATES an older one, so a CLI that inspected a project through it would
 // silently upgrade a v1 file and close it to the build the writer is running --
 // the recorded `projects::list` defect with a bigger blast radius. Every path
-// into this module goes through `Store::open_readonly`, which does not migrate,
-// or through `readonly_conn` below, which carries the same flag. A project too
-// old or too new to read is REPORTED, never upgraded. An explicit `--migrate`
-// is a separate writing subcommand if it is ever wanted; it is not here.
+// into this module goes through `Store::open_readonly`, which does not migrate.
+// A project too old or too new to read is REPORTED, never upgraded. An explicit
+// `--migrate` is a separate writing subcommand if it is ever wanted; it is not here.
 //
 // THIS MODULE'S OUTPUT IS ENGLISH AND STAYS ENGLISH. The host has a
 // catalog now and the words it writes into a WRITER'S FILE come from it; what
@@ -54,7 +53,6 @@ use crate::find;
 use crate::projects;
 use crate::salvage;
 use crate::store;
-use crate::validation::readonly_conn;
 pub use crate::validation::{validate, Finding, Validation};
 #[cfg(test)]
 use crate::validation::{
@@ -278,8 +276,10 @@ pub struct Inspection {
 
 pub fn inspect(path: &Path) -> Result<Inspection, String> {
     let store = store::Store::open_readonly(path).map_err(|e| e.to_string())?;
+    // One view for the whole answer, so its figures agree with each other while
+    // the book is being written.
+    let conn = store.read_view().map_err(|e| e.to_string())?;
     let schema_version = store.user_version().map_err(|e| e.to_string())?;
-    let conn = readonly_conn(path)?;
 
     let mut items_by_type = BTreeMap::new();
     let mut stmt = conn
@@ -894,7 +894,7 @@ pub fn history(path: &Path, item: Option<&str>) -> Result<History, String> {
         });
     }
 
-    let conn = readonly_conn(path)?;
+    let conn = store.read_view().map_err(|e| e.to_string())?;
     let versions = match item {
         Some(id) => store.doc_versions(id).map_err(|e| e.to_string())?,
         None => Vec::new(),
@@ -1507,6 +1507,7 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             let path = PathBuf::from(arg(0)?);
             read(&|| {
                 let store = store::Store::open_readonly(&path).map_err(|error| error.to_string())?;
+                let _view = store.read_view().map_err(|error| error.to_string())?;
                 let report = store.analytics_report(None).map_err(|error| error.to_string())?;
                 if opts.json {
                     println!("{}", serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?);
@@ -1813,6 +1814,26 @@ mod tests {
     /// A small project: one part holding two scenes, both with prose, plus the
     /// name the meta table carries.
     ///
+    #[test]
+    fn a_book_written_meanwhile_is_read_as_it_was_at_one_moment() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("live.db");
+        let writer = store::Store::open(&db).unwrap();
+        std::thread::scope(|scope| {
+            let writing = scope.spawn(move || {
+                for n in 0..400 {
+                    writer.item_create(None, "scene", &format!("Scene {n}")).unwrap();
+                }
+            });
+            while !writing.is_finished() {
+                let seen = inspect(&db).unwrap();
+                assert_eq!(seen.items, seen.documents);
+                let checked = validate(&db).unwrap();
+                assert!(checked.ok, "{:?}", checked.findings);
+            }
+        });
+    }
+
     /// Built through `Store::open`, deliberately -- the fixture is the one place
     /// in this module that is ALLOWED to write, and it is what gives every test
     /// below a real file rather than a mock the CLI cannot be wrong about.
@@ -1923,6 +1944,8 @@ mod tests {
         let seen = inspect(&db).unwrap();
         assert_eq!(seen.schema_version, 1);
         assert_eq!(seen.name, "Old Book");
+        let sessions = store::Store::open_readonly(&db).unwrap().analytics_report(None).unwrap();
+        assert_eq!((sessions.recording_enabled, sessions.sessions.len(), sessions.more_sessions), (false, 0, 0));
         assert_eq!(version(&db), 1, "inspect migrated the project");
 
         validate(&db).unwrap();

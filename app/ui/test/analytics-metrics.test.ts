@@ -34,11 +34,13 @@ describe("session metrics", () => {
     expect(day.observedMinutes).toBe(1);
     expect(day.observed.typing.added).toBe(5);
     expect(day.adjusted.typing.added).toBe(5);
-    expect(day.undatedCorrections).toBe(1);
+    expect([day.undatedCorrections, day.omittedCorrections]).toEqual([0, 1]);
     const all = summarize([reading], { from: "", through: "" }, "revision");
     expect(all.adjusted.typing).toEqual({ added: 12, deleted: 1 });
     expect(all.adjustedMinutes).toBe(9);
-    expect([all.corrections, all.undatedCorrections]).toEqual([1, 1]);
+    expect([all.corrections, all.undatedCorrections, all.omittedCorrections]).toEqual([1, 1, 0]);
+    Object.assign(reading.sessions[0].segments[0].adjustment, { minutes: null, source_totals: null });
+    expect(summarize([reading], { from: "2026-09-24", through: "2026-09-24" }, "revision").omittedCorrections).toBe(0);
     expect(summarize([reading], { from: "", through: "" }, "drafting").observedMinutes).toBe(0);
   });
 
@@ -51,15 +53,25 @@ describe("session metrics", () => {
     expect([sessions("2026-09-24", "revision"), sessions("2026-09-25", "revision"), sessions("2026-09-24", "drafting")]).toEqual([0, 1, 1]);
   });
 
-  test("a correction to another day's writing is not counted as undated", () => {
+  test("an activity begun after the clocks changed starts on its own day", () => {
+    const reading = report(); const session = reading.sessions[0]!; const first = session.segments[0]!;
+    const began = Date.UTC(2026, 2, 29, 22, 30); const offset_min = 120;
+    Object.assign(session, { started_ms: Date.UTC(2026, 2, 29), start_day: "2026-03-29", start_offset_min: 60 });
+    Object.assign(first, { started_ms: session.started_ms, minutes: [], movements: [] });
+    session.segments.push({ ...structuredClone(first), id: "next", category: { id: "revision", name: "Revision" }, started_ms: began,
+      minutes: [{ utc_minute: began / 60_000, local_day: "2026-03-30", offset_min }] });
+    expect(["2026-03-29", "2026-03-30"].map((day) => summarize([reading], { from: day, through: day }, "revision").sessions)).toEqual([0, 1]);
+  });
+
+  test("a correction to another day's writing is not counted as left out", () => {
     const reading = report(); const session = reading.sessions[0]!; const first = session.segments[0]!;
     const minute = first.minutes.pop()!; first.movements.pop();
     session.segments.push({ ...structuredClone(first), id: "next", minutes: [minute], movements: [],
       adjustment: { category: null, minutes: 5, source_totals: null, excluded: false, reason: null, changed_ms: 3 } });
-    const undated = (): number => summarize([reading], { from: "2026-09-24", through: "2026-09-24" }, null).undatedCorrections;
-    expect(undated()).toBe(0);
+    const omitted = (): number => summarize([reading], { from: "2026-09-24", through: "2026-09-24" }, null).omittedCorrections;
+    expect(omitted()).toBe(0);
     session.segments[1]!.minutes = [];
-    expect(undated()).toBe(1);
+    expect(omitted()).toBe(1);
   });
 
   test("a minute two sessions share outlives a correction to one of them", () => {

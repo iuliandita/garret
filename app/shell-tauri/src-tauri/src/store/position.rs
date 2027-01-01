@@ -70,6 +70,11 @@ pub fn between(a: Option<&str>, b: Option<&str>) -> Result<String, String> {
     for bound in [a, b].into_iter().flatten() {
         validate(bound)?;
     }
+    // Nothing sorts below an empty key, and the digit loop would look for it
+    // forever.
+    if b == Some("") {
+        return Err("a position key is empty".into());
+    }
     if let (Some(av), Some(bv)) = (a, b) {
         if av >= bv {
             panic!(
@@ -224,6 +229,12 @@ mod tests {
         let a = between(None, None).unwrap();
         let b = between(Some(&a), None).unwrap();
         assert!(a < b);
+    }
+
+    #[test]
+    fn nothing_fits_below_an_empty_key() {
+        assert!(between(None, Some("")).is_err());
+        assert_eq!(after("").unwrap(), "1");
     }
 
     #[test]
