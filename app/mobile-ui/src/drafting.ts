@@ -147,12 +147,13 @@ export function createDraftingTools(opts: Options) {
         for (const hit of found.results) {
           const fields = new Set<string>();
           const targets = hit.locators?.filter(locator => {
-            if (fields.has(locator.field)) return false;
-            fields.add(locator.field); return true;
+            const place = [locator.field, locator.instance_id].join(" ");
+            if (fields.has(place)) return false;
+            fields.add(place); return true;
           });
           for (const [index, locator] of (targets?.length ? targets : [undefined]).entries()) {
             const result = button(hit.title || m.untitled, () => jump(hit.item_id, query, locator));
-            if (hit.snippet) result.append(node("small", [locator && locator.field !== "prose" ? t(`document.field.${locator.field}`) : "", index ? query : hit.snippet].filter(Boolean).join(": ")));
+            if (hit.snippet) result.append(node("small", [locator && locator.field !== "prose" ? t(`document.field.${locator.field}`) : "", locator?.snippet ?? (index ? query : hit.snippet)].filter(Boolean).join(": ")));
             results.append(result);
           }
         }

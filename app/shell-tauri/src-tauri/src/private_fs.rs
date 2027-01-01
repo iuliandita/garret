@@ -100,6 +100,8 @@ impl Drop for Held {
 /// gives up every lock SQLite holds on it, and another program could then write
 /// into the open book.
 pub(crate) fn refuse_held(path: &Path) -> Result<(), String> {
+    let is_held = |path: &Path| file_id(path)
+        .is_some_and(|id| HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains_key(&id));
     let mut database = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let base = database.file_name().and_then(|name| name.to_str())
         .and_then(|name| ["-wal", "-shm", "-journal"].iter().find_map(|log| name.strip_suffix(log)))
@@ -107,9 +109,8 @@ pub(crate) fn refuse_held(path: &Path) -> Result<(), String> {
     if let Some(base) = base {
         database.set_file_name(base);
     }
-    let held = file_id(&database)
-        .is_some_and(|id| HELD.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains_key(&id));
-    if held {
+    // Its own name first: a book can be linked under one that looks like a log.
+    if is_held(path) || is_held(&database) {
         return Err(format!("{}: this is the file of a book that is open; choose another file", path.display()));
     }
     Ok(())
@@ -137,9 +138,10 @@ mod tests {
         store.item_create(None, "scene", "One").unwrap();
         let (hard, soft, other) = (root.path().join("hard.docx"), root.path().join("soft.png"), root.path().join("other.db"));
         std::fs::hard_link(&book, &hard).unwrap();
+        std::fs::hard_link(&book, root.path().join("linked-journal")).unwrap();
         std::os::unix::fs::symlink(&book, &soft).unwrap();
         std::fs::copy(&book, &other).unwrap();
-        let names = [book.clone(), hard.clone(), soft, root.path().join("book.db-wal"), root.path().join("book.db-shm")];
+        let names = [book.clone(), hard.clone(), soft, root.path().join("linked-journal"), root.path().join("book.db-wal"), root.path().join("book.db-shm")];
         for name in &names { assert!(refuse_held(name).unwrap_err().contains("is open"), "{}", name.display()); }
         refuse_held(&other).unwrap();
 

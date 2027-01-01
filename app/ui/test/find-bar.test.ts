@@ -404,7 +404,7 @@ describe("searching", () => {
     rig.runSearch();
     await settle();
 
-    expect(rig.rows()[0]?.getAttribute("aria-label")).toBe("Arrival, chapter: the inn");
+    expect(rig.rows()[0]?.getAttribute("aria-label")).toBe("Arrival, Chapter: the inn");
   });
 
   test("a title-only hit shows its type, not its title a second time", async () => {
@@ -427,8 +427,8 @@ describe("searching", () => {
 
     const row = rig.rows()[0];
     expect(row?.querySelector(".find-title")?.textContent).toBe("The Winter Book");
-    expect(row?.querySelector(".find-snippet")?.textContent).toBe("part");
-    expect(row?.getAttribute("aria-label")).toBe("The Winter Book, part, title match");
+    expect(row?.querySelector(".find-snippet")?.textContent).toBe("Part");
+    expect(row?.getAttribute("aria-label")).toBe("The Winter Book, Part, title match");
   });
 
   test("reports the count, and says when the list is capped", async () => {
@@ -1484,6 +1484,17 @@ describe("replacing throughout the manuscript", () => {
     expect(said).toContain("2 matches were left alone");
   });
 
+  test("the question names the word that will be replaced, not the one last searched", async () => {
+    const rig = mount();
+    open(rig);
+    rig.type("alpha"); rig.runSearch();
+    await settle();
+    rig.type("beta");
+    rig.clickReplaceBook();
+    expect(rig.status()).toContain("beta");
+    expect(rig.status()).not.toContain("alpha");
+  });
+
   test("changing the QUERY retires the confirmation", async () => {
     // A confirmation that outlives what it was confirming is not a
     // confirmation: the writer armed it for one word and would rewrite another.
@@ -1588,6 +1599,16 @@ test("arrow keys pass through every field of one scene and on to the next", asyn
   expect(rig.openedLocators()).toEqual([first[1], second[0]]);
 });
 
+
+test("every endnote that matches has a row with its own words", async () => {
+  const note = (instance_id: string, from: number, snippet?: string): FieldLocator => ({ item_id: "s1", instance_id, field: "note", from, to: from + 3, ...(snippet ? { snippet } : {}) });
+  const locators = [note("one", 0, "inn by the sea"), note("one", 9), note("two", 4, "the inn again")];
+  const rig = mount({ find: async () => results({ results: [hit({ locators })] }) });
+  rig.type("inn"); rig.runSearch(); await settle();
+  expect(rig.rows().map(row => row.querySelector(".find-snippet")?.textContent)).toEqual(["Endnotes: inn by the sea", "Endnotes: the inn again"]);
+  rig.rows()[1]!.click();
+  expect(rig.openedLocators()).toEqual([locators[2]]);
+});
 
 test("prose snippets omit the field label while note, caption and alt keep it", async () => {
   const locators: FieldLocator[] = ["prose", "note", "caption", "alt"].map(field => ({

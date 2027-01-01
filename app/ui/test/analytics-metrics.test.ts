@@ -56,6 +56,9 @@ describe("session metrics", () => {
     restored.sessions[0]!.segments[0]!.movements.pop();
     const alone = summarize([original], { from: "", through: "" }, null);
     expect(summarize([restored, original], { from: "", through: "" }, null)).toEqual(alone);
+    const corrected = structuredClone(original);
+    corrected.sessions[0]!.segments[0]!.adjustment = { category: null, minutes: null, source_totals: null, excluded: true, reason: null, changed_ms: 3 };
+    for (const both of [[original, corrected], [corrected, original]]) expect(summarize(both, { from: "", through: "" }, null).adjustedMinutes).toBe(0);
     restored.sessions[0]!.id = "another";
     expect(summarize([restored, original], { from: "", through: "" }, null).sessions).toBe(2);
   });

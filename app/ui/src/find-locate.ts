@@ -39,6 +39,8 @@ export interface FieldLocator {
   field: "prose" | "note" | "caption" | "alt";
   from: number;
   to: number;
+  /** The words around the first match of a field, when the hit's own are from another. */
+  snippet?: string;
 }
 
 export interface FieldMatch extends MatchRange {

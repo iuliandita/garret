@@ -649,10 +649,14 @@ console.log(
 // one. That makes this check verify the title and the type as well.
 {
   const byId = new Map(corpus.walk.map((r) => [r.id, r]));
+  // Restated from the page's English names.
+  const TYPE_LABELS: Record<string, string> = {
+    part: "Part", chapter: "Chapter", scene: "Scene", front: "Front matter", back: "Back matter", matter: "Matter page",
+  };
   for (const row of oracle.rows) {
     const item = byId.get(row.id);
     if (item === undefined) continue;
-    const prosePrefix = `${item.title}, ${item.type}: `;
+    const prosePrefix = `${item.title}, ${TYPE_LABELS[item.type] ?? item.type}: `;
     if (!row.name.startsWith(prosePrefix)) continue; // title-only hit
     observed.snippetsChecked++;
     const snippet = row.name.slice(prosePrefix.length).replaceAll("…", "");

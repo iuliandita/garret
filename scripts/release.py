@@ -76,6 +76,13 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_built(source: Path) -> None:
+    """Refuse a package that is not the one its build script wrote."""
+    recorded = source.with_name(f"{source.name}.sha256").read_text().split()
+    if len(recorded) != 2 or recorded[1].lstrip("*") != source.name or recorded[0].lower() != file_sha256(source):
+        raise ValueError(f"{source.name} does not match the checksum from its build.")
+
+
 def collect(platform: str) -> None:
     value = check()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -98,6 +105,8 @@ def collect(platform: str) -> None:
             raise ValueError(f"Expected one fresh macOS package for {arch}, found {len(matches)}.")
         sources[platform] = matches[0]
         names[platform] = f"garret-{value}-macos-{arch}.zip"
+    if platform != "android":
+        check_built(sources[platform])
     out = ROOT / "app/dist-release" / platform
     out.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(sources[platform], out / names[platform])

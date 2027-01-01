@@ -235,6 +235,31 @@ describe("revision planning", () => {
     } finally { teardown(p.rig); }
   });
 
+  test("a draft for the book is saved for the book whatever is listed meanwhile", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open();
+      await settle();
+      const scope = p.rig.el().querySelector<HTMLSelectElement>("#planning-scope")!;
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      const save = () => [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")].find((b) => b.textContent === "Save task")!.click();
+      const type = (text: string) => { body.value = text; body.dispatchEvent(new Event("input")); };
+      const list = (value: string) => { scope.value = value; scope.dispatchEvent(new Event("change")); };
+      type("Fix timeline"); list("selected"); save();
+      await settle();
+      expect(p.created).toEqual([{ body: "Fix timeline", itemId: null, passId: null }]);
+      // Nothing is selected: the draft has no target, and the next selection is it.
+      p.select(null);
+      type("Fix ending"); save();
+      await settle();
+      expect(p.created.length).toBe(1);
+      expect(p.rig.el().querySelector("#planning-message")?.textContent).toBe("Select an item first.");
+      p.select({ id: "two", title: "Second scene", state: null }); save();
+      await settle();
+      expect(p.created.at(-1)).toEqual({ body: "Fix ending", itemId: "two", passId: null });
+    } finally { teardown(p.rig); }
+  });
+
   test("a failed save lists the tasks of the item selected meanwhile", async () => {
     const p = planningRig();
     try {

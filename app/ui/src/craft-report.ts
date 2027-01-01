@@ -208,27 +208,49 @@ function syllables(word: string): number {
   return Math.max(1, clusters);
 }
 
+/** What closes a quotation each of these opens: English, German, and both
+ * directions of the angled ones. Polish closes the low one with the English sign. */
+const CURLY_CLOSERS: Record<string, string> = { "“": "”", "„": "“”", "«": "»", "»": "«" };
+const CURLY_SIGNS = "“”„";
+const ANGLED_SIGNS = "«»";
+
 function dialogueRanges(text: string, convention: ReportOptions["quote_convention"]): { ranges: [number, number][]; unmatched: number } {
   const ranges: [number, number][] = [];
   let start = -1;
   let unmatched = 0;
-  // Curly quotes opened inside one that is still open. None of that group is dialogue.
-  let nested = 0;
+  // What closes each open quotation, the innermost last.
+  const open: string[] = [];
+  // One was opened inside another that is still open. None of that group is dialogue.
   let uncertain = false;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
+    const ch = text[i]!;
     if (convention === "ascii_double") {
       if (ch !== '"') continue;
       if (start < 0) start = i + 1;
       else { ranges.push([start, i]); start = -1; }
-    } else if (ch === "“") {
-      if (start >= 0) { nested++; uncertain = true; unmatched++; }
-      else { start = i + 1; uncertain = false; }
-    } else if (ch === "”") {
-      if (start < 0) unmatched++;
-      else if (nested > 0) nested--;
-      else if (uncertain) start = -1;
-      else { ranges.push([start, i]); start = -1; }
+      continue;
+    }
+    const angled = ANGLED_SIGNS.includes(ch);
+    if (!angled && !CURLY_SIGNS.includes(ch)) continue;
+    if (open.length === 0) {
+      const closer = CURLY_CLOSERS[ch];
+      if (closer === undefined) { unmatched++; continue; }
+      open.push(closer);
+      start = i + 1;
+      uncertain = false;
+    } else if (angled !== ANGLED_SIGNS.includes(open[0]![0]!)) {
+      // The other kind marks a quotation within the dialogue.
+      continue;
+    } else if (open.at(-1)!.includes(ch)) {
+      open.pop();
+      if (open.length > 0) continue;
+      if (!uncertain) ranges.push([start, i]);
+      start = -1;
+    } else {
+      const closer = CURLY_CLOSERS[ch];
+      unmatched++;
+      uncertain = true;
+      if (closer !== undefined) open.push(closer);
     }
   }
   if (start >= 0) unmatched++;
