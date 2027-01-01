@@ -38,7 +38,7 @@
 // reason -- and here the argument is stronger rather than weaker. A recovery
 // state that changed while the writer was mid-sentence is exactly the
 // announcement the design forbids ("not an alert, not a modal").
-import { plural, t } from "./i18n";
+import { formatDate, plural, t } from "./i18n";
 
 /** The host's `recovery::Status`. Field names are the host's, snake_case by the
  *  recorded rule: command ARGUMENTS are camelCase, returned struct fields are
@@ -126,7 +126,7 @@ export function formatWhen(atMs: number, now: number): string {
   if (diff < 90 * MINUTE) return plural("recovery.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("recovery.when.hours", Math.round(diff / HOUR));
   if (diff < 6 * DAY) return plural("recovery.when.days", Math.round(diff / DAY));
-  return new Date(atMs).toLocaleDateString();
+  return formatDate(atMs);
 }
 
 /** What the report is saying, in one place, so the element below is only paint.

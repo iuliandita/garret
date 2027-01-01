@@ -18,7 +18,7 @@
 import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
 import { placeBubble, type Rect } from "./bubble-placement";
-import { closeOnOutsideClick } from "./dismiss-outside";
+import { closeOnOutsideClick, escapeIsFor } from "./dismiss-outside";
 import { monthTableValid, type TimelineCalendar, type TimelineEra, type TimelineMonth, type TimelineScale } from "./timeline-model";
 
 export interface TimelineScalePanelDeps {
@@ -345,7 +345,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
   const onKeyDown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent) || isCompositionKey(event)) return;
     if (event.key !== "Escape") return;
-    if (panel.hidden) return;
+    if (panel.hidden || !escapeIsFor(panel, event)) return;
     event.preventDefault();
     close();
     deps.onDismiss();

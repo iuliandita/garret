@@ -13,7 +13,7 @@
 // pair would show a note a second's worth of typing out of date, and clicking it
 // would take the writer to the wrong words - which is the whole failure this
 // feature exists not to have.
-import { formatNumber, plural, t } from "./i18n";
+import { formatDate, formatNumber, plural, t } from "./i18n";
 import { createIcon } from "./icons";
 import { createPanelShell } from "./panel-shell";
 import { type CommentAnchor, type CommentRow, isOrphaned } from "./comments";
@@ -37,7 +37,7 @@ export function formatWhen(createdAt: number, now: number): string {
   if (diff < 90 * MINUTE) return plural("comments.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("comments.when.hours", Math.round(diff / HOUR));
   if (diff < 6 * DAY) return plural("comments.when.days", Math.round(diff / DAY));
-  return new Date(createdAt).toLocaleDateString();
+  return formatDate(createdAt);
 }
 
 /** What the panel says when the passage a note was on is gone.

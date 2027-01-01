@@ -1,4 +1,4 @@
-import { formatNumber, plural, t } from "./i18n";
+import { compareText, formatNumber, plural, t } from "./i18n";
 
 export interface RelationshipEndpoint { kind: string; id: string }
 export interface RelationshipPoint extends RelationshipEndpoint { caption: string; available: boolean }
@@ -19,7 +19,7 @@ export function relationshipPoints(points: readonly RelationshipPoint[], links: 
     all.set(key, { ...endpoint, caption: previous?.caption ?? link[`${side}_caption`],
       available: (previous?.available ?? true) && link[`${side}_available`] });
   }
-  return [...all.values()].sort((a, b) => compare(a.caption, b.caption) || compare(relationshipKey(a), relationshipKey(b)));
+  return [...all.values()].sort((a, b) => compareText(a.caption, b.caption) || compare(relationshipKey(a), relationshipKey(b)));
 }
 
 export function createRelationshipView(container: HTMLElement) {

@@ -1,3 +1,4 @@
+import { compareText } from "./i18n";
 import type { LibraryBook } from "./library";
 
 export interface LibraryGroup { id: string; name: string }
@@ -62,8 +63,8 @@ export function groupsOf(books: readonly LibraryBook[], kind: "series" | "univer
   const nameCount = new Map<string, number>();
   for (const labels of byId.values()) for (const label of labels) nameCount.set(label, (nameCount.get(label) ?? 0) + 1);
   return [...byId].map(([id, labels]) => ({
-    id, labels: [...labels].sort(), sameNameId: [...labels].some((label) => (nameCount.get(label) ?? 0) > 1),
-  })).sort((a, b) => a.labels[0].localeCompare(b.labels[0]));
+    id, labels: [...labels].sort(compareText), sameNameId: [...labels].some((label) => (nameCount.get(label) ?? 0) > 1),
+  })).sort((a, b) => compareText(a.labels[0]!, b.labels[0]!));
 }
 
 export interface SummarySelection {

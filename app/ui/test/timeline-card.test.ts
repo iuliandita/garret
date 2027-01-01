@@ -275,6 +275,21 @@ describe("createTimelineCard", () => {
     expect(saved).toHaveLength(1);
   });
 
+  test("Escape in another panel leaves the form and its text alone", () => {
+    card.open(event(), tracks, rect, rect, "edit");
+    container.querySelector<HTMLTextAreaElement>("textarea")!.value = "The missing scene";
+    const other = document.createElement("div");
+    other.setAttribute("role", "dialog");
+    const query = document.createElement("input");
+    other.append(query);
+    document.body.append(other);
+    query.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(card.isOpen()).toBe(true);
+    expect(card.hasUnsaved()).toBe(true);
+    container.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(card.isOpen()).toBe(false);
+  });
+
   test("Escape drops an edited form", () => {
     typeNote("never mind");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

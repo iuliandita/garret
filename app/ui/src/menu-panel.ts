@@ -109,6 +109,9 @@ export interface MenuPanelOptions {
    *  to open that same menu reads as a re-open and closes nothing twice. */
   onClose?: () => void;
   backLabel?: () => string;
+  /** Called when an item ran and left the keyboard nowhere: closing the menu
+   *  took the focused item away and the action moved focus to nothing. */
+  returnFocus?: () => void;
 }
 
 export function createMenuPanel(opts: MenuPanelOptions): MenuPanel {
@@ -264,6 +267,7 @@ export function createMenuPanel(opts: MenuPanelOptions): MenuPanel {
         // implementation.
         close();
         spec.run();
+        if (document.activeElement === null || document.activeElement === document.body) opts.returnFocus?.();
       });
       rendered.push(element);
       children.push(element);

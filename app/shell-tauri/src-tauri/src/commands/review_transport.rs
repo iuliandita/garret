@@ -468,8 +468,8 @@ pub(crate) async fn review_export_save(
         let title = strings.t("review.transport.save");
         let label = strings.t("review.transport.filter");
         let dialog = SaveDialog {
-            title: &title,
-            filter_label: &label,
+            title,
+            filter_label: label,
             extensions: &["docx"],
             default_name: format!("{}.review.docx", super::export::export_slug(&name)),
         };

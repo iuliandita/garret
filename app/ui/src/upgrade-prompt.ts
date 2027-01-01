@@ -1,3 +1,5 @@
+import { keysStayIn } from "./modal-keys";
+
 /** App-owned consent, independent of webview JavaScript-dialog policy. */
 export function askUpgrade(message: string, cancel: string, upgrade: string): Promise<boolean> {
   const dialog = document.createElement("dialog");
@@ -16,8 +18,9 @@ export function askUpgrade(message: string, cancel: string, upgrade: string): Pr
   actions.append(no, yes);
   dialog.append(explanation, actions);
   document.body.append(dialog);
+  const releaseKeys = keysStayIn(dialog);
   return new Promise(resolve => {
-    const finish = (answer: boolean): void => { dialog.close(); dialog.remove(); resolve(answer); };
+    const finish = (answer: boolean): void => { dialog.close(); releaseKeys(); dialog.remove(); resolve(answer); };
     no.addEventListener("click", () => finish(false));
     yes.addEventListener("click", () => finish(true));
     dialog.addEventListener("cancel", event => { event.preventDefault(); finish(false); });
