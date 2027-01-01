@@ -15,38 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6e225bf35a138dc9dd50f085e54e31d17ea99b00efe7a4a857b77ce5ce3f0dd3"
+        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "no stored format changes",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "86208976daf7561e5690b037352e34d5f52480a422c6f11c9b009eb3ce0cbde3"
+      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
+      "source_sha256": "e241f442ca599be6582b74aafed7296d571b5e6cf013f183444ec7bdabd2dd1b"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "source_sha256": "c7c89efebccef5c892ed764cfb1bb80951d6c8819fca957f5e27266038adf89c"
+      "docs": {
+        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
+      },
+      "migration": "no stored format changes",
+      "no_impact": "",
+      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
+      "source_sha256": "f1126d36b7edfd0d0c76b2299c73947e2d76a6f0c6355ff132aaac0bbbacb138"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6e225bf35a138dc9dd50f085e54e31d17ea99b00efe7a4a857b77ce5ce3f0dd3"
+        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "no stored format changes",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
+      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
       "source_sha256": "08fc8f93c1a8a64fee20e1bde27fc0b6c3a0e350ab57783d0c43fc23ec933720"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
-      "source_sha256": "5640786db094f115dd046550746c29b44f62fccfa93498a9a5e4b81b3dd50191"
+      "docs": {
+        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
+      },
+      "migration": "no stored format changes",
+      "no_impact": "",
+      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
+      "source_sha256": "db42e124d75bed57d6bfb11ac65400a26a990321f5748374c7ac89e8a8f72f81"
     },
     "native-packaging": {
       "breaking": "none",
@@ -61,21 +65,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6e225bf35a138dc9dd50f085e54e31d17ea99b00efe7a4a857b77ce5ce3f0dd3"
+        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "no stored format changes",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "c06fe20221e8b50c7413035155d5708e057108b4a4d7207a9a871e67f6d8e54d"
+      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
+      "source_sha256": "4afd02904e380c0a5708c5752d9f419bf38cda409a9833d287a150bad7f0c67d"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6e225bf35a138dc9dd50f085e54e31d17ea99b00efe7a4a857b77ce5ce3f0dd3"
+        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "no stored format changes",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
+      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
       "source_sha256": "ffc19e71259f78883455ff12d25ec5a105ce76fea679b32dc80c69ace53568da"
     }
   },
