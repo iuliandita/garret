@@ -126,6 +126,10 @@ export interface TimelineMountDeps {
 
 export interface TimelineMount {
   destroy(): void;
+  /** Saves an event that is being edited. False when it cannot be saved as it
+   *  stands; the form is still open then. */
+  commit(): boolean;
+  hasUnsaved(): boolean;
   setEditable(editable: boolean): void;
   focus(): void;
   setBody(body: string): void;
@@ -336,6 +340,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       }));
       doEntry(steps);
     },
+    canSave: () => timeline !== null && editable && deps.canEdit?.() !== false,
     onDelete(eventId) {
       doEntry([{ kind: "remove", entity: "event", id: eventId }]);
     },
@@ -838,9 +843,16 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
   function openCard(ev: TimelineEvent, mode: "read" | "edit", anchorEl: HTMLElement): void {
     if (timeline === null) return;
-    const anchor = anchorEl.getBoundingClientRect();
+    // The click that opens this card can have saved the one before it, which
+    // replaces the lanes: the event and the button are looked up again.
+    const now = timeline.events.find((event) => event.id === ev.id);
+    if (now === undefined) return;
+    const button = anchorEl.isConnected ? anchorEl
+      : [...lanes.querySelectorAll<HTMLElement>(".tl-event")].find((el) =>
+        el.dataset.eventId === ev.id && el.dataset.trackId === anchorEl.dataset.trackId && el.dataset.branchId === anchorEl.dataset.branchId);
+    const anchor = (button ?? lanes).getBoundingClientRect();
     const pane = container.getBoundingClientRect();
-    card.open(ev, timeline.tracks, anchor, pane, mode);
+    card.open(now, timeline.tracks, anchor, pane, mode);
   }
 
   /** `deps.cast()`, resolved live -- a cast track's lane header (design
@@ -1770,6 +1782,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (event.key === "Delete") {
       if (current === null) return;
       event.preventDefault();
+      // A held key is one press. Focus moves on after a removal, so its repeats
+      // would arm and remove the next event too.
+      if (event.repeat) return;
       if (armedDeleteId === current.event.id) {
         doEntry([{ kind: "remove", entity: "event", id: current.event.id }]);
         armedDeleteId = null;
@@ -1870,14 +1885,16 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       container.classList.remove("timeline-open");
       root.remove();
     },
+    commit: () => card.commit(),
+    hasUnsaved: () => card.hasUnsaved(),
     setEditable(value) {
       editable = value;
+      card.setEditable(value);
       for (const button of toolbar.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !value;
       emptyAddTrack.disabled = !value;
       lanes.inert = !value;
       if (!value) {
         endDrag(false);
-        card.close();
         scalePanel.close();
         closeBranchForm();
         trackKindMenu.close();
@@ -1902,7 +1919,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         return;
       }
       endDrag(false);
-      card.close();
+      card.eventsReplaced(next.events);
       scalePanel.close();
       closeBranchForm();
       timeline = next;

@@ -1301,6 +1301,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     openDocument = async (itemId: string): Promise<void> => {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return;
       if (undoInFlight || sourceCommandInFlight || historyOperationInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || projectLeaving) return;
+      if (timelineMount?.commit() === false) return;
       if (outlineView?.mode() !== "manuscript" && isOpenableType(latestItems.find((item) => item.id === itemId)?.type ?? "")) {
         showManuscript();
       }
@@ -2595,6 +2596,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     return [
       { name: t("planning.heading"), unsaved: revisionPanel?.hasUnsaved(), open: () => revisionPanel?.open() },
       { name: t("cast.heading"), unsaved: castPanel?.hasUnsaved(), open: () => void castPanel?.open().catch(() => undefined) },
+      { name: t("timeline.untitled"), unsaved: timelineMount?.hasUnsaved(), open: () => undefined },
       { name: t("comments.heading"), unsaved: comments?.hasUnsaved(), open: () => void comments?.open("list").catch(() => undefined) },
     ].filter((panel) => panel.unsaved === true);
   }
@@ -2602,7 +2604,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Once the writer has answered, nothing more may be typed there: the last
    *  writes are still running and the answer covered only what was there. */
   function setPanelsInert(inert: boolean): void {
-    for (const id of ["state-panel", "cast-panel", "comments-panel"]) {
+    for (const id of ["state-panel", "cast-panel", "comments-panel", "timeline-card"]) {
       document.getElementById(id)?.toggleAttribute("inert", inert);
     }
   }
@@ -3333,6 +3335,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
+      timelineMount?.commit();
       projectLeaving = true;
       editor.setEditable(false);
       setPanelsInert(true);

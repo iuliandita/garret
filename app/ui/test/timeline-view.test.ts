@@ -453,6 +453,43 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("holding Delete removes nothing more", () => {
+    const at = (id: string, day: number): Record<string, unknown> =>
+      ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m, dirty } = mount(baseBody({ events: [at("v1", 0), at("v2", 50), at("v3", 100)] }));
+    container.querySelector<HTMLButtonElement>(".tl-event")!.focus();
+    const press = (repeat: boolean): void =>
+      void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, repeat }));
+    press(false);
+    for (let i = 0; i < 5; i++) press(true);
+    expect(dirty).toEqual([]);
+    press(false);
+    for (let i = 0; i < 5; i++) press(true);
+    expect(JSON.parse(dirty.at(-1)!).events).toHaveLength(2);
+    expect(container.querySelector(".tl-event[data-armed]")).toBeNull();
+    m.destroy();
+  });
+
+  test("clicking another event saves the edited one and opens the other as it is now", () => {
+    const at = (id: string, day: number): Record<string, unknown> =>
+      ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m, dirty } = mount(baseBody({ events: [at("v1", 0), at("v2", 100)] }));
+    const button = (id: string): HTMLButtonElement => container.querySelector(`.tl-event[data-event-id=${id}]`)!;
+    const card = document.getElementById("timeline-card")!;
+    const edit = (): void => [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    button("v1").click();
+    edit();
+    card.querySelector("textarea")!.value = "typed";
+    button("v2").click();
+    expect(JSON.parse(dirty.at(-1)!).events[0].note).toBe("typed");
+    expect(card.querySelector("h2")!.textContent).toBe("v2");
+    edit();
+    card.querySelector("textarea")!.value = "second";
+    button("v2").click();
+    expect(card.textContent).toContain("second");
+    m.destroy();
+  });
+
   test("deleting the last event returns focus to the programmatically focusable lanes", () => {
     const { mount: m } = mount(baseBody());
     container.querySelector<HTMLButtonElement>(".tl-event")!.focus();

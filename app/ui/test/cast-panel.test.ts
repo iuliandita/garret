@@ -726,6 +726,28 @@ describe("the cast panel", () => {
     expect(el("cast-detail").hidden).toBe(true);
   });
 
+  test("removing an entry saves what was typed first, and stops when that fails", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "A singer" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    el<HTMLTextAreaElement>("cast-summary").value = "A singer who lost her voice";
+    const remove = (): void => { for (let i = 0; i < 2; i++) el<HTMLButtonElement>("cast-remove").click(); };
+    r.fail.save = true;
+    remove();
+    await settle();
+    expect(r.removes).toEqual([]);
+    expect(r.notices).toHaveLength(1);
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("A singer who lost her voice");
+
+    r.fail.save = false;
+    remove();
+    await settle();
+    expect(r.removes).toEqual(["a"]);
+    expect(r.deleted[0]!.summary).toBe("A singer who lost her voice");
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
   test("a removed entry remains available by id and restores its complete record", async () => {
     const original = member({ id: "a", name: "Ilse", summary: "A singer", fields: [{ label: "voice", value: "alto" }], aliases: ["Ils"], picture_path: "face.png" });
     const r = rig([original]);

@@ -4164,6 +4164,45 @@ describe("mountProject: a timeline opens in the editor pane", () => {
     events: [],
   });
 
+  test("an edited event is saved before the page moves on, and leaving asks about one that cannot be", async () => {
+    shell();
+    const h = host({ items: withTimeline(), bodies: { "scene-0": body("Arrival."), "timeline-0": JSON.stringify({
+      ...JSON.parse(TIMELINE_BODY),
+      events: [{ id: "v1", title: "Arrival", at: 1, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" }],
+    }) } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    await settle(); await settle();
+    const go = async (id: string): Promise<void> => {
+      document.querySelector<HTMLElement>(`[data-item-id="${id}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await settle(); await settle();
+    };
+    const note = (text: string): void => {
+      document.querySelector<HTMLButtonElement>(".tl-event")!.click();
+      [...document.querySelectorAll<HTMLButtonElement>("#timeline-card button")].find((b) => b.textContent === "Edit")!.click();
+      document.querySelector<HTMLTextAreaElement>("#timeline-card textarea")!.value = text;
+    };
+    try {
+      await go("timeline-0");
+      note("before leaving");
+      expect(mounted.reviewPending()).toBe(true);
+      expect(await mounted.prepareToLeave()).toBe(true);
+      await mounted.flusher!.drain();
+      expect(h.flushed().at(-1)?.body).toContain("before leaving");
+      mounted.cancelLeave();
+
+      note("no track");
+      document.querySelector<HTMLInputElement>("#timeline-card [data-track-id]")!.checked = false;
+      await go("scene-0");
+      expect(mounted.session?.activeDocId()).toBe("timeline-0");
+      const staying = mounted.prepareToLeave();
+      expect(document.querySelector("dialog.upgrade-prompt p")!.textContent).toContain("Timeline");
+      document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[0]!.click();
+      expect(await staying).toBe(false);
+      expect(document.querySelector<HTMLTextAreaElement>("#timeline-card textarea")!.value).toBe("no track");
+      expect(document.getElementById("timeline-card")!.inert).toBe(false);
+    } finally { mounted.destroy(); }
+  });
+
   test("clicking the timeline switches to it, hides the prose view, and mounts the lanes", async () => {
     shell();
     const h = host({

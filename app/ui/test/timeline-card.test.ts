@@ -1,6 +1,7 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createTimelineCard, type TimelineCard, type TimelineCardDeps } from "../src/timeline-card";
+import type { CastMemberRow } from "../src/cast-panel";
 import type { TimelineEvent, TimelineTrack } from "../src/timeline-model";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
@@ -30,8 +31,12 @@ describe("createTimelineCard", () => {
   let opened: string[];
   let dismissed: number;
   let card: TimelineCard;
+  let offered: CastMemberRow[];
+  let canSave: boolean;
 
   beforeEach(() => {
+    offered = [];
+    canSave = true;
     container = document.createElement("div");
     document.body.append(container);
     saved = [];
@@ -40,7 +45,8 @@ describe("createTimelineCard", () => {
     dismissed = 0;
     const deps: TimelineCardDeps = {
       container,
-      cast: () => [],
+      cast: () => offered,
+      canSave: () => canSave,
       items: () => [
         { id: "ch-1", title: "Chapter", type: "chapter" },
         { id: "it-1", title: "Chapter One", type: "scene" },
@@ -105,25 +111,27 @@ describe("createTimelineCard", () => {
   });
 
   test("an event cannot be saved without a track", () => {
-    card.open(event(), tracks, rect, rect, "edit");
+    card.open(event(), [...tracks, { id: "t2", name: "Odile", kind: "thread", colour: 2 }], rect, rect, "edit");
     const el = container.querySelector<HTMLElement>("#timeline-card")!;
     const save = [...el.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
-    const box = el.querySelector<HTMLInputElement>("[data-track-id]")!;
-    box.checked = false;
+    const box = el.querySelector<HTMLInputElement>("[data-track-id=t2]")!;
+    el.querySelector<HTMLInputElement>("[data-track-id=t1]")!.checked = false;
     save.click();
     expect(saved).toEqual([]);
     expect(card.isOpen()).toBe(true);
     expect(el.querySelector<HTMLElement>("[role=alert]")!.hidden).toBe(false);
     box.checked = true;
     save.click();
-    expect(saved[0]!.patch.tracks).toEqual(["t1"]);
+    expect(saved[0]!.patch.tracks).toEqual(["t2"]);
   });
 
   test("saving keeps the link to a character who is not on offer", () => {
+    offered = [{ id: "c1", kind: "character", name: "Odile", summary: "", fields: [], aliases: [], picture_path: null }];
     card.open(event({ cast: ["deleted"] }), tracks, rect, rect, "edit");
     const el = container.querySelector<HTMLElement>("#timeline-card")!;
+    el.querySelector<HTMLInputElement>("[data-cast-id=c1]")!.checked = true;
     [...el.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
-    expect(saved[0]!.patch.cast).toEqual(["deleted"]);
+    expect(saved[0]!.patch).toEqual({ cast: ["deleted", "c1"] });
   });
 
   test("the scene field offers only what can be opened", () => {
@@ -246,6 +254,64 @@ describe("createTimelineCard", () => {
   test("a click outside the card closes it", () => {
     card.open(event(), tracks, rect, rect, "read");
     document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(card.isOpen()).toBe(false);
+  });
+
+  const panel = (): HTMLElement => container.querySelector<HTMLElement>("#timeline-card")!;
+  const typeNote = (text: string): void => {
+    card.open(event(), tracks, rect, rect, "edit");
+    panel().querySelector("textarea")!.value = text;
+  };
+  const clickAway = (): void => void document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+  test("a click outside an edited form saves what changed", () => {
+    typeNote("She finds the letter");
+    clickAway();
+    expect(saved).toEqual([{ id: "v1", patch: { note: "She finds the letter" } }]);
+    expect(card.isOpen()).toBe(false);
+
+    card.open(event(), tracks, rect, rect, "edit");
+    clickAway();
+    expect(saved).toHaveLength(1);
+  });
+
+  test("Escape drops an edited form", () => {
+    typeNote("never mind");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(card.isOpen()).toBe(false);
+    expect(saved).toEqual([]);
+  });
+
+  test("an edited form that cannot be saved stays, also when another event is opened", () => {
+    typeNote("keep me");
+    panel().querySelector<HTMLInputElement>("[data-track-id]")!.checked = false;
+    clickAway();
+    card.open(event({ id: "v2", title: "Another" }), tracks, rect, rect, "read");
+    expect(panel().querySelector("textarea")!.value).toBe("keep me");
+    expect(panel().querySelector<HTMLElement>("[role=alert]")!.hidden).toBe(false);
+    expect(card.hasUnsaved()).toBe(true);
+    expect(saved).toEqual([]);
+  });
+
+  test("an edited form outlasts a pause and a replaced document", () => {
+    typeNote("keep me");
+    canSave = false;
+    card.setEditable(false);
+    clickAway();
+    expect(card.isOpen()).toBe(true);
+    expect(panel().inert).toBe(true);
+    card.eventsReplaced([event({ title: "Restored" })]);
+    canSave = true;
+    card.setEditable(true);
+    expect(panel().inert).toBe(false);
+    expect(card.commit()).toBe(true);
+    expect(saved).toEqual([{ id: "v1", patch: { note: "keep me" } }]);
+
+    card.open(event(), tracks, rect, rect, "read");
+    card.setEditable(false);
+    expect(card.isOpen()).toBe(false);
+    typeNote("its event is gone");
+    card.eventsReplaced([]);
     expect(card.isOpen()).toBe(false);
   });
 

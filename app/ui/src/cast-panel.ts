@@ -1198,11 +1198,31 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     }
     disarm();
     const gone = members.find((m) => m.id === id);
+    const typed = unsavedDraft(id);
     generation += 1;
     const mine = generation;
-    void deps
-      .remove(id)
-      .then(async () => {
+    void (async (): Promise<boolean> => {
+      // Deleted entries can be restored, and a restore brings back what the
+      // store holds. What was typed since goes there first.
+      if (typed === undefined || (gone !== undefined && sameDraft(typed, draftOf(gone)))) return true;
+      saving.set(id, (saving.get(id) ?? 0) + 1);
+      try {
+        const saved = await deps.save(id, typed.kind, typed.name, typed.summary, typed.fields, typed.aliases);
+        if (mine > (landed.get(id) ?? 0)) {
+          landed.set(id, mine);
+          members = members.map((m) => (m.id === id ? saved : m));
+        }
+        return true;
+      } catch (err: unknown) {
+        if (!destroyed && mine === generation) deps.onNotice(aliasRefusal(err) ?? t("cast.error.save", { error: String(err) }));
+        return false;
+      } finally {
+        saveEnded(id);
+      }
+    })()
+      .then((kept) => (kept ? deps.remove(id).then(() => true) : false))
+      .then(async (removed) => {
+        if (!removed) return;
         if (destroyed || mine !== generation) return;
         drafts.delete(id);
         clearSelection();
