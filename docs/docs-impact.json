@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
-      "source_sha256": "17451ee5f706d3fb72f3996d40f504c8cf914739e538992cb1f23f5bbd4201df"
+      "docs": {},
+      "migration": "",
+      "no_impact": "a pen name form and a comment box keep unsaved text; the pen name form has a cancel button",
+      "note": "a pen name form and a comment box keep unsaved text; the pen name form has a cancel button",
+      "source_sha256": "2bcd17516db28da3a7328cba5d5aad605336ba6e587841a530b40f7856c5e88e"
     },
     "encryption": {
       "breaking": "none",

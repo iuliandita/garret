@@ -559,9 +559,20 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     }
   }
 
+  const hasUnsaved = (): boolean => composeField.value.trim() !== "" && editing?.body !== composeField.value;
+
+  /** There is one field, so what is typed in it stays until it is dealt with. */
+  function holdsDraft(): boolean {
+    if (!hasUnsaved()) return false;
+    deps.onNotice(t("comments.compose.unsaved-first"));
+    composeField.focus();
+    return true;
+  }
+
   function beginEdit(id: number): void {
     const row = rows.find((r) => r.id === id);
     if (row === undefined) return;
+    if (holdsDraft()) return;
     editing = { id, itemId: row.item_id, body: row.body, createdAt: row.created_at };
     composeField.value = row.body;
     paintCompose();
@@ -646,8 +657,9 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       // BEFORE the panel is shown, and before focus moves: opening the panel is
       // what takes focus out of the editor, and a selection read afterwards is a
       // selection nobody made.
-      if (mode === "compose") {
-        editing = null;
+      const rewriting = mode === "compose" && editing !== null && hasUnsaved();
+      if (mode === "compose" && !rewriting) {
+        if (editing !== null) cancelEdit();
         const range = deps.selectionRange();
         setTarget(range.from < range.to
           ? { itemId: deps.activeDocId(), range: deps.track(range.from, range.to) }
@@ -655,11 +667,12 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       }
       setOpen(true);
       paintCompose();
-      if (mode === "compose") composeField.focus();
+      if (rewriting) holdsDraft();
+      else if (mode === "compose") composeField.focus();
       else panel.focus();
       await refresh();
       if (destroyed) return;
-      if (mode === "compose" && composeTarget === null) {
+      if (mode === "compose" && !rewriting && composeTarget === null) {
         // SAID, not a field that silently does nothing. The recorded defect is
         // exactly this shape: Edit > Replace… landed the caret in a field whose
         // handler returned on an empty query.
@@ -678,8 +691,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     isOpen(): boolean {
       return !panel.hidden;
     },
-    hasUnsaved: () => composeField.value.trim() !== "" &&
-      editing?.body !== composeField.value,
+    hasUnsaved,
     destroy(): void {
       destroyed = true;
       setTarget(null);
