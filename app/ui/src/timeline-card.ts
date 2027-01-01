@@ -363,6 +363,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     const pickScene = (item: QuickOpenItem): void => {
       sceneChoice = item.id;
       sceneInput.value = item.title;
+      sceneShown = [];
       sceneResults.replaceChildren();
       sceneInput.removeAttribute("aria-activedescendant");
     };

@@ -769,9 +769,12 @@ async function main(): Promise<void> {
         initialMarkCastNames: markCastNames,
         persistMarkCastNames: async (on) => {
           await invoke("settings_set_mark_cast_names", { mark: on });
-          markCastNames = on;
         },
-        onMarkCastNames: (on) => current.setMarkCastNames(on),
+        // For this window whether or not the file takes it.
+        onMarkCastNames: (on) => {
+          markCastNames = on;
+          current.setMarkCastNames(on);
+        },
         initialLibrarySummary: window.__appLibrarySummary !== false,
         persistLibrarySummary: async (on) => {
           await invoke("settings_set_library_summary", { show: on });

@@ -604,6 +604,49 @@ describe("mountTimeline", () => {
     } finally { m.destroy(); }
   });
 
+  test("an edited scale is unsaved work, and committing it saves it", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    try {
+      container.querySelector<HTMLButtonElement>("#timeline-toolbar button")!.click();
+      expect([m.hasUnsaved(), m.commit()]).toEqual([false, true]);
+      const input = document.querySelector<HTMLInputElement>("#timeline-scale-panel input")!;
+      input.value = "hour"; input.dispatchEvent(new Event("input"));
+      expect([m.hasUnsaved(), dirty.length]).toEqual([true, 0]);
+      expect([m.commit(), m.hasUnsaved(), JSON.parse(dirty.at(-1)!).scale.unit]).toEqual([true, false, "hour"]);
+    } finally { m.destroy(); }
+  });
+
+  test("a readable timeline put in place of a newer one takes its warning away", () => {
+    const { mount: m } = mount(baseBody({ version: 99 }));
+    try {
+      const notice = container.querySelector<HTMLElement>("#timeline-notice")!;
+      const toolbar = container.querySelector<HTMLElement>("#timeline-toolbar")!;
+      expect([notice.hidden, toolbar.hidden]).toEqual([false, true]);
+      m.setBody(baseBody());
+      expect([notice.hidden, toolbar.hidden, container.querySelectorAll(".tl-event").length]).toEqual([true, false, 1]);
+    } finally { m.destroy(); }
+  });
+
+  test("the arrows pass over a track with nothing on it", () => {
+    const track = (id: string) => ({ id, name: id, kind: "thread", colour: 1 });
+    const event = (id: string, on: string) => ({ id, title: id, at: 10, until: null, tracks: [on], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m } = mount(baseBody({ tracks: ["t1", "t2", "t3", "t4"].map(track), events: [event("v1", "t1"), event("v2", "t4")] }));
+    try {
+      const root = container.querySelector<HTMLElement>("#timeline-view")!;
+      const at = () => document.activeElement!.outerHTML;
+      const go = (key: string) => root.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      container.querySelector<HTMLButtonElement>(".tl-event")!.focus();
+      const first = at();
+      go("ArrowDown");
+      const second = at();
+      expect(second).toContain("v2");
+      go("ArrowDown");
+      expect(at()).toBe(second);
+      go("ArrowUp");
+      expect(at()).toBe(first);
+    } finally { m.destroy(); }
+  });
+
   test("replacing a timeline retires the old body's undo and floating forms", () => {
     const { mount: m, dirty } = mount(baseBody({ tracks: [], events: [] }));
     try {

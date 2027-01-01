@@ -934,3 +934,16 @@ SQLite WAL and shared-memory files inherit the book database's permissions.
 Existing file and directory permissions are preserved; this does not change
 permissions on older installations. Exports saved to user-chosen destinations
 keep their ordinary permissions. Windows behavior is unchanged.
+
+A book whose file or disk cannot be written is refused when it is opened, with
+a message that says so, instead of opening and then failing to save. It is not
+upgraded and no copy is made beside it. Exporting and checking such a book from
+the command line still works. When the book opened last cannot be found, for
+example because its drive is not connected, garret says so and offers the
+Library; it no longer opens another book and remembers that one instead. Entries
+in `settings.json` that a newer version added are kept when this version changes
+a setting. The copy made before an upgrade shortens a very long book name.
+
+An edited timeline scale is saved when the writer clicks elsewhere or leaves the
+timeline, as an edited event already was; Escape and Cancel still drop it. Each
+number in it has to be a whole number.

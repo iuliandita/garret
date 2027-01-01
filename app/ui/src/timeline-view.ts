@@ -127,7 +127,7 @@ export interface TimelineMountDeps {
 
 export interface TimelineMount {
   destroy(): void;
-  /** Saves an event that is being edited. False when it cannot be saved as it
+  /** Saves an event or a scale that is being edited. False when it cannot be saved as it
    *  stands; the form is still open then. */
   commit(): boolean;
   hasUnsaved(): boolean;
@@ -357,7 +357,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   const scalePanel = createTimelineScalePanel({
     container: document.body,
     onSave(scale) {
-      if (timeline === null || !editable || deps.canEdit?.() === false) return;
+      if (timeline === null || !editable || deps.canEdit?.() === false) return false;
       // Eras minted here, at APPLY time, rather than by the panel: the panel
       // is pure UI and never reads the document's id space
       // (`mintId`'s own convention -- ids are minted from the WHOLE document,
@@ -376,6 +376,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       // undoable act; the scale is edited as a whole document instead.
       timeline = { ...timeline, scale: { ...scale, eras } };
       flushAndRender();
+      return true;
     },
     onDismiss() {
       lanes.focus();
@@ -1851,13 +1852,15 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      const nextLane = roving.laneIndex + step;
       const branch = timeline.branches.find((b) => b.id === roving.branchId);
       const tracks = branch === undefined ? timeline.tracks.map((tr) => tr.id) : branchTracks(timeline, branch);
-      const trackId = tracks[nextLane];
-      if (trackId === undefined) return;
-      const items = rovingItemsOnLane(roving.branchId, trackId);
-      if (items.length === 0) return;
+      // Past any track with nothing on it.
+      let items: RovingItem[] = [];
+      for (let lane = roving.laneIndex + step; items.length === 0; lane += step) {
+        const trackId = tracks[lane];
+        if (trackId === undefined) return;
+        items = rovingItemsOnLane(roving.branchId, trackId);
+      }
       let nearest = items[0]!;
       let best = Math.abs(nearest.leftPx - roving.leftPx);
       for (const it of items) {
@@ -1914,8 +1917,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       container.classList.remove("timeline-open");
       root.remove();
     },
-    commit: () => card.commit(),
-    hasUnsaved: () => card.hasUnsaved(),
+    commit: () => card.commit() && scalePanel.commit(),
+    hasUnsaved: () => card.hasUnsaved() || scalePanel.hasUnsaved(),
     setEditable(value) {
       editable = value;
       for (const button of toolbar.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !value;
@@ -1952,6 +1955,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       scalePanel.close();
       closeBranchForm();
       timeline = next;
+      // It may stand in for one this version could not show.
+      notice.hidden = true;
+      toolbar.hidden = false;
       undoStack = [];
       redoStack = [];
       render();

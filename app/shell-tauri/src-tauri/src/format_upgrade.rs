@@ -17,10 +17,16 @@ pub(crate) fn retain(path: &Path, target: i64, consent: bool) -> Result<Option<P
     if !consent {
         return Err("format_upgrade_required".into());
     }
-    let name = path
+    Store::require_writable(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut name = path
         .file_stem()
         .ok_or("book has no filename")?
-        .to_string_lossy();
+        .to_string_lossy()
+        .into_owned();
+    // File systems stop at 255 bytes, and the copy's own name needs room.
+    while name.len() > 120 {
+        name.pop();
+    }
     let copy = path.with_file_name(format!(
         "{name}.before-format-{target}-{}.point",
         uuid::Uuid::now_v7()
@@ -75,6 +81,18 @@ mod tests {
         );
         assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(names(), entries);
+    }
+
+    #[test]
+    fn a_long_book_name_still_gets_its_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        // Two bytes a letter, and one byte before them, so that the limit falls
+        // inside a letter.
+        let path = dir.path().join(format!("a{}.db", "\u{fc}".repeat(120)));
+        book(&path);
+        let copy = retain(&path, 18, true).unwrap().unwrap();
+        backup_bundle::verify(&copy).unwrap();
+        assert!(copy.file_name().unwrap().to_string_lossy().starts_with("a\u{fc}\u{fc}"));
     }
 
     #[test]

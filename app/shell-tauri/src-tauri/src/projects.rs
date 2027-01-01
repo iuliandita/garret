@@ -2301,6 +2301,9 @@ pub struct Settings {
     /// here.
     #[serde(default, deserialize_with = "lenient_text")]
     pub home_identity: Option<String>,
+    /// What a newer version keeps here. Written back as it was read.
+    #[serde(flatten)]
+    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 /// A value of the wrong type, or a blank one, costs its own field and no other.
@@ -2341,6 +2344,7 @@ impl Default for Settings {
             start: Start::default(),
             recent: Vec::new(),
             home_identity: None,
+            unknown: serde_json::Map::new(),
         }
     }
 }
@@ -3099,6 +3103,20 @@ mod tests {
         let control = home.path().join("control");
         fs::create_dir(&control).unwrap();
         assert_eq!(fs::metadata(external).unwrap().permissions().mode(), fs::metadata(control).unwrap().permissions().mode());
+    }
+
+    #[test]
+    fn what_a_newer_version_keeps_in_the_settings_survives_a_change_here() {
+        let home = tempdir().unwrap();
+        update_settings(home.path(), |s| s.theme = Theme::Dark).unwrap();
+        let path = settings_path(home.path());
+        let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        raw["later_choice"] = serde_json::json!({ "on": true, "names": ["a", "b"] });
+        fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+        update_settings(home.path(), |s| s.theme = Theme::Light).unwrap();
+        raw["theme"] = serde_json::json!("light");
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(after, raw);
     }
 
     #[cfg(unix)]
@@ -4705,6 +4723,7 @@ mod tests {
                     opened_at: 42,
                 }],
                 home_identity: Some("i1".into()),
+                unknown: serde_json::Map::new(),
             },
         )
         .unwrap();
@@ -5126,6 +5145,7 @@ mod tests {
                 opened_at: 1,
             }],
             home_identity: None,
+            unknown: serde_json::Map::new(),
         };
         let contracted = s.contracted(home.path());
         let body = serde_json::to_string(&contracted).unwrap();

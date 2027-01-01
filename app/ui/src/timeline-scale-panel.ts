@@ -25,13 +25,18 @@ import { monthTableValid, type TimelineCalendar, type TimelineEra, type Timeline
 export interface TimelineScalePanelDeps {
   /** `<body>`, or a test's stand-in. */
   container: HTMLElement;
-  onSave(scale: TimelineScale): void;
+  /** False refuses it, and the form stays open. */
+  onSave(scale: TimelineScale): boolean | void;
   onDismiss(): void;
 }
 
 export interface TimelineScalePanel {
   open(scale: TimelineScale, anchor: Rect, pane: Rect): void;
   close(): void;
+  /** Saves and closes an edited form. False when it could not be saved: the
+   *  form is still there with what the writer typed. */
+  commit(): boolean;
+  hasUnsaved(): boolean;
   isOpen(): boolean;
   destroy(): void;
 }
@@ -56,6 +61,25 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
   let eras: TimelineEra[] = [];
   let calendarOn = false;
   let error: string | null = null;
+  // What a number field holds while it is not a whole number, by the month or
+  // era it belongs to, so that a repaint does not put the last good one back.
+  const badNumbers = new Map<object, Record<string, string>>();
+  const epoch = {};
+  const numberInput = (owner: object, key: string, value: number, set: (value: number) => void): HTMLInputElement => {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.step = "1";
+    input.value = badNumbers.get(owner)?.[key] ?? String(value);
+    input.addEventListener("input", () => {
+      const { [key]: _, ...others } = badNumbers.get(owner) ?? {};
+      const typed = wholeNumber(input);
+      if (typed === null) others[key] = input.value;
+      else set(typed);
+      if (Object.keys(others).length === 0) badNumbers.delete(owner);
+      else badNumbers.set(owner, others);
+    });
+    return input;
+  };
   const errorEl = document.createElement("p");
   errorEl.id = "timeline-scale-error";
 
@@ -108,6 +132,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
     calendarToggle.addEventListener("click", () => {
       calendarOn = !calendarOn;
       render(anchor, pane);
+      panel.querySelector<HTMLElement>("#timeline-scale-calendar-toggle")?.focus();
     });
     form.append(calendarToggle);
 
@@ -129,15 +154,8 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
         nameInput.value = m.name;
         nameInput.addEventListener("input", () => (months[i]!.name = nameInput.value));
 
-        const daysInput = document.createElement("input");
-        daysInput.type = "number";
-        daysInput.step = "1";
+        const daysInput = numberInput(m, "days", m.days, (days) => (m.days = days));
         daysInput.setAttribute("aria-label", t("timeline.scale.month.days"));
-        daysInput.value = String(m.days);
-        daysInput.addEventListener("input", () => {
-          const n = Number.parseInt(daysInput.value, 10);
-          months[i]!.days = Number.isFinite(n) ? n : m.days;
-        });
 
         const seasonInput = document.createElement("input");
         seasonInput.type = "text";
@@ -156,16 +174,21 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
           if (target < 0 || target >= months.length) return;
           const [moved] = months.splice(i, 1);
           months.splice(target, 0, moved!);
+          const column = fields.indexOf(event.currentTarget as HTMLInputElement);
           render(anchor, pane);
+          rowFields(".timeline-scale-month-row", target)[column]?.focus();
         };
-        for (const el of [nameInput, daysInput, seasonInput]) el.addEventListener("keydown", onRowKeyDown);
+        const fields = [nameInput, daysInput, seasonInput];
+        for (const el of fields) el.addEventListener("keydown", onRowKeyDown);
 
         const removeBtn = document.createElement("button");
         removeBtn.type = "button";
         removeBtn.textContent = t("timeline.scale.month.remove");
         removeBtn.addEventListener("click", () => {
           months.splice(i, 1);
+          badNumbers.delete(m);
           render(anchor, pane);
+          focusAfterRemoval("#timeline-scale-months", i);
         });
 
         row.append(nameInput, daysInput, seasonInput, removeBtn);
@@ -178,6 +201,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
       addMonthBtn.addEventListener("click", () => {
         months.push({ name: "", days: 30, season: "" });
         render(anchor, pane);
+        rowFields(".timeline-scale-month-row", months.length - 1)[0]?.focus();
       });
       monthsFieldset.append(addMonthBtn);
       form.append(monthsFieldset);
@@ -193,14 +217,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
 
       const epochLabel = document.createElement("label");
       epochLabel.textContent = t("timeline.scale.field.epoch-year");
-      const epochInput = document.createElement("input");
-      epochInput.type = "number";
-      epochInput.step = "1";
-      epochInput.value = String(pendingEpochYear);
-      epochInput.addEventListener("input", () => {
-        const n = Number.parseInt(epochInput.value, 10);
-        if (Number.isFinite(n)) pendingEpochYear = n;
-      });
+      const epochInput = numberInput(epoch, "year", pendingEpochYear, (year) => (pendingEpochYear = year));
       epochLabel.append(epochInput);
       form.append(epochLabel);
     }
@@ -221,25 +238,11 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
       nameInput.value = e.name;
       nameInput.addEventListener("input", () => (eras[i]!.name = nameInput.value));
 
-      const fromInput = document.createElement("input");
-      fromInput.type = "number";
-      fromInput.step = "1";
+      const fromInput = numberInput(e, "from", e.from, (from) => (e.from = from));
       fromInput.setAttribute("aria-label", t("timeline.era.from"));
-      fromInput.value = String(e.from);
-      fromInput.addEventListener("input", () => {
-        const n = Number.parseInt(fromInput.value, 10);
-        eras[i]!.from = Number.isFinite(n) ? n : e.from;
-      });
 
-      const toInput = document.createElement("input");
-      toInput.type = "number";
-      toInput.step = "1";
+      const toInput = numberInput(e, "to", e.to, (to) => (e.to = to));
       toInput.setAttribute("aria-label", t("timeline.era.to"));
-      toInput.value = String(e.to);
-      toInput.addEventListener("input", () => {
-        const n = Number.parseInt(toInput.value, 10);
-        eras[i]!.to = Number.isFinite(n) ? n : e.to;
-      });
 
       const tintSelect = document.createElement("select");
       tintSelect.setAttribute("aria-label", t("timeline.era.tint"));
@@ -257,7 +260,9 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
       removeBtn.textContent = t("timeline.era.remove");
       removeBtn.addEventListener("click", () => {
         eras.splice(i, 1);
+        badNumbers.delete(e);
         render(anchor, pane);
+        focusAfterRemoval("#timeline-scale-eras", i);
       });
 
       row.append(nameInput, fromInput, toInput, tintSelect, removeBtn);
@@ -271,6 +276,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
       pendingEraCounter += 1;
       eras.push({ id: `pending-${pendingEraCounter}`, name: "", from: 0, to: 0, tint: 1 });
       render(anchor, pane);
+      rowFields(".timeline-scale-era-row", eras.length - 1)[0]?.focus();
     });
     erasFieldset.append(addEraBtn);
     form.append(erasFieldset);
@@ -284,7 +290,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.textContent = t("timeline.scale.save");
-    saveBtn.addEventListener("click", () => save(anchor, pane));
+    saveBtn.addEventListener("click", () => void save());
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.textContent = t("timeline.scale.cancel");
@@ -312,37 +318,60 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
   // whichever one was edited last.
   let pendingEraCounter = 0;
 
-  function save(anchor: Rect, pane: Rect): void {
+  // Where the form stands, and what it held, when it was opened.
+  let anchor: Rect | null = null;
+  let pane: Rect | null = null;
+  let opened = "";
+
+  // A repaint drops the focus, which a writer moving or adding rows from the
+  // keyboard is still using.
+  const rowFields = (selector: string, index: number): HTMLInputElement[] =>
+    [...(panel.querySelectorAll(selector)[index]?.querySelectorAll<HTMLInputElement>("input") ?? [])];
+  const focusAfterRemoval = (selector: string, index: number): void => {
+    // The next row's Remove, or the Add button once there is none.
+    const buttons = panel.querySelector(selector)!.querySelectorAll("button");
+    buttons[Math.min(index, buttons.length - 1)]?.focus();
+  };
+
+  const scaleNow = (): TimelineScale => ({
+    unit: pendingUnit,
+    zero: pendingZero,
+    calendar: calendarOn ? { months, yearLabel: pendingYearLabel, epochYear: pendingEpochYear } satisfies TimelineCalendar : null,
+    eras,
+  });
+  const hasUnsaved = (): boolean => !panel.hidden && (badNumbers.size > 0 || JSON.stringify(scaleNow()) !== opened);
+  const commit = (): boolean => !hasUnsaved() || save();
+
+  function save(): boolean {
+    const refuse = (message: string): false => {
+      error = message;
+      render(anchor!, pane!);
+      return false;
+    };
     // Months, years and eras all count in whole numbers.
     const wrong = [...panel.querySelectorAll<HTMLInputElement>("input[type=number]")].find((input) => wholeNumber(input) === null);
     if (wrong !== undefined) {
       errorEl.textContent = t("timeline.day.whole");
       errorEl.hidden = false;
       wrong.focus();
-      return;
+      return false;
     }
     // A MONTH TABLE WITH NO ROWS AND THE CALENDAR ON IS REFUSED AT SAVE (the
     // plan's own Decisions section), and so is any month with 0 or fewer
     // days (mutation target 3) -- `monthTableValid` is the one place both
     // rules live, shared with `calendarDate`'s own guard.
     if (calendarOn && !monthTableValid(months)) {
-      error = t("timeline.calendar.days");
-      render(anchor, pane);
-      return;
+      return refuse(t("timeline.calendar.days"));
     }
     for (const e of eras) {
       if (e.to < e.from) {
-        error = t("timeline.era.range");
-        render(anchor, pane);
-        return;
+        return refuse(t("timeline.era.range"));
       }
     }
     error = null;
-    const calendar: TimelineCalendar | null = calendarOn
-      ? { months, yearLabel: pendingYearLabel, epochYear: pendingEpochYear }
-      : null;
-    deps.onSave({ unit: pendingUnit, zero: pendingZero, calendar, eras });
+    if (deps.onSave(scaleNow()) === false) return false;
     close();
+    return true;
   }
 
   function close(): void {
@@ -363,6 +392,8 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
     panel,
     () => !panel.hidden,
     () => {
+      // As with an event: clicking away keeps what was typed, Escape drops it.
+      if (!commit()) return;
       close();
       deps.onDismiss();
     },
@@ -370,7 +401,9 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
 
   let destroyed = false;
   return {
-    open(scale, anchor, pane) {
+    open(scale, from, within) {
+      anchor = from;
+      pane = within;
       pendingUnit = scale.unit;
       pendingZero = scale.zero;
       calendarOn = scale.calendar !== null;
@@ -380,12 +413,16 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
       eras = scale.eras.map((e) => ({ ...e }));
       pendingEraCounter = 0;
       error = null;
+      badNumbers.clear();
+      opened = JSON.stringify(scaleNow());
       panel.hidden = false;
-      render(anchor, pane);
+      render(from, within);
       const unitField = panel.querySelector<HTMLInputElement>("#timeline-scale-unit");
       unitField?.focus();
     },
     close,
+    commit,
+    hasUnsaved,
     isOpen: () => !panel.hidden,
     destroy() {
       if (destroyed) return;

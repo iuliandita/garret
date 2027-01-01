@@ -1317,6 +1317,10 @@ describe("captured review integration", () => {
       const tomorrow = new Date(Date.now() + 86_400_000); setSystemTime(tomorrow); window.dispatchEvent(new Event("focus")); await settle();
       expect(h.of("project_progress")).toHaveLength(before + 1);
       expect(h.of("project_progress").at(-1)!.args).toEqual({ today: localDate(tomorrow) });
+      mounted.menuActions.openStatistics(); await settle(); await settle();
+      const asked = h.of("writing_time_today").length;
+      setSystemTime(new Date(tomorrow.getTime() + 86_400_000)); window.dispatchEvent(new Event("focus")); await settle(); await settle();
+      expect(h.of("writing_time_today").length).toBeGreaterThan(asked);
     } finally { setSystemTime(); mounted.destroy(); }
   });
 
@@ -5146,6 +5150,38 @@ describe("mountProject: a timeline opens in the editor pane", () => {
       expect(h.flushed().some((entry) => entry.body.includes("no track"))).toBe(true);
     } finally { mounted.destroy(); }
   });
+
+  for (const unchanged of [true, false]) {
+    test(`a snapshot restore with a newer timeline open ${unchanged ? "leaves it alone" : "refuses one it cannot read"} and ${unchanged ? "counts the book again" : "says so"}`, async () => {
+      shell();
+      const newer = JSON.stringify({ ...JSON.parse(TIMELINE_BODY), version: 99 });
+      const h = host({ items: withTimeline(), snapshots: [{ id: 5, label: "act one", created_at: 0, documents: 2 }],
+        bodies: { "scene-0": body("Arrival."), "timeline-0": newer } });
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+        const answer = await h.invoke(cmd, args);
+        return !unchanged && cmd === "doc_load" && h.of("snapshot_restore").length > 0
+          ? { ...(answer as object), rev: 99 } : answer;
+      } }));
+      try {
+        await settle();
+        document.querySelector<HTMLElement>('[data-item-id="timeline-0"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await settle(); await settle();
+        expect(mounted.session?.activeDocId()).toBe("timeline-0");
+        mounted.menuActions.openHistory();
+        await settle(); await settle();
+        const counted = [h.of("project_word_counts").length, h.of("project_progress").length];
+        const row = document.querySelector<HTMLButtonElement>(".snapshot-row");
+        row?.click(); await settle();
+        row?.click(); await settle(); await settle();
+        expect(h.of("snapshot_restore")).toHaveLength(1);
+        expect(document.body.textContent!.includes("could not reload it")).toBe(!unchanged);
+        if (unchanged) {
+          expect(h.of("project_word_counts").length).toBeGreaterThan(counted[0]!);
+          expect(h.of("project_progress").length).toBeGreaterThan(counted[1]!);
+        }
+      } finally { mounted.destroy(); }
+    });
+  }
 
   test("clicking the timeline switches to it, hides the prose view, and mounts the lanes", async () => {
     shell();
