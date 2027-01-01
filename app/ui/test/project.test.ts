@@ -1206,6 +1206,29 @@ describe("captured review integration", () => {
     } finally { Object.assign(window, { innerWidth: width }); reportSide("inspector", null); mounted.destroy(); clearBanners(); }
   });
 
+  test("a finding pressed while a place is looked up again wins over that place", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") }, walks: [walk(), walk()] });
+    const outline = gate(); const check = gate(); let wait = false; let fail = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "project_items" && fail) { fail = false; throw new Error("busy"); }
+      if (cmd === "project_items" && wait) await outline.wait;
+      const answer = await h.invoke(cmd, args);
+      if (cmd === "doc_load" && wait && args!.itemId === "scene-0") await check.wait;
+      return answer;
+    } }));
+    try {
+      mounted.navigator.selectById("part-0"); fail = true; mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 60)); await settle();
+      wait = true; await quickOpen(mounted, "Departure"); await settle();
+      [...document.querySelectorAll<HTMLElement>(".craft-finding")].find((row) => row.textContent!.includes("one"))!.click(); await settle();
+      outline.open(); await settle(); await settle(); check.open(); await settle(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      const { from, to } = mounted.editor.selection(); expect(mounted.editor.textIn(from, to)).toContain("one");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
   test("a finding pressed while another scene loads wins over that scene", async () => {
     shell(); const h = host({ bodies: { "scene-0": body("one one last last") } });
     const scene = gate(); const check = gate(); let wait = false;
