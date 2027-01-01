@@ -5618,14 +5618,12 @@ describe("a slow scene, and what the writer does meanwhile", () => {
         show();
         await settle();
         await choose();
-        expect((document.activeElement as HTMLElement).dataset.itemId).toBe(chapter.id);
-        // The table's rows take the arrow keys themselves; a card has only its buttons.
-        expect(document.activeElement instanceof HTMLButtonElement).toBe(show === mounted.menuActions.showOutlineCards);
+        expect((document.activeElement as HTMLElement).dataset).toMatchObject({ itemId: chapter.id, action: "row" });
       }
       mounted.menuActions.showReadThrough();
       await settle();
       await choose();
-      expect(document.activeElement?.closest(".outline-view, h1") !== null).toBe(true);
+      expect(document.activeElement?.tagName).toBe("H1");
     } finally { release(); mounted.destroy(); }
   });
 

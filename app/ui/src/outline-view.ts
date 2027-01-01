@@ -823,10 +823,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     focusItem(id) {
       selectById(id);
       focusRow(id);
-      if (element.contains(document.activeElement)) return;
-      const control = [...element.querySelectorAll<HTMLButtonElement>("button[data-item-id]")]
-        .find((candidate) => candidate.dataset.itemId === id && !candidate.disabled);
-      (control ?? element.querySelector<HTMLElement>("h1"))?.focus();
+      if (!element.contains(document.activeElement)) element.querySelector<HTMLElement>("h1")?.focus();
     },
     destroy() {
       ++readGeneration;
