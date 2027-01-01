@@ -2629,6 +2629,31 @@ describe("banner tone", () => {
     mounted.destroy();
   });
 
+  test("pen name checks save first and refuse to judge a book that did not save", async () => {
+    for (const fail of [false, true]) {
+      shell();
+      const h = host();
+      const calls: string[] = [];
+      const mounted = await mountProject(deps({ invoke: async (command, args) => {
+        calls.push(command);
+        if (command === "doc_flush" && fail) throw new Error("disk full");
+        if (command === "identities_get") return { identities: [], pinned: null, stale: false };
+        if (command === "preflight_get") return { format: "markdown", identity: null, fields: [], checks: [], skipped: [], findings: [],
+          surfaces_checked: [], surfaces_unchecked: [], blockers: 0, warning_tokens: [], reason_history: { state: "available", entries: [] } };
+        return h.invoke(command, args);
+      } }));
+      try {
+        mounted.menuActions.openIdentities(); await settle();
+        mounted.editor.typeChar("unsaved");
+        calls.length = 0;
+        document.querySelector<HTMLElement>("[data-identity-action=checks]")!.click();
+        await settle(); await settle();
+        expect(calls.filter((call) => call === "doc_flush" || call === "preflight_get")).toEqual(fail ? ["doc_flush"] : ["doc_flush", "preflight_get"]);
+        if (fail) expect(labelOf("open-error")).toContain("could not be saved");
+      } finally { mounted.destroy(); tearDownShell(); document.body.replaceChildren(); }
+    }
+  });
+
   test("a format refusal names the scene and retains the unsaved editor", async () => {
     shell();
     const h = host();

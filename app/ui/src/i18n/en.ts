@@ -1372,6 +1372,8 @@ export const EN = {
   "import.loss.missing_note_bodies.other": "{count} missing note bodies (empty references retained)",
   "import.loss.note_drawings.one": "drawings in {count} note",
   "import.loss.note_drawings.other": "drawings in {count} notes",
+  "import.loss.phonetic_guides.one": "phonetic guide above {count} word (the word is kept)",
+  "import.loss.phonetic_guides.other": "phonetic guides above {count} words (the words are kept)",
   "import.loss.comments.one": "{count} comment",
   "import.loss.comments.other": "{count} comments",
   "import.loss.links.one": "{count} link",
@@ -1648,6 +1650,7 @@ export const EN = {
   "preflight.surface.item_title": "the titles in the outline",
   "preflight.surface.story_author": "story authors",
   "preflight.surface.document_body": "the prose",
+  "preflight.surface.export_metadata": "the rights and imprint lines in the file",
   "preflight.surface.revision_pass_name": "revision pass names",
   "preflight.surface.revision_pass_purpose": "revision pass purposes",
   "preflight.surface.revision_task_body": "revision tasks",
@@ -1664,6 +1667,7 @@ export const EN = {
   "preflight.surface.readable_mirror": "the readable folder",
   "preflight.surface.series_name": "series names",
   "preflight.surface.universe_name": "universe names",
+  "preflight.error.unsaved": "Your latest changes could not be saved, so they were not checked.",
   "preflight.error.load": "The export checks could not be run: {error}",
 
   // ---- covers.ts, covers-panel.ts and picture-viewer.ts -------------------

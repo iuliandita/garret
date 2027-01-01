@@ -21,11 +21,22 @@
 // table for the same reason `MARKDOWN_FIELDS` is empty -- there is nowhere in
 // this file identity metadata goes.
 
-use crate::epub::{xml_escape, zip, Entry};
+use crate::epub::{xml_escape, zip_checked, Entry};
 use crate::export::{heading_level, Book, Format, Manuscript};
 use std::collections::HashMap;
 
 mod publication;
+
+/// An explicit scene break, marked by its paragraph style so that the importer
+/// can tell it from asterisks a writer typed.
+const SCENE_BREAK_STYLE: &str = "SceneBreak";
+pub(crate) const SCENE_BREAK_STYLE_NAME: &str = "scene break";
+pub(crate) const SCENE_BREAK_TEXT: &str = "* * *";
+
+/// A line of the generated contents page, marked the same way and for the same
+/// reason.
+const CONTENTS_ENTRY_STYLE: &str = "ContentsEntry";
+pub(crate) const CONTENTS_ENTRY_STYLE_NAME: &str = "contents entry";
 
 pub(crate) fn render_planned(
     book: &Book,
@@ -35,7 +46,7 @@ pub(crate) fn render_planned(
 ) -> Result<Manuscript, String> {
     match plan.filter(|plan| plan.has_new) {
         Some(plan) => publication::render(book, bodies, lang, plan),
-        None => Ok(render(book, bodies, lang)),
+        None => render_plain(book, bodies, lang),
     }
 }
 
@@ -45,7 +56,7 @@ const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main
 
 /// A run's text, wrapped in `<w:rPr>` for whichever of `strong`, `em` and
 /// `underline` the node carries, in that order. STABLE ORDER, for
-/// `export::wrap_marks`'s reason: marks are a SET on a text node, so
+/// `export::carried_marks`'s reason: marks are a SET on a text node, so
 /// `["em","strong"]` and `["strong","em"]` are the same node and must produce
 /// the same bytes. A plain run carries no `<w:rPr>` at all rather than an
 /// empty one, which is what
@@ -224,7 +235,7 @@ const HEADING_STYLES: [(&str, &str, u32); 6] = [
 /// spell checker gets the book's language the way the EPUB's `xml:lang`
 /// does -- a document default a run can still override, which nothing in
 /// this renderer does, so it is the language every run inherits.
-fn styles_xml(lang: &str) -> String {
+fn styles_xml(lang: &str, collection: bool) -> String {
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
          <w:styles xmlns:w=\"{W_NS}\">\n\
@@ -244,6 +255,12 @@ fn styles_xml(lang: &str) -> String {
              <w:pPr><w:keepNext/></w:pPr>\
              <w:rPr><w:b/><w:sz w:val=\"{sz}\"/><w:szCs w:val=\"{sz}\"/></w:rPr>\
              </w:style>\n"
+        ));
+    }
+    if collection {
+        out.push_str(&format!(
+            "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"{CONTENTS_ENTRY_STYLE}\">\
+             <w:name w:val=\"{CONTENTS_ENTRY_STYLE_NAME}\"/><w:basedOn w:val=\"Normal\"/></w:style>\n"
         ));
     }
     out.push_str("</w:styles>\n");
@@ -299,13 +316,13 @@ fn document_rels_xml() -> String {
 fn publication_preamble(book: &Book) -> String {
     let mut body = styled_paragraph("Title", &heading_text(book.name));
     if let Some(author) = book.author() { body.push_str(&byline_paragraph(author)); }
-    if book.publication.is_some_and(|publication| publication.contents.is_some()) && !book.single_scene {
+    if book.is_collection() && !book.single_scene {
         let contents = crate::export::contents_of(book);
         if !contents.is_empty() {
             let page_break = "<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>";
             body.push_str(page_break);
             body.push_str(&styled_paragraph("Heading1", &heading_text(book.contents_title)));
-            for entry in contents { body.push_str(&styled_paragraph("Normal", &heading_text(&entry.title))); }
+            for entry in contents { body.push_str(&styled_paragraph(CONTENTS_ENTRY_STYLE, &heading_text(&entry.title))); }
             body.push_str(page_break);
         }
     }
@@ -341,30 +358,35 @@ fn document_xml(book: &Book, bodies: &HashMap<String, String>) -> String {
     )
 }
 
-/// The whole book as an OOXML package: STORED entries through `epub::zip`,
+/// The whole book as an OOXML package: STORED entries through `zip_checked`,
 /// which is valid for a DOCX exactly as it is for an EPUB. ORDER IS FIXED --
 /// `[Content_Types].xml` first, the two relationship parts, then the two
 /// document parts -- and pinned by a test, though nothing in the OOXML spec
 /// requires it; a fixed order is what makes two exports of an unchanged book
 /// diff cleanly, the reason `epub::zip`'s own order is load-bearing.
-pub fn render(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Manuscript {
+fn render_plain(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Result<Manuscript, String> {
     let entries = [
         Entry::text("[Content_Types].xml", &content_types_xml()),
         Entry::text("_rels/.rels", &package_rels_xml()),
         Entry::text("word/_rels/document.xml.rels", &document_rels_xml()),
-        Entry::text("word/styles.xml", &styles_xml(lang)),
+        Entry::text("word/styles.xml", &styles_xml(lang, book.is_collection())),
         Entry::text("word/document.xml", &document_xml(book, bodies)),
     ];
-    Manuscript {
+    Ok(Manuscript {
         assets: Default::default(),
-        bytes: zip(&entries),
+        bytes: zip_checked(&entries)?,
         format: Format::Docx,
         // CARRIED, NOT DROPPED. Word has a real `<w:u>` and `run_xml` above
         // emits it on every underlined run, so this is a measurement and not
         // a default -- the same nought `epub::manuscript` reports and for
         // the same reason.
         underlined_runs: 0,
-    }
+    })
+}
+
+#[cfg(test)]
+pub fn render(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Manuscript {
+    render_plain(book, bodies, lang).unwrap()
 }
 
 /// The `(pStyle, text)` of every STYLED paragraph in `document.xml`, in
@@ -545,7 +567,7 @@ mod tests {
             "{p}"
         );
         // b, i, u -- STABLE regardless of the order the marks array holds
-        // them, the same claim `export::wrap_marks` makes for strong/em.
+        // them, the same claim `export::carried_marks` makes for strong/em.
         assert!(
             p.contains(
                 "<w:r><w:rPr><w:b/><w:i/><w:u w:val=\"single\"/></w:rPr>\

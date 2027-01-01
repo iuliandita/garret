@@ -15,38 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "source_sha256": "3b98a2f46c9637eefc3685fc069ba3dc0062b7d842094fedb29c075693871b76"
+      "docs": {
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+      },
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "no_impact": "",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "aa1bc96f794f27eaf18da4c185d806c3fba6cf5e5a58756c3042e95a5ac77bc4"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "source_sha256": "8b00ab932dc6adb46ab30ce88bed4550b69775e2355d83225d86894071767786"
+      "docs": {
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+      },
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "no_impact": "",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "1475bf1713d0e76351ffe954c270793e3e02ae57049d7225c41c44987c6ef29f"
     },
     "native-packaging": {
       "breaking": "none",
@@ -58,19 +62,23 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "source_sha256": "a18e76889fe2ab466284b8a812d8b1936dac3adcb0b196ff38cce549f686f7e5"
+      "docs": {
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+      },
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "no_impact": "",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "3a19755b84dadb19af86c12e2d96cfb3b64b2971c2f7a77a792e4c67934f00c5"
     },
     "schema": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
-      "source_sha256": "92efb87e7b1c31d7fbf57d7746d5e691301a641b78d4dc1098003373de73704b"
+      "docs": {
+        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+      },
+      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "no_impact": "",
+      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
     }
   },
   "version": 1

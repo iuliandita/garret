@@ -122,10 +122,20 @@ fn check_destination_mode(written: &crate::export::Manuscript, mode: Dest) -> Re
     Ok(())
 }
 
+/// A proof is laid out by the platform's web engine, and only two platforms have
+/// that step. Everywhere else the answer comes before a file name is asked for.
+pub(crate) fn check_renderer(format: crate::export::Format, os: &str) -> Result<(), String> {
+    if format == crate::export::Format::Pdf && !matches!(os, "linux" | "windows") {
+        return Err("PDF proofs are not available on this system yet. Export EPUB or Word instead.".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn check_save_as(
     path: &Path, name: &str, format: crate::export::Format, vault: &crate::identity::Vault,
     strings: crate::strings::Strings, story_id: Option<&str>,
 ) -> Result<(), String> {
+    check_renderer(format, std::env::consts::OS)?;
     if format == crate::export::Format::Markdown {
         let (written, _, _, _, _) = render_scope_with(path, name, format, vault, strings, None, story_id)?;
         check_destination_mode(&written, Dest::Replace)?;
@@ -384,6 +394,7 @@ fn render_scope_with(
     let planning = if crate::identity::has_needles(vault, pin.as_ref()) {
         let mut texts = planning_texts(&store)?;
         texts.extend(story_author_texts(&publication));
+        texts.extend(metadata_texts(format, export_pin.as_ref()));
         texts
     } else { Vec::new() };
     let has_new = items.iter().filter_map(|(id, _, _)| bodies.get(id)).any(|body| crate::figure_salvage::has_new_nodes(body));
@@ -711,6 +722,7 @@ pub(crate) fn preflight_of_store(
     let planning = if crate::identity::has_needles(vault, pin.as_ref()) {
         let mut texts = planning_texts(&store)?;
         texts.extend(story_author_texts(&publication));
+        texts.extend(metadata_texts(format, pin.as_ref()));
         texts
     } else { Vec::new() };
     let book = crate::export::Book {
@@ -752,6 +764,18 @@ fn story_author_texts(publication: &crate::export::Publication) -> Vec<crate::id
     bylines.sort();
     publication.author.iter().map(|author| (None, author)).chain(bylines)
         .map(|(item_id, author)| crate::identity::PlanningText { surface: "story_author", item_id, text: author.clone() })
+        .collect()
+}
+
+/// The rights and imprint lines this format writes into the file. The byline and
+/// its sort form are left out: they are the name the book is pinned to.
+fn metadata_texts(format: crate::export::Format, pin: Option<&crate::identity::Pin>) -> Vec<crate::identity::PlanningText> {
+    use crate::identity::PinField;
+    crate::identity::fields_for(format)
+        .iter()
+        .filter(|row| !matches!(row.field, PinField::Name | PinField::SortName))
+        .filter_map(|row| crate::identity::emitted(format, pin, row.at))
+        .map(|text| crate::identity::PlanningText { surface: "export_metadata", item_id: None, text: text.to_string() })
         .collect()
 }
 
@@ -1186,6 +1210,13 @@ pub(crate) async fn pdf_preview(
             crate::printer_windows::render_via(&app, html, false, page).map(|p| p.report)
         }
     })
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+#[command_boundary::command]
+pub(crate) async fn pdf_preview() -> std::result::Result<PdfPreview, String> {
+    check_renderer(crate::export::Format::Pdf, std::env::consts::OS)?;
+    Err("the proof has no renderer in this build".into())
 }
 
 /// The whole of `pdf_preview` except the part that needs a display.
@@ -3115,6 +3146,34 @@ mod tests {
     }
 
     #[test]
+    fn a_rights_or_imprint_line_naming_another_pen_name_blocks_the_epub_alone() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("p.db");
+        crate::store::Store::open(&db).unwrap().item_create(None, "scene", "Opening").unwrap();
+        let vault = vault_with(&[("i1", "Ada Vane"), ("i2", "Bram Kell")]);
+        for publishing in [
+            crate::identity::Publishing { rights: "Copyright Bram Kell".into(), ..Default::default() },
+            crate::identity::Publishing { imprint: "Bram Kell Books".into(), ..Default::default() },
+        ] {
+            let mut mine = vault.identities[0].clone();
+            mine.publishing = publishing;
+            pin_project(&db, &mine);
+            let blockers = |format| super::preflight_of(&db, "Book", format, &vault).unwrap().blockers;
+            assert!(blockers(crate::export::Format::Epub) > 0);
+            // Markdown writes neither line.
+            assert_eq!(blockers(crate::export::Format::Markdown), 0);
+        }
+    }
+
+    #[test]
+    fn a_proof_is_refused_by_name_where_there_is_no_renderer() {
+        use crate::export::Format;
+        assert!(super::check_renderer(Format::Pdf, "macos").unwrap_err().contains("not available on this system"));
+        assert!(super::check_renderer(Format::Epub, "macos").is_ok());
+        assert!(super::check_renderer(Format::Pdf, "linux").is_ok() && super::check_renderer(Format::Pdf, "windows").is_ok());
+    }
+
+    #[test]
     fn a_cross_identity_leak_stops_the_export_and_no_file_is_written() {
         // A BLOCKER STOPS THE RENDER, so there is no file and no result -- and
         // the sentence names the location, which is the only reason a check is
@@ -3387,6 +3446,16 @@ mod project_presets_tests {
                     let nav = String::from_utf8_lossy(&zip.iter().find(|(name, _)| name.ends_with("/nav.xhtml")).unwrap().1);
                     assert_eq!(nav.matches("<ol>").count(), 1, "{nav}");
                     assert!(!nav.contains("Other shores"), "{nav}");
+                }
+                // Read back, the generated page is not a chapter of the book.
+                let back = match format {
+                    crate::export::Format::Markdown => Some(crate::import::parse(whole.text(), "book")),
+                    crate::export::Format::Docx => Some(crate::docx_import::parse(&whole.bytes, "book").unwrap().imported),
+                    _ => None,
+                };
+                if let Some(back) = back {
+                    assert_eq!(back.derived_contents.as_deref(), Some("Contents"), "{format:?}");
+                    assert!(back.items.iter().all(|item| item.title != "Contents"), "{format:?}");
                 }
                 let whole = text_of(whole, format);
                 for title in ["Collected tales", "The Harbour", "The Forest", "Dedication", "Afterword", "Harbour words remain.", "Forest words remain."] {
