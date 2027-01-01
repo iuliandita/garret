@@ -1822,7 +1822,8 @@ mod tests {
         std::thread::scope(|scope| {
             let writing = scope.spawn(move || {
                 for n in 0..400 {
-                    writer.item_create(None, "scene", &format!("Scene {n}")).unwrap();
+                    let kind = if n % 2 == 0 { "scene" } else { store::TIMELINE_TYPE };
+                    writer.item_create(None, kind, &format!("Item {n}")).unwrap();
                 }
             });
             while !writing.is_finished() {

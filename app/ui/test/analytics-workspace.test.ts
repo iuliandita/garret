@@ -374,9 +374,13 @@ test("starting streaks over leaves the forecast alone", async () => {
   workspace.close(); await workspace.open();
   const lines = () => [...document.querySelectorAll("#analytics-workspace p")].map((p) => p.textContent);
   const pace = line();
+  const streakLine = () => lines().find((text) => text!.startsWith("Current streak"));
+  const streak = streakLine();
+  expect(streak).toBeDefined();
   const through = document.getElementById("analytics-through") as HTMLInputElement;
   through.value = "2001-01-01"; through.dispatchEvent(new Event("change"));
   expect(line()).toBe(pace);
+  expect(streakLine()).toBe(streak);
   expect(lines()).toContain(t("analytics.no-match"));
   expect(lines()).toContain(t("analytics.since", { date: formatShortDate(yesterday.getTime()) }));
   expect(lines()).not.toContain(t("analytics.no-history"));
