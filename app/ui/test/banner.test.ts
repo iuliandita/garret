@@ -72,7 +72,7 @@ test("the banner publishes its height so the Library can start below it", () => 
 
 test("the newest message is painted on top, but never over a failed save", () => {
   const painted = (): string[] => [...document.querySelectorAll(".app-banner")].map((el) => el.id);
-  const ids = ["first", "second", "persist-error", "third"];
+  const ids = ["first", "second", "persist-error", "third", "fourth"];
   try {
     banners.raise("first", "a", "problem");
     banners.raise("second", "b", "info");
@@ -82,5 +82,7 @@ test("the newest message is painted on top, but never over a failed save", () =>
     expect(painted()).toEqual(["first", "second", "third", "persist-error"]);
     banners.raise("first", "e", "problem");
     expect(painted()).toEqual(["second", "third", "first", "persist-error"]);
+    banners.raise("fourth", "f", "failure");
+    expect(painted()).toEqual(["second", "third", "first", "persist-error", "fourth"]);
   } finally { banners.destroy(ids); }
 });
