@@ -183,6 +183,14 @@ describe("typing that was not saved", () => {
     });
   }
 
+  test("a save that fails does not end a draft the next one would replace", async () => {
+    const r = rig(); r.stored.set("i1", "one"); holdWrite(r); Object.defineProperty(r.fail, "write", { get: () => r.writes.length === 1 });
+    await r.panel.open("i1", "One"); edit().click();
+    field().value = "two"; save().click(); field().value = "three"; save().click(); field().value = "one"; r.panel.close();
+    r.releaseWrite!(); await r.panel.settled();
+    expect([r.stored.get("i1"), r.panel.unsavedItem()]).toEqual(["three", "i1"]);
+  });
+
   test("a save still waiting when the book closes is not sent", async () => {
     const r = rig(); holdWrite(r);
     await r.panel.open("i1", "One"); field().value = "one"; save().click(); field().value = "two"; save().click();

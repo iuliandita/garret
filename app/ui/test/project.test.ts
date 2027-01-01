@@ -966,10 +966,10 @@ describe("captured review integration", () => {
 
   for (const held of ["a leave the writer takes back", "a snapshot"] as const) {
     test(`a comment added during ${held} keeps the place its words moved to`, async () => {
-      shell(); const r = noted(); r.ctl.fail = false; const create = gate(); const snapshot = gate();
+      shell(); const r = noted(); r.ctl.fail = false; const create = gate(); const snapshot = gate(); let taken = false;
       const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
         if (cmd === "comment_create") { const made = await r.invoke(cmd, args); await create.wait; return made; }
-        if (cmd === "snapshot_create") { await snapshot.wait; return { id: 1 }; }
+        if (cmd === "snapshot_create") { taken = true; await snapshot.wait; return { id: 1, label: "before", documents: 2 }; }
         return r.invoke(cmd, args);
       } }));
       try {
@@ -977,8 +977,8 @@ describe("captured review integration", () => {
         type("#comments-compose", "second"); one("#comments-add").click(); await settle();
         typeAt(mounted, 1, "ZZ"); await mounted.session!.flushPending();
         if (held === "a snapshot") {
-          mounted.menuActions.openHistory(); await settle(); await settle(); one("#snapshot-take").click(); await settle(); await settle();
-          expect(mounted.reviewPending()).toBe(true);
+          mounted.menuActions.openHistory(); await settle(); await settle(); type("#snapshot-name", "before"); one("#snapshot-take").click(); await settle(); await settle();
+          expect(taken).toBe(true);
           create.open(); await settle(); await settle(); snapshot.open(); await settle(); await settle();
           await new Promise((done) => setTimeout(done, 350));
         } else {

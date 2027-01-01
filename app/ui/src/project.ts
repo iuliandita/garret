@@ -2626,7 +2626,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         await theFlusher.drain();
         if (editor.commentsUnread() === null || !free()) return;
         await loadComments(theSession.activeDocId(), true);
-        if (free()) await theFlusher.drain();
+        await theFlusher.drain();
       },
       blocked: () => pageHeld() ? t("comments.error.busy") : theSession.activeDocId() !== proseId ? t("comments.target-gone") : theFlusher.failed() || persistError !== null ? t("comments.error.unsaved")
         : editor.commentsUnread() !== null ? t("comments.error.unread") : null,
