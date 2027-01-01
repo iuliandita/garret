@@ -764,6 +764,7 @@ describe("the cast panel", () => {
     expect(closed()).toEqual([true, true]);
     release();
     await settle();
+    expect(r.saves.map((saved) => saved.summary)).toEqual(["A dancer", "A singer"]);
     expect(r.deleted[0]!.summary).toBe("A singer");
     expect(closed()).toEqual([false, false]);
   });

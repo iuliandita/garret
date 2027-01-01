@@ -508,6 +508,16 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("an open form closes when the timeline is locked", () => {
+    const { mount: m } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".tl-event")!.click();
+    const card = document.getElementById("timeline-card")!;
+    expect(card.hidden).toBe(false);
+    m.setEditable(false);
+    expect(card.hidden).toBe(true);
+    m.destroy();
+  });
+
   test("a stored day past the safe range still paints", () => {
     const { mount: m } = mount(baseBody({ events: [
       { id: "v1", title: "far", at: 1e18, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" },
