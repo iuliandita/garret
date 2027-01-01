@@ -684,6 +684,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     if (list !== null) {
       const range = list.mountedRange();
       for (let i = range.start; i < range.end; i++) list.repaint(i);
+      if (active < range.start || active >= range.end) list.repaint(active);
       return;
     }
     for (let i = 0; i < container.children.length; i++) {
@@ -697,6 +698,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     active = Math.max(0, Math.min(visible.length - 1, index));
     const row = visible[active];
     list?.scrollToIndex(active); // mounts the row before we point at it
+    list?.pin(active);
     if (row) container.setAttribute("aria-activedescendant", domIdOf(row.id));
     else container.removeAttribute("aria-activedescendant");
     if (previous !== active) repaintRow(previous);
@@ -879,6 +881,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       const row = visible[active];
       if (direction !== undefined && row) {
         event.preventDefault();
+        list?.scrollToIndex(active);
         // No setActive: the store decides where the row lands, and reload
         // restores the selection by item id afterwards.
         onMove?.(row.id, direction);
@@ -928,6 +931,8 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     if (event.key === "Delete") {
       event.preventDefault();
       const row = visible[active];
+      // The writer may have scrolled away from it: show what is going.
+      list?.scrollToIndex(active);
       if (row) onRemove?.(row.id);
       return;
     }
@@ -943,6 +948,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       event.preventDefault();
       const row = visible[active];
       if (row) {
+        list?.scrollToIndex(active);
         const at = anchorOf(row.id);
         openContextMenu(row.id, at.x, at.y);
       }

@@ -275,3 +275,50 @@ test("a proposal whose details could not be read again is no longer marked as op
   fail = true; r.click("review.refresh"); await tick();
   expect(pressed()).toBe("false");
 });
+
+test("a deleted word is proposed where the reviewer deleted it, not at its twin", async () => {
+  const twice = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "We had had enough." }] }] });
+  const r = rig({ load: async (id) => { const state = r.state(id); state.document.body = twice; return state; } });
+  await r.panel.open("scene", "One"); r.author(); r.click("review.new");
+  const prose = r.get<HTMLElement>("#review-draft-editor .ProseMirror");
+  prose.focus();
+  const words = prose.querySelector("p")!.firstChild!;
+  document.getSelection()!.setBaseAndExtent(words, 3, words, 7);
+  document.dispatchEvent(new Event("selectionchange"));
+  prose.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", keyCode: 8, bubbles: true, cancelable: true } as KeyboardEventInit));
+  await tick();
+  expect(prose.textContent).toBe("We had enough.");
+  r.click("review.submit"); await tick();
+  expect(r.calls.proposals[0]![3]).toEqual([{ from: 4, to: 8, before: [{ kind: "text", text: "had " }], after: [] }]);
+});
+
+test("another page of proposals closes the open one, whose buttons would still act", async () => {
+  const older = { ...summary, id: 3 };
+  const r = rig({ load: async (id, before) => { const state = r.state(id);
+    state.page = before === null ? { groups: [summary], before_id: 7 } : { groups: [older], before_id: null }; return state; } });
+  await r.panel.open("scene", "One"); await r.select();
+  r.writeMessage("half a thought");
+  r.click("review.next");
+  expect(r.get<HTMLElement>("#review-detail").childElementCount).toBe(0);
+  await tick();
+  expect(r.get<HTMLElement>("#review-detail").childElementCount).toBe(0);
+  expect(r.el.querySelector("[data-group='3']")).not.toBeNull();
+  r.click("review.first"); await tick(); await r.select();
+  expect(r.get<HTMLTextAreaElement>("#review-message").value).toBe("half a thought");
+});
+
+test("a slow refresh keeps the proposal picked while it was running", async () => {
+  const slow = deferred<ReviewState>(); let loads = 0;
+  const both = (id: string): ReviewState => { const state = r.state(id); state.page.groups = [summary, { ...summary, id: 8 }]; return state; };
+  const r = rig({ load: async (id) => loads++ === 1 ? slow.promise : both(id) });
+  await r.panel.open("scene", "One"); await r.select(7);
+  r.click("review.refresh"); await r.select(8);
+  slow.resolve(both("scene")); await tick(); await tick();
+  expect(r.get<HTMLElement>('[data-group="8"]').getAttribute("aria-pressed")).toBe("true");
+  expect(r.get<HTMLElement>('[data-group="7"]').getAttribute("aria-pressed")).toBe("false");
+});
+
+test("a pending change shows the words around it, a conflicted one has no place", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select();
+  expect([...r.el.querySelectorAll(".review-passage")].map((line) => line.textContent)).toEqual([t("review.passage", { lead: "", tail: "ne" })]);
+});

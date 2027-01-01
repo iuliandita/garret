@@ -393,3 +393,24 @@ test("no more scenes are read than the document limit, and unreadable ones are c
     expect(r.container.textContent).toContain("Stopped at the document limit. 2 documents could not be read.");
   } finally { r.end(); }
 });
+
+test("link choices that share a title say which one they are", async () => {
+  const container = document.createElement("span"); document.body.append(container);
+  const row = (id: string, parent_id: string | null, title: string, type = "scene"): ProjectItem => ({ ...scene, id, parent_id, title, type });
+  const items = [row("c1", null, "Arrival", "chapter"), row("s1", "c1", "Scene 1"), row("c2", null, "Return", "chapter"), row("s2", "c2", "Scene 1"),
+    row("loose-aaaa", "c2", "Twin"), row("loose-bbbb", "c2", "Twin"), row("mara", null, "Mara")];
+  const panel = createCraftPanel({ container, generation: 1, items: () => items, selectedId: () => "s1", openItemId: () => "s1",
+    drain: async () => undefined, failed: () => false, anchor: () => null, openPassage: async () => false, openFinding: async () => false,
+    onNotice: () => undefined, onDismiss: () => undefined,
+    invoke: async (cmd) => cmd === "cast_list" ? [{ id: "m", name: "Mara", aliases: [] }]
+      : cmd === "knowledge_links" ? [{ id: "l1", source: { kind: "item", id: "s1" }, target: { kind: "item", id: "s2" }, source_caption: "Scene 1", target_caption: "Scene 1",
+        source_available: true, target_available: true, label: "", note: "", citation: "", anchor: null, anchor_stale: false }] : [] });
+  try {
+    await panel.open("knowledge");
+    const select = [...container.querySelectorAll<HTMLSelectElement>("#craft-knowledge select")].find((field) => field.querySelector('option[value="item:s2"]'))!;
+    expect([...select.options].map((option) => option.textContent)).toEqual(["Arrival", "Scene 1 (in Arrival)", "Return", "Scene 1 (in Return)",
+      "Twin (in Return) (Document) [aaaa]", "Twin (in Return) (Document) [bbbb]", "Mara (Document)", "Mara (Cast entry)"]);
+    expect(select.value).toBe("item:s1");
+    expect(container.querySelector("#craft-knowledge")!.textContent).toContain("Scene 1 (in Return)");
+  } finally { panel.destroy(); container.remove(); }
+});

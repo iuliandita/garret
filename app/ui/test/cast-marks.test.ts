@@ -331,3 +331,20 @@ describe("castMarksPlugin", () => {
     expect(clearedCount()).toBeGreaterThan(before);
   });
 });
+
+describe("one name, spelled two ways", () => {
+  const found = (text: string, name: string) => matchesInText(text, [{ text: name, memberId: "m" }]).map(({ from, to }) => text.slice(from, to));
+  test("a typed apostrophe finds the curly one, and the other way round", () => {
+    expect(found("Then O\u2019Neil left.", "O'Neil")).toEqual(["O\u2019Neil"]);
+    expect(found("Then O'Neil left.", "O\u2019Neil")).toEqual(["O'Neil"]);
+    expect(found("Neil\u2019s hat", "Neil")).toEqual(["Neil"]);
+  });
+  test("an accent is the same whether it is part of its letter or beside it", () => {
+    const one = "Jos\u00e9", two = "Jose\u0301";
+    for (const text of [one, two]) for (const name of [one, two]) expect(found(`So ${text} ran.`, name)).toEqual([text]);
+    expect(found(`So ${two} ran.`, "Jose")).toEqual([]);
+  });
+  test("a second character does not make a short name long enough", () => {
+    expect(found("Ne\u0301 ran", "Ne\u0301")).toEqual([]);
+  });
+});

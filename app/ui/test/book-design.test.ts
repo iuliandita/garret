@@ -79,10 +79,11 @@ describe("reading millimetres a writer typed", () => {
     expect(micrometresFromMillimetres("19.05")).toBe(19_050);
     expect(micrometresFromMillimetres("15")).toBe(15_000);
     expect(micrometresFromMillimetres("  15  ")).toBe(15_000);
+    expect(micrometresFromMillimetres("15,5")).toBe(15_500);
   });
 
   test("anything that is not a positive number of millimetres is nothing", () => {
-    for (const bad of ["", "  ", "0", "-15", "1e3", "15mm", "15,5", ".5", "15.", "NaN", "Infinity"]) {
+    for (const bad of ["", "  ", "0", "-15", "1e3", "15mm", "1.000,5", "1,2,3", ",5", ".5", "15.", "NaN", "Infinity"]) {
       expect({ bad, um: micrometresFromMillimetres(bad) }).toEqual({ bad, um: null });
     }
   });

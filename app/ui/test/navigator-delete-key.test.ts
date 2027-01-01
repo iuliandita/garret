@@ -105,3 +105,27 @@ describe("navigator Delete", () => {
     container.remove();
   });
 });
+
+test("a selected row scrolled out of sight stays in the page, and Delete brings it back first", () => {
+  const removed: { id: string; top: number }[] = [];
+  const container = document.createElement("div");
+  Object.defineProperty(container, "clientHeight", { value: 100, configurable: true });
+  document.body.appendChild(container);
+  const ids = Array.from({ length: 200 }, (_, i) => `row-${i}`);
+  const nav = createNavigator({ container, rowHeight: 20, overscan: 2, mode: "virtual",
+    source: { count: ids.length, seed: "test", titleAt: (i) => ids[i]!, idAt: (i) => ids[i]!, depthAt: () => 0,
+      items: ids.map((id) => ({ id, parent_id: null })) },
+    onRemove: (id) => removed.push({ id, top: container.scrollTop }) });
+  const named = (): Element | null => document.getElementById(container.getAttribute("aria-activedescendant")!);
+  nav.selectById("row-3");
+  container.scrollTop = 2000; container.dispatchEvent(new Event("scroll"));
+  expect(container.querySelector('[data-item-id="row-4"]')).toBeNull();
+  expect(named()?.getAttribute("data-item-id")).toBe("row-3");
+  press(container, "Delete");
+  expect(removed).toEqual([{ id: "row-3", top: 60 }]);
+  // Nothing is left behind by the row that was selected before.
+  nav.selectById("row-150");
+  expect(container.querySelector('[data-item-id="row-3"]')).toBeNull();
+  expect(named()?.getAttribute("data-item-id")).toBe("row-150");
+  nav.destroy(); container.remove();
+});

@@ -94,7 +94,8 @@ export const CAST_MARKS_DEBOUNCE_MS = 300;
 /** The class the stylesheet marks a cast member's name with. */
 export const CAST_MARK_CLASS = "cast-mark";
 
-const WORD_CHAR = /\p{L}/u;
+// An accent typed as its own character belongs to the letter before it.
+const WORD_CHAR = /[\p{L}\p{M}]/u;
 
 function isWordChar(ch: string | undefined): boolean {
   return ch !== undefined && WORD_CHAR.test(ch);
@@ -131,16 +132,27 @@ export function matchesInText(
   text: string,
   names: readonly CastNamePair[],
 ): readonly { from: number; to: number; memberId: string }[] {
-  return matchUsable(text, usableNames(names));
+  return matchUsable(plainApostrophes(text), usableNames(names));
 }
 
 /** The names worth looking for, by the character each one starts with, so a
  *  character no name starts with costs one lookup however long the cast is. */
 type UsableNames = ReadonlyMap<string, readonly CastNamePair[]>;
 
+/** Prose turns a typed apostrophe into a curly one; the cast list keeps what was
+ *  typed. One character for one, so positions hold. */
+const plainApostrophes = (text: string): string => text.replace(/[\u2019\u02BC]/g, "'");
+
+/** An accented letter is one character or two, by keyboard and by file, and
+ *  reads the same. */
+const spellings = (name: CastNamePair): CastNamePair[] =>
+  [...new Set(["NFC", "NFD"].map((form) => plainApostrophes(name.text).normalize(form)))]
+    .map((text) => ({ text, memberId: name.memberId }));
+
 function usableNames(names: readonly CastNamePair[]): UsableNames {
   const usable = names
-    .filter((n) => n.text.length >= MIN_CAST_NAME_LENGTH)
+    .filter((n) => n.text.normalize("NFC").length >= MIN_CAST_NAME_LENGTH)
+    .flatMap(spellings)
     // LONGEST FIRST, and for two names of the SAME length -- two different
     // cast members who happen to share a name, or an alias identical to
     // another member's own name -- `localeCompare` rather than whatever
@@ -189,7 +201,7 @@ export function matchesInDoc(doc: PmNode, names: readonly CastNamePair[]): reado
   const out: CastMarkRange[] = [];
   for (const field of documentFields(doc)) {
     if (field.field !== "prose") continue;
-    for (const m of matchUsable(field.text, usable)) {
+    for (const m of matchUsable(plainApostrophes(field.text), usable)) {
       out.push({ from: field.from + m.from, to: field.from + m.to, memberId: m.memberId });
     }
   }

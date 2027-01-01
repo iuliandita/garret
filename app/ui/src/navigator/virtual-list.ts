@@ -114,6 +114,9 @@ export interface VirtualList {
    *  stress. */
   repaint(index: number): void;
   scrollToIndex(index: number): void;
+  /** Keep this row mounted wherever the list is scrolled. The container's
+   *  aria-activedescendant names it, and must not name a row that is gone. */
+  pin(index: number): void;
   mountedRange(): Range;
   refresh(): void;
   destroy(): void;
@@ -141,6 +144,7 @@ export function createVirtualList(opts: VirtualListOptions): VirtualList {
 
   const mounted = new Map<number, HTMLElement>();
   let range: Range = { start: 0, end: 0 };
+  let pinned = -1;
 
   function render(): void {
     const next = visibleRange({
@@ -154,7 +158,7 @@ export function createVirtualList(opts: VirtualListOptions): VirtualList {
     if (next.start === range.start && next.end === range.end && mounted.size > 0) return;
 
     for (const [index, el] of mounted) {
-      if (index < next.start || index >= next.end) {
+      if (index !== pinned && (index < next.start || index >= next.end)) {
         el.remove();
         mounted.delete(index);
       }
@@ -254,6 +258,13 @@ export function createVirtualList(opts: VirtualListOptions): VirtualList {
       if (top < viewTop) container.scrollTop = top;
       else if (bottom > viewBottom) container.scrollTop = bottom - container.clientHeight;
       render(); // synchronous: callers rely on the row being mounted on return
+    },
+    pin(index: number): void {
+      const old = pinned;
+      pinned = index;
+      if (old === index || (old >= range.start && old < range.end)) return;
+      mounted.get(old)?.remove();
+      mounted.delete(old);
     },
     mountedRange: () => ({ ...range }),
     refresh: render,

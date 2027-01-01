@@ -3308,6 +3308,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       exportDesign: async () => (await invoke("design_export_as")) as string | null,
       previewDesign: async () => (await invoke("design_import_preview")) as DesignTransferPreview | null,
       applyDesign: async (token) => (await invoke("design_import_apply", { token })) as DesignTransferPreview,
+      onApplied: () => previewRail?.designReplaced(),
       onDone: announce,
       onNotice: raiseNotice,
       onDismiss: () => editor.focus(),

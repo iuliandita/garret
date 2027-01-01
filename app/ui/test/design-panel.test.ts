@@ -56,6 +56,7 @@ interface Options {
   exportDesign?: () => Promise<string | null>;
   previewDesign?: () => Promise<DesignTransferPreview | null>;
   applyDesign?: (token: string) => Promise<DesignTransferPreview>;
+  onApplied?: () => void;
 }
 
 let open: Rig | null = null;
@@ -81,6 +82,7 @@ function mount(options: Options = {}): Rig {
     exportDesign: () => options.exportDesign?.() ?? Promise.resolve(null),
     previewDesign: () => options.previewDesign?.() ?? Promise.resolve(null),
     applyDesign: (token) => options.applyDesign?.(token) ?? Promise.reject(new Error("no design preview")),
+    onApplied: options.onApplied,
     onDone: (message) => dones.push(message),
     onNotice: (m) => notices.push(m),
     onDismiss: () => {
@@ -133,9 +135,11 @@ describe("the book design panel", () => {
       changes: [{ field: "font", before: "Crimson Text", after: "EB Garamond" }],
       skipped: [{ field: "glyph", reason: "unknown_ornament" }],
     };
+    let applied = 0;
     const r = mount({
       previewDesign: async () => preview,
       applyDesign: async (token) => { tokens.push(token); return preview; },
+      onApplied: () => { applied++; },
     });
     await r.panel.open();
     const apply = r.container.querySelector<HTMLButtonElement>("[data-design-transfer='apply']")!;

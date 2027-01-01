@@ -2096,6 +2096,78 @@ describe("createOutline: undo", () => {
       expect(movesOf(r).at(-1)?.args).toMatchObject({ id: "made-1", newParentId: "bin" });
     });
 
+    test("an undo that stops partway can be finished, or taken back", async () => {
+      const bin = item("bin", null, 0, 1, "Bin", "trash");
+      const part = item("made-1", null, 0, 1, "Part 1", "part");
+      const loose = (): ProjectItem[] => [item("c1", null, 0, 1, "c1", "chapter"), item("c2", null, 0, 1, "c2", "chapter"), bin];
+      const inside = (): ProjectItem[] => [part, item("c1", "made-1", 1, 2, "c1", "chapter"), item("c2", "made-1", 1, 2, "c2", "chapter"), bin];
+      const half = (): ProjectItem[] => [part, item("c1", "made-1", 1, 2, "c1", "chapter"), item("c2", null, 0, 3, "c2", "chapter"), bin];
+      for (const way of ["undo", "redo"] as const) {
+        let walked = loose(); let refuse = false; let moves = 0;
+        const sent: string[] = [];
+        const outline = createOutline({ generation: 1, reload: () => undefined, selectedId: () => null, onCreated: () => undefined,
+          onFailure: () => undefined, onDone: () => undefined, initialItems: loose(),
+          invoke: async (cmd, args) => {
+            if (cmd === "project_items") return walked;
+            if (cmd === "item_create") { walked = [part, ...loose()]; return { id: "made-1", position: "0", rev: 1 }; }
+            if (cmd === "item_move") {
+              const id = String(args?.["id"]), to = args?.["newParentId"] ?? null;
+              moves++;
+              if (refuse && moves === 2) throw new Error("busy");
+              sent.push(`${id}:${String(to)}`);
+              walked = walked.map((row) => row.id === id ? { ...row, parent_id: to as string | null, depth: to === null ? 0 : 1, rev: row.rev + 1 } : row);
+            }
+            return {};
+          } });
+        expect(await outline.create("part")).toBe("applied");
+        expect(sent).toEqual(["c1:made-1", "c2:made-1"]);
+        sent.length = 0; moves = 0; refuse = true;
+        expect(await outline.undo()).toBe("failed");
+        expect(sent).toHaveLength(1);
+        refuse = false;
+        expect(outline.canUndo()).toBe(true); expect(outline.canRedo()).toBe(true);
+        expect(await outline[way]()).toBe("applied");
+        if (way === "undo") {
+          expect(walked.filter((row) => row.type === "chapter").every((row) => row.parent_id === null)).toBe(true);
+          expect(walked.find((row) => row.id === "made-1")?.parent_id).toBe("bin");
+        } else expect(walked.filter((row) => row.type === "chapter").every((row) => row.parent_id === "made-1")).toBe(true);
+      }
+    });
+
+    test("a redo that stops partway can be finished, or taken back", async () => {
+      const bin = item("bin", null, 0, 1, "Bin", "trash");
+      const part = item("made-1", null, 0, 1, "Part 1", "part");
+      let walked: ProjectItem[] = [item("c1", null, 0, 1, "c1", "chapter"), bin]; let fail = "";
+      const outline = createOutline({ generation: 1, reload: () => undefined, selectedId: () => null, onCreated: () => undefined,
+        onFailure: () => undefined, onDone: () => undefined, initialItems: walked,
+        invoke: async (cmd, args) => {
+          if (cmd === "project_items") return walked;
+          if (cmd === "item_create") { walked = [part, ...walked]; return { id: "made-1", position: "0", rev: 1 }; }
+          if (cmd === "item_move") {
+            const id = String(args?.["id"]), to = (args?.["newParentId"] ?? null) as string | null;
+            if (id === fail) throw new Error("busy");
+            walked = walked.map((row) => row.id === id ? { ...row, parent_id: to, depth: to === null ? 0 : 1, rev: row.rev + 1 } : row);
+          }
+          return {};
+        } });
+      const at = (id: string): string | null | undefined => walked.find((row) => row.id === id)?.parent_id;
+      await outline.create("part"); await outline.undo();
+      expect([at("made-1"), at("c1")]).toEqual(["bin", null]);
+      fail = "c1";
+      expect(await outline.redo()).toBe("failed");
+      expect([at("made-1"), at("c1")]).toEqual([null, null]);
+      expect(outline.canUndo()).toBe(true); expect(outline.canRedo()).toBe(true);
+      fail = "";
+      expect(await outline.redo()).toBe("applied");
+      expect([at("made-1"), at("c1")]).toEqual([null, "made-1"]);
+      // One that fails again has landed nothing, and is given up.
+      await outline.undo(); await outline.undo();
+      expect([at("made-1"), at("c1")]).toEqual(["bin", null]);
+      fail = "made-1";
+      await outline.redo();
+      expect(outline.canRedo()).toBe(false);
+    });
+
     test("an undo that landed can be redone", async () => {
       const reject: string[] = [];
       const r = await seeded({ walks: [walk(), afterMove(), walk(), afterMove()], rejectOn: reject });

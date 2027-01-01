@@ -1032,6 +1032,21 @@ describe("chapter style acknowledgement ownership", () => {
     expect(flag("new_page").disabled).toBe(false);
   });
 
+  test("an imported design replaces the chapter settings the controls write", async () => {
+    let stored = styleView(); const h = mount({ readStyle: async () => stored });
+    await h.rail.open("epub");
+    stored = { ...stored, style: { ...stored.style, caps_title: !stored.style.caps_title } };
+    h.rail.designReplaced();
+    flag("new_page").click(); // before the new ones are read: nothing to build on
+    expect(h.written).toEqual([]);
+    await tick();
+    expect(h.reads).toBe(2);
+    flag("new_page").click();
+    expect(h.written).toEqual([{ ...stored.style, new_page: !stored.style.new_page }]);
+    h.rail.close(); h.rail.designReplaced(); await tick();
+    expect(h.reads).toBe(2);
+  });
+
   test("a closed rail ignores a late style failure and a late drain issues no preview request", async () => {
     let refuse!: (error: Error) => void;
     const styleReply = new Promise<ChapterStyle>((_, reject) => { refuse = reject; });

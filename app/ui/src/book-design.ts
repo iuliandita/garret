@@ -151,8 +151,10 @@ function micrometresFrom(typed: string, unit: number): number | null {
   // accepts a bare decimal can accept a minus sign as well. A mutation adding
   // `-?` here is an EQUIVALENT program, and is recorded as one rather than
   // chased with a test that cannot tell the two apart.
-  if (!/^\d+(\.\d+)?$/.test(text)) return null;
-  const um = Math.round(Number(text) * unit);
+  // A comma is the decimal mark on many keyboards. No margin needs it for
+  // thousands.
+  if (!/^\d+([.,]\d+)?$/.test(text)) return null;
+  const um = Math.round(Number(text.replace(",", ".")) * unit);
   return um > 0 ? um : null;
 }
 
