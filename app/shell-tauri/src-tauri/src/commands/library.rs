@@ -83,6 +83,9 @@ pub struct LibraryOverview {
     /// list either way -- 053's rule, restated: a listing must not go blank
     /// because one OTHER file is damaged.
     pub vault_error: Option<String>,
+    /// Set when `settings.json` exists and cannot be read. Books outside the
+    /// library folder are named only there, so the list may be short.
+    pub settings_error: Option<String>,
     pub books: Vec<LibraryBook>,
     /// How many known books are not in `books`, past `SHOWN_BOUND`.
     pub more: usize,
@@ -271,7 +274,10 @@ pub(crate) fn overview(data_home: &Path) -> LibraryOverview {
         Err(e) => (Vec::new(), Some(e.to_string())),
     };
 
-    let settings = projects::read_settings(data_home);
+    let (settings, settings_error) = match projects::read_settings_checked(data_home) {
+        Ok(settings) => (settings, None),
+        Err(error) => (projects::Settings::default(), Some(error)),
+    };
     // An id no longer in the vault reads as All -- never a dangling reference
     // the page has to notice on its own.
     let selected_identity = settings
@@ -335,6 +341,7 @@ pub(crate) fn overview(data_home: &Path) -> LibraryOverview {
         identities,
         selected_identity,
         vault_error,
+        settings_error,
         books,
         more,
         took_ms: started.elapsed().as_millis() as u64,
@@ -645,6 +652,20 @@ mod tests {
         assert!(ov.identities.is_empty());
         assert_eq!(ov.books.len(), 1);
         assert_eq!(ov.books[0].name, "still-listed");
+    }
+
+    #[test]
+    fn settings_that_will_not_parse_are_an_error_and_the_library_folder_still_lists() {
+        let dir = tempdir().unwrap();
+        let library = projects::library_dir(dir.path());
+        std::fs::create_dir_all(&library).unwrap();
+        book(&library, "still-listed");
+        assert_eq!(overview(dir.path()).settings_error, None);
+        projects::update_settings(dir.path(), |_| {}).unwrap();
+        std::fs::write(projects::settings_path(dir.path()), b"{").unwrap();
+        let ov = overview(dir.path());
+        assert!(ov.settings_error.is_some());
+        assert_eq!(ov.books.len(), 1);
     }
 
     #[test]

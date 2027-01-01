@@ -41,7 +41,7 @@ function book(over: Partial<LibraryBook> = {}): LibraryBook {
 }
 
 function overview(books: LibraryBook[], over: Partial<LibraryOverview> = {}): LibraryOverview {
-  return { identities: [], selected_identity: null, vault_error: null, books, more: 0, took_ms: 12, ...over };
+  return { identities: [], selected_identity: null, vault_error: null, settings_error: null, books, more: 0, took_ms: 12, ...over };
 }
 
 interface Rig {
@@ -1466,4 +1466,22 @@ test("the format upgrade prompt stays usable over the library", async () => {
   dialog.querySelectorAll("button")[1].click();
   expect(await answer).toBe(true);
   bystander.remove();
+});
+
+test("a list that could not be read is not called empty, and a file date is not called an opening", async () => {
+  const r = rig();
+  r.answer = overview([], { settings_error: "cannot parse settings.json" });
+  r.library.open();
+  await flush();
+  const said = (id: string): HTMLElement => document.getElementById(id)!;
+  expect(said("library-empty").hidden).toBe(true);
+  expect(said("library-vault-error").hidden).toBe(false);
+  expect(said("library-vault-error").textContent).toContain("cannot parse settings.json");
+  r.library.close();
+  r.answer = overview([book({ path: "/new.db", opened_at: null, modified_at: Math.floor(Date.now() / 1000) })]);
+  r.library.open();
+  await flush();
+  expect(said("library-vault-error").hidden).toBe(true);
+  expect(document.body.textContent).toContain("last changed just now");
+  expect(document.body.textContent).not.toContain("last opened");
 });

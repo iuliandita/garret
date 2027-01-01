@@ -26,7 +26,8 @@
 // layout.
 import { isCompositionKey } from "./composition-key";
 import type { Node as PmNode } from "prosemirror-model";
-import { Plugin, PluginKey } from "prosemirror-state";
+import { isHistoryTransaction } from "prosemirror-history";
+import { Plugin, PluginKey, type Transaction } from "prosemirror-state";
 import { Mapping } from "prosemirror-transform";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
@@ -96,6 +97,25 @@ export const MAX_MAPPED_COMMENTS = 500;
  *  the content after. */
 export interface PositionMapping {
   map(pos: number, assoc?: number): number;
+  /** The single steps, when the mapping is made of more than one change. */
+  readonly maps?: readonly StepMapping[];
+}
+
+interface StepMapping extends PositionMapping {
+  forEach?(f: (oldStart: number, oldEnd: number, newStart: number, newEnd: number) => void): void;
+}
+
+/** A passage that left the document, kept so the same words coming back in the
+ *  same place (an undo, the other half of a drag) bring the note with them. */
+interface LostPassage {
+  readonly id: number;
+  /** Which step took it, and where it was in the document before that step. */
+  readonly step: number;
+  readonly from: number;
+  readonly to: number;
+  /** How far into the removed range it began, and how long that range was. */
+  readonly offset: number;
+  readonly size: number;
 }
 
 export interface MapResult {
@@ -103,6 +123,7 @@ export interface MapResult {
   /** False when the ceiling refused the job. The anchors are then the ones that
    *  went in, untouched. */
   readonly mapped: boolean;
+  readonly lost: readonly LostPassage[];
 }
 
 /** Move every anchor through one transaction's mapping.
@@ -129,23 +150,73 @@ export interface MapResult {
  *  is the single worst thing this feature could do -- the writer would read a
  *  note about prose that is gone as though it were about the prose that is
  *  there, and nothing on screen would tell them otherwise.
+ *
+ *  REPLACING THE WHOLE PASSAGE is the same loss. Mapping alone would set the
+ *  note on whatever was put in its place, so each step is asked whether it took
+ *  everything the note was about.
  */
 export function mapAnchors(
   anchors: readonly CommentAnchor[],
   mapping: PositionMapping,
   ceiling: number = MAX_MAPPED_COMMENTS,
 ): MapResult {
-  if (anchors.length > ceiling) return { anchors, mapped: false };
-  const out: CommentAnchor[] = [];
-  for (const anchor of anchors) {
-    out.push({
-      id: anchor.id,
-      from: mapping.map(anchor.from, 1),
-      to: mapping.map(anchor.to, -1),
-      resolved: anchor.resolved,
-    });
+  if (anchors.length > ceiling) return { anchors, mapped: false, lost: [] };
+  const steps: readonly StepMapping[] = mapping.maps ?? [mapping];
+  const lost: LostPassage[] = [];
+  const out = anchors.map((anchor) => {
+    let { from, to } = anchor;
+    for (const [step, map] of steps.entries()) {
+      let taken = false;
+      if (from < to) map.forEach?.((start, end) => {
+        if (start > from || end < to) return;
+        taken = true;
+        lost.push({ id: anchor.id, step, from, to, offset: from - start, size: end - start });
+      });
+      const end = map.map(to, -1);
+      from = taken ? end : map.map(from, 1);
+      to = end;
+    }
+    return { id: anchor.id, from, to, resolved: anchor.resolved };
+  });
+  return { anchors: out, mapped: true, lost };
+}
+
+/** A lost passage with its words, which is what it is recognized by. */
+type KeptPassage = LostPassage & { readonly text: string };
+
+const passageText = (doc: PmNode, from: number, to: number): string => doc.textBetween(from, to, "\n", "\ufffc");
+
+/** Put back the notes whose passage this transaction returned.
+ *
+ *  Only a drag and the undo history do that. Anything else that happens to
+ *  insert the same words is new text. */
+function followReturned(
+  tr: Transaction,
+  anchors: readonly CommentAnchor[],
+  lost: readonly KeptPassage[],
+  lostNow: ReadonlySet<KeptPassage>,
+): { anchors: readonly CommentAnchor[]; lost: readonly KeptPassage[] } {
+  const dropped = tr.getMeta("uiEvent") === "drop";
+  if (!dropped && !isHistoryTransaction(tr)) return { anchors, lost };
+  const back = new Map<number, { from: number; to: number }>();
+  for (const passage of lost) {
+    if (dropped && !lostNow.has(passage)) continue;
+    for (const [step, map] of tr.mapping.maps.entries()) {
+      if (lostNow.has(passage) && step <= passage.step) continue;
+      map.forEach((_start, _end, start, end) => {
+        const from = start + passage.offset;
+        const to = from + passage.to - passage.from;
+        if (end - start !== passage.size) return;
+        if (passageText(tr.docs[step + 1] ?? tr.doc, from, to) !== passage.text) return;
+        const placed = mapAnchors([{ id: passage.id, from, to, resolved: false }], new Mapping(tr.mapping.maps.slice(step + 1))).anchors[0]!;
+        if (!isOrphaned(placed)) back.set(passage.id, { from: placed.from, to: placed.to });
+      });
+    }
   }
-  return { anchors: out, mapped: true };
+  return {
+    anchors: anchors.map((anchor) => ({ ...anchor, ...back.get(anchor.id) })),
+    lost: lost.filter((passage) => !back.has(passage.id)),
+  };
 }
 
 /** Whether an anchor still points at a passage. Stated once, here, because the
@@ -191,6 +262,8 @@ export interface CommentPluginState {
   /** Every edit made since this document opened, until its first list arrives.
    *  Null from then on: the anchors themselves carry later edits. */
   readonly unread: UnreadEdits | null;
+  /** Passages lost since this document opened, one per note. */
+  readonly lost: readonly KeptPassage[];
 }
 
 /** Newest first, so recording an edit costs the same however many came before
@@ -243,10 +316,10 @@ function placeListed(
   value: CommentPluginState,
 ): MapResult {
   if (value.unread !== null) {
-    if (value.unread.mapping === null) return { anchors: listed, mapped: true };
+    if (value.unread.mapping === null) return { anchors: listed, mapped: true, lost: [] };
     return mapAnchors(listed, unreadMapping(value.unread));
   }
-  if (value.capped) return { anchors: listed, mapped: true };
+  if (value.capped) return { anchors: listed, mapped: true, lost: [] };
   const live = new Map(value.anchors.map((anchor) => [anchor.id, anchor]));
   return {
     anchors: listed.map((anchor) => {
@@ -254,6 +327,7 @@ function placeListed(
       return known === undefined ? anchor : { ...anchor, from: known.from, to: known.to };
     }),
     mapped: true,
+    lost: [],
   };
 }
 
@@ -293,6 +367,7 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
         capped: false,
         decorations: buildDecorations(state.doc, []),
         unread: { mapping: null, earlier: null },
+        lost: [],
       }),
       apply(tr, value, _old, next) {
         const replacement = tr.getMeta(commentsKey) as readonly CommentAnchor[] | EarlierEdits | undefined;
@@ -310,6 +385,7 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
             capped: !placed.mapped,
             decorations: placed.mapped ? buildDecorations(next.doc, placed.anchors) : DecorationSet.empty,
             unread: null,
+            lost: value.lost,
           };
         }
         if (!tr.docChanged) return value;
@@ -335,13 +411,21 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
             capped: true,
             decorations: DecorationSet.empty,
             unread: null,
+            lost: [],
           };
         }
+        const lostNow = new Set(result.lost.map((passage) => ({
+          ...passage, text: passageText(tr.docs[passage.step]!, passage.from, passage.to),
+        })));
+        const gone = new Set(result.lost.map((passage) => passage.id));
+        const followed = followReturned(tr, result.anchors,
+          [...value.lost.filter((passage) => !gone.has(passage.id)), ...lostNow], lostNow);
         return {
-          anchors: result.anchors,
+          anchors: followed.anchors,
           capped: false,
-          decorations: buildDecorations(next.doc, result.anchors),
+          decorations: buildDecorations(next.doc, followed.anchors),
           unread: null,
+          lost: followed.lost,
         };
       },
     },

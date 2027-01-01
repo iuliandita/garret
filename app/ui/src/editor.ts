@@ -780,7 +780,13 @@ export function createEditor(
       } catch { opts.onClipboardRefused?.(); }
       return true;
     },
-    handleDrop(_view, _event, slice, moved) {
+    handleDrop(view, event, slice, moved) {
+      // Dropped where it came from: nothing moves, nothing to undo.
+      if (moved && !view.state.selection.empty) {
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        const { from, to } = view.state.selection;
+        if (at !== undefined && at >= from && at <= to) return true;
+      }
       let atoms = false;
       slice.content.descendants(node => { if (node.isAtom && !node.isText) atoms = true; });
       if (!moved && atoms) { opts.onClipboardRefused?.(); return true; }

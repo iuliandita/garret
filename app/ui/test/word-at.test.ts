@@ -54,3 +54,10 @@ describe("isOneWord", () => {
     expect(isOneWord("  ")).toBe(false);
   });
 });
+
+test("the mark an emoji carries is no part of the word beside it", () => {
+  const text = "\u2764\ufe0fAlice";
+  for (const caret of [2, 4, text.length]) expect(wordAround(text, caret)?.text).toBe("Alice");
+  expect(wordAround("\u2764\ufe0f", 2)).toBeNull();
+  expect(wordAround("cafe\u0301s", 5)?.text).toBe("cafe\u0301s");
+});

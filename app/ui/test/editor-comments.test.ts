@@ -7,7 +7,8 @@
 // the anchors the flush reads are the mapped ones. An EditorView DOES construct
 // under happy-dom - the recorded finding, first used by editor-onchange.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { EditorView } from "prosemirror-view";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
@@ -241,6 +242,91 @@ describe("selecting a passage from the panel", () => {
     expect(editor.selectRange(5, 9000)).toBe(false);
     expect(editor.textIn(5, 9000)).toBe("");
 
+    editor.destroy();
+  });
+});
+
+describe("a passage that is dragged or replaced", () => {
+  /** Drag the selected text to `to`, the way the page sees it: no layout here,
+   *  so the position under the pointer is handed over. */
+  function drag(mount: HTMLElement, editor: Editor, from: number, to: number, at: number): void {
+    editor.selectRange(from, to);
+    const dom = mount.querySelector(".ProseMirror")!;
+    let under = from + 1;
+    const pointer = spyOn(EditorView.prototype, "posAtCoords").mockImplementation(() => ({ pos: under, inside: 0 }));
+    const held = new Map<string, string>();
+    const dataTransfer = { types: [], files: [], items: [], effectAllowed: "", dropEffect: "",
+      clearData: () => held.clear(), setData: (type: string, value: string) => held.set(type, value), getData: (type: string) => held.get(type) ?? "" };
+    const fire = (type: string): void => {
+      dom.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clientX: 1, clientY: 1, button: 0, dataTransfer }));
+    };
+    try { fire("dragstart"); under = at; fire("drop"); } finally { pointer.mockRestore(); }
+  }
+  function mounted(anchors: [number, number, number][]) {
+    const mount = document.createElement("div");
+    document.body.append(mount);
+    let changes = 0;
+    const editor = createEditor(mount, input, { onChange: () => changes++ });
+    editor.setCommentAnchors(anchors.map(([id, from, to]) => ({ id, from, to, resolved: false })));
+    const on = (id = 1): string => {
+      const at = editor.commentAnchors().find((anchor) => anchor.id === id)!;
+      return at.from < at.to ? editor.textIn(at.from, at.to) : "";
+    };
+    return { mount, editor, on, changes: () => changes, end: () => { editor.destroy(); mount.remove(); } };
+  }
+
+  test("the note goes with dragged text, and back with undo and redo", () => {
+    // The selection reaches past both notes, so each is found by where it was in it.
+    const r = mounted([[1, 7, 11], [2, 6, 7]]);
+    drag(r.mount, r.editor, 6, 12, 17);
+    expect(r.editor.textIn(1, 17)).toBe("alphagamma beta ");
+    expect([r.on(1), r.on(2)]).toEqual(["beta", " "]);
+    expect(r.editor.commentAnchors()[0]!.from).toBe(12);
+    r.editor.undo();
+    expect([r.on(1), r.editor.commentAnchors()[0]!.from]).toEqual(["beta", 7]);
+    r.editor.redo();
+    expect([r.on(1), r.editor.commentAnchors()[0]!.from]).toEqual(["beta", 12]);
+    r.end();
+  });
+
+  test.each([7, 9, 11])("text dropped where it came from (%i) is not an edit", (at) => {
+    const r = mounted([[1, 7, 11]]);
+    drag(r.mount, r.editor, 7, 11, at);
+    expect(r.changes()).toBe(0);
+    expect(r.editor.commentAnchors()[0]).toMatchObject({ from: 7, to: 11 });
+    r.end();
+  });
+
+  test("a replaced passage takes its note, and undo brings both back", () => {
+    const r = mounted([[1, 7, 11]]);
+    expect(r.editor.replaceAll("beta", "omega").replaced).toBe(1);
+    expect(r.editor.textIn(1, 18)).toBe("alpha omega gamma");
+    expect(r.on()).toBe("");
+    // The same word typed by hand is new text.
+    r.editor.selectRange(1, 1);
+    r.editor.typeChar("beta");
+    expect(r.on()).toBe("");
+    r.editor.undo();
+    r.editor.undo();
+    expect(r.editor.textIn(1, 17)).toBe("alpha beta gamma");
+    expect(r.on()).toBe("beta");
+    r.end();
+  });
+
+  test("a change inside the passage keeps the note", () => {
+    const r = mounted([[1, 1, 11]]);
+    r.editor.replaceAll("beta", "omega");
+    expect(r.on()).toBe("alpha omega");
+    r.end();
+  });
+
+  test("a passage replaced before its notes were read takes them too", () => {
+    const mount = document.createElement("div");
+    const editor = createEditor(mount, input, { onChange: () => undefined });
+    editor.replaceAll("beta", "omega");
+    editor.setCommentAnchors([{ id: 1, from: 7, to: 11, resolved: false }]);
+    const at = editor.commentAnchors()[0]!;
+    expect(at.from).toBe(at.to);
     editor.destroy();
   });
 });

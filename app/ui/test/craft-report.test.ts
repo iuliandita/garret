@@ -104,3 +104,20 @@ describe("bounded craft reports", () => {
     expect(found.every((finding) => finding.caption.length > 0)).toBe(true);
   });
 });
+
+test("an excerpt never ends or begins in the middle of a character", () => {
+  const report = createCraftReport(options());
+  // The emoji straddle both ends of the 35 units kept around the second word.
+  report.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text: "😀" + ".".repeat(30) + "one one" + ".".repeat(34) + "😀" }]) });
+  const excerpt = report.finish().findings[0]!.excerpt;
+  expect(excerpt).not.toMatch(/\p{Surrogate}/u);
+  expect(excerpt.startsWith("😀") && excerpt.endsWith("😀")).toBe(true);
+});
+
+test.each(["‘yes yes’", "'yes yes'", "yes yes-", "well-read well-read", "O'Neil O'Neil"])("the repeat in %s is found", (text) => {
+  const report = createCraftReport(options());
+  report.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text }]) });
+  const found = report.finish();
+  expect(found.findings.map((finding) => finding.kind)).toEqual(["adjacent_word"]);
+  expect(found.coverage.words).toBe(2);
+});

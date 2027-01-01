@@ -22,7 +22,7 @@ Object.assign(window, {
           if (hostGone) throw new Error("host is gone");
           return { path: "/books/damaged.db", name: "Damaged", modified_at: 1 };
         case "privacy_status": return { enabled: false, locked: false, recovery: false, shortcut: "off" };
-        case "library_overview": return { identities: [], selected_identity: null, vault_error: null, books: [], more: 0, took_ms: 1 };
+        case "library_overview": return { identities: [], selected_identity: null, vault_error: null, settings_error: null, books: [], more: 0, took_ms: 1 };
         default: return [];
       }
     } },

@@ -125,7 +125,7 @@ test("library scope rejects a report whose pin changed after the overview", asyn
   const book = { path: "book.db", name: "Book", modified_at: 0, opened_at: null,
     identity_id: "original", identity_name: "Name", book_id: "book-id", series: null, universe: null,
     membership_error: null, cover: { state: "none" as const, data_uri: null }, error: null, missing: false };
-  const overview: LibraryOverview = { identities: [], selected_identity: null, vault_error: null, books: [book], more: 0, took_ms: 0 };
+  const overview: LibraryOverview = { identities: [], selected_identity: null, vault_error: null, settings_error: null, books: [book], more: 0, took_ms: 0 };
   const stats: BookStats = { book_id: "book-id", identity_id: "original", membership: { version: 1, series: null, universe: null },
     words: 400, unreadable_documents: 0, documents: 1, activity: null, activity_interrupted: false,
     activity_warning: null, read_at_ms: 1, took_ms: 0 };

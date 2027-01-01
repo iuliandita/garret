@@ -9,7 +9,8 @@
 // apostrophes (U+0027, U+2019) are kept only BETWEEN letters -- "O'Neil" and
 // "d'Artagnan" are one word to the checker, a trailing quote is not.
 
-const LETTER = /[\p{L}\p{M}]/u;
+const LETTER = /\p{L}/u;
+const MARK = /\p{M}/u;
 // Both written as escapes: the string guard reads a bare quote in a regex
 // as the start of a sentence.
 const APOSTROPHE = /[\u0027\u2019]/;
@@ -27,8 +28,12 @@ function charAt(text: string, at: number): string {
   return code === undefined ? "" : String.fromCodePoint(code);
 }
 
+/** A letter, or a mark that belongs to one. An emoji carries a mark as well,
+ *  and that one is no part of the word beside it. */
 function letterAt(text: string, at: number): boolean {
-  return LETTER.test(charAt(text, at));
+  let start = at;
+  while (start > 0 && MARK.test(charAt(text, start))) start = startOf(text, start - 1);
+  return LETTER.test(charAt(text, start));
 }
 
 /** Whether `at` is part of a word given its neighbours: a letter, or an

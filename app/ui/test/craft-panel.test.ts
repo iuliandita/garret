@@ -365,3 +365,31 @@ test("a scene past the document or findings limit does not hold the report back"
     } finally { r.end(); }
   }
 });
+
+test("the scene that met the findings limit still makes the report outdated", async () => {
+  const r = reports({ invoke: (cmd) => cmd === "doc_load" ? { body: prose("one one two two"), rev: 1 } : undefined });
+  try {
+    await r.panel.open("reports"); r.container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")[2]!.value = "1";
+    r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    expect(r.container.textContent).toContain("Stopped at the findings limit.");
+    r.panel.sourceChanged(scene.id); r.press("Export as JSON…"); await settle();
+    expect(r.exported).toEqual([]);
+  } finally { r.end(); }
+});
+
+test("no more scenes are read than the document limit, and unreadable ones are counted and named", async () => {
+  const items = ["a", "b", "c"].map((id) => ({ ...scene, id, title: id }));
+  const loaded: string[] = [];
+  const r = reports({ items, invoke: (cmd, args) => {
+    if (cmd !== "doc_load") return undefined;
+    loaded.push(String(args?.itemId));
+    return { body: args?.itemId === "c" ? prose("alpha") : "{}", rev: 1 };
+  } });
+  try {
+    await r.panel.open("reports"); r.container.querySelector<HTMLSelectElement>("#craft-reports select")!.value = "book";
+    r.container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")[0]!.value = "2";
+    r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    expect(loaded).toEqual(["a", "b"]);
+    expect(r.container.textContent).toContain("Stopped at the document limit. 2 documents could not be read.");
+  } finally { r.end(); }
+});

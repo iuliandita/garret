@@ -49,7 +49,7 @@ import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n
 import type { PictureView } from "./cast-panel";
 import { createPenNameForm, type PenNameFields } from "./pen-name-form";
 import {
-  duplicateCopies, groupsOf, inScope, selectSummary,
+  duplicateCopies, groupLabel, groupsOf, inScope, selectSummary,
   type BookStats, type GroupEdit, type LibraryGroup, type LibraryMembership,
   type MembershipEdit, type MembershipView, type SourceTotals,
 } from "./library-summary";
@@ -83,6 +83,8 @@ export interface LibraryOverview {
   identities: LibraryIdentity[];
   selected_identity: string | null;
   vault_error: string | null;
+  /** Books kept outside the library folder are named only in the settings. */
+  settings_error: string | null;
   books: LibraryBook[];
   more: number;
   /** How long the host's own read took, wall-clock, around the whole
@@ -212,7 +214,7 @@ function formatWhen(atMs: number, nowMs: number): string {
  *  unit -- this is the one place that reconciles them. */
 function lastOpenedText(book: LibraryBook, nowMs: number): string {
   if (book.opened_at !== null) return t("library.opened", { when: formatWhen(book.opened_at, nowMs) });
-  if (book.modified_at > 0) return t("library.opened", { when: formatWhen(book.modified_at * 1000, nowMs) });
+  if (book.modified_at > 0) return t("library.modified", { when: formatWhen(book.modified_at * 1000, nowMs) });
   return t("library.never-opened");
 }
 
@@ -441,6 +443,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     identities: [],
     selected_identity: null,
     vault_error: null,
+    settings_error: null,
     books: [],
     more: 0,
     took_ms: 0,
@@ -629,13 +632,6 @@ export function createLibrary(deps: LibraryDeps): Library {
     if (savingMembership) return;
     if (editorDirty) showDiscard();
     else finishEditorClose();
-  }
-
-  function groupLabel(group: { id: string; labels: string[]; sameNameId: boolean }): string {
-    const labels = group.labels.join(t("library.group-conflict-separator"));
-    return group.sameNameId || group.labels.length > 1
-      ? t("library.group-disambiguated", { name: labels, id: group.id.slice(0, 8) })
-      : labels;
   }
 
   function paintGroupFilters(): void {
@@ -1034,13 +1030,11 @@ export function createLibrary(deps: LibraryDeps): Library {
     newPenName.addEventListener("click", () => (penNameForm.isOpen() ? penNameForm.close() : penNameForm.open()));
     pillRow.append(newPenName);
 
-    if (latest.vault_error !== null) {
-      vaultError.hidden = false;
-      vaultError.textContent = t("library.vault-error", { error: latest.vault_error });
-    } else {
-      vaultError.hidden = true;
-      vaultError.textContent = "";
-    }
+    vaultError.textContent = [
+      latest.settings_error === null ? "" : t("library.settings-error", { error: latest.settings_error }),
+      latest.vault_error === null ? "" : t("library.vault-error", { error: latest.vault_error }),
+    ].join(" ").trim();
+    vaultError.hidden = vaultError.textContent === "";
 
     const selected = latest.identities.find((i) => i.id === latest.selected_identity) ?? null;
     heading.textContent = selected?.name ?? t("library.yours");
@@ -1261,7 +1255,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     paintShelf(shelfBooks, nowMs);
     paintTiming();
 
-    empty.hidden = filtered.length > 0;
+    // "No books yet" is not known when the list could not be read.
+    empty.hidden = filtered.length > 0 || latest.settings_error !== null;
     if (latest.more > 0) {
       more.hidden = false;
       moreText.textContent = plural("library.more", latest.more, { count: formatNumber(latest.more) });

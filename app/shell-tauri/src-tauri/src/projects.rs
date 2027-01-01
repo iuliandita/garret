@@ -802,7 +802,14 @@ pub fn forget_book(data_home: &Path, path: &str) -> Result<(), String> {
     if !read_settings(data_home).books.iter().any(|b| b == path) {
         return Err(format!("{path}: not a remembered book"));
     }
-    update_settings(data_home, |s| s.books.retain(|b| b != path))
+    update_settings(data_home, |s| {
+        s.books.retain(|b| b != path);
+        // Or the next launch opens it once its drive is back.
+        if s.last_project.as_deref() == Some(path) {
+            s.last_project = None;
+        }
+        s.recent.retain(|r| r.path != path);
+    })
 }
 
 /// Where the book at `from` would land if moved into `dir`: the SAME FILE
@@ -4319,10 +4326,16 @@ mod tests {
         update_settings(home.path(), |s| {
             s.books.push(present.to_string_lossy().into_owned());
             s.books.push(ghost_s.clone());
+            s.last_project = Some(ghost_s.clone());
+            s.recent = [&ghost_s, &present.to_string_lossy().into_owned()]
+                .map(|path| RecentBook { path: path.clone(), opened_at: 1 }).into();
         })
         .unwrap();
 
         forget_book(home.path(), &ghost_s).unwrap();
+        let after = read_settings(home.path());
+        assert_eq!(after.last_project, None, "a forgotten book is not reopened at launch");
+        assert_eq!(after.recent.len(), 1);
         let books = read_settings(home.path()).books;
         assert_eq!(books, vec![present.to_string_lossy().into_owned()]);
         assert_eq!(known(home.path()), vec![present.clone()]);
