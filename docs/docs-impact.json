@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
-      },
-      "migration": "no stored data changes",
-      "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "b9de2e5609a853a3423d8cf44701d517937a3eefc9337aab462cb7f074e44a79"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "3b98a2f46c9637eefc3685fc069ba3dc0062b7d842094fedb29c075693871b76"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
-      },
-      "migration": "no stored data changes",
-      "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "0b397cbcda133c12a71a17f1cc568fc9d501aabde795b3e5fb30183692276b93"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "8b00ab932dc6adb46ab30ce88bed4550b69775e2355d83225d86894071767786"
     },
     "native-packaging": {
       "breaking": "none",
@@ -62,23 +58,19 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
-      },
-      "migration": "no stored data changes",
-      "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "8d6e9856b34d95226838a8c31de22e18c83f824cff4416973642c090eb169bca"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "a18e76889fe2ab466284b8a812d8b1936dac3adcb0b196ff38cce549f686f7e5"
     },
     "schema": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
-      },
-      "migration": "no stored data changes",
-      "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "92efb87e7b1c31d7fbf57d7746d5e691301a641b78d4dc1098003373de73704b"
     }
   },
   "version": 1
