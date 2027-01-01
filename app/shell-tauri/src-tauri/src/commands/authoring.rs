@@ -1,4 +1,4 @@
-use crate::{locked, open_project, publication_plan::{Numbering, Scopes}, store, StoreState};
+use crate::{locked, mirrored_change, open_project, publication_plan::{Numbering, Scopes}, store, MirrorDirty, StoreState};
 use tauri::State;
 
 #[derive(serde::Serialize)]
@@ -42,12 +42,12 @@ pub(crate) fn endnote_context(state: State<'_, StoreState>, generation: u64, ite
 }
 
 #[command_boundary::command]
-pub(crate) fn endnote_numbering_set(state: State<'_, StoreState>, generation: u64, numbering: String) -> Result<(), String> {
+pub(crate) fn endnote_numbering_set(window: tauri::Window, state: State<'_, StoreState>, dirty: State<'_, MirrorDirty>, generation: u64, numbering: String) -> Result<(), String> {
     Numbering::parse(Some(&numbering), false)?;
-    let guard = locked(&state);
-    let project = open_project(&guard)?;
-    if project.generation != generation { return Err("note numbering belongs to another book".into()); }
-    project.store.set_meta("notes.numbering", &numbering).map_err(|error| error.to_string())
+    mirrored_change(&window, &state, &dirty, |project| {
+        if project.generation != generation { return Err("note numbering belongs to another book".into()); }
+        project.store.set_meta("notes.numbering", &numbering).map_err(|error| error.to_string())
+    })
 }
 
 #[cfg(test)]

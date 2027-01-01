@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
       "source_sha256": "213d7a0edac0d9c3917f8c73cf5d4c9219fc7c058666a1fbd5acf3b33f328e11"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
-      "source_sha256": "168df78dbb484ed04c0729fa239aacd14b51caed43c788b6488943e2c83cbdfa"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "e8fed5364491f6d147b0535d60624236504fb62d30c634bfa1e5c7a8cdb4b0f7"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
-      "source_sha256": "3056a3c963ce51cb649575b082cc1a84d05307ed764aeb9e59819eb04d594d0f"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "bd57602a7d455396bad982d47aaab7d75c70ab6a6c990c43e09309cdd3ae2cab"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
-      "source_sha256": "5639f43208bcbc74742ccddfa2aaf2543e7ee6539183f3168a2bea868dd245c9"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "2ec57dc2e07d3bc7aabba574434986d1d9605e773858640e32c2db804cd4d811"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+        "docs/COMPATIBILITY.md": "2c4fae8dd5068188d446441cab3a2ae317ada8ca301e46baaa2de0207b94df5d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
-      "source_sha256": "3c03890ed1f3e1af637b6ef7c7212731c275cb650bcac6175a3425f39afee66c"
+      "note": "the readable folder refuses words that changed on either side, follows restores and renames, and history and passage links stay on what was chosen",
+      "source_sha256": "894e7ab9079bc03e15e11cfa7a44aee9380ac1e0a66a3517cdc8124392a868ea"
     }
   },
   "version": 1

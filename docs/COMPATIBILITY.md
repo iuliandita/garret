@@ -456,12 +456,18 @@ belongs there gets a numbered name (`0000-Night-2.md`). A file the application d
 not write is renamed to `<name>.outside.md` before its place is used. Copies named
 `.from-project.md` are replaced and removed only while they are unedited. A file
 deleted from the folder is written again on the next update. Accepting a change
-refuses when the file changed after it was shown. The folder's manifest gains an
+refuses when the file, or the scene in the book, changed after it was shown. The folder's manifest gains an
 optional `copy_hash`; older versions ignore it. Pictures are checked on every
 update, also for a scene paused by an outside edit: a missing one is written
 again, and a changed one stops the update. A
 chapter folder that cannot be read also stops it, with the error. A `.from-project.md` left by an
 older version may need to be deleted by hand once its conflict is settled.
+
+Text typed into a part's or chapter's own file is shown and cannot be taken,
+because the book keeps no words there. After the words of a file with other line
+endings were taken, the next update writes that file again with garret's own. Until
+then the manifest's optional `accepted_hash` keeps a second save from being
+reported as a conflict; an older version ignores it.
 
 A new or restored book does not use a name that already has a pictures or research
 folder. It gets the next free number instead.

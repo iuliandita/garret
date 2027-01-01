@@ -111,14 +111,18 @@ describe("knowledge and craft panel", () => {
     let finishDrain: () => void = () => undefined;
     let drains = 0;
     const writes: Record<string, unknown>[] = [];
+    const notices: string[] = [];
+    let gone = false, released = 0;
     const panel = createCraftPanel({ container, generation: 7, items: () => [scene], selectedId: () => scene.id,
       drain: async () => { drains++; await new Promise<void>((resolve) => { finishDrain = resolve; }); },
-      failed: () => false, anchor: () => ({ item_id: scene.id, from: 1, to: 4, quote: "one" }),
+      failed: () => false, anchor: () => {
+        // Words typed before the passage while the save was under way.
+        return { saved: () => gone ? null : { item_id: scene.id, doc_rev: 3, from: 1 + drains, to: 4 + drains, quote: "one" }, release: () => { released++; } };
+      },
       openPassage: async () => false, openFinding: async () => false,
-      onNotice: () => undefined, onDismiss: () => undefined,
+      onNotice: (message) => { notices.push(message); }, onDismiss: () => undefined,
       invoke: async (cmd, args) => {
         if (cmd === "knowledge_link_create") writes.push(args ?? {});
-        if (cmd === "doc_load") return { rev: 3 };
         return [];
       },
     });
@@ -134,11 +138,20 @@ describe("knowledge and craft panel", () => {
       await waitFor(() => writes.length === 1);
       expect(writes[0]?.generation).toBe(7);
       expect((writes[0]?.draft as { label: string }).label).toBe("from first draft");
+      expect((writes[0]?.draft as { anchor: unknown }).anchor).toEqual({ item_id: "s1", doc_rev: 3, from: 2, to: 5, quote: "one" });
       await waitFor(() => !container.querySelector<HTMLButtonElement>("#craft-add-link")!.disabled);
       container.querySelector<HTMLButtonElement>("#craft-add-link")!.click();
       await waitFor(() => drains === 2);
       panel.close(); finishDrain(); await settle();
       expect(writes.length).toBe(1);
+      await panel.open("knowledge");
+      gone = true;
+      container.querySelector<HTMLButtonElement>("#craft-add-link")!.click();
+      await waitFor(() => drains === 3);
+      finishDrain(); await settle();
+      expect(writes.length).toBe(1);
+      expect([...notices, container.textContent].join(" ")).toContain("The passage changed");
+      expect(released).toBe(3);
     } finally { panel.destroy(); container.remove(); }
   });
 

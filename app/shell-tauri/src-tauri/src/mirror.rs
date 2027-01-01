@@ -429,6 +429,9 @@ fn pass_inner(
 ) -> Result<PassReport, String> {
     let (items, bodies, doc_revs, texts, schema_version, dictionary, plan) = {
         let store = crate::store::Store::open_readonly(source).map_err(|e| e.to_string())?;
+        // One moment of the book: a save between two reads would record new
+        // revisions for older prose.
+        let _view = store.read_view().map_err(|e| e.to_string())?;
         if let Some(expected) = expected_book_id {
             if store.book_id().map_err(|error| error.to_string())?.as_deref() != Some(expected) {
                 return Err("the source book changed; the readable folder was not updated".into());
@@ -629,7 +632,7 @@ fn pass_inner(
             // The scene's pictures are the application's files in every case,
             // and both versions sit beside the same ones.
             if let Some(copy) = &planned { retain_mirror_assets(dir, &old.path, &copy.assets)?; }
-            if old.doc_rev != doc_rev || old.hash != content_hash {
+            if old.doc_rev != doc_rev || old.book_hash() != content_hash {
                 let rel = from_project_path(&old.path);
                 let full = dir.join(&rel);
                 let found = on_disk(dir, &rel).map_err(|e| format!("{}: {e}", full.display()))?;
@@ -667,6 +670,7 @@ fn pass_inner(
             mtime_ms: mirror_mtime_ms(dir, target).unwrap_or(now_ms),
             words,
             copy_hash: None,
+            accepted_hash: None,
         });
     }
     Ok(())
@@ -886,6 +890,7 @@ fn rows_after_failure(
                 mtime_ms: metadata_mtime_ms(&meta).unwrap_or(i64::MIN),
                 words: 0,
                 copy_hash: None,
+                accepted_hash: None,
             });
         }
     }
@@ -1603,13 +1608,29 @@ pub struct Change {
     /// bring them back. The figure is on the ROW so the writer is told before
     /// they press; a notice afterwards is an apology.
     pub store_underlined: u64,
-    /// Hash of the exact source bytes parsed for this row. The page returns it
-    /// with an acceptance, so the host can tell that the file has moved on since
-    /// the writer read it.
+    /// Why a change of words has no control: `NO_DOCUMENT` or `UNSUPPORTED`.
+    pub blocked: Option<&'static str>,
+    /// The exact file and document revision this row was read from. The page
+    /// returns it with an acceptance, so the host can tell that either side has
+    /// moved on since the writer read it.
+    pub seen: Option<String>,
+    /// Hash of the exact source bytes parsed for this row.
+    #[serde(skip)]
     pub file_hash: Option<String>,
     #[serde(skip)]
     pub file_bytes: u64,
+    /// The document revision `store_body` was read at.
+    #[serde(skip)]
+    pub doc_rev: i64,
+    /// Hash of the book's own rendering of `file_body`.
+    #[serde(skip)]
+    pub accepted_hash: Option<String>,
 }
+
+/// The book keeps no words for this item: a part's or chapter's own file.
+pub const NO_DOCUMENT: &str = "no-document";
+/// The book's side holds content the folder's format cannot carry back.
+pub const UNSUPPORTED: &str = "unsupported";
 
 /// The prose changed and the book has not moved under it. **The only
 /// applicable row**, and the whole reason this design needs no merge
@@ -1684,8 +1705,12 @@ pub fn change_set(
         error: None,
         can_accept: false,
         store_underlined: 0,
+        blocked: None,
+        seen: None,
         file_hash: None,
         file_bytes: 0,
+        doc_rev: 0,
+        accepted_hash: None,
     };
 
     let mut rows: Vec<Change> = Vec::new();
@@ -1794,16 +1819,17 @@ pub fn change_set(
         // Both moved, neither is stale. A copied book can carry the same
         // revisions with different prose, so the rendered bytes are the second
         // store-side comparison beside the document revision.
-        let store_hash = format!(
-            "{:016x}",
-            hash64(file_body(item, bodies.get(id.as_str()).map(String::as_str)).as_bytes())
-        );
-        let store_moved = doc_revs.get(id.as_str()).copied().unwrap_or(0) != entry.doc_rev
-            || store_hash != entry.hash;
+        let rendered = |body: Option<&str>| format!("{:016x}", hash64(file_body(item, body).as_bytes()));
+        let doc_rev = doc_revs.get(id.as_str()).copied();
+        let store_moved = doc_rev.unwrap_or(0) != entry.doc_rev
+            || rendered(bodies.get(id.as_str()).map(String::as_str)) != entry.book_hash();
         let state = if store_moved { CONFLICT } else { PROSE };
         let mut row = blank(id.clone(), entry.path.clone(), state, title);
         row.store_body = bodies.get(id.as_str()).cloned();
+        row.accepted_hash = file.body.as_deref().map(|body| rendered(Some(body)));
         row.file_body = file.body;
+        row.doc_rev = doc_rev.unwrap_or(0);
+        row.seen = file_hash.as_ref().map(|hash| format!("{hash}.{}", row.doc_rev));
         row.file_hash = file_hash;
         row.file_bytes = file_bytes;
         // A prose row is applicable outright. A conflict is applicable only
@@ -1813,11 +1839,9 @@ pub fn change_set(
         // other. The check is the FILE and not a flag: a promise nobody can
         // open is not a preservation.
         let unsupported = row.store_body.as_deref().is_some_and(crate::figure_salvage::has_new_nodes);
-        row.can_accept = !unsupported && row.file_body.is_some()
+        row.blocked = if doc_rev.is_none() { Some(NO_DOCUMENT) } else if unsupported { Some(UNSUPPORTED) } else { None };
+        row.can_accept = row.blocked.is_none() && row.file_body.is_some()
             && (state == PROSE || io::metadata(dir, &from_project_path(&entry.path)).is_ok());
-        if unsupported {
-            row.error = Some("This document contains content that cannot be accepted from the readable folder".into());
-        }
         row.store_underlined = row
             .store_body
             .as_deref()
@@ -1845,8 +1869,8 @@ pub fn require_seen(
     seen: &std::collections::HashMap<String, String>,
 ) -> Result<(), String> {
     for row in rows.iter().filter(|row| ids.contains(&row.id)) {
-        if row.file_hash.is_some() && seen.get(&row.id) != row.file_hash.as_ref() {
-            return Err(format!("{} changed again after it was shown here; compare it once more", row.path));
+        if row.seen.is_some() && seen.get(&row.id) != row.seen.as_ref() {
+            return Err(format!("{} changed again after it was shown here, in the folder or in your book; compare it once more", row.path));
         }
     }
     Ok(())
@@ -1909,6 +1933,9 @@ pub fn accept_plan(
         let Some(rev) = doc_revs.get(id).copied() else {
             return Err(format!("{id} has no document in this book"));
         };
+        if rev != row.doc_rev {
+            return Err(format!("{} changed in your book while its file was being read; compare it once more", row.path));
+        }
         plan.accepts.push((id.clone(), rev, body));
         plan.paths.push(row.path.clone());
         plan.underlined += row.store_underlined;
@@ -1938,6 +1965,10 @@ pub fn accept_plan(
 /// The preserved copy goes with the choice: once the writer has taken the file,
 /// the side they did not take lives in the snapshot the accept created, which
 /// is somewhere the application can put back.
+///
+/// The book can render what it took differently from the file it came from (a
+/// file with other line endings), so its rendering is recorded beside the
+/// file's own hash. Compared with the file's alone, the book would look edited.
 pub fn settle_accepted(
     dir: &std::path::Path,
     rows: &[Change],
@@ -1969,6 +2000,7 @@ pub fn settle_accepted(
         entry.doc_rev = landed.rev;
         entry.bytes = row.file_bytes;
         entry.hash = accepted_hash.clone();
+        entry.accepted_hash = row.accepted_hash.clone().filter(|hash| hash != accepted_hash);
         // Force a scan when a newer save differs, even if its size/time match an older baseline.
         entry.mtime_ms = if unchanged { mirror_mtime_ms(dir, &entry.path).unwrap_or(now_ms) } else { i64::MIN };
         entry.words = crate::store::document_text(&landed.body)
@@ -2161,6 +2193,16 @@ pub struct MirrorEntry {
     /// copy, which it may replace and remove, from one the writer worked in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_hash: Option<String>,
+    /// Hash of the book's rendering of an accepted file, where the two differ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_hash: Option<String>,
+}
+
+impl MirrorEntry {
+    /// What the book's side hashed to when this entry was recorded.
+    fn book_hash(&self) -> &str {
+        self.accepted_hash.as_deref().unwrap_or(&self.hash)
+    }
 }
 
 fn read_entry_path<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -2286,6 +2328,7 @@ mod tests {
             mtime_ms: file_mtime_ms(&path).unwrap_or(0),
             words: 0,
             copy_hash: None,
+            accepted_hash: None,
         }
     }
 
@@ -3955,11 +3998,67 @@ mod tests {
         rewrite_prose(&m, &entry, "the version on screen");
         let shown = changes_now(&m);
         let ids = [entry.id.clone()];
-        let seen = [(entry.id.clone(), shown[0].file_hash.clone().unwrap())].into();
+        let seen = [(entry.id.clone(), shown[0].seen.clone().unwrap())].into();
         assert!(require_seen(&shown, &ids, &seen).is_ok());
         assert!(require_seen(&shown, &ids, &Default::default()).is_err());
         rewrite_prose(&m, &entry, "a newer version");
         assert!(require_seen(&changes_now(&m), &ids, &seen).is_err());
+        rewrite_prose(&m, &entry, "the version on screen");
+        assert!(require_seen(&changes_now(&m), &ids, &seen).is_ok());
+
+        // The book's side counts as much: the row said only the file had moved.
+        retype(&m.src, &entry.id, "typed in the book since");
+        let now = changes_now(&m);
+        assert!(require_seen(&now, &ids, &seen).is_err());
+        let revs = crate::store::Store::open_readonly(&m.src).unwrap().document_revs().unwrap();
+        assert!(accept_plan(&shown, &revs, &ids).unwrap_err().contains("changed in your book"));
+    }
+
+    #[test]
+    fn a_file_with_other_line_endings_is_not_a_conflict_after_it_was_taken_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        let save = |prose: &str| {
+            rewrite_prose(&m, &entry, prose);
+            let text = std::fs::read_to_string(m.out.join(&entry.path)).unwrap();
+            std::fs::write(m.out.join(&entry.path), text.replace("\r\n", "\n").replace('\n', "\r\n")).unwrap();
+        };
+        save("the first save");
+        accept_all(&m, std::slice::from_ref(&entry.id));
+        save("the second save");
+        let rows = changes_now(&m);
+        assert_eq!((rows[0].state, rows[0].can_accept), (PROSE, true));
+        let paused = HashSet::from([entry.id.clone()]);
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 50_000, &paused).unwrap();
+        assert!(!m.out.join(from_project_path(&entry.path)).exists());
+
+        retype(&m.src, &entry.id, "typed in the book since");
+        assert_eq!(changes_now(&m)[0].state, CONFLICT);
+
+        // Left alone, the next pass writes the book's own rendering again.
+        let other = tempfile::tempdir().unwrap();
+        let m = mirrored(other.path());
+        let entry = prose_entry(&m);
+        rewrite_prose(&m, &entry, "one save");
+        let path = m.out.join(&entry.path);
+        std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace('\n', "\r\n")).unwrap();
+        accept_all(&m, std::slice::from_ref(&entry.id));
+        let after = pass(&m.src, "my-book", "My Book", &m.out, NOW + 40_000, &HashSet::new()).unwrap();
+        assert_eq!(after.written, 1);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains('\r'));
+        assert!(after.entries.iter().all(|entry| entry.accepted_hash.is_none()));
+    }
+
+    #[test]
+    fn words_in_a_containers_own_file_are_shown_and_cannot_be_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = m.entries.iter().find(|entry| entry.doc_rev == 0).unwrap().clone();
+        rewrite_prose(&m, &entry, "a line about the part");
+        let rows = changes_now(&m);
+        assert_eq!(rows[0].id, entry.id);
+        assert_eq!((rows[0].can_accept, rows[0].blocked), (false, Some(NO_DOCUMENT)));
     }
 
     #[test]
@@ -4897,7 +4996,7 @@ mod tests {
         bodies.insert(entry.id.clone(), crate::store::document_fields::tests::mixed().to_string());
         let rows = change_set(&m.out, &m.entries, &items, &bodies, &revisions, &found);
         assert!(!rows[0].can_accept);
-        assert!(rows[0].error.as_deref().unwrap().contains("cannot be accepted"));
+        assert_eq!(rows[0].blocked, Some(UNSUPPORTED));
         assert!(accept_plan(&rows, &revisions, &[entry.id.clone()]).is_err());
     }
 
@@ -5718,7 +5817,7 @@ mod tests {
         let rows = changes_now(&m);
         let row = rows.iter().find(|row| row.id == entry.id).unwrap();
         assert!(!row.can_accept);
-        assert!(row.error.as_deref().unwrap().contains("cannot be accepted"));
+        assert_eq!(row.blocked, Some(UNSUPPORTED));
         assert!(accept_plan(&rows, &store.document_revs().unwrap(), &[entry.id.clone()]).is_err());
         let sibling = m.entries.iter().find(|row| row.id != entry.id && !row.path.ends_with("index.md")).unwrap();
         rewrite_prose(&m, sibling, "ordinary sibling remains bidirectional");
@@ -6211,6 +6310,7 @@ mod tests {
             mtime_ms: 1_771_599_990_123,
             words: 131,
             copy_hash: None,
+            accepted_hash: None,
         }
     }
 

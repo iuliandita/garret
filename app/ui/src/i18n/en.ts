@@ -379,6 +379,7 @@ export const EN = {
   "craft.restore": "Restore",
   "craft.imported": "Research copy imported.",
   "craft.no-passage": "Select a passage in the open document first.",
+  "craft.passage-moved": "The passage changed before the relationship was saved. Select it again.",
   "craft.unsaved": "The latest edits could not be saved.",
   "craft.linked": "Relationship saved.",
   "craft.coverage": "Read {documents} and {words}; {findings}.",
@@ -795,6 +796,7 @@ export const EN = {
   "history.row.restore.label": "Restore: return this scene to {version}",
   "history.row.compare": "Compare",
   "history.row.compare.label": "compare {version} with this scene as it is now",
+  "history.done.no-change": "Nothing had changed since that version.",
   "history.done.restored": "Restored. The version you replaced is in this scene's history.",
   "history.error.reconcile": "The saved document changed, but the editor could not reload it. Restart garret before editing this book.",
   "history.error.busy": "Another action is still running. Wait for it to finish.",
@@ -2586,6 +2588,8 @@ export const EN = {
   // document, which is the only operation this design has and the reason it
   // needs no merge algorithm. `mirror-strings.test.ts` forbids the other
   // vocabulary one word at a time.
+  "mirror.changes.blocked.no-document": "Parts and chapters keep no words of their own in your book, so these cannot be taken.",
+  "mirror.changes.blocked.unsupported": "In your book this scene holds endnotes, pictures or scene breaks that the file cannot bring back, so these words cannot be taken.",
   "mirror.changes.accept": "Take these words",
   "mirror.changes.accept.name": "Take the words in the file into {title}",
   "mirror.changes.accept.all.one": "Take the words from 1 file",

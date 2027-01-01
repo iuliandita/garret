@@ -398,6 +398,33 @@ fn mark_mirror_dirty(dirty: &MirrorDirty) -> bool {
     !dirty.1.swap(true, Ordering::Relaxed)
 }
 
+/// Run a change the readable folder carries: what it returns, and whether the
+/// page has to be told the folder is behind.
+fn marked_change<T>(
+    state: &StoreState,
+    dirty: &MirrorDirty,
+    act: impl FnOnce(&mut OpenProject) -> std::result::Result<T, String>,
+) -> std::result::Result<(T, bool), String> {
+    let mut guard = locked(state);
+    let out = act(open_project_mut(&mut guard)?)?;
+    // After the change committed, so a refusal schedules no pass.
+    Ok((out, mark_mirror_dirty(dirty)))
+}
+
+/// `marked_change` for a command: the page is told once the store is free.
+fn mirrored_change<T>(
+    window: &tauri::Window,
+    state: &StoreState,
+    dirty: &MirrorDirty,
+    act: impl FnOnce(&mut OpenProject) -> std::result::Result<T, String>,
+) -> std::result::Result<T, String> {
+    let (out, emit) = marked_change(state, dirty, act)?;
+    if emit {
+        let _ = window.emit(MIRROR_EVENT, ());
+    }
+    Ok(out)
+}
+
 fn mirror_pending(dirty: &MirrorDirty) -> bool {
     dirty.0.load(Ordering::Relaxed) || dirty.1.load(Ordering::Relaxed)
 }
@@ -860,12 +887,13 @@ fn undo_mirror_accept_into(
 /// this refuses is the operation without its snapshot, and that is the point.
 #[command_boundary::command]
 fn project_replace(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     query: String,
     replacement: String,
 ) -> std::result::Result<store::history::ReplaceReport, String> {
-    let mut guard = locked(&state);
-    replace_across(open_project_mut(&mut guard)?, &query, &replacement)
+    mirrored_change(&window, &state, &dirty, |project| replace_across(project, &query, &replacement))
 }
 
 /// A create against one open project, with the index registration a new scene
@@ -948,7 +976,9 @@ fn with_outline_generation<T>(
 
 #[command_boundary::command]
 fn item_create(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     generation: u64,
     parent_id: Option<String>,
     item_type: String,
@@ -958,32 +988,27 @@ fn item_create(
     // 027 and what the navigator's context menu still wants.
     after_id: Option<String>,
 ) -> std::result::Result<store::ItemCreated, String> {
-    let mut guard = locked(&state);
-    with_outline_generation(open_project_mut(&mut guard)?, generation, |project| {
-        create_into_after(
-            project,
-            parent_id.as_deref(),
-            &item_type,
-            &title,
-            after_id.as_deref(),
-        )
+    mirrored_change(&window, &state, &dirty, |project| {
+        with_outline_generation(project, generation, |project| {
+            create_into_after(project, parent_id.as_deref(), &item_type, &title, after_id.as_deref())
+        })
     })
 }
 
 #[command_boundary::command]
 fn item_rename(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     generation: u64,
     id: String,
     title: String,
     base_rev: i64,
 ) -> std::result::Result<i64, String> {
-    let mut guard = locked(&state);
-    with_outline_generation(open_project_mut(&mut guard)?, generation, |project| {
-        project
-            .store
-            .item_rename(&id, &title, base_rev)
-            .map_err(|e| e.to_string())
+    mirrored_change(&window, &state, &dirty, |project| {
+        with_outline_generation(project, generation, |project| {
+            project.store.item_rename(&id, &title, base_rev).map_err(|e| e.to_string())
+        })
     })
 }
 
@@ -1013,22 +1038,19 @@ fn item_set_state(
 
 #[command_boundary::command]
 fn item_move(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     generation: u64,
     id: String,
     new_parent_id: Option<String>,
     after_id: Option<String>,
     base_rev: i64,
 ) -> std::result::Result<store::ItemMoved, String> {
-    let mut guard = locked(&state);
-    with_outline_generation(open_project_mut(&mut guard)?, generation, |project| {
-        move_within(
-            project,
-            &id,
-            new_parent_id.as_deref(),
-            after_id.as_deref(),
-            base_rev,
-        )
+    mirrored_change(&window, &state, &dirty, |project| {
+        with_outline_generation(project, generation, |project| {
+            move_within(project, &id, new_parent_id.as_deref(), after_id.as_deref(), base_rev)
+        })
     })
 }
 
@@ -1276,16 +1298,18 @@ fn rename_open(store: &store::Store, name: &str) -> std::result::Result<String, 
 fn project_rename(
     app: tauri::AppHandle,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     name: String,
 ) -> std::result::Result<projects::ProjectSummary, String> {
-    let mut guard = locked(&state);
-    let project = guard
-        .as_mut()
-        .ok_or_else(|| "no project is open".to_string())?;
-    let stored = rename_open(&project.store, &name)?;
-    project.name = stored.clone();
-    let summary = summary_of(project);
-    drop(guard);
+    // The folder's manifest carries the name.
+    let ((stored, summary), emit) = marked_change(&state, &dirty, |project| {
+        let stored = rename_open(&project.store, &name)?;
+        project.name = stored.clone();
+        Ok((stored, summary_of(project)))
+    })?;
+    if emit {
+        let _ = app.emit(MIRROR_EVENT, ());
+    }
     set_window_title(&app, &stored);
     Ok(summary)
 }
@@ -2522,11 +2546,17 @@ fn changes_in(
     let Ok(store) = store::Store::open_readonly(source) else {
         return Vec::new();
     };
+    // One moment of the book: prose shown with a later save's revision could be
+    // replaced without that save ever having been on screen.
+    let Ok(view) = store.read_view() else {
+        return Vec::new();
+    };
     let (Ok(items), Ok(bodies), Ok(doc_revs)) =
         (store.items(), store.documents(), store.document_revs())
     else {
         return Vec::new();
     };
+    drop(view);
     drop(store);
     // The pass's filter, restated for the same walk. A change set built over a
     // wider walk than the pass writes would offer the writer rows for files the
@@ -5869,6 +5899,20 @@ mod tests {
         dirty.0.store(false, Ordering::Relaxed);
         assert!(mirror_pending(&dirty));
         assert!(!mark_mirror_dirty(&dirty));
+    }
+
+    #[test]
+    fn a_change_outside_the_editor_owes_the_folder_a_pass_and_a_refusal_does_not() {
+        let tmp = tempdir().unwrap();
+        let state = StoreState(Mutex::new(Some(open_for_test(&tmp.path().join("a.db")))));
+        let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
+        let refused: Result<((), bool), String> = super::marked_change(&state, &dirty, |_| Err("no".into()));
+        assert!(refused.is_err());
+        assert!(!mirror_pending(&dirty));
+        let (_, emit) = super::marked_change(&state, &dirty, |project| {
+            project.store.item_create(None, "scene", "One").map_err(|e| e.to_string())
+        }).unwrap();
+        assert!(emit && mirror_pending(&dirty));
     }
 
     #[test]

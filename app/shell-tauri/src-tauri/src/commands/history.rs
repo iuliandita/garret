@@ -1,4 +1,4 @@
-use crate::{locked, open_project, open_project_mut, store, OpenProject, StoreState};
+use crate::{locked, mirrored_change, open_project, store, MirrorDirty, OpenProject, StoreState};
 use tauri::State;
 
 /// A restore against one open project, with the word-index move a body write
@@ -82,18 +82,16 @@ pub(crate) fn doc_version_body(
 /// for what the host just wrote.
 #[command_boundary::command]
 pub(crate) fn doc_restore(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     item_id: String,
     version_id: i64,
     base_rev: i64,
 ) -> std::result::Result<store::history::RestoredDoc, String> {
-    let mut guard = locked(&state);
-    restore_into(
-        open_project_mut(&mut guard)?,
-        &item_id,
-        version_id,
-        base_rev,
-    )
+    mirrored_change(&window, &state, &dirty, |project| {
+        restore_into(project, &item_id, version_id, base_rev)
+    })
 }
 
 #[command_boundary::command]
@@ -128,11 +126,12 @@ pub(crate) fn snapshot_create(
 
 #[command_boundary::command]
 pub(crate) fn snapshot_restore(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     snapshot_id: i64,
 ) -> std::result::Result<store::history::RestoredSnapshot, String> {
-    let mut guard = locked(&state);
-    snapshot_restore_into(open_project_mut(&mut guard)?, snapshot_id)
+    mirrored_change(&window, &state, &dirty, |project| snapshot_restore_into(project, snapshot_id))
 }
 
 #[cfg(test)]
