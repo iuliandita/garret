@@ -277,6 +277,10 @@ before editable opening. See [compatibility and recovery](docs/COMPATIBILITY.md)
 for interrupted transfers, leftover-file disposal, updates, and verification
 limits. Android transfer is not certified on physical devices.
 
+A book needs at least one scene outside the trash before the phone can import it.
+The library shows when each imported copy was added, so two copies of one book
+can be told apart.
+
 ### If a backup was interrupted
 
 Open the error's **Details** for the exact parent directory and retained folder.

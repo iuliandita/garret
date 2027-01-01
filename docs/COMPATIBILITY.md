@@ -18,6 +18,11 @@ an upgrade copy; existing schema-18 books remain 18. Android transfer imports
 preserve the source schema (17 stays 17; 18 stays 18), without modifying the archive.
 Android has no upgrade consent prompt.
 
+A synopsis that cannot be read from a damaged book is reported as an error and
+is never replaced by what is typed in its place. The phone refuses to import a
+book with no scene outside the trash, and applies the 512 MiB limit to the packed
+copy rather than to the size of the working database.
+
 Before an older book opens for writing on desktop, an app-owned dialog explains
 the format change and requires an upgrade decision. Startup defers that opening
 until the interface can ask. Consent first retains a complete verified `.point`

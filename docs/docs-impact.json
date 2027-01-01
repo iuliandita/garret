@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "aa1bc96f794f27eaf18da4c185d806c3fba6cf5e5a58756c3042e95a5ac77bc4"
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "3cc1b6ff0e47067845460c008a87a8752f1659c56e7bf206f7e424664e7d5b65"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "1475bf1713d0e76351ffe954c270793e3e02ae57049d7225c41c44987c6ef29f"
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "c4c456fdeacb49279c03ca7aa061a769f18fabeb7723c5fa3f02a5558fa48a59"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "3a19755b84dadb19af86c12e2d96cfb3b64b2971c2f7a77a792e4c67934f00c5"
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "b3d6c3edc4c256423f1d4083cda22f423f493bcdf8b2a6da5f8891c167a2c10f"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
+      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "source_sha256": "024567fbf7c7281233cfc5db5e1c413ad81c369523b729f48836527f1cb7bd80"
     }
   },
   "version": 1

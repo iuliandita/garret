@@ -29,14 +29,15 @@ export function transferError(code: unknown, locale: "en" | "de") {
     transfer_disabled: m.transferDisabled, transfer_restart: m.transferRestart,
     transfer_busy: m.transferBusy, transfer_publish: m.transferPublish,
     transfer_library_unreadable: m.transferLibraryUnreadable, transfer_incomplete: m.transferIncomplete,
-    transfer_cancelled: m.transferCancelled,
+    transfer_cancelled: m.transferCancelled, transfer_no_scenes: m.noScenes,
   };
   return messages[String(code)] ?? m.transferInvalid;
 }
+/** Resolves with the book an import added, if it added one. */
 export async function showTransfer(mount: HTMLElement, options: {
   invoke: Invoke; locale: "en" | "de"; theme: "light" | "dark";
   direction: "import" | "export"; generation: number; existing?: TransferStatus;
-}): Promise<void> {
+}): Promise<string | undefined> {
   const m = mobileMessages(options.locale);
   const dialog = element("dialog");
   dialog.className = "mobile-transfer mobile-workspace";
@@ -173,4 +174,5 @@ export async function showTransfer(mount: HTMLElement, options: {
   dialog.addEventListener("cancel", event => { event.preventDefault(); onBack(event); });
   mount.append(dialog); render(); dialog.showModal();
   await closed;
+  return status?.book_id;
 }
