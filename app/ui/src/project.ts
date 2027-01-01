@@ -3488,7 +3488,6 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     if (overtaken()) return true;
     showManuscript();
     if (!(await jumpTo(id))) return false;
-    if (pick !== savedPicks) return true;
     asked = where();
     const current = await savedRev() === rev;
     if (overtaken()) return true;
