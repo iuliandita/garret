@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
-      },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
-      "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "aa1bc96f794f27eaf18da4c185d806c3fba6cf5e5a58756c3042e95a5ac77bc4"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "2ef2fb3ebdce437f8dd8e52c260d0b9d2ed518cf5c44de01a2f546be7ec6a0fc"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
-      },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
-      "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "1475bf1713d0e76351ffe954c270793e3e02ae57049d7225c41c44987c6ef29f"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "7c6dee372bb74f865cb052b64f401d61aa6d39cc93aef12b405fe6a73824cbeb"
     },
     "native-packaging": {
       "breaking": "none",
@@ -62,23 +58,19 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
-      },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
-      "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "3a19755b84dadb19af86c12e2d96cfb3b64b2971c2f7a77a792e4c67934f00c5"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "fda7e62dab0bf80f2c026641adb2e4e05e361a8ce7c3d1322d657bbbc35393a3"
     },
     "schema": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
-      },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
-      "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "92efb87e7b1c31d7fbf57d7746d5e691301a641b78d4dc1098003373de73704b"
     }
   },
   "version": 1
