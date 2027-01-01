@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
+        "docs/COMPATIBILITY.md": "b40bcf35c38d49b895955a2af7ebf2f6e82c2326c25910283676e5b07de3f1f0"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
-      "source_sha256": "f2c783285d7f91ff8f22626468c72658d7a44d906f6455d3a9e07c0db8f6f22b"
+      "note": "word import, markdown emphasis, contents pages, cover checks and phone endnote numbering fixed; compatibility notes updated",
+      "source_sha256": "f3caae385b96b492d161e2f90d8b16832477a9fb2fd10b5b0a0d381e96cc663d"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
+        "docs/COMPATIBILITY.md": "b40bcf35c38d49b895955a2af7ebf2f6e82c2326c25910283676e5b07de3f1f0"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
-      "source_sha256": "bea69466bdf5b5150dd637eee24475c2a47fb6c85014c24d0d2da99fe6d1f9db"
+      "note": "word import, markdown emphasis, contents pages, cover checks and phone endnote numbering fixed; compatibility notes updated",
+      "source_sha256": "55cce301e6761fa9114437a7ddca1a850b2e795ec31063c0b5e258390cc383e5"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
+        "docs/COMPATIBILITY.md": "b40bcf35c38d49b895955a2af7ebf2f6e82c2326c25910283676e5b07de3f1f0"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
+      "note": "word import, markdown emphasis, contents pages, cover checks and phone endnote numbering fixed; compatibility notes updated",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
+        "docs/COMPATIBILITY.md": "b40bcf35c38d49b895955a2af7ebf2f6e82c2326c25910283676e5b07de3f1f0"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
-      "source_sha256": "076e79f60a6f5d22917d690f1c3170681df49e57da946f3a2f63fe1c660546dd"
+      "note": "word import, markdown emphasis, contents pages, cover checks and phone endnote numbering fixed; compatibility notes updated",
+      "source_sha256": "54309b7800b40c7c290f65437963258cb9859bf5cc6d37fa9899f56e27e1fec1"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
+        "docs/COMPATIBILITY.md": "b40bcf35c38d49b895955a2af7ebf2f6e82c2326c25910283676e5b07de3f1f0"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
-      "source_sha256": "04205dfa25fef19301b1c70b9dd417e15b1da013d2d10c8790caf908b2bd16dc"
+      "note": "word import, markdown emphasis, contents pages, cover checks and phone endnote numbering fixed; compatibility notes updated",
+      "source_sha256": "45137082018e5f5dd1b82444a4b6d55e556e0fe59b73dc66a27163c3001da90a"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
+        "docs/COMPATIBILITY.md": "b40bcf35c38d49b895955a2af7ebf2f6e82c2326c25910283676e5b07de3f1f0"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
-      "source_sha256": "317eb78d3580feb19383ee2fd15bc832500635d2c2d10d7b6ad6d854024b03e4"
+      "note": "word import, markdown emphasis, contents pages, cover checks and phone endnote numbering fixed; compatibility notes updated",
+      "source_sha256": "4062c14cdb79baff49f009d92f5596779ef0bd6b0e7d67625b2c893d185329a5"
     }
   },
   "version": 1
