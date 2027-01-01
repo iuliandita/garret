@@ -43,7 +43,7 @@ function separating(root: Node): Element[] {
       waiting = [];
       begun = true;
     } else if (node.nodeName === "BR") {
-      if (begun) waiting.push(node as Element);
+      waiting.push(node as Element);
     } else if (node.nodeType === 1 && !UNREAD.test(node.nodeName)) {
       const block = BLOCK.test(node.nodeName);
       if (block) edge();
