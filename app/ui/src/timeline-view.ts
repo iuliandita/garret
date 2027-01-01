@@ -587,8 +587,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     setTimeout(() => {
       dragMoved = false;
     }, 0);
+    // The open form may hold a newer start or end for this very event.
+    if (!formSettled()) return;
+    const ev = timeline?.events.find((e) => e.id === session.event.id);
+    if (ev === undefined) { render(); return; }
+    const by = session.snappedAt - session.startAt;
     const steps: TimelineStep[] = [
-      { kind: "set", entity: "event", id: session.event.id, field: "at", value: session.snappedAt },
+      { kind: "set", entity: "event", id: ev.id, field: "at", value: ev.at + by },
     ];
     // TRACKS ONLY WHEN THE LANE ACTUALLY CHANGED -- a drag confined to its
     // own lane must never touch `tracks`, or a meeting dragged along its own
@@ -610,11 +615,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     }
     // The whole event moves: an end left behind would change its length, or
     // land before its start.
-    if (session.event.until !== null) {
-      steps.push({
-        kind: "set", entity: "event", id: session.event.id, field: "until",
-        value: session.event.until + session.snappedAt - session.event.at,
-      });
+    if (ev.until !== null) {
+      steps.push({ kind: "set", entity: "event", id: ev.id, field: "until", value: ev.until + by });
     }
     doEntry(steps);
   }
@@ -1118,7 +1120,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function deleteBranch(branchId: string): void {
-    if (timeline === null) return;
+    if (!formSettled() || timeline === null) return;
     const orphans = timeline.events.filter((e) => e.branch === branchId);
     if (armedBranchDeleteId !== branchId) {
       armedBranchDeleteId = branchId;
@@ -1328,7 +1330,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   document.addEventListener("keydown", onMenuKeyDown);
 
   function deleteTrack(trackId: string): void {
-    if (timeline === null) return;
+    if (!formSettled() || timeline === null) return;
     const { stranded, steps } = planTrackRemoval(timeline, trackId);
     if (stranded > 0) {
       deps.onNotice(plural("timeline.track.delete.occupied", stranded));

@@ -1272,6 +1272,26 @@ describe("mountTimeline", () => {
       m.destroy();
     });
 
+    test("a drag moves the event as its open form has it", () => {
+      const body = JSON.parse(dragBody());
+      body.events[0].until = 12;
+      const { mount: m, dirty } = mount(JSON.stringify(body));
+      const btn = container.querySelector<HTMLButtonElement>(".tl-event")!;
+      btn.click();
+      const card = document.getElementById("timeline-card")!;
+      [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+      const until = [...card.querySelectorAll<HTMLInputElement>("input")].find((input) => input.value === "12")!;
+      until.value = "20";
+      stubCapture(btn);
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 300, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+      const ev = JSON.parse(dirty.at(-1)!).events[0];
+      expect(ev.at).not.toBe(10);
+      expect(ev.until - ev.at).toBe(10);
+      m.destroy();
+    });
+
     // MAJOR (review): the move/up listeners must live on `lanes`, not the
     // button, so a pointer that leaves the small pill before the 4px
     // threshold (no capture yet) still reaches them.

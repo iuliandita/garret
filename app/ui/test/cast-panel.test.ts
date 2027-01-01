@@ -769,6 +769,24 @@ describe("the cast panel", () => {
     expect(closed()).toEqual([false, false]);
   });
 
+  test("a removal finishing after the panel was reopened leaves the list", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "A singer" }), member({ id: "b", name: "Odile" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    el<HTMLTextAreaElement>("cast-summary").value = "A dancer";
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }), release: undefined };
+    for (let i = 0; i < 2; i++) el<HTMLButtonElement>("cast-remove").click();
+    r.panel.close();
+    await r.panel.open();
+    expect(el("cast-entries").textContent).toContain("Ilse");
+    release();
+    await settle();
+    expect(el("cast-entries").textContent).not.toContain("Ilse");
+    expect(el("cast-entries").textContent).toContain("Odile");
+  });
+
   test("a removed entry remains available by id and restores its complete record", async () => {
     const original = member({ id: "a", name: "Ilse", summary: "A singer", fields: [{ label: "voice", value: "alto" }], aliases: ["Ils"], picture_path: "face.png" });
     const r = rig([original]);

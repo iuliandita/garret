@@ -1232,7 +1232,12 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       .then(async (removed) => {
         if (!removed) return;
         drafts.delete(id);
-        if (destroyed || mine !== generation) return;
+        if (destroyed) return;
+        if (mine !== generation) {
+          // Closed and opened again meanwhile: that list was read too early.
+          if (!panel.hidden) await reload(generation);
+          return;
+        }
         clearSelection();
         deps.onDone(t("cast.done.removed", { name: gone?.name ?? "" }));
         await reload(mine);
