@@ -551,7 +551,7 @@ export const DE = {
   "analytics.milestone.one": "Meilenstein erreicht: {count} Minute am Text, seit Ihre Serien begannen.",
   "analytics.milestone.other": "Meilenstein erreicht: {count} Minuten am Text, seit Ihre Serien begannen.",
   "analytics.history": "Sitzungen und Korrekturen",
-  "analytics.session": "{date}, Sitzung {id}",
+  "analytics.session": "{date}, {time}, Sitzung {id}",
   "analytics.current": "Aktuelle Sitzung läuft.",
   "analytics.unfinished": "Nicht beendete Sitzung. Die App wurde womöglich geschlossen, bevor sie endete.",
   "analytics.ended": "Geschlossene Sitzung.",

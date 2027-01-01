@@ -26,6 +26,16 @@ export function foldForFind(text: string): string {
   return out;
 }
 
+/** The query as the host reads it, which also takes U+0085 for a space. */
+export function trimQuery(query: string): string {
+  return query.replace(/^[\p{White_Space}\uFEFF]+|[\p{White_Space}\uFEFF]+$/gu, "");
+}
+
+/** A range of `text` widened so that it holds no half character. */
+export function wholeCharacters(text: string, from: number, to: number): [number, number] {
+  return [from - Number((text.codePointAt(from - 1) ?? 0) > 0xffff), to + Number((text.codePointAt(to - 1) ?? 0) > 0xffff)];
+}
+
 export interface MatchRange {
   /** ProseMirror position of the first character of the match. */
   from: number;
@@ -110,9 +120,13 @@ export function locateFieldMatches(doc: PmNode, query: string): FieldMatch[] {
   for (const field of searchFields(doc)) {
     const { folded, starts, ends } = offsets(field.text);
     let at = folded.indexOf(needle);
+    let taken = 0;
     while (at >= 0) {
       const start = starts[at], end = ends[at + needle.length - 1];
-      if (start !== undefined && end !== undefined) {
+      // Two matches can end and begin inside one character that folds into
+      // several. Only the first may have it.
+      if (start !== undefined && end !== undefined && start >= taken) {
+        taken = end;
         const prose = field.field === "prose";
         const from = prose ? field.positions[start]!.from : field.from;
         const to = prose ? field.positions[end - 1]!.to : field.to;

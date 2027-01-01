@@ -38,7 +38,28 @@ describe("session metrics", () => {
     const all = summarize([reading], { from: "", through: "" }, "revision");
     expect(all.adjusted.typing).toEqual({ added: 12, deleted: 1 });
     expect(all.adjustedMinutes).toBe(9);
+    expect([all.corrections, all.undatedCorrections]).toEqual([1, 1]);
     expect(summarize([reading], { from: "", through: "" }, "drafting").observedMinutes).toBe(0);
+  });
+
+  test("an activity begun after midnight is not a session of the day before", () => {
+    const reading = report(); const session = reading.sessions[0]!;
+    session.started_ms = Date.UTC(2026, 8, 24, 20); session.segments[0]!.started_ms = session.started_ms;
+    session.segments.push({ id: "next", category: { id: "revision", name: "Revision" }, started_ms: Date.UTC(2026, 8, 24, 22, 30),
+      ended_ms: null, gap: false, minutes: [], movements: [], adjustment: null });
+    const sessions = (day: string, category: string): number => summarize([reading], { from: day, through: day }, category).sessions;
+    expect([sessions("2026-09-24", "revision"), sessions("2026-09-25", "revision"), sessions("2026-09-24", "drafting")]).toEqual([0, 1, 1]);
+  });
+
+  test("a correction to another day's writing is not counted as undated", () => {
+    const reading = report(); const session = reading.sessions[0]!; const first = session.segments[0]!;
+    const minute = first.minutes.pop()!; first.movements.pop();
+    session.segments.push({ ...structuredClone(first), id: "next", minutes: [minute], movements: [],
+      adjustment: { category: null, minutes: 5, source_totals: null, excluded: false, reason: null, changed_ms: 3 } });
+    const undated = (): number => summarize([reading], { from: "2026-09-24", through: "2026-09-24" }, null).undatedCorrections;
+    expect(undated()).toBe(0);
+    session.segments[1]!.minutes = [];
+    expect(undated()).toBe(1);
   });
 
   test("a minute two sessions share outlives a correction to one of them", () => {
@@ -56,6 +77,8 @@ describe("session metrics", () => {
     restored.sessions[0]!.segments[0]!.movements.pop();
     const alone = summarize([original], { from: "", through: "" }, null);
     expect(summarize([restored, original], { from: "", through: "" }, null)).toEqual(alone);
+    const early = structuredClone(original); early.sessions[0]!.ended_ms = null;
+    for (const pair of [[early, original], [original, early]]) expect(summarize(pair, { from: "", through: "" }, null)).toEqual(alone);
     const corrected = structuredClone(original);
     corrected.sessions[0]!.segments[0]!.adjustment = { category: null, minutes: null, source_totals: null, excluded: true, reason: null, changed_ms: 3 };
     for (const both of [[original, corrected], [corrected, original]]) expect(summarize(both, { from: "", through: "" }, null).adjustedMinutes).toBe(0);

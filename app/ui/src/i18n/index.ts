@@ -82,6 +82,7 @@ export const formatNumber: Messages["number"] = (n) => messages.number(n);
 export const formatDate: Messages["date"] = (atMs) => messages.date(atMs);
 export const formatDateTime: Messages["dateTime"] = (atMs) => messages.dateTime(atMs);
 export const formatShortDateTime: Messages["shortDateTime"] = (atMs) => messages.shortDateTime(atMs);
+export const formatClock: Messages["clock"] = (atMs, offsetMin) => messages.clock(atMs, offsetMin);
 export const formatShortDate: Messages["shortDate"] = (atMs) => messages.shortDate(atMs);
 /** Order for names a writer reads, in the language the host chose. */
 export const compareText: Messages["compare"] = (a, b) => messages.compare(a, b);

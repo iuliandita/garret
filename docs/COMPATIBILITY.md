@@ -276,7 +276,8 @@ all of Symbol, and the arrows and faces Word puts in from Wingdings. Any other
 leaves U+FFFD in the text and is counted as `symbols` in the CLI loss object.
 An equation is written on one line with signs for its layout, as in `(a+b)/2` or
 `x^2`, and counted as `equations`. An empty cell of a matrix keeps its place, and
-a bar stays over or under its letters. A file embedded in or linked from the document
+a bar stays over or under its letters. Parentheses keep a power or a fraction
+apart from a number beside it, as in `(x^2)3`. A file embedded in or linked from the document
 is left out and counted as `embedded`. Two note numbers that differ only in
 leading zeros name the same note.
 A paragraph whose end is a tracked deletion joins the next one, as it does in

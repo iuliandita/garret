@@ -1,6 +1,6 @@
 import { element as node } from "./element";
 import { schema, type Editor } from "../../ui/src/editor";
-import { locateFieldMatches, type FieldLocator } from "../../ui/src/find-locate";
+import { locateFieldMatches, trimQuery, wholeCharacters, type FieldLocator } from "../../ui/src/find-locate";
 import { t } from "../../ui/src/i18n";
 import { mobileMessages } from "./messages";
 import type { MobileScene } from "./workspace";
@@ -139,7 +139,7 @@ export function createDraftingTools(opts: Options) {
       });
     }
     form.append(field(m.query, input), scene, button(m.searchBook, () => {
-      const query = input.value.trim(); if (!query) return;
+      const query = trimQuery(input.value); if (!query) return;
       results.replaceChildren(); status.replaceChildren();
       run(async () => {
         const found = await opts.host.find(query, opts.activeId());
@@ -160,15 +160,14 @@ export function createDraftingTools(opts: Options) {
       });
     }));
     form.addEventListener("submit", event => {
-      event.preventDefault(); const query = input.value.trim(); if (!query) return;
+      event.preventDefault(); const query = trimQuery(input.value); if (!query) return;
       const doc = schema.nodeFromJSON(JSON.parse(opts.editor.serialize())); const matches = locateFieldMatches(doc, query);
       results.replaceChildren(); status.replaceChildren(node("p", matches.length ? counted(matches.length, m.searchMatchesOne, m.searchMatches) : m.noResults));
       if (matches.length > 200) status.append(node("p", m.sceneSearchLimited));
       for (const range of matches.slice(0, 200)) {
         const prose = range.locator.field === "prose";
-        const from = Math.max(0, range.textFrom - 35);
         const limit = range.text.length;
-        const to = Math.min(limit, range.textTo + 35);
+        const [from, to] = wholeCharacters(range.text, Math.max(0, range.textFrom - 35), Math.min(limit, range.textTo + 35));
         const context = range.text.slice(from, to);
         const snippet = [prose ? "" : t(`document.field.${range.locator.field}`),
           `${from ? "…" : ""}${context}${to < limit ? "…" : ""}`].filter(Boolean).join(": ");

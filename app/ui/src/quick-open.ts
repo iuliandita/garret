@@ -23,7 +23,7 @@
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
 import { closeOnOutsideClick } from "./dismiss-outside";
-import { foldForFind } from "./find-locate";
+import { foldForFind, trimQuery } from "./find-locate";
 import { isOpenableType } from "./open";
 
 /** What the panel needs of an item. A structural subset of the store's
@@ -81,7 +81,7 @@ export function matchItems(
   items: readonly QuickOpenItem[],
   query: string,
 ): { shown: QuickOpenItem[]; total: number } {
-  const needle = foldForFind(query.trim());
+  const needle = foldForFind(trimQuery(query));
   if (needle.length === 0) {
     // Everything, in walk order. An empty field is not "no results" - the panel
     // opens on it, and a panel that opens empty looks broken.

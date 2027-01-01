@@ -815,10 +815,28 @@ fn equation(nodes: &[Node]) -> String {
     fn script(sign: char, text: String) -> String {
         if text.is_empty() { text } else { format!("{sign}{}", group(text)) }
     }
+    /// Whatever this does not name is a wrapper, and its content stands beside
+    /// its neighbors.
+    fn pieces<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
+        for node in nodes {
+            let Node::Element { name, children, .. } = node else { continue; };
+            match name.as_str() {
+                "r" | "f" | "sSup" | "sSub" | "sSubSup" | "sPre" | "limLow" | "limUpp" | "rad" | "nary" | "func" | "acc" | "d" | "m"
+                    | "bar" | "groupChr" | "eqArr" => out.push(node),
+                "del" | "moveFrom" => {}
+                _ if name.ends_with("Pr") => {}
+                _ => pieces(children, out),
+            }
+        }
+    }
     let mut out = String::new();
-    // Where a fraction at the end of `out` starts.
+    // Where a fraction at the end of `out` starts, or another construct that
+    // ends in a number.
     let mut fraction: Option<usize> = None;
-    for node in nodes {
+    let mut number: Option<usize> = None;
+    let mut content = Vec::new();
+    pieces(nodes, &mut content);
+    for node in content {
         let Node::Element { name, children, .. } = node else { continue; };
         let parts = |wanted: &str| children.iter().filter_map(|child| match child {
             Node::Element { name, children, .. } if name == wanted => Some(children.as_slice()),
@@ -832,7 +850,6 @@ fn equation(nodes: &[Node]) -> String {
         });
         let rows = |wanted: &str| parts(wanted).into_iter().map(equation).collect::<Vec<_>>();
         let text = match name.as_str() {
-            "del" | "moveFrom" => continue,
             "r" => children.iter().filter_map(|child| match child {
                 Node::Element { name, children, .. } if name == "t" => Some(children.iter().filter_map(text_of).collect::<String>()),
                 Node::Element { name, .. } if name == "br" => Some(" ".to_string()),
@@ -869,23 +886,29 @@ fn equation(nodes: &[Node]) -> String {
                 part("e").chars().flat_map(|c| [c, line]).collect()
             }
             "groupChr" => format!("{}{}", property("chr").unwrap_or_else(|| "\u{23df}".into()), group(part("e"))),
-            "eqArr" => rows("e").join("; "),
-            _ if name.ends_with("Pr") => continue,
-            _ => equation(children),
+            _ => rows("e").join("; "),
         };
         if text.is_empty() { continue; }
         // `1/2` and then `x` would read as `1/(2x)`.
         let adjoins = |c: char| c.is_alphanumeric() || matches!(c, '(' | '√');
-        if let Some(start) = fraction.filter(|_| text.starts_with(adjoins)) {
+        // `x^2` and then `3` would read as `x^23`.
+        let digit = |c: char| c.is_numeric();
+        // `.5` goes on with a number as `5` does.
+        let goes_on = text.strip_prefix(['.', ',', '٫']).unwrap_or(&text).starts_with(digit);
+        if let Some(start) = fraction.filter(|_| goes_on || text.starts_with(adjoins)).or(number.filter(|_| goes_on)) {
             out.insert(start, '(');
             out.push(')');
         }
         let after = out.ends_with(|c: char| c.is_alphanumeric() || c == ')');
+        // So would `2` and then `10^3`, and `x` takes the signs before a letter for its own.
+        let joins = name != "r" && out.ends_with(digit) && text.starts_with(digit) || name == "sPre" && after;
         fraction = None;
-        if name == "f" && after {
+        number = None;
+        if name == "f" && after || joins {
             out.push_str(&format!("({text})"));
         } else {
             if name == "f" { fraction = Some(out.len()); }
+            else if name != "r" && text.ends_with(digit) { number = Some(out.len()); }
             out.push_str(&text);
         }
     }
@@ -1785,6 +1808,16 @@ mod tests {
             (format!("{}{x}", f(&r("1"), &two)), "(1/2)x"),
             (format!("{x}{}", f(&r("1"), &two)), "x(1/2)"),
             (sup(&x, &two), "x^2"),
+            (format!("{}{}", sup(&x, &two), r("3")), "(x^2)3"),
+            (format!("{two}{}", sup(&r("10"), &r("3"))), "2(10^3)"),
+            (format!("{}{}", sup(&x, &two), r(".5")), "(x^2).5"),
+            (format!("{}{}", f(&x, &two), r(".5")), "(x/2).5"),
+            (format!("{}{}", sup(&x, &two), r("٣")), "(x^2)٣"),
+            (format!("{}{}", sup(&x, &two), r(". So")), "x^2. So"),
+            (format!("{}{x}", sup(&x, &two)), "x^2x"),
+            (format!("<m:box><m:boxPr/><m:e>{}</m:e></m:box>{}", sup(&x, &two), r("3")), "(x^2)3"),
+            (format!("<m:box><m:e>{}</m:e></m:box>{x}", f(&r("1"), &two)), "(1/2)x"),
+            (format!("{x}<m:sPre><m:sub/><m:sup>{two}</m:sup><m:e>{x}</m:e></m:sPre>"), "x(^2x)"),
             (sup(&round(&r("a+b")), &two), "(a+b)^2"),
             (sup(&format!("{}{}", round(&r("a")), round(&r("b"))), &two), "((a)(b))^2"),
             (sup(&x, &r("n+1")), "x^(n+1)"),

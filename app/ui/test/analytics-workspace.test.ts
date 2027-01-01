@@ -279,6 +279,50 @@ test("saving one correction keeps what was typed in another", async () => {
   workspace.destroy();
 });
 
+test("what is not sent yet survives a repaint and ends when it is", async () => {
+  const current = view();
+  let during = (): void => {};
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command) => { if (command === "analytics_custom_add") during(); return structuredClone(current); },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const field = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+  const values = (): string[] => [field<HTMLInputElement>("analytics-custom-name").value, field<HTMLSelectElement>("analytics-category-select").value];
+  const change = (id: string, value: string, event = "change"): void => {
+    field<HTMLInputElement>(id).value = value; field(id).dispatchEvent(new Event(event));
+  };
+  change("analytics-custom-name", "Plotting", "input"); change("analytics-category-select", "revision");
+  change("analytics-from", "2026-09-25");
+  expect(values()).toEqual(["Plotting", "revision"]);
+  field("analytics-custom-add").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(values()).toEqual(["", "revision"]);
+  change("analytics-custom-name", "Research", "input");
+  during = () => { change("analytics-custom-name", "Translation", "input"); };
+  field("analytics-custom-add").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(values()).toEqual(["Translation", "revision"]);
+  change("analytics-custom-name", "", "input");
+  field("analytics-record-toggle").click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(values()).toEqual(["", "drafting"]);
+  workspace.destroy();
+});
+
+test("two sessions of one minute are told apart by more than the time they share", async () => {
+  const current = view();
+  current.report.sessions = ["01940a8e-0000-7000-8000-00000000aaaa", "01940a8e-0001-7000-8000-00000000bbbb"].map((id) =>
+    ({ ...session(id, "2026-09-24", 1), started_ms: Date.UTC(2026, 8, 24, 20, 5), start_offset_min: 120 }));
+  const workspace = createAnalyticsWorkspace({
+    invoke: async () => current, drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const titles = [...document.querySelectorAll(".analytics-session h4")].map((title) => title.textContent!.replace(/\s/g, " "));
+  expect(titles.map((title) => title.slice(title.indexOf("10:05")))).toEqual(["10:05 PM, session 0000aaaa", "10:05 PM, session 0000bbbb"]);
+  workspace.destroy();
+});
+
 test("an activity is retired without moving the recording to it", async () => {
   const current = view(); const sent: [string, Record<string, unknown> | undefined][] = [];
   current.report.recording_enabled = true; current.session_id = "s";

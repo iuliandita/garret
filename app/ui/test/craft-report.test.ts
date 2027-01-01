@@ -113,6 +113,9 @@ describe("bounded craft reports", () => {
       ],
       appearances: { scene: ["a"] },
     });
+    const accents = knowledgeConsistency({ links: [], resources: [], appearances: { scene: ["a", "b"] },
+      cast: [{ id: "a", name: "Ada", aliases: ["Jos\u00e9", "O'Neil"] }, { id: "b", name: "Bela", aliases: ["Jose\u0301", "O\u2019Neil"] }] });
+    expect(accents.map((finding) => finding.kind)).toEqual(["alias_collision", "alias_collision"]);
     expect(found.map((finding) => finding.kind)).toEqual([
       "unavailable_link", "missing_resource", "unused_entry", "alias_collision",
     ]);
