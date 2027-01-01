@@ -287,6 +287,16 @@ test("mobile scene snippets show context at each occurrence and label only attri
   } finally { await finish(f); }
 });
 
+test("mobile scene snippets keep the characters at their edges whole", async () => {
+  const text = `go \u{1f600}${"a".repeat(34)}red${"b".repeat(34)}\u{1f680} on`;
+  const f = fixture({}, "en", "light", JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }));
+  try {
+    const dialog = await open(f, f.m.search); dialog.querySelector("input")!.value = "\u0085red";
+    dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(dialog.querySelector("nav button")!.textContent).toBe(`…${text.slice(3, -3)}…`);
+  } finally { await finish(f); }
+});
+
 test("mobile book snippets omit the prose label while retaining attribute labels", async () => {
   const f = fixture({ find: async () => ({ results: [{
     item_id: "b", title: "Departure", snippet: "A different tide", matches: 2,

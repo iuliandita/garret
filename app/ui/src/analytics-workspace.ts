@@ -1,4 +1,4 @@
-import { formatNumber, formatShortDate, plural, t } from "./i18n";
+import { formatClock, formatNumber, formatShortDate, plural, t } from "./i18n";
 import { createHelpTip } from "./help-tip";
 import { HostCommandError } from "./command-error";
 import type { LibraryBook, LibraryOverview } from "./library";
@@ -168,6 +168,10 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   // a repaint can put back what the writer has typed since.
   const corrections = new Map<string, { form: HTMLElement; opened: string[] }>();
 
+  // What the writer has typed or chosen and not sent yet, for the same reason.
+  let activityName = "";
+  let activityChoice: string | null = null;
+
   const currentArgs = (): Record<string, unknown> => {
     if (view === null) throw new Error(t("analytics.error.closed"));
     return { generation: view.generation, sessionId: view.session_id };
@@ -282,13 +286,15 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     if (report.recording_enabled && !view.tracking_on) recording.append(node("p", "analytics-muted", "analytics.recording.timeOff"));
     const availableCategories = [...BUILTINS, ...view.custom_categories.filter((entry) => !entry.retired).map((entry) => entry.category)];
     const selected = categorySelect(availableCategories, view.selected_category?.id ?? "drafting", view.custom_categories);
+    if (availableCategories.some((category) => category.id === activityChoice)) selected.value = activityChoice!;
     selected.id = "analytics-category-select";
     recording.append(label("analytics.category", selected));
     recording.append(button(report.recording_enabled ? (view.session_id === null ? "analytics.recording.resume" : "analytics.recording.disable") : "analytics.recording.enable", "analytics-record-toggle", () => {
       const chosen = availableCategories.find((entry) => entry.id === selected.value);
-      if (chosen) void mutate("analytics_set_recording", { enabled: !report.recording_enabled || view?.session_id === null, category: chosen }, "analytics-record-toggle");
+      if (chosen) void mutate("analytics_set_recording", { enabled: !report.recording_enabled || view?.session_id === null, category: chosen }, "analytics-record-toggle", () => { activityChoice = null; });
     }));
-    if (report.recording_enabled && view.session_id !== null) selected.addEventListener("change", () => {
+    selected.addEventListener("change", () => {
+      if (!report.recording_enabled || view?.session_id === null) { activityChoice = selected.value; return; }
       const chosen = availableCategories.find((entry) => entry.id === selected.value);
       if (chosen) void mutate("analytics_set_category", { category: chosen }, "analytics-category-select");
     });
@@ -296,6 +302,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     custom.id = "analytics-custom-name";
     custom.type = "text";
     custom.maxLength = 80;
+    custom.value = activityName;
+    custom.addEventListener("input", () => { activityName = custom.value; });
     recording.append(label("analytics.category.custom", custom));
     recording.append(node("p", "analytics-muted", "analytics.category.namingRule"));
     recording.append(button("analytics.category.add", "analytics-custom-add", () => {
@@ -306,7 +314,10 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         custom.focus();
         return;
       }
-      void mutate("analytics_custom_add", { name }, "analytics-custom-name");
+      void mutate("analytics_custom_add", { name }, "analytics-custom-name", () => {
+        // Not the next one, typed while this one was being added.
+        if (activityName.trim() === name) activityName = "";
+      });
     }));
     // Its own choice: the one above moves a running recording.
     const current = view.selected_category?.id;
@@ -515,7 +526,9 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     history.append(heading("analytics.history", "history", t("analytics.spanDefinition")));
     for (const session of report.sessions) {
       const card = node("article", "analytics-session");
-      const title = node("h4"); title.textContent = t("analytics.session", { date: dayLabel(session.start_day), id: session.id.slice(0, 8) });
+      const title = node("h4"); title.textContent = t("analytics.session", { date: dayLabel(session.start_day), time: formatClock(session.started_ms, session.start_offset_min),
+        // A session's id begins with its time, so only the end tells two apart.
+        id: session.id.slice(-8) });
       card.append(title);
       card.append(node("p", "analytics-muted", session.id === view.session_id ? "analytics.current" : session.ended_ms === null ? "analytics.unfinished" : "analytics.ended"));
       const excluded = session.segments.length > 0 && session.segments.every((segment) => segment.adjustment?.excluded);

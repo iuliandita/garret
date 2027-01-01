@@ -554,7 +554,7 @@ export const EN = {
   "analytics.milestone.one": "Milestone reached: {count} minute of editing since your streaks began.",
   "analytics.milestone.other": "Milestone reached: {count} minutes of editing since your streaks began.",
   "analytics.history": "Sessions and corrections",
-  "analytics.session": "{date}, session {id}",
+  "analytics.session": "{date}, {time}, session {id}",
   "analytics.current": "Current session in progress.",
   "analytics.unfinished": "Unfinished session. The app may have closed before it ended.",
   "analytics.ended": "Closed session.",

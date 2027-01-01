@@ -1,6 +1,7 @@
+import { spelled } from "./cast-marks";
 import { csvText } from "./csv-text";
 import { readableBody, schema } from "./editor";
-import { foldForFind } from "./find-locate";
+import { foldForFind, wholeCharacters } from "./find-locate";
 import { messages, t } from "./i18n";
 
 export const REPORT_VERSION = 1;
@@ -103,7 +104,7 @@ export function knowledgeConsistency(input: {
     if (!used.has(member.id)) push({ kind: "unused_entry", class: "suggestion", caption: member.name,
       detail: t("craft.consistency.no-appearance") });
     for (const alias of [member.name, ...member.aliases]) {
-      const folded = foldForFind(alias);
+      const folded = foldForFind(spelled(alias));
       const previous = aliases.get(folded);
       if (previous !== undefined && previous !== member.id) push({ kind: "alias_collision", class: "structural",
         caption: alias, detail: member.name });
@@ -179,12 +180,8 @@ function tokensOf(block: Block): Token[] {
 }
 
 function excerpt(block: Block, from: number, to: number): string {
-  let start = Math.max(0, from - block.from - 35);
-  let end = Math.min(block.text.length, to - block.from + 35);
   // Half a character is refused on its way to the host.
-  if ((block.text.codePointAt(start - 1) ?? 0) > 0xffff) start--;
-  if ((block.text.codePointAt(end - 1) ?? 0) > 0xffff) end++;
-  return block.text.slice(start, end);
+  return block.text.slice(...wholeCharacters(block.text, Math.max(0, from - block.from - 35), Math.min(block.text.length, to - block.from + 35)));
 }
 
 function sentenceCounts(text: string): number[] {

@@ -94,6 +94,14 @@ describe("replaceAll", () => {
     expect(paragraphs(editor)).toEqual(["dog dog dog", "a dog here"]);
   });
 
+  test("matches that share a character are replaced once, and nothing beside them is touched", () => {
+    for (const [text, left] of [["\u0130\u0130\u0130X", "\u0130X"], ["\u0130\u0130\u0130\u{1f600}Z", "\u0130\u{1f600}Z"]]) {
+      const { editor } = open([text!]);
+      expect(editor.replaceAll("\u0307i", "").replaced).toBe(1);
+      expect(paragraphs(editor)).toEqual([left!]);
+    }
+  });
+
   test("is ONE transaction: a single undo restores the document exactly", () => {
     // THE LOAD-BEARING CLAIM OF THE SLICE. A writer who replaces forty
     // occurrences and regrets it must not press undo forty times, and must not
