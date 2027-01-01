@@ -1682,8 +1682,14 @@ pub fn attempt_in_dir(
     if let Err(e) = &outcome {
         eprintln!("recovery: {} was not backed up: {e}", path.display());
     }
+    let known = previous.as_ref().and_then(|status| status.known_points.clone());
     let mut status = next_status(previous, now_ms, outcome.clone());
-    status.known_points = Some(listed_points(dir).into_iter().filter(|p| p.verified).map(|p| p.id).collect());
+    status.known_points = match read_point_manifest(dir) {
+        Ok(Some(listed)) => Some(listed.entries.into_iter().filter(|p| p.verified).map(|p| p.id).collect()),
+        // A list that cannot be read is not an empty one: its points are not
+        // new once it can be read again.
+        _ => known.or_else(|| (!manifest_path(dir).exists()).then(Vec::new)),
+    };
     if let Err(e) = write_status(&dir, &status) {
         eprintln!("recovery: cannot record the attempt: {e}");
     }
@@ -4187,6 +4193,24 @@ mod tests {
         assert_eq!(status().last_verified_ms, Some(NOW - HOUR - 1));
         fail(NOW - 2);
         assert_eq!((status().last_attempt_ok, status().consecutive_failures), (false, 1));
+    }
+
+    #[test]
+    fn a_list_unreadable_during_a_failure_does_not_end_it_when_it_is_back() {
+        for recorded in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let fail = |ms: i64| attempt_in_dir(Path::new("book.db"), "Book", "my-book", dir.path(), ms, |_, _, _, _, _| Err("disk full".into())).unwrap_err();
+            let points = vec![Point { verified_at: Some(NOW), ..pt(NOW, true) }];
+            manifest_of(dir.path(), points.clone());
+            if recorded {
+                fail(NOW + 1);
+            }
+            std::fs::write(manifest_path(dir.path()), b"{not json").unwrap();
+            fail(NOW + 2);
+            manifest_of(dir.path(), points);
+            let status = describe_dir(dir.path(), "my-book").status.unwrap();
+            assert_eq!((status.last_attempt_ok, status.consecutive_failures), (false, 1 + u32::from(recorded)));
+        }
     }
 
     #[test]

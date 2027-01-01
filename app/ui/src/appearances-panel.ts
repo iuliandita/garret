@@ -123,8 +123,8 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
   let writing: Promise<void> | null = null;
   /** What the book holds for this row, in the order the boxes are painted. */
   let kept = "";
-  /** What the save on its way will make of that. */
-  let sent: string | null = null;
+  /** What the save on its way will make of its row. */
+  let sent: { row: { id: string; title: string }; ticks: string } | null = null;
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
@@ -245,7 +245,7 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     const chosen = ticked();
     generation += 1;
     const mine = generation;
-    sent = chosen.join();
+    sent = { row, ticks: chosen.join() };
     const send = (): Promise<void> => deps.write(row.id, chosen);
     const run = (writing === null ? send() : writing.then(send))
       .then(() => {
@@ -296,7 +296,7 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
 
   return {
     async open(itemId: string, title: string): Promise<void> {
-      if (editing !== null && ticked().join() !== (sent ?? kept)) {
+      if (editing !== null && ticked().join() !== (sent !== null && sent.row === editing ? sent.ticks : kept)) {
         reopen();
         if (editing.id !== itemId) deps.onNotice(t("appears.unsaved", { title: editing.title }));
         return;

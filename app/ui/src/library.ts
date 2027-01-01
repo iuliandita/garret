@@ -35,6 +35,7 @@ import { createPresetChoice, projectPreset, type ProjectPreset } from "./project
 // panel restates its own `formatWhen`), so `library.when.*` is a THIRD
 // restatement in the same shape rather than a refactor of the other two --
 // reported as a follow-up rather than done here.
+import { askUpgrade } from "./upgrade-prompt";
 import type { LibraryCreateResult } from "./library-book-actions";
 import { isCompositionKey } from "./composition-key";
 import { closeOnOutsideClick } from "./dismiss-outside";
@@ -142,6 +143,10 @@ export interface Library {
   open(): void;
   close(): void;
   isOpen(): boolean;
+  /** Series or universe choices the book does not have yet. */
+  hasUnsaved(): boolean;
+  /** Asks before those are dropped. */
+  confirmLeave(): Promise<boolean>;
   refresh(): Promise<void>;
   setSummaryVisible(show: boolean): void;
   destroy(): void;
@@ -626,6 +631,15 @@ export function createLibrary(deps: LibraryDeps): Library {
     prompt.append(text, discard, keep);
     membershipPanel.append(prompt);
     discard.focus();
+  }
+
+  const hasUnsaved = (): boolean => isOpen && editorOpen && editorDirty;
+
+  async function confirmLeave(): Promise<boolean> {
+    if (!hasUnsaved()) return true;
+    if (!await askUpgrade(t("library.membership.discard-question"), t("library.membership.keep"), t("library.membership.discard"))) return false;
+    if (hasUnsaved() && !savingMembership) finishEditorClose();
+    return true;
   }
 
   function requestEditorClose(): void {
@@ -1430,6 +1444,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     open,
     close,
     isOpen: () => isOpen,
+    hasUnsaved,
+    confirmLeave,
     refresh,
     setSummaryVisible,
     destroy(): void {

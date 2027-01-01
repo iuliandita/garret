@@ -1356,6 +1356,25 @@ test("Library menu closes before actions, Escape returns to its opener, and glob
   expect(document.getElementById("library-menu-panel")?.hidden).toBe(true);
 });
 
+test("leaving garret asks about a series typed in the Library", async () => {
+  const r = rig();
+  r.currentPath = "/lib/a.db";
+  r.answer = overview([book()]);
+  r.library.open();
+  await flush();
+  expect(await r.library.confirmLeave()).toBe(true);
+  document.getElementById("library-membership-open")?.click();
+  await flush();
+  const choice = document.querySelector<HTMLSelectElement>("#library-membership select")!;
+  choice.value = "__new__";
+  choice.dispatchEvent(new Event("change", { bubbles: true }));
+  const answer = (at: number): void => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const staying = r.library.confirmLeave(); answer(0);
+  expect([await staying, r.library.hasUnsaved()]).toEqual([false, true]);
+  const leaving = r.library.confirmLeave(); answer(1);
+  expect([await leaving, r.library.hasUnsaved()]).toEqual([true, false]);
+});
+
 test("Library menu preserves dirty membership drafts and labels the identity choices", async () => {
   let called = false;
   const r = rig({ openHelp: () => { called = true; return null; } });
