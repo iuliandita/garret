@@ -320,7 +320,8 @@ the disabled new-node policy. A damaged original is copied with a
 `corrupt_figure_original` loss and its recorded hash kept for diagnosis. An unreadable registry row or directory records
 a loss without stopping the remaining recovery. A `-wal` or `-journal` file that
 cannot be read records an `unreadable_log` loss, because the newest writing can be
-in it alone. A body with parts that cannot be written as text keeps its raw bytes
+in it alone. A body with parts that cannot be written as text, in the book or in a
+named snapshot, keeps its raw bytes
 beside the Markdown and records `unknown_content`. The salvage manifest adds
 `figure_assets_recovered` and `figure_originals_recovered` counts, plus `figures`
 for the relative registry filename, or null when no registry was recovered.
@@ -417,7 +418,9 @@ not write is renamed to `<name>.outside.md` before its place is used. Copies nam
 `.from-project.md` are replaced and removed only while they are unedited. A file
 deleted from the folder is written again on the next update. Accepting a change
 refuses when the file changed after it was shown. The folder's manifest gains an
-optional `copy_hash`; older versions ignore it. A `.from-project.md` left by an
+optional `copy_hash`; older versions ignore it. Pictures are checked on every
+update: a missing one is written again, and a changed one stops the update. A
+chapter folder that cannot be read also stops it, with the error. A `.from-project.md` left by an
 older version may need to be deleted by hand once its conflict is settled.
 
 A new or restored book does not use a name that already has a pictures or research
@@ -488,13 +491,18 @@ keeps empty paragraphs readable. Scenes containing empty text runs left by
 0.0.3 reopen automatically: the editor normalizes them on load, without changing
 the stored body until the next save. This requires no schema migration.
 Matches that already equal the replacement are not counted, and a scene where
-nothing changes keeps its comment positions.
+nothing changes keeps its comment positions. In one scene, Replace and Replace All
+leave such a match alone too, with its formatting.
 
 Before recovery cleanup deletes a verified point, it checks the newest verified one
 again. If that one was damaged since, it is listed as incomplete and the next intact
 point is kept instead. Verifying an encrypted archive also checks that this version
 can restore it, and says so when the archive is intact but holds a document that
-restore refuses. Restoring a named snapshot changes nothing when the stored text of
+restore refuses. A recovery point with such a document is not counted as verified
+and never pushes out an older point that can be restored; the recovery status names
+the document. The point stays on disk for salvage, and its manifest entry gains an
+optional `unrestorable` field, which older versions ignore. Restoring a named
+snapshot changes nothing when the stored text of
 any document in it is missing.
 
 If the computer's clock ran ahead and was corrected, recovery points and scene

@@ -393,6 +393,9 @@ export function editorPlugins(): Plugin[] {
 
 export interface TrackedRange {
   current(): { from: number; to: number } | null;
+  /** Like `current`, but a passage that is gone is the empty range where it
+   *  was, which is how an orphaned comment is stored. */
+  reached(): { from: number; to: number } | null;
   release(): void;
 }
 
@@ -525,7 +528,7 @@ export interface Editor {
    *
    *  The open document only. See replace.ts for why that is a safety decision
    *  rather than an unfinished one. */
-  replaceAll(query: string, replacement: string): { replaced: number; spanning: number };
+  replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number };
   /** Exposed for tests and for the Edit menu. The keymap already binds both, so
    *  these are a SECOND caller of the same command and not a second binding:
    *  the menu must not own a keystroke, or the shortcut it advertises and the
@@ -874,7 +877,10 @@ export function createEditor(
         );
         return false;
       }
-      const tr = state.tr.replaceWith(
+      const same = state.doc.textBetween(hit.from, hit.to) === replacement;
+      const tr = state.tr;
+      // Rewriting text with itself would only cost it its marks and comments.
+      if (!same) tr.replaceWith(
         hit.from,
         hit.to,
         replacement.length === 0 ? [] : schema.text(replacement, [...hit.marks]),
@@ -888,9 +894,9 @@ export function createEditor(
         tr.setSelection(TextSelection.create(tr.doc, next.from, next.to)).scrollIntoView();
       }
       view.dispatch(tr);
-      return true;
+      return !same;
     },
-    replaceAll(query: string, replacement: string): { replaced: number; spanning: number } {
+    replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number } {
       const { state } = view;
       const { replacements: plan, spanning } = planReplacements(state.doc, query);
       // A COST guard, not a correctness one, and stated as such so a reader does
@@ -899,17 +905,20 @@ export function createEditor(
       // history event and serializes identically. Removing it is unobservable
       // through this interface, which a mutation confirmed. What it buys is not
       // building and dispatching a transaction to do nothing.
-      if (plan.length === 0) return { replaced: 0, spanning };
+      if (plan.length === 0) return { replaced: 0, spanning, unchanged: 0 };
       const tr = state.tr.setMeta("wordSource", "unattributed");
       // BACK TO FRONT. Applied left to right, every replacement shifts the
       // positions of the ones after it by the length difference, and a
       // replacement longer than its query lands progressively further into the
       // prose - silently, in the writer's manuscript.
+      let unchanged = 0;
       for (let i = plan.length - 1; i >= 0; i--) {
         const hit = plan[i];
         if (hit === undefined) continue;
-        // Rewriting text with itself would only cost its comments their place.
-        if (state.doc.textBetween(hit.from, hit.to) === replacement) continue;
+        if (state.doc.textBetween(hit.from, hit.to) === replacement) {
+          unchanged += 1;
+          continue;
+        }
         tr.replaceWith(
           hit.from,
           hit.to,
@@ -917,7 +926,7 @@ export function createEditor(
         );
       }
       view.dispatch(tr);
-      return { replaced: plan.length, spanning };
+      return { replaced: plan.length - unchanged, spanning, unchanged };
     },
     setCommentAnchors(anchors: readonly CommentAnchor[]): void {
       view.dispatch(view.state.tr.setMeta(commentsKey, anchors));
@@ -928,6 +937,12 @@ export function createEditor(
       tracked.add(range);
       return {
         current: () => tracked.has(range) && range.from < range.to ? { ...range } : null,
+        reached: () => {
+          if (!tracked.has(range)) return null;
+          if (range.from < range.to) return { ...range };
+          // Text typed where the passage was leaves the ends reversed.
+          return { from: range.to, to: range.to };
+        },
         release: () => { tracked.delete(range); },
       };
     },

@@ -2316,6 +2316,21 @@ fn write_snapshots(
                         std::fs::write(into.join(&raw), &body).map_err(|e| e.to_string())?;
                         text.push_str(&format!("{label} {SNAPSHOTS_DIR}/{sid}/{raw}\n"));
                     }
+                    let unknown = unknown_parts(&body);
+                    if !unknown.is_empty() {
+                        let raw = names.pick(&v.item_id, RAW_EXT);
+                        std::fs::write(into.join(&raw), &body).map_err(|e| e.to_string())?;
+                        text.push_str(&format!("{label} {SNAPSHOTS_DIR}/{sid}/{raw}\n"));
+                        losses.push(Loss {
+                            kind: KIND_UNKNOWN_CONTENT.into(),
+                            detail: format!(
+                                "version {} of {} holds content this build cannot write as text ({}); \
+                                 its bytes were written verbatim to {SNAPSHOTS_DIR}/{sid}/{raw}",
+                                v.id, v.item_id, unknown.into_iter().collect::<Vec<_>>().join(", ")
+                            ),
+                            item_id: Some(v.item_id.clone()),
+                        });
+                    }
                     recovered += 1;
                 }
                 None => {
@@ -3649,6 +3664,32 @@ pub(crate) mod tests {
         assert!(loss.detail.contains("paragraqh"));
         assert!(!v.complete);
         assert_eq!(read(&out.join(DOCUMENTS_DIR).join(format!("{}.{RAW_EXT}", ids[0]))), damaged);
+    }
+
+    #[test]
+    fn a_named_version_with_an_unknown_part_keeps_its_raw_bytes_and_says_so() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        let ids = fixture(&db);
+        let damaged = body("only surviving sentence").replacen("\"type\":\"text\"", "\"type\":\"tezt\"", 1);
+        assert!(damaged.contains("tezt"));
+        let healthy: String = {
+            let connection = rusqlite::Connection::open(&db).unwrap();
+            let healthy = connection.query_row("SELECT body FROM doc WHERE item_id=?1", [&ids[0]], |r| r.get(0)).unwrap();
+            connection.execute("UPDATE doc SET body=?1 WHERE item_id=?2", [&damaged, &ids[0]]).unwrap();
+            healthy
+        };
+        let snapshot = with_snapshot(&db, "before");
+        rusqlite::Connection::open(&db).unwrap()
+            .execute("UPDATE doc SET body=?1 WHERE item_id=?2", [&healthy, &ids[0]]).unwrap();
+        let out = dir.path().join("recovered");
+        let v = salvage(&db, &out).unwrap();
+        let loss = v.losses.iter().find(|loss| loss.kind == KIND_UNKNOWN_CONTENT).unwrap();
+        assert_eq!(loss.item_id.as_deref(), Some(ids[0].as_str()));
+        assert!(loss.detail.contains("tezt") && !v.complete);
+        let raw = format!("{SNAPSHOTS_DIR}/{snapshot}/{}.{RAW_EXT}", ids[0]);
+        assert_eq!(read(&out.join(&raw)), damaged);
+        assert!(read(&out.join(SNAPSHOTS_NAME)).contains(&raw));
     }
 
     // ------------------------------------------------- the truncated file

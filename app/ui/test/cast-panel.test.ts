@@ -64,6 +64,7 @@ interface Rig {
   trims: boolean;
   /** Hold the next save open, so the test can act while it is in flight. */
   holdSave: { wait: Promise<void>; release: (() => void) | undefined } | null;
+  holdList: { wait: Promise<void>; release: (() => void) | undefined } | null;
   holdRestore: { wait: Promise<void>; release: (() => void) | undefined } | null;
   next: number;
 }
@@ -110,12 +111,14 @@ function rig(seed: CastMemberRow[] = []): Rig {
     holdPicture: null,
     trims: false,
     holdSave: null,
+    holdList: null,
     holdRestore: null,
     next: 100,
   };
   r.panel = createCastPanel({
     container,
     list: async () => {
+      if (r.holdList !== null) await r.holdList.wait;
       if (r.fail.list) throw new Error("could not read");
       return r.stored.map((m) => ({
         ...m,
@@ -1414,6 +1417,35 @@ describe("the sheet is read, the form is Edit", () => {
     expect(r.saves.at(-1)!.summary).toBe("first");
     expect(el("cast-panel").dataset.mode).toBe("edit");
     expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("first and second");
+  });
+
+  test("typing after a Save survives a list read that fails", async () => {
+    for (const typed of ["first and second", "first"]) {
+      const r = rig([member({ id: "a", name: "Ilse" })]);
+      await r.panel.open();
+      entryNamed("Ilse").click();
+      el<HTMLButtonElement>("cast-edit").click();
+      type(el<HTMLTextAreaElement>("cast-summary"), "first");
+      let release = (): void => {};
+      r.holdList = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdList;
+      el<HTMLButtonElement>("cast-save").click();
+      await settle();
+      type(el<HTMLTextAreaElement>("cast-summary"), typed);
+      r.fail.list = true;
+      release();
+      await settle();
+      r.fail.list = false;
+      r.holdList = null;
+      // What was saved is not held: the store's text is shown if it moves on.
+      r.stored = r.stored.map((m) => ({ ...m, summary: "from the store" }));
+      r.panel.close();
+      await r.panel.open();
+      entryNamed("Ilse").click();
+      expect(el<HTMLTextAreaElement>("cast-summary").value).toBe(typed === "first" ? "from the store" : typed);
+      r.panel.destroy();
+      r.container.remove();
+      rigs.length = 0;
+    }
   });
 
   test("typing that arrives during a Save survives moving to another member", async () => {

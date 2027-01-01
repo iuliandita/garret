@@ -63,8 +63,10 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
       const ids = new Set<number>();
       if (doc.comments.length > MAX_MAPPED_COMMENTS) throw new Error(m.unsupported);
       const end = parsed.content.size;
+      // Text typed where a passage was deleted leaves its range reversed.
       const comments = doc.comments.map(anchor =>
-        anchor.from === anchor.to && anchor.from > end ? { ...anchor, from: end, to: end } : anchor);
+        Number.isSafeInteger(anchor.from) && Number.isSafeInteger(anchor.to) && anchor.from >= anchor.to
+          ? { ...anchor, from: Math.min(anchor.from, end), to: Math.min(anchor.to, end) } : anchor);
       for (const anchor of comments) {
         if (!Number.isSafeInteger(anchor.id) || ids.has(anchor.id)
           || !Number.isSafeInteger(anchor.from) || !Number.isSafeInteger(anchor.to)

@@ -499,7 +499,7 @@ fn pass_inner(
             newly_paused.push(item.id.clone());
         }
     }
-    let targets = targets(dir, &items, &placed, &was, &paused);
+    let targets = targets(dir, &items, &placed, &was, &paused)?;
     let wanted: std::collections::HashSet<String> = targets.iter().map(|path| fold(path)).collect();
     let exact: std::collections::HashSet<&str> = targets.iter().map(String::as_str).collect();
     let owner: std::collections::HashMap<String, &MirrorEntry> =
@@ -582,6 +582,8 @@ fn pass_inner(
                     && old.hash == content_hash
                     && !missing()
                 {
+                    // The scene's pictures are files of their own.
+                    if let Some(copy) = &planned { retain_mirror_assets(dir, target, &copy.assets)?; }
                     entries.push(MirrorEntry { copy_hash: None, ..old.clone() });
                     continue;
                 }
@@ -771,9 +773,11 @@ fn on_disk(dir: &std::path::Path, path: &str) -> std::io::Result<OnDisk> {
     }
 }
 
-/// Two paths that name one file on a case-insensitive filesystem.
+/// Two paths that name one file where the filesystem ignores case, or treats
+/// two Unicode spellings of one letter as equal, as macOS does.
 fn fold(path: &str) -> String {
-    path.to_lowercase()
+    use unicode_normalization::UnicodeNormalization;
+    path.nfc().collect::<String>().to_lowercase().nfc().collect()
 }
 
 /// Remove a file only while it still holds what the application wrote.
@@ -788,14 +792,32 @@ fn numbered(stem: &str, n: u32, suffix: &str) -> String {
     if n == 1 { format!("{stem}{suffix}") } else { format!("{stem}-{n}{suffix}") }
 }
 
+/// How many numbered names are tried before giving up.
+const MAX_NUMBERED: u32 = 10_000;
+
+/// Whether nothing is at a path. A folder that cannot be read is an error and
+/// not a taken name: every other name in it would fail the same way.
+fn vacant(dir: &std::path::Path, path: &str) -> std::io::Result<bool> {
+    let error = match io::metadata(dir, path) {
+        Ok(_) => return Ok(false),
+        Err(error) => error,
+    };
+    if error.kind() == std::io::ErrorKind::NotFound { return Ok(true); }
+    // Something that is not a plain file is there, and takes the name.
+    match std::fs::symlink_metadata(dir.join(path)) {
+        Ok(_) => Ok(false),
+        Err(_) => Err(error),
+    }
+}
+
 /// Keep somebody else's file under another name, so its place can be written.
 fn set_aside(dir: &std::path::Path, path: &str) -> std::io::Result<()> {
     let stem = path.strip_suffix(".md").unwrap_or(path);
-    let free = (1..=u32::MAX)
-        .map(|n| numbered(stem, n, ".outside.md"))
-        .find(|name| matches!(io::metadata(dir, name), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::AlreadyExists))?;
-    io::rename(dir, path, &free)
+    for n in 1..=MAX_NUMBERED {
+        let name = numbered(stem, n, ".outside.md");
+        if vacant(dir, &name)? { return io::rename(dir, path, &name); }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 /// Where each item is written: its place in the layout, unless a paused file
@@ -806,7 +828,7 @@ fn targets(
     placed: &[Entry],
     was: &std::collections::HashMap<&str, &MirrorEntry>,
     paused: &std::collections::HashSet<String>,
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     let reserved: std::collections::HashMap<String, &str> = was
         .values()
         .filter(|old| paused.contains(&old.id))
@@ -821,20 +843,19 @@ fn targets(
             if paused.contains(&item.id)
                 || reserved.get(&fold(&place.path)).is_none_or(|id| *id == item.id)
             {
-                return place.path.clone();
+                return Ok(place.path.clone());
             }
             let own = was.get(item.id.as_str()).map(|old| old.path.as_str());
             let stem = place.path.strip_suffix(".md").unwrap_or(&place.path);
-            let mut n = 2;
-            loop {
+            for n in 2..=MAX_NUMBERED {
                 let name = numbered(stem, n, ".md");
                 let free = own == Some(name.as_str())
-                    || matches!(on_disk(dir, &name), Ok(OnDisk::Missing));
+                    || vacant(dir, &name).map_err(|e| format!("{}: {e}", dir.join(&name).display()))?;
                 if free && !reserved.contains_key(&fold(&name)) && taken.insert(fold(&name)) {
-                    return name;
+                    return Ok(name);
                 }
-                n += 1;
             }
+            Err(format!("{}: no free name beside it", dir.join(&place.path).display()))
         })
         .collect()
 }
@@ -3827,6 +3848,60 @@ mod tests {
     }
 
     #[test]
+    fn two_spellings_of_one_letter_are_one_path() {
+        assert_eq!(fold("Caf\u{e9}/Night.md"), fold("CAFE\u{301}/night.md"));
+        assert_ne!(fold("Caf\u{e9}"), fold("Cafe"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chapter_folder_that_cannot_be_read_stops_the_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("book.db");
+        let out = tmp.path().join("mirror");
+        let store = crate::store::Store::open(&src).unwrap();
+        let chapter = store.item_create(None, "chapter", "One").unwrap();
+        store.item_create(Some(&chapter.id), "scene", "Night").unwrap();
+        drop(store);
+        run(&src, &out, &HashSet::new());
+        // A link is refused like a folder without permission, also for root.
+        let folder = out.join("0000-One");
+        assert!(folder.is_dir());
+        std::fs::rename(&folder, tmp.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("nowhere"), &folder).unwrap();
+        let store = crate::store::Store::open(&src).unwrap();
+        let added = store.item_create(Some(&chapter.id), "scene", "Night").unwrap();
+        store.item_move(&added.id, Some(&chapter.id), None, added.rev).unwrap();
+        drop(store);
+        let error = pass(&src, "book", "Book", &out, NOW, &HashSet::new()).unwrap_err();
+        assert!(!error.contains("no free name"), "{error}");
+        assert!(set_aside(&out, "0000-One/0000-Night.md").is_err());
+    }
+
+    #[test]
+    fn an_unchanged_scene_still_has_its_pictures_checked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, made) = twins(tmp.path());
+        let source = tmp.path().join("selected.png");
+        std::fs::write(&source, include_bytes!("../fixtures/two-halves.png")).unwrap();
+        let store = crate::store::Store::open(&src).unwrap();
+        let asset = crate::figures::test_support::import(&src, &store, &source);
+        drop(store);
+        rusqlite::Connection::open(&src).unwrap().execute(
+            "UPDATE doc SET body=?1 WHERE item_id=?2",
+            rusqlite::params![crate::figures::tests::body(&asset), made[0].id],
+        ).unwrap();
+        run(&src, &out, &HashSet::new());
+        let (picture, _) = io::walk(&out).unwrap().into_iter().find(|(path, _)| path.ends_with(".png")).unwrap();
+        let bytes = std::fs::read(out.join(&picture)).unwrap();
+        std::fs::remove_file(out.join(&picture)).unwrap();
+        assert_eq!(run(&src, &out, &HashSet::new()).written, 0);
+        assert_eq!(std::fs::read(out.join(&picture)).unwrap(), bytes);
+        std::fs::write(out.join(&picture), "another picture").unwrap();
+        assert!(pass(&src, "book", "Book", &out, NOW, &HashSet::new()).unwrap_err().contains("differs"));
+    }
+
+    #[test]
     fn a_file_the_folder_already_held_is_moved_aside() {
         let tmp = tempfile::tempdir().unwrap();
         let (src, out, _) = twins(tmp.path());
@@ -6158,6 +6233,7 @@ mod tests {
                 hash: "b1946ac92492d234".into(),
                 verified: true,
                 database_verified: false,
+                unrestorable: false,
                 verified_at: Some(NOW),
                 bundle: false,
                 errors: Vec::new(),

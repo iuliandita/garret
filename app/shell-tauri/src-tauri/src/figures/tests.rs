@@ -601,7 +601,9 @@ fn recovery_points_and_moves_retain_all_registered_originals() {
     let recovery = f.root.path().join("recovery");
     let point = crate::recovery::take_point(&f.db, "book", "Figures", &recovery, 1_700_000_000_000)
         .unwrap();
-    assert!(point.verified);
+    // The fixture holds figures in a schema older than them, which restore
+    // refuses. Every original is kept all the same.
+    assert!(point.unrestorable && point.errors.len() == 1, "{point:?}");
     let point_path = backup_bundle::path_for(&recovery, &point.id);
     for asset in &f.assets {
         verify_original(
