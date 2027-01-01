@@ -183,7 +183,7 @@ export function createStatusDot(deps: StatusDotDeps): StatusDot {
   };
 
   const onClick = (): void => {
-    const opening = popover.hidden;
+    const opening = Boolean(popover.hidden);
     setOpen(opening);
     if (opening) popover.focus();
   };

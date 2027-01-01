@@ -694,7 +694,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
   transferBody.hidden = true;
   transferBody.append(recipientLabel, recipient, exportDevice);
   transferToggle.hidden = deps.exportForDevice === undefined;
-  transferToggle.addEventListener("click", () => expand(transferToggle, transferBody, transferBody.hidden));
+  transferToggle.addEventListener("click", () => expand(transferToggle, transferBody, Boolean(transferBody.hidden)));
 
   const copiesToggle = disclosure("project-copies-toggle", "project-copies", "switcher.copies");
   const copies = document.createElement("div");
@@ -740,10 +740,10 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     region.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
   }
-  const onImportToggle = (): void => expand(importToggle, importBody, importBody.hidden);
+  const onImportToggle = (): void => expand(importToggle, importBody, Boolean(importBody.hidden));
   const onCopiesToggle = (): void => {
     if (destroyed || panel.hidden) return;
-    const opening = copies.hidden;
+    const opening = Boolean(copies.hidden);
     expand(copiesToggle, copies, opening);
     if (opening) copiesToggle.scrollIntoView({ block: "start", inline: "nearest" });
   };

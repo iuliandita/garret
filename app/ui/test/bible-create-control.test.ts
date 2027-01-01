@@ -48,13 +48,13 @@ test("Bible create follows the root outside recycled rows and releases its subsc
     button.click();
     expect(opened).toBe(1);
     expect(nav.activeTitle()).toBe(selected);
-    top = 120; container.dispatchEvent(new Event("scroll")); await flushUntil("the control hidden after scrolling", () => anchor.hidden);
+    top = 120; container.dispatchEvent(new Event("scroll")); await flushUntil("the control hidden after scrolling", () => Boolean(anchor.hidden));
     expect(anchor.hidden).toBe(true);
     top = 60; window.dispatchEvent(new Event("resize")); await flushUntil("the control at the resized root position", () => !anchor.hidden && anchor.style.top === "60px");
     expect(anchor.style.top).toBe("60px");
     // A mounted observer must retain its callback across garbage collection.
     await Bun.sleep(0); Bun.gc(true);
-    nav.reload({ ...source, count: 1 }); await flushUntil("the control hidden without the Bible root", () => anchor.hidden);
+    nav.reload({ ...source, count: 1 }); await flushUntil("the control hidden without the Bible root", () => Boolean(anchor.hidden));
     expect(anchor.hidden).toBe(true);
     nav.reload(source); await flushUntil("the control visible after restoring the Bible root", () => !anchor.hidden);
     expect(anchor.hidden).toBe(false);

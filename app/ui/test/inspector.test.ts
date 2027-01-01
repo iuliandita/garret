@@ -99,7 +99,7 @@ describe("the inspector", () => {
     await waitFor("panel a to become the open inspector", () => openInspector() === a.panel);
     expect(document.body.dataset.inspectorOpen).toBe("true");
     open(b);
-    await waitFor("panel b to replace panel a", () => openInspector() === b.panel && a.panel.hidden);
+    await waitFor("panel b to replace panel a", () => openInspector() === b.panel && Boolean(a.panel.hidden));
     expect(a.panel.hidden).toBe(true);
     expect(a.returns).toBe(0);
     expect(document.activeElement).toBe(b.field);
@@ -115,7 +115,7 @@ describe("the inspector", () => {
     open(a);
     await waitFor("panel a to become the open inspector", () => openInspector() === a.panel);
     open(b);
-    await waitFor("both panels to close after replacement is refused", () => b.panel.hidden && a.panel.hidden);
+    await waitFor("both panels to close after replacement is refused", () => Boolean(b.panel.hidden && a.panel.hidden));
     expect(b.panel.hidden).toBe(true);
     expect(a.panel.hidden).toBe(true);
     // The holder's close is its leave question; this one simply closes.

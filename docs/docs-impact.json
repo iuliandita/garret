@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "6e225bf35a138dc9dd50f085e54e31d17ea99b00efe7a4a857b77ce5ce3f0dd3"
-      },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
-      "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "8d216460abf716a276ef18dcec945fa669fa0b3343a0b562d9c72c3cfaedc242"
+      "docs": {},
+      "migration": "",
+      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "source_sha256": "c7c89efebccef5c892ed764cfb1bb80951d6c8819fca957f5e27266038adf89c"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "6e225bf35a138dc9dd50f085e54e31d17ea99b00efe7a4a857b77ce5ce3f0dd3"
-      },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
-      "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "2c84afd42ffe4eced63a65e34b244129d01e520afb6e2e978012c74ae21342c2"
+      "docs": {},
+      "migration": "",
+      "no_impact": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "note": "TypeScript 6 is a development tool only; the built interface and formats do not change.",
+      "source_sha256": "5640786db094f115dd046550746c29b44f62fccfa93498a9a5e4b81b3dd50191"
     },
     "native-packaging": {
       "breaking": "none",
