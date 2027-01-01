@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
+import { IDLE_REFRESH_MS } from "../src/preview-rail";
 import { mountProject, type MountDeps, type MountedProject } from "../src/project";
 import type { FlushEntry } from "../src/store/flush";
 import type { ProjectItem } from "../src/store/source";
@@ -1081,6 +1082,43 @@ describe("mountProject store path", () => {
       await settle();
       expect(sessionFigures()).toEqual(["1", "0"]);
     } finally { mounted.destroy(); }
+  });
+
+  test("a slow book count changes neither the session nor a newer count", async () => {
+    shell();
+    const h = host({ bodies: { "scene-0": body("a b c") } });
+    const replies: ((counts: Record<string, number>) => void)[] = [];
+    const invoke: Host["invoke"] = async (cmd, args) => {
+      if (cmd === "project_word_counts") return new Promise((resolve) => { replies.push(resolve); });
+      if (cmd === "project_replace") return { replaced: 1, spanning: 0, documents: 1, snapshot: { label: "Before" } };
+      return h.invoke(cmd, args);
+    };
+    const mounted = await mountProject(deps({ invoke }));
+    const painted = jest.spyOn(mounted.navigator, "setCounts");
+    try {
+      expect(replies).toHaveLength(1);
+      mounted.editor.typeChar("new ");
+      await mounted.session!.flushPending();
+      mounted.navigator.selectById("scene-1"); mounted.navigator.activate();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      // Asked before the save, answered after it, with another scene open.
+      replies[0]!({ "scene-0": 3 }); await settle();
+      painted.mockClear();
+      for (const id of ["find-query", "find-replace"]) (document.getElementById(id) as HTMLInputElement).value = "word";
+      const all = document.getElementById("find-replace-book")!;
+      all.click(); all.click(); await settle(); await settle();
+      all.click(); all.click(); await settle(); await settle();
+      expect(replies.length).toBeGreaterThanOrEqual(2);
+      replies.at(-1)!({ "scene-0": 4 }); await settle();
+      const asked = painted.mock.calls.length;
+      expect(asked).toBe(1);
+      for (const reply of replies.slice(1, -1)) reply({ "scene-0": 9 });
+      await settle();
+      mounted.menuActions.openStatistics(); await settle(); await settle();
+      expect(sessionFigures()).toEqual(["1", "0"]);
+      expect(painted).toHaveBeenCalledTimes(asked);
+    } finally { painted.mockRestore(); mounted.destroy(); }
   });
 
   test("the book total and daily goal come back after an unlock", async () => {
@@ -5510,6 +5548,23 @@ describe("find and replace act on what the writer sees", () => {
       press("find-replace-book"); press("find-replace-book"); await settle(); await settle(); await settle();
       expect(shown()).toContain("beta");
     } finally { mounted.destroy(); }
+  });
+
+  test("an automatic preview refreshes after a book-wide replace", async () => {
+    const mounted = await searched((cmd) => {
+      if (cmd === "project_replace") return { replaced: 1, spanning: 0, documents: 1, snapshot: { label: "Before" } };
+      if (cmd === "epub_preview") return { documents: [], css: "", cover_data_uri: null, figure_keys: [], items: 1, words: 1 };
+      return undefined;
+    });
+    const timers = jest.spyOn(globalThis, "setTimeout");
+    try {
+      mounted.menuActions.openEpubPreview(); await settle(); await settle();
+      press("preview-auto-toggle");
+      const armed = () => timers.mock.calls.filter(([, ms]) => ms === IDLE_REFRESH_MS).length;
+      expect(armed()).toBe(0);
+      press("find-replace-book"); press("find-replace-book"); await settle(); await settle();
+      expect(armed()).toBeGreaterThan(0);
+    } finally { timers.mockRestore(); mounted.destroy(); }
   });
 
   test("all in book keeps undo when the open scene was not rewritten", async () => {
