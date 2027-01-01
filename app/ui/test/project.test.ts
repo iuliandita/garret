@@ -4166,7 +4166,8 @@ describe("mountProject: a timeline opens in the editor pane", () => {
 
   test("an edited event is saved before the page moves on, and leaving asks about one that cannot be", async () => {
     shell();
-    const h = host({ items: withTimeline(), bodies: { "scene-0": body("Arrival."), "timeline-0": JSON.stringify({
+    const h = host({ items: withTimeline(), versions: [{ id: 3, created_at: 0, words: 0, snapshot_label: null, snapshot_id: null }],
+      bodies: { "scene-0": body("Arrival."), "timeline-0": JSON.stringify({
       ...JSON.parse(TIMELINE_BODY),
       events: [{ id: "v1", title: "Arrival", at: 1, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" }],
     }) } });
@@ -4199,7 +4200,22 @@ describe("mountProject: a timeline opens in the editor pane", () => {
       document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[0]!.click();
       expect(await staying).toBe(false);
       expect(document.querySelector<HTMLTextAreaElement>("#timeline-card textarea")!.value).toBe("no track");
-      expect(document.getElementById("timeline-card")!.inert).toBe(false);
+
+      // A restored version would put another event under the form.
+      mounted.menuActions.openHistory();
+      await settle(); await settle();
+      document.querySelector<HTMLButtonElement>(".history-restore")!.click();
+      await settle(); await settle();
+      expect(h.of("doc_restore")).toHaveLength(0);
+      expect(document.querySelector<HTMLTextAreaElement>("#timeline-card textarea")!.value).toBe("no track");
+
+      // On the way to another page the timeline takes nothing more.
+      document.querySelector<HTMLInputElement>("#timeline-card [data-track-id]")!.checked = true;
+      const going = go("scene-0");
+      expect(document.getElementById("timeline-lanes")!.inert).toBe(true);
+      await going;
+      expect(mounted.session?.activeDocId()).toBe("scene-0");
+      expect(h.flushed().some((entry) => entry.body.includes("no track"))).toBe(true);
     } finally { mounted.destroy(); }
   });
 

@@ -293,26 +293,22 @@ describe("createTimelineCard", () => {
     expect(saved).toEqual([]);
   });
 
-  test("an edited form outlasts a pause and a replaced document", () => {
+  test("an edited form stays while the timeline takes no changes", () => {
     typeNote("keep me");
     canSave = false;
-    card.setEditable(false);
     clickAway();
     expect(card.isOpen()).toBe(true);
-    expect(panel().inert).toBe(true);
-    card.eventsReplaced([event({ title: "Restored" })]);
     canSave = true;
-    card.setEditable(true);
-    expect(panel().inert).toBe(false);
     expect(card.commit()).toBe(true);
     expect(saved).toEqual([{ id: "v1", patch: { note: "keep me" } }]);
+  });
 
-    card.open(event(), tracks, rect, rect, "read");
-    card.setEditable(false);
-    expect(card.isOpen()).toBe(false);
-    typeNote("its event is gone");
-    card.eventsReplaced([]);
-    expect(card.isOpen()).toBe(false);
+  test("a day past the safe range is not saved", () => {
+    typeNote("late");
+    const [at, until] = panel().querySelectorAll<HTMLInputElement>("input[type=number]");
+    at!.value = until!.value = "1000000000000000000";
+    clickAway();
+    expect(saved).toEqual([{ id: "v1", patch: { note: "late" } }]);
   });
 
   test("a click inside the card does not close it", () => {

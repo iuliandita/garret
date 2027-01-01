@@ -490,6 +490,32 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("nothing else changes under a form that cannot be saved", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".tl-event")!.click();
+    const card = document.getElementById("timeline-card")!;
+    [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    card.querySelector("textarea")!.value = "typed";
+    const box = card.querySelector<HTMLInputElement>("[data-track-id]")!;
+    box.checked = false;
+    const addTrack = [...container.querySelectorAll("button")].find((b) => b.textContent === "+ Event")!;
+    addTrack.click();
+    expect(dirty).toEqual([]);
+    expect(card.querySelector("textarea")!.value).toBe("typed");
+    box.checked = true;
+    expect(m.commit()).toBe(true);
+    expect(JSON.parse(dirty.at(-1)!).events[0].note).toBe("typed");
+    m.destroy();
+  });
+
+  test("a stored day past the safe range still paints", () => {
+    const { mount: m } = mount(baseBody({ events: [
+      { id: "v1", title: "far", at: 1e18, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" },
+    ] }));
+    expect(container.querySelectorAll(".tl-event")).toHaveLength(1);
+    m.destroy();
+  });
+
   test("deleting the last event returns focus to the programmatically focusable lanes", () => {
     const { mount: m } = mount(baseBody());
     container.querySelector<HTMLButtonElement>(".tl-event")!.focus();

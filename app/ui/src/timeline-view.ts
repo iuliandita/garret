@@ -338,7 +338,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         field,
         value,
       }));
-      doEntry(steps);
+      applyEntry(steps);
     },
     canSave: () => timeline !== null && editable && deps.canEdit?.() !== false,
     onDelete(eventId) {
@@ -405,7 +405,20 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     return w > 0 ? w : 800;
   }
 
+  /** An open form was filled in against the timeline as it stands, so it is
+   *  saved before anything else changes the tracks, branches or events it
+   *  names. One that cannot be saved has said why, and nothing else moves. */
+  function formSettled(): boolean {
+    if (card.commit()) return true;
+    render();
+    return false;
+  }
+
   function doEntry(steps: TimelineStep[]): void {
+    if (formSettled()) applyEntry(steps);
+  }
+
+  function applyEntry(steps: TimelineStep[]): void {
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     let t2 = timeline;
     const inverses: TimelineStep[] = [];
@@ -422,6 +435,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function undo(): void {
+    if (!formSettled()) return;
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     const steps = undoStack.pop();
     if (steps === undefined) return;
@@ -439,6 +453,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function redo(): void {
+    if (!formSettled()) return;
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     const steps = redoStack.pop();
     if (steps === undefined) return;
@@ -683,7 +698,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     const calendar = timeline.scale.calendar;
     const step = niceTickStep(view.pxPerUnit, calendar === null ? MIN_TICK_GAP_PX : CALENDAR_TICK_GAP_PX);
     const first = Math.floor(view.originUnit / step) * step;
-    for (let u = first; u <= view.originUnit + view.widthPx / view.pxPerUnit + step; u += step) {
+    for (let u = first, last = NaN; u !== last && u <= view.originUnit + view.widthPx / view.pxPerUnit + step; last = u, u += step) {
       const px = unitToPx(u, view);
       if (px < -MIN_TICK_GAP_PX || px > view.widthPx + MIN_TICK_GAP_PX) continue;
       const tick = document.createElement("div");
@@ -1889,12 +1904,12 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     hasUnsaved: () => card.hasUnsaved(),
     setEditable(value) {
       editable = value;
-      card.setEditable(value);
       for (const button of toolbar.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !value;
       emptyAddTrack.disabled = !value;
       lanes.inert = !value;
       if (!value) {
         endDrag(false);
+        card.close();
         scalePanel.close();
         closeBranchForm();
         trackKindMenu.close();
@@ -1919,7 +1934,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         return;
       }
       endDrag(false);
-      card.eventsReplaced(next.events);
+      card.close();
       scalePanel.close();
       closeBranchForm();
       timeline = next;

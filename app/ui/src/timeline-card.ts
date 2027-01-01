@@ -61,12 +61,6 @@ export interface TimelineCard {
   /** Saves and closes an edited form. False when it could not be saved: the
    *  form is still there with what the writer typed. */
   commit(): boolean;
-  /** Off, an edited form stays on screen but takes nothing; anything else
-   *  closes. */
-  setEditable(editable: boolean): void;
-  /** The document was replaced. Only an edited form whose event is still there
-   *  stays open. */
-  eventsReplaced(events: readonly TimelineEvent[]): void;
   destroy(): void;
 }
 
@@ -95,7 +89,6 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
   let form: { changes(): EventPatch; save(): boolean } | null = null;
   let armed = false;
   let destroyed = false;
-  let lastFocus: HTMLElement | null = null;
 
   function place(anchor: Rect, pane: Rect): void {
     const box = panel.getBoundingClientRect();
@@ -451,8 +444,9 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       ];
       return {
         title: titleInput.value,
-        at: Number.isFinite(at) ? at : ev.at,
-        until: until === null || Number.isFinite(until) ? until : ev.until,
+        // Past the safe range a day and the one after it are the same number.
+        at: Number.isSafeInteger(at) ? at : ev.at,
+        until: until === null || Number.isSafeInteger(until) ? until : ev.until,
         tracks,
         branch: branchSelect.value === "" ? null : branchSelect.value,
         scene: sceneChoice,
@@ -461,8 +455,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       };
     }
 
-    /** Only the fields the writer changed: the event can have moved or been
-     *  restored behind the form, and the rest of the form would undo that. */
+    /** Only the fields the writer changed, so each undo step is a real one. */
     function changes(): EventPatch {
       const now = values();
       return Object.fromEntries(
@@ -496,7 +489,6 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
   function close(): void {
     form = null;
-    panel.inert = false;
     panel.hidden = true;
     panel.replaceChildren();
     currentEvent = null;
@@ -506,7 +498,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
   const onKeyDown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent) || isCompositionKey(event)) return;
     if (event.key !== "Escape") return;
-    if (panel.hidden || panel.inert) return;
+    if (panel.hidden) return;
     event.preventDefault();
     close();
     deps.onDismiss();
@@ -541,24 +533,6 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     isOpen: () => !panel.hidden,
     hasUnsaved,
     commit,
-    setEditable(editable) {
-      if (editable) {
-        if (!panel.inert) return;
-        panel.inert = false;
-        if (document.activeElement === document.body) lastFocus?.focus();
-        return;
-      }
-      if (!hasUnsaved()) {
-        close();
-        return;
-      }
-      const at = document.activeElement;
-      lastFocus = at instanceof HTMLElement && panel.contains(at) ? at : null;
-      panel.inert = true;
-    },
-    eventsReplaced(events) {
-      if (!hasUnsaved() || !events.some((ev) => ev.id === currentEvent?.id)) close();
-    },
     destroy() {
       if (destroyed) return;
       destroyed = true;

@@ -748,6 +748,26 @@ describe("the cast panel", () => {
     expect(r.panel.hasUnsaved()).toBe(false);
   });
 
+  test("a removal waits for a save on its way, and nothing else can be typed until it is done", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "A singer" }), member({ id: "b", name: "Odile" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    const summary = el<HTMLTextAreaElement>("cast-summary");
+    summary.value = "A dancer";
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }), release: undefined };
+    el<HTMLButtonElement>("cast-save").click();
+    summary.value = "A singer";
+    for (let i = 0; i < 2; i++) el<HTMLButtonElement>("cast-remove").click();
+    const closed = (): boolean[] => ["cast-entries", "cast-detail"].map((id) => el(id).inert);
+    expect(closed()).toEqual([true, true]);
+    release();
+    await settle();
+    expect(r.deleted[0]!.summary).toBe("A singer");
+    expect(closed()).toEqual([false, false]);
+  });
+
   test("a removed entry remains available by id and restores its complete record", async () => {
     const original = member({ id: "a", name: "Ilse", summary: "A singer", fields: [{ label: "voice", value: "alto" }], aliases: ["Ils"], picture_path: "face.png" });
     const r = rig([original]);

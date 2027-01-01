@@ -1316,6 +1316,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       const picks = outlinePicks;
       // The scene already open has nothing to wait for.
       const before = inflightOpens > 0 && itemId !== session?.activeDocId() ? opening : null;
+      // The timeline stays on screen until the next page has loaded, and its
+      // forms close with it. Nothing typed there meanwhile could be kept.
+      const leaving = isOpenableType(typeOf(itemId) ?? "") && itemId !== session?.activeDocId() ? timelineMount : null;
+      leaving?.setEditable(false);
       inflightOpens += 1;
       const run = (async (): Promise<void> => {
         if (before !== null) await before;
@@ -1330,6 +1334,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         await run;
       } finally {
         inflightOpens -= 1;
+        if (leaving !== null && leaving === timelineMount && inflightOpens === 0 && !projectDestroyed && !projectLeaving &&
+            !historyOperationInFlight && !historyReconcileFailed && !reviewReconcileFailed && !undoInFlight) {
+          leaving.setEditable(true);
+          if (document.activeElement === document.body) leaving.focus();
+        }
       }
     };
     // ONE IMMEDIATE READ at mount, so a manuscript opens with its figures rather
@@ -1863,7 +1872,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error(t("history.error.busy"));
         if (projectDestroyed || projectLeaving || outline?.busy() || historyOperationInFlight || historyReconcileFailed || reviewReconcileFailed ||
             sourceCommandInFlight || undoInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight ||
-            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) throw new Error(t("history.error.busy"));
+            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.() || timelineMount?.commit() === false) throw new Error(t("history.error.busy"));
         historyOperationInFlight = true;
         editor.setEditable(false);
         timelineMount?.setEditable(false);
@@ -2100,7 +2109,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error(t("history.error.busy"));
       if (projectDestroyed || projectLeaving || outline?.busy() || historyOperationInFlight || historyReconcileFailed || reviewReconcileFailed ||
           sourceCommandInFlight || undoInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight ||
-          inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) throw new Error(t("history.error.busy"));
+          inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.() || timelineMount?.commit() === false) throw new Error(t("history.error.busy"));
       historyOperationInFlight = true;
       editor.setEditable(false);
       timelineMount?.setEditable(false);
@@ -2166,7 +2175,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       }
       if (undoInFlight || sourceCommandInFlight || historyOperationInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || projectLeaving) throw new Error(t("mirror.changes.undo.error.busy"));
       if (inflightOpens > 0) throw new Error(t("mirror.changes.undo.error.opening"));
+      if (timelineMount?.commit() === false) throw new Error(t("mirror.changes.undo.error.busy"));
       undoInFlight = true;
+      timelineMount?.setEditable(false);
       const activeTarget = session.activeDocId() === handle.itemId;
       const proseTarget = activeTarget && typeOf(handle.itemId) !== TIMELINE_TYPE;
       if (proseTarget) editor.setEditable(false);
@@ -2206,7 +2217,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         void wordCount?.refreshProject();
         void refreshCounts();
       } finally {
-        if (!projectDestroyed && !historyOperationInFlight && !historyReconcileFailed && proseTarget) editor.setEditable(true);
+        if (!projectDestroyed && !historyOperationInFlight && !historyReconcileFailed) {
+          if (proseTarget) editor.setEditable(true);
+          timelineMount?.setEditable(true);
+        }
         undoInFlight = false;
       }
     },
@@ -2233,7 +2247,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error(t("history.error.busy"));
         if (projectDestroyed || projectLeaving || outline?.busy() || historyOperationInFlight || historyReconcileFailed || reviewReconcileFailed ||
             sourceCommandInFlight || undoInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight ||
-            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) throw new Error(t("history.error.busy"));
+            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.() || timelineMount?.commit() === false) throw new Error(t("history.error.busy"));
         historyOperationInFlight = true;
         try {
           editor.setEditable(false);

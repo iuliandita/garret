@@ -1188,6 +1188,10 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       });
   }
 
+  function setRemoving(on: boolean): void {
+    for (const part of [newRow, entries, deletedToggle, sheet, detail]) part.inert = on;
+  }
+
   function onRemove(): void {
     const id = editing;
     if (id === null) return;
@@ -1199,12 +1203,16 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     disarm();
     const gone = members.find((m) => m.id === id);
     const typed = unsavedDraft(id);
+    const settled = !saving.has(id) && gone !== undefined && typed !== undefined && sameDraft(typed, draftOf(gone));
+    // Nothing may be typed or picked until the answer is in: the sheet closes
+    // on it, and what was typed since would go with it.
+    setRemoving(true);
     generation += 1;
     const mine = generation;
     void (async (): Promise<boolean> => {
       // Deleted entries can be restored, and a restore brings back what the
       // store holds. What was typed since goes there first.
-      if (typed === undefined || (gone !== undefined && sameDraft(typed, draftOf(gone)))) return true;
+      if (typed === undefined || settled) return true;
       saving.set(id, (saving.get(id) ?? 0) + 1);
       try {
         const saved = await deps.save(id, typed.kind, typed.name, typed.summary, typed.fields, typed.aliases);
@@ -1223,8 +1231,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       .then((kept) => (kept ? deps.remove(id).then(() => true) : false))
       .then(async (removed) => {
         if (!removed) return;
-        if (destroyed || mine !== generation) return;
         drafts.delete(id);
+        if (destroyed || mine !== generation) return;
         clearSelection();
         deps.onDone(t("cast.done.removed", { name: gone?.name ?? "" }));
         await reload(mine);
@@ -1232,6 +1240,12 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       .catch((err: unknown) => {
         if (destroyed || mine !== generation) return;
         deps.onNotice(t("cast.error.remove", { error: String(err) }));
+      })
+      .finally(() => {
+        setRemoving(false);
+        if (destroyed || mine !== generation || panel.hidden || document.activeElement !== document.body) return;
+        if (editing === id) removeButton.focus();
+        else panel.focus();
       });
   }
 
