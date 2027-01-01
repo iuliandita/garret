@@ -110,9 +110,12 @@ describe("replaceAll", () => {
     expect(paragraphs(editor)).toEqual(["dogdog"]);
     editor.undo();
     expect(paragraphs(editor)).toEqual(["dogcat"]);
-    expect(editor.replaceAll("cat", "cow").replaced).toBe(1);
-    editor.undo();
-    expect(paragraphs(editor)).toEqual(["dogcat"]);
+    const all = open(["catcat"]).editor;
+    all.selectRange(1, 4);
+    expect(all.replaceMatch("cat", "dog")).toBe(true);
+    expect(all.replaceAll("cat", "cow").replaced).toBe(1);
+    all.undo();
+    expect(paragraphs(all)).toEqual(["dogcat"]);
   });
 
   test("a restored selection never starts inside an emoji", () => {
