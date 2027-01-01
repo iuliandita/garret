@@ -536,6 +536,29 @@ describe("source attribution and serialized writes", () => {
     expect(days).toEqual(["2026-12-30", "2026-12-31"]);
   });
 
+  test("typing that runs past midnight is credited to both days", async () => {
+    let day = "2026-12-31";
+    const sent: unknown[] = [];
+    const f = createFlushScheduler({
+      invoke: async (entries, attribution) => {
+        sent.push(attribution?.map((entry) => [entry.day, entry.changes]));
+        return entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }));
+      },
+      wordCountOf: (body) => (body ? body.split(" ").length : 0),
+      localDay: () => day,
+    });
+    const typing = (added: number) => ({ source: "typing", added, deleted: 0 });
+    f.markDirty("scene-0", "one two", { source: "typing", beforeWords: 0 });
+    day = "2027-01-01";
+    f.markDirty("scene-0", "one two three", { source: "typing" });
+    f.markDirty("scene-0", "one two three four five", { source: "pasted", beforeWords: 3 });
+    await f.drain();
+    expect(sent).toEqual([[
+      ["2026-12-31", [typing(2)]],
+      ["2027-01-01", [typing(1), { source: "pasted", added: 2, deleted: 0 }]],
+    ]]);
+  });
+
   test("a registered reload starts from its own source baseline", async () => {
     const sent: (readonly { item_id: string; day: string; changes: unknown[] }[] | undefined)[] = [];
     const f = createFlushScheduler({

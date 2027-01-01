@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "00f02b9b9205412b8c1e2222122ed49e4f3667e488a148c4a4abc37bb5a05821"
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "3a4172dc9526b813e0d07bac4a98c7a53a31f6d9b1f1a89b22b0d980008164a4"
     },
     "encryption": {
       "breaking": "none",
@@ -44,9 +44,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "7371a18459d3cb818f475da6766a125fb93ad30889d21603b352cb0d51ffb3a7"
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "97934f0d50a4ca2175af38eaba2dcba97fa499de35f678ddcf2980c7bebbbc38"
     },
     "native-packaging": {
       "breaking": "none",
@@ -60,17 +60,17 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "60bf44beab5d36e4a447ccae21d8aecac2b8ce2808f93fb0d18b2e59c9bd3c02"
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "2a05111e438e67b40d8f931264c174db4c29b9237b80f6f37633cd55f5ee07c4"
     },
     "schema": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "dcc647f9e6e49f5c5994e52822d6d95097d1272a97a1a5790b70601c08488738"
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "7c89145d36ba63fb5d55b665695b31917bc243c9ab866f1fb6adf338ce150cc3"
     }
   },
   "version": 1
