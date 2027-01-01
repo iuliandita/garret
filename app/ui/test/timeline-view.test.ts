@@ -616,6 +616,22 @@ describe("mountTimeline", () => {
     } finally { m.destroy(); }
   });
 
+  test("Edit scale again keeps a form that could not be saved", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    try {
+      const edit = container.querySelector<HTMLButtonElement>("#timeline-toolbar button")!;
+      const unit = () => document.querySelector<HTMLInputElement>("#timeline-scale-panel input")!;
+      edit.click();
+      unit().value = "hour"; unit().dispatchEvent(new Event("input"));
+      document.getElementById("timeline-scale-calendar-toggle")!.click();
+      edit.click();
+      expect([unit().value, m.hasUnsaved(), dirty.length]).toEqual(["hour", true, 0]);
+      document.getElementById("timeline-scale-calendar-toggle")!.click();
+      edit.click();
+      expect([unit().value, m.hasUnsaved(), dirty.length]).toEqual(["hour", false, 1]);
+    } finally { m.destroy(); }
+  });
+
   test("a readable timeline put in place of a newer one takes its warning away", () => {
     const { mount: m } = mount(baseBody({ version: 99 }));
     try {

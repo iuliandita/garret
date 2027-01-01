@@ -25,6 +25,16 @@ pub enum Choice {
     Separate,
 }
 
+/// The file at an open book's path is still that book. Everything that reads it
+/// a second time asks first: another program can put a different one there.
+pub(crate) fn require_identity(path: &Path, book_id: &str) -> Result<(), String> {
+    let reader = Store::open_readonly(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if reader.book_id().map_err(|e| e.to_string())?.as_deref() == Some(book_id) {
+        return Ok(());
+    }
+    Err(format!("{}: a different book is now at this location; nothing was written", path.display()))
+}
+
 pub fn require_canonical(
     settings: &projects::Settings,
     book_id: &str,
@@ -299,5 +309,17 @@ mod tests {
             resolve(&source, &original, &settings, Some(&same)).unwrap(),
             (id, false)
         );
+    }
+
+    #[test]
+    fn another_book_at_the_open_books_path_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.db");
+        let id = crate::test_support::seeded_project(&path).book_id().unwrap().unwrap();
+        require_identity(&path, &id).unwrap();
+        std::fs::rename(&path, dir.path().join("moved.db")).unwrap();
+        assert!(require_identity(&path, &id).is_err());
+        crate::test_support::seeded_project(&path);
+        assert!(require_identity(&path, &id).unwrap_err().contains("different book"));
     }
 }

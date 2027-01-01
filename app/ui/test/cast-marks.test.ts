@@ -348,3 +348,21 @@ describe("one name, spelled two ways", () => {
     expect(found("Ne\u0301 ran", "Ne\u0301")).toEqual([]);
   });
 });
+
+test("looking for thousands of names costs little more than looking for a few", () => {
+  const cast = (count: number) => Array.from({ length: count }, (_, i) => ({ text: `Thomas ${i} Smith`, memberId: `m${i}` }));
+  const text = "The tide turned and Thomas 7 Smith told them that the town was there. ".repeat(3000);
+  const time = (count: number): number => {
+    const names = cast(count);
+    const runs = [0, 1, 2].map(() => {
+      const from = performance.now();
+      expect(matchesInText(text, names)).toHaveLength(3000);
+      return performance.now() - from;
+    });
+    return Math.min(...runs);
+  };
+  time(10);
+  // Building the lookup grows with the cast, so the bound is loose; trying
+  // every name at every T took a hundred times as long.
+  expect(time(5000)).toBeLessThan(time(10) * 10 + 60);
+});

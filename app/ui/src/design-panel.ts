@@ -489,13 +489,14 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       if (destroyed || mine !== generation) return;
       paint();
     } catch (error: unknown) {
-      if (destroyed || mine !== generation) return;
+      if (destroyed) return;
       // REPAINT FROM WHAT WE STILL BELIEVE, so a refused margin does not leave
       // the field showing a value the file does not hold. The opposite of the
       // preferences panel's rule, and the difference is real: a refused
       // preference still applies in this window, and a refused design applies
       // nowhere at all.
-      paint();
+      if (mine === generation) paint();
+      // Said even once the panel is closed: nothing else would show it.
       deps.onNotice(t("design.error.save", { error: messageOf(error) }));
     }
   }

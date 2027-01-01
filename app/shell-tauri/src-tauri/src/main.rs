@@ -4435,6 +4435,9 @@ fn main() {
     // between the two reads. This is also earlier than every prior launch
     // read it, which is what makes `startup_settings.start` available for the
     // match immediately below.
+    if let Err(error) = projects::finish_unfinished_move(&data_home) {
+        eprintln!("unfinished move: {error}");
+    }
     let startup_settings = projects::read_settings(&data_home);
     let startup_strings = startup_settings.locale.strings();
     let launch_locale = privacy_host::LaunchLocale(startup_settings.locale.clone());

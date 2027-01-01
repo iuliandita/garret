@@ -41,7 +41,7 @@ fn fixture() -> Fixture {
             {"type":"paragraph","content":[{"type":"text","text":"A literal [^1] & 😀"},
                 {"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000001","fmt":"text","body":format!("note {index}\nsecond <line>")}},
                 {"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000003","fmt":"text","body":format!("additional {index}")}}]},
-            {"type":"figure","attrs":{"id":"0199ed16-8c00-7000-8000-000000000002","asset_id":asset.id,"width":if index == 0 {"page"} else {"half"},"caption":format!("caption {index} & <text>"),"alt":"A \"quoted\" <view> & sky"}},
+            {"type":"figure","attrs":{"id":"0199ed16-8c00-7000-8000-000000000002","asset_id":asset.id,"width":if index == 0 {"page"} else {"half"},"caption":format!("caption {index} & <text>\nPhoto: N"),"alt":"A \"quoted\" <view> & sky"}},
             {"type":"scene_break"}
         ]}).to_string();
         let conn = rusqlite::Connection::open(&db).unwrap();
@@ -593,7 +593,7 @@ fn scoped_epub_notes_media_and_fallback_links_resolve() {
                         "epub:type=\"noteref\"",
                         "epub:type=\"endnote\"",
                         "epub:type=\"backlink\"",
-                        "<figcaption>caption 0 &amp; &lt;text&gt;</figcaption>",
+                        "<figcaption>caption 0 &amp; &lt;text&gt;<br/>Photo: N</figcaption>",
                         "alt=\"A &quot;quoted&quot; &lt;view&gt; &amp; sky\"",
                         "<hr class=\"scene-break\"/>",
                         "literal [^1]",

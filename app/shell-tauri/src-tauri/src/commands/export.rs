@@ -253,7 +253,28 @@ pub(crate) fn export_scope_into_with(
 /// on its own so the statistics export (whose bytes the page composed) lands
 /// with the same crash safety as a manuscript and not a second, weaker write.
 pub(crate) fn replace_file(dest: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    refuse_book_file(dest)?;
     stage(dest, bytes)?.persist(dest).map_err(|e| format!("{}: {}", dest.display(), e.error))?;
+    Ok(())
+}
+
+/// The writer may name any file to replace, except a manuscript: what an export
+/// put there would be all that is left of the book.
+fn refuse_book_file(dest: &Path) -> std::result::Result<(), String> {
+    use std::io::Read;
+    const SQLITE: &[u8] = b"SQLite format 3\0";
+    let log = dest.extension().and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "db-wal" | "db-shm" | "db-journal"));
+    let mut head = Vec::new();
+    match fs::File::open(dest) {
+        Ok(file) => { file.take(SQLITE.len() as u64).read_to_end(&mut head).map_err(|e| format!("{}: {e}", dest.display()))?; }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        // Something is there and nobody can say what.
+        Err(e) => return Err(format!("{}: {e}", dest.display())),
+    }
+    if log || head == SQLITE {
+        return Err(format!("{}: this is a book's own file and cannot be replaced by an export; choose another name", dest.display()));
+    }
     Ok(())
 }
 
@@ -1131,6 +1152,7 @@ pub(crate) fn export_open_project(
     let (path, name) = {
         let guard = locked(state);
         let project = open_project(&guard)?;
+        crate::book_open::require_identity(&project.path, &project.book_id)?;
         (project.path.clone(), project.name.clone())
     };
 
@@ -1173,6 +1195,7 @@ pub(crate) fn epub_preview(
     let (path, name) = {
         let guard = locked(&state);
         let project = open_project(&guard)?;
+        crate::book_open::require_identity(&project.path, &project.book_id)?;
         (project.path.clone(), project.name.clone())
     };
     preview_of(
@@ -1230,6 +1253,7 @@ pub(crate) async fn pdf_preview(
     let (path, name) = {
         let guard = locked(&state);
         let project = open_project(&guard)?;
+        crate::book_open::require_identity(&project.path, &project.book_id)?;
         (project.path.clone(), project.name.clone())
     };
     let vault = vault_for(&data_home.0)?;
@@ -2012,6 +2036,26 @@ mod tests {
             std::fs::read_to_string(&dest).unwrap(),
             "the writer's manuscript"
         );
+    }
+
+    #[test]
+    fn an_export_never_replaces_a_book_or_its_logs() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        crate::test_support::seeded_project(&db);
+        let other = dir.path().join("other.epub");
+        std::fs::copy(&db, &other).unwrap();
+        let log = dir.path().join("book.db-wal");
+        std::fs::write(&log, b"pending").unwrap();
+        for dest in [&db, &other, &log] {
+            let before = std::fs::read(dest).unwrap();
+            let error = export_into(&db, "N", dest, Dest::Replace, crate::export::Format::Epub).err().unwrap();
+            assert!(error.contains("book's own file"), "{error}");
+            assert_eq!(std::fs::read(dest).unwrap(), before);
+        }
+        let old = dir.path().join("old.epub");
+        std::fs::write(&old, b"short").unwrap();
+        export_into(&db, "N", &old, Dest::Replace, crate::export::Format::Epub).unwrap();
     }
 
     #[test]

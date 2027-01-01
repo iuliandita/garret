@@ -101,17 +101,6 @@ function isWordChar(ch: string | undefined): boolean {
   return ch !== undefined && WORD_CHAR.test(ch);
 }
 
-/** Whether `text[at .. at+needle.length)` is `needle`, bounded by a
- *  non-letter (or the end of `text`) on both sides. Case-sensitive, per the
- *  design record: a cast member's name is a proper noun, and matching its
- *  lowercase form would mark ordinary words that merely share a spelling. */
-function wholeWordAt(text: string, at: number, needle: string): boolean {
-  if (text.startsWith(needle, at) === false) return false;
-  if (isWordChar(text[at - 1])) return false;
-  if (isWordChar(text[at + needle.length])) return false;
-  return true;
-}
-
 export interface CastMarkRange {
   readonly from: number;
   readonly to: number;
@@ -135,9 +124,10 @@ export function matchesInText(
   return matchUsable(plainApostrophes(text), usableNames(names));
 }
 
-/** The names worth looking for, by the character each one starts with, so a
- *  character no name starts with costs one lookup however long the cast is. */
-type UsableNames = ReadonlyMap<string, readonly CastNamePair[]>;
+/** The names worth looking for, by the character each one starts with and then
+ *  by length, longest first. A place in the text costs one lookup for each
+ *  length, however many names share it. */
+type UsableNames = ReadonlyMap<string, ReadonlyMap<number, ReadonlyMap<string, CastNamePair>>>;
 
 /** Prose turns a typed apostrophe into a curly one; the cast list keeps what was
  *  typed. One character for one, so positions hold. */
@@ -168,14 +158,30 @@ function usableNames(names: readonly CastNamePair[]): UsableNames {
         a.text.localeCompare(b.text) ||
         a.memberId.localeCompare(b.memberId),
     );
-  const byStart = new Map<string, CastNamePair[]>();
+  const byStart = new Map<string, Map<number, Map<string, CastNamePair>>>();
   for (const name of usable) {
     const start = name.text[0]!;
-    const sharing = byStart.get(start);
-    if (sharing === undefined) byStart.set(start, [name]);
-    else sharing.push(name);
+    let byLength = byStart.get(start);
+    if (byLength === undefined) byStart.set(start, (byLength = new Map()));
+    let sameLength = byLength.get(name.text.length);
+    if (sameLength === undefined) byLength.set(name.text.length, (sameLength = new Map()));
+    if (!sameLength.has(name.text)) sameLength.set(name.text, name);
   }
   return byStart;
+}
+
+/** The longest name standing at `at` as a word of its own: a non-letter, or the
+ *  end of `text`, on both sides. Case-sensitive, per the design record: a cast
+ *  member's name is a proper noun, and matching its lowercase form would mark
+ *  ordinary words that merely share a spelling. */
+function nameAt(text: string, at: number, usable: UsableNames): CastNamePair | undefined {
+  const byLength = usable.get(text[at]!);
+  if (byLength === undefined || isWordChar(text[at - 1])) return undefined;
+  for (const [length, names] of byLength) {
+    const name = names.get(text.slice(at, at + length));
+    if (name !== undefined && !isWordChar(text[at + length])) return name;
+  }
+  return undefined;
 }
 
 function matchUsable(text: string, usable: UsableNames): { from: number; to: number; memberId: string }[] {
@@ -183,7 +189,7 @@ function matchUsable(text: string, usable: UsableNames): { from: number; to: num
   if (usable.size === 0) return out;
   let i = 0;
   while (i < text.length) {
-    const hit = usable.get(text[i]!)?.find((n) => wholeWordAt(text, i, n.text));
+    const hit = nameAt(text, i, usable);
     if (hit === undefined) {
       i += 1;
       continue;

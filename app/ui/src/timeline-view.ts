@@ -1495,7 +1495,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   addTrackBtn.addEventListener("click", () => openTrackKindMenu(addTrackBtn.getBoundingClientRect()));
   emptyAddTrack.addEventListener("click", () => openTrackKindMenu(emptyAddTrack.getBoundingClientRect()));
   editScaleBtn.addEventListener("click", () => {
-    if (timeline === null) return;
+    // A form that cannot be saved stays as the writer left it.
+    if (timeline === null || !scalePanel.commit()) return;
     const anchorEl = document.getElementById("project-bar") ?? editScaleBtn;
     const anchor = anchorEl.getBoundingClientRect();
     const pane = container.getBoundingClientRect();

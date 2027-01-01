@@ -200,6 +200,14 @@ describe("createProjectSwitcher", () => {
     expect(r.log.slice(0, 3)).toEqual(["flushPending", "destroy", "openProject:/p/copy.db"]);
   });
 
+  test("a book that cannot be opened with nothing open says that nothing is", async () => {
+    const r = rig({ startPath: "", prepareOpen: async () => { throw new Error("no such file or directory"); } });
+    expect(await r.switchTo("/p/away.db")).toBe("failed");
+    expect(r.failures[0]).toContain("Nothing is open");
+    expect(r.failures[0]).not.toContain("still open");
+    expect(r.closedFailures).toEqual([false]);
+  });
+
   test("failed copied-book preflight keeps the current project and permits retry", async () => {
     let fail = true;
     const r = rig({ prepareOpen: async () => {
