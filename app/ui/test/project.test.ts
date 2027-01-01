@@ -5448,6 +5448,70 @@ describe("find and replace act on what the writer sees", () => {
     } finally { mounted.destroy(); }
   });
 
+  test("a result no longer in its scene leaves nothing selected to replace", async () => {
+    const mounted = await searched((cmd) => cmd === "doc_load" ? { body: body("omega omega"), rev: 7 } : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      const row = document.querySelector<HTMLElement>("#find-results [role=option]")!;
+      row.click(); await settle(); await settle();
+      value("find-query", "omega");
+      mounted.editor.selectRange(1, 6);
+      const before = mounted.editor.serialize();
+      row.click(); await settle(); await settle();
+      expect(mounted.editor.selection()).toMatchObject({ from: 1, to: 1 });
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  test("replace says an open endnote is in the way", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.menuActions.editEndnote();
+      (document.getElementById("endnote-body") as HTMLTextAreaElement).value = "a note";
+      document.getElementById("endnote-body")!.dispatchEvent(new Event("input", { bubbles: true }));
+      for (const id of ["find-replace-one", "find-replace-all"]) {
+        press(id);
+        expect(document.getElementById("find-status")!.textContent).toContain("Finish the open endnote or figure first");
+      }
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  test("text commands leave the scene behind an outline view alone", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.editor.typeChar("x");
+      const before = mounted.editor.serialize();
+      mounted.menuActions.showOutlineTable(); await settle(); await settle();
+      for (const command of ["undo", "redo", "insertSceneBreak", "editEndnote", "editFigure", "deleteSelectedAtom", "addComment", "addToDictionary"] as const) {
+        document.getElementById("open-error")!.textContent = "";
+        mounted.menuActions[command](); await settle();
+        expect([command, document.getElementById("open-error")!.textContent]).toEqual([command, expect.stringContaining("Return to the editor first")]);
+      }
+      expect(mounted.editor.serialize()).toBe(before);
+      expect(mounted.editor.atomDraftPending()).toBe(false);
+      mounted.menuActions.showManuscript(); await settle();
+      mounted.menuActions.undo();
+      expect(mounted.editor.serialize()).not.toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  test("the read-through follows a book-wide replace", async () => {
+    let replaced = false;
+    const mounted = await searched((cmd) => {
+      if (cmd === "project_replace") { replaced = true; return { replaced: 1, spanning: 0, documents: 1, snapshot: { label: "Before" } }; }
+      return cmd === "doc_load" && replaced ? { body: body("beta"), rev: 8 } : undefined;
+    });
+    try {
+      mounted.menuActions.showReadThrough(); await settle(); await settle();
+      const shown = () => [...document.querySelectorAll(".reading-document")].map((node) => node.textContent).join(" ");
+      expect(shown()).not.toBe(""); expect(shown()).not.toContain("beta");
+      press("find-replace-book"); press("find-replace-book"); await settle(); await settle(); await settle();
+      expect(shown()).toContain("beta");
+    } finally { mounted.destroy(); }
+  });
+
   test("all in book keeps undo when the open scene was not rewritten", async () => {
     const mounted = await searched((cmd) => cmd === "project_replace"
       ? { replaced: 0, spanning: 1, documents: 0, snapshot: { label: "Before" } } : undefined);

@@ -75,3 +75,19 @@ test("ordinary long prose still pastes, including rich text offering an image", 
     } finally { editor.destroy(); mount.remove(); }
   }
 });
+
+test.each([
+  ["rich text only", transfer("", "", ["text/rtf"])],
+  ["a lone rule", transfer("", "<html><body><!--StartFragment--><hr><!--EndFragment--></body></html>", ["text/html"])],
+] as const)("pasting %s keeps the selected words and says so", (_name, data) => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  let refused = 0;
+  const editor = createEditor(mount, { kind: "blocks", blocks: [{ type: "paragraph", text: "Keep this prose." }] }, { onClipboardRefused: () => refused++ });
+  try {
+    editor.selectRange(1, 5);
+    const before = editor.serialize();
+    send(mount, "paste", data);
+    expect(editor.serialize()).toBe(before);
+    expect(refused).toBe(1);
+  } finally { editor.destroy(); mount.remove(); }
+});

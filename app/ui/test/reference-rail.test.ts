@@ -57,6 +57,21 @@ describe("saved reference", () => {
     rail.destroy(); container.remove();
   });
 
+  test("a slow reference leaves focus where the writer moved it", async () => {
+    const container = document.createElement("div"); const prose = document.createElement("textarea");
+    document.body.append(container, prose);
+    let resolveRead: (value: { body: string; rev: number }) => void = () => undefined;
+    const rail = createReferenceRail({ container, drain: async () => undefined, failed: () => false,
+      load: () => new Promise((resolve) => { resolveRead = resolve; }), openSource: () => undefined, onDismiss: () => undefined, onNotice: () => undefined });
+    rail.setItems([item("s1")]);
+    const pending = rail.open(item("s1")); await tick();
+    expect(container.contains(document.activeElement)).toBe(true);
+    prose.focus();
+    resolveRead({ body: rich, rev: 1 }); await pending;
+    expect(document.activeElement === prose).toBe(true);
+    rail.destroy(); container.remove(); prose.remove();
+  });
+
   test("late read cannot repaint after close, and timeline is explicitly refused", async () => {
     const container = document.createElement("div"); document.body.append(container);
     let resolveRead: (value: { body: string; rev: number }) => void = () => undefined;

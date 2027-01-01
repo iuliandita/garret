@@ -398,6 +398,16 @@ describe("the session accumulator", () => {
     expect(session.totals()).toEqual({ added: 60, deleted: 0, net: 60 });
   });
 
+  test("an answer older than a scene's last save does not undo its words", () => {
+    const session = createSessionWords();
+    session.observeAll({ s1: 100, s2: 10 });
+    const asked = session.mark();
+    session.observe("s1", 160); // saved and left while the answer was on its way
+    session.observeAll({ s1: 100, s2: 12 }, "s3", asked);
+    session.observeAll({ s1: 160, s2: 12 }, "s3", session.mark());
+    expect(session.totals()).toEqual({ added: 62, deleted: 0, net: 62 });
+  });
+
   test("skipping nothing is what an unopened project asks for", () => {
     const session = createSessionWords();
     session.observeAll({ s1: 10 }, null);

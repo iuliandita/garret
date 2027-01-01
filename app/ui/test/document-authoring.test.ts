@@ -1,6 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, expect, test } from "bun:test";
-import { AllSelection, EditorState, NodeSelection } from "prosemirror-state";
+import { AllSelection, EditorState, NodeSelection, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { undo, redo } from "prosemirror-history";
 import { createEditor, editorPlugins, schema, type Editor } from "../src/editor";
@@ -238,5 +238,62 @@ test("scene breaks insert and delete explicitly with undo/redo; literal asterisk
     expect(view.state.doc.nodeAt(pos)!.type.name).toBe("scene_break");
     expect(redo(view.state, tr => view.dispatch(tr))).toBe(true);
     expect(view.state.doc.textContent).toBe("* * *");
+  } finally { authoring.destroy(); view.destroy(); }
+});
+
+test.each(["figure", "scene_break"] as const)("a block made beside a selected %s replaces nothing", async (kind) => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  const kept = kind === "figure"
+    ? schema.nodes.figure!.create({ id: crypto.randomUUID(), asset_id: crypto.randomUUID(), alt: "first", caption: "", width: "full" })
+    : schema.nodes.scene_break!.create();
+  const doc = schema.node("doc", null, [schema.node("paragraph", null, schema.text("before")), kept, schema.node("paragraph", null, schema.text("after"))]);
+  const view = new EditorView(mount, { state: EditorState.create({ doc, plugins: editorPlugins() }) });
+  const authoring = createDocumentAuthoring(view, { canEdit: () => true, committed: async () => true, draftChanged() {}, noteOffset: () => 0,
+    pickFigure: async () => asset, figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }) });
+  const kinds = () => (view.state.doc.toJSON().content as { type: string }[]).map((node) => node.type);
+  try {
+    const pick = () => view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 8)));
+    pick(); authoring.sceneBreak();
+    expect(kinds()).toEqual(["paragraph", kind, "scene_break", "paragraph"]);
+    expect(undo(view.state, tr => view.dispatch(tr))).toBe(true);
+    // With a figure selected, the command opens that figure instead.
+    if (kind === "figure") return;
+    pick(); await authoring.figure(); await tick();
+    document.querySelector<HTMLTextAreaElement>("#figure-alt")!.value = "second";
+    press("authoring.save"); await tick();
+    expect(kinds()).toEqual(["paragraph", "scene_break", "figure", "paragraph"]);
+  } finally { authoring.destroy(); view.destroy(); }
+});
+
+test("a figure inserted with the whole scene selected keeps the scene", async () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  const doc = schema.node("doc", null, [schema.nodes.scene_break!.create(), schema.node("paragraph", null, schema.text("words"))]);
+  const view = new EditorView(mount, { state: EditorState.create({ doc, plugins: editorPlugins() }) });
+  const authoring = createDocumentAuthoring(view, { canEdit: () => true, committed: async () => true, draftChanged() {}, noteOffset: () => 0,
+    pickFigure: async () => asset, figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }) });
+  try {
+    view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+    await authoring.figure(); await tick();
+    document.querySelector<HTMLTextAreaElement>("#figure-alt")!.value = "a map";
+    press("authoring.save"); await tick();
+    const kinds = (view.state.doc.toJSON().content as { type: string }[]).map((node) => node.type);
+    expect(kinds).toContain("scene_break"); expect(kinds).toContain("figure");
+    expect(view.state.doc.textContent).toBe("words");
+  } finally { authoring.destroy(); view.destroy(); }
+});
+
+test("the caret after a scene break is before the text that follows", () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const doc = schema.node("doc", null, schema.node("paragraph", null, schema.text("one\u{1F600}two")));
+  const view = new EditorView(mount, { state: EditorState.create({ doc, plugins: editorPlugins() }) });
+  const authoring = createDocumentAuthoring(view, { canEdit: () => true, committed: async () => true, draftChanged() {}, noteOffset: () => 0 });
+  try {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 4)));
+    authoring.sceneBreak();
+    view.dispatch(view.state.tr.insertText("x"));
+    expect((view.state.doc.toJSON().content as { content?: { text: string }[] }[]).map((node) => node.content?.[0]?.text))
+      .toEqual(["one", undefined, "x\u{1F600}two"]);
   } finally { authoring.destroy(); view.destroy(); }
 });

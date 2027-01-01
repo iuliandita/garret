@@ -923,6 +923,22 @@ describe("driving the results from the keyboard", () => {
     expect(rig.queries()).toHaveLength(searchesBefore);
   });
 
+  test("Enter after the query changed searches instead of opening the old row", async () => {
+    const rig = await searched();
+    const searchesBefore = rig.queries().length;
+    pressInput(rig, "ArrowDown");
+    rig.type("lighthouse");
+    rig.input().dispatchEvent(new Event("input", { bubbles: true }));
+    expect(rig.input().hasAttribute("aria-activedescendant")).toBe(false);
+
+    pressInput(rig, "Enter");
+    await settle();
+
+    expect(rig.opened()).toEqual([]);
+    expect(rig.queries()).toHaveLength(searchesBefore + 1);
+    expect(rig.queries().at(-1)?.query).toBe("lighthouse");
+  });
+
   test("Enter with nothing highlighted still searches", async () => {
     // The order matters to a writer: type, Enter, arrow, Enter. Breaking the
     // first Enter to make the second work would be a bad trade.
