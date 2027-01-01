@@ -998,7 +998,9 @@ fn parse_p(joined: &[&[Node]], children: &[Node], styles: &StyleMap, losses: &mu
             kind: None,
             heading_text: None,
             prose: build_pm_paragraph(&merged),
-            list_text: plain.clone().filter(|_| is_list),
+            // A generated contents page is numbered line by line. Lines a style
+            // numbers are the writer's own, even when they match the headings.
+            list_text: plain.clone().filter(|_| numbered == Some(true)),
             contents_entry: plain.filter(|_| has_style(style_id.as_deref(), styles, crate::docx::CONTENTS_ENTRY_STYLE_NAME)),
         },
     }
@@ -2065,6 +2067,18 @@ mod tests {
             let body = doc(&format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{own}</w:pPr><w:r><w:t>First</w:t></w:r></w:p>"#));
             assert_eq!(parse(&package(&body, Some(&styles)), "stem").unwrap().losses, Losses { lists: expected, ..Losses::default() }, "{style} {own}");
         }
+    }
+
+    #[test]
+    fn a_list_numbered_by_its_style_is_never_taken_for_the_contents() {
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}"><w:style w:type="paragraph" w:styleId="List"><w:name w:val="List"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>"#);
+        let heading = |text: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let entry = |text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="List"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let body = [heading("Plan"), entry("One"), entry("Two"), heading("One"), heading("Two")].concat();
+        let out = parse(&package(&doc(&body), Some(&styles)), "stem").unwrap();
+        let titles: Vec<_> = out.imported.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["Plan", "One", "Two"]);
+        assert_eq!(out.losses.lists, 2);
     }
 
     #[test]
