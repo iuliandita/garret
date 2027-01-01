@@ -161,6 +161,16 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
   /** One change to the library at a time: a second press would repeat it, and
    *  its answer would close a form opened since. */
   let busy = false;
+  /** The form as it was opened, so typing in it can be told apart. */
+  let opened = "";
+  /** The form holds one pen name. What was typed in it stays until it is saved
+   *  or cancelled, whatever else is pressed. */
+  const holdsDraft = (): boolean => {
+    if (editing === null || JSON.stringify(readForm()) === opened) return false;
+    deps.onNotice(t("identity.unsaved-first"));
+    form.querySelector<HTMLElement>("[data-identity-field]")?.focus();
+    return true;
+  };
   const setBusy = (now: boolean): void => {
     busy = now;
     for (const field of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-identity-field]")) field.readOnly = now;
@@ -376,7 +386,13 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     save.id = "identity-save";
     save.dataset.identityAction = "save";
     save.textContent = t("identity.save");
-    form.append(save);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.id = "identity-cancel";
+    cancel.dataset.identityAction = "cancel";
+    cancel.textContent = t("identity.cancel");
+    form.append(save, cancel);
+    opened = JSON.stringify(readForm());
   }
 
   /** Everything the form holds, as an identity. Read at the moment Save is
@@ -446,6 +462,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     const action = control.dataset.identityAction;
     const id = control.dataset.identityId ?? "";
     if (action === "new") {
+      if (holdsDraft()) return;
       editing = blankIdentity();
       paintForm();
       return;
@@ -454,7 +471,14 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       deps.showChecks();
       return;
     }
+    if (action === "cancel") {
+      editing = null;
+      paintForm();
+      newButton.focus();
+      return;
+    }
     if (action === "edit") {
+      if (holdsDraft()) return;
       // THE ROW ITSELF AND NOT A COPY OF IT, and the copy was DELETED rather
       // than kept. `readForm` builds a fresh identity by spreading every tier
       // out of this one and nothing anywhere assigns THROUGH it, so a defensive

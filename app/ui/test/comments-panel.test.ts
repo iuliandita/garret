@@ -463,6 +463,24 @@ describe("rewriting", () => {
     expect(rig.created).toEqual([]);
   });
 
+  test("neither Edit nor a new comment replaces text that was not saved", async () => {
+    const rig = rigFor({ rows: [row({ id: 1, body: "first" })], selection: { from: 1, to: 4 } });
+    const field = () => el("comments-compose") as HTMLTextAreaElement;
+    await rig.panel.open("compose");
+    field().value = "half a thought";
+    click(".comment-edit");
+    expect([field().value, rig.notices.length]).toEqual(["half a thought", 1]);
+    field().value = "";
+    click(".comment-edit");
+    field().value = "second";
+    await rig.panel.open("compose");
+    expect([field().value, rig.notices.length, el("comments-add").textContent]).toEqual(["second", 2, "Save comment"]);
+    // Nothing typed since: the old note's words are not the new comment's.
+    field().value = "first";
+    await rig.panel.open("compose");
+    expect([field().value, rig.notices.length, el("comments-add").textContent]).toEqual(["", 2, "Add comment"]);
+  });
+
   test("cancel puts the field back to composing", async () => {
     const rig = rigFor({ rows: [row({ id: 1, body: "first" })] });
     await rig.panel.open();

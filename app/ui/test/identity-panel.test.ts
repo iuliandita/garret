@@ -346,6 +346,24 @@ describe("the pen names panel", () => {
     expect([live.removed, typed.isConnected, typed.value, typed.readOnly]).toEqual([[ids[1]!], true, "Half typed", false]);
   });
 
+  test("neither New nor another name replaces what was typed, until it is cancelled", async () => {
+    live = mount();
+    live.answer = view({ identities: [identity("i1", "Ada Vane"), identity("i2", "Jo Lane")] });
+    await live.panel.open();
+    const name = () => live!.container.querySelector<HTMLInputElement>("#identity-field-name")!;
+    click(live, '[data-identity-id="i1"][data-identity-action="edit"]');
+    click(live, '[data-identity-id="i2"][data-identity-action="edit"]');
+    expect([name().value, live.notices.length]).toEqual(["Jo Lane", 0]);
+    name().value = "Jo Lane-Vane";
+    click(live, '[data-identity-action="new"]');
+    click(live, '[data-identity-id="i1"][data-identity-action="edit"]');
+    expect([name().value, live.notices.length]).toEqual(["Jo Lane-Vane", 2]);
+    click(live, "#identity-cancel");
+    expect(live.container.querySelector<HTMLElement>("#identity-form")!.hidden).toBe(true);
+    click(live, '[data-identity-action="new"]');
+    expect([name().value, live.notices.length, live.saved.length]).toEqual(["", 2, 0]);
+  });
+
   test("typing into the form and dismissing sends nothing to the host", async () => {
     // WHAT THIS ASSERTS IS THE HOST CALL AND NOT THE ROW, and the difference was
     // found by a mutation. The panel edits the row object itself; a defensive
