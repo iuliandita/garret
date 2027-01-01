@@ -1,5 +1,5 @@
 import { createDocumentAuthoring, type DocumentAuthoring } from "./document-authoring";
-import { atomSignature, mayChangeAtoms, preserveAtoms, readerViews, refreshNoteReferences, type LoadFigurePreview } from "./document-reader";
+import { atomSignature, holdsAtom, mayChangeAtoms, preserveAtoms, readerViews, refreshNoteReferences, type LoadFigurePreview } from "./document-reader";
 // app/ui/src/editor.ts
 // A single-scene ProseMirror surface: typing latency needs a real typing
 // target, but manuscript virtualization is a second independent variable.
@@ -31,7 +31,9 @@ import type { FieldLocator } from "./find-locate";
 export const schema = new Schema({
   nodes: {
     doc: { content: "block+" },
-    paragraph: { group: "block", content: "(text|endnote)*", toDOM: () => ["p", 0] },
+    // The rule is what keeps a blank paragraph on paste: without one a <p> only
+    // separates text, and an empty one separates nothing.
+    paragraph: { group: "block", content: "(text|endnote)*", toDOM: () => ["p", 0], parseDOM: [{ tag: "p" }] },
     endnote: {
       inline: true, group: "inline", atom: true, marks: "",
       attrs: { id: {}, fmt: {}, body: {} },
@@ -389,6 +391,11 @@ export function editorPlugins(): Plugin[] {
   ];
 }
 
+export interface TrackedRange {
+  current(): { from: number; to: number } | null;
+  release(): void;
+}
+
 export interface Editor {
   editEndnote(): void;
   editFigure(): void;
@@ -468,6 +475,10 @@ export interface Editor {
   /** Where those notes are NOW, after every transaction since. This is what
    *  rides the flush. */
   commentAnchors(): readonly CommentAnchor[];
+  /** Follow a passage through every later edit, by the rule comments follow
+   *  theirs. `current` answers null once the passage is gone, or the document
+   *  it was in is no longer the one that is open. */
+  trackRange(from: number, to: number): TrackedRange;
   /** Whether mapping was refused for this document. The flush must then send
    *  nothing rather than the positions it stopped maintaining. */
   commentsCapped(): boolean;
@@ -671,6 +682,7 @@ export function createEditor(
     plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(opts.authoring ? [trailingTextblockPlugin()] : [])],
   });
   let editable = true;
+  const tracked = new Set<{ from: number; to: number }>();
   let emptyHint: string | null = null;
   let authoring: DocumentAuthoring | undefined;
   let noteOffset = 0;
@@ -725,6 +737,8 @@ export function createEditor(
         validateClipboardHtml(event.clipboardData?.getData("text/html") ?? "");
         const reminted = remintClipboard(slice);
         const tr = view.state.tr.replaceSelection(reminted).setMeta("uiEvent", "paste").scrollIntoView();
+        // Pasted notes and breaks are additions. Pasting OVER one is not.
+        if (!holdsAtom(view.state.selection.content().content)) tr.setMeta("atomPaste", true);
         if (!validDocumentShape(tr.doc.toJSON())) throw new Error("invalid pasted document");
         view.dispatch(tr);
       } catch { opts.onClipboardRefused?.(); }
@@ -749,6 +763,10 @@ export function createEditor(
       // A transaction filter refused the edit: nothing to record or report.
       if (tr.docChanged && next === before) return;
       view.updateState(next);
+      if (tr.docChanged) for (const range of tracked) {
+        range.from = tr.mapping.map(range.from, 1);
+        range.to = tr.mapping.map(range.to, -1);
+      }
       if (tr.docChanged) refreshNoteReferences(view, noteOffset, opts.authoring);
       if (tr.docChanged) {
         const change = editSources.record(tr, before, view.state, () => countWordsIn(before.doc));
@@ -775,6 +793,7 @@ export function createEditor(
       const tr = before.tr.replaceWith(0, before.doc.content.size, state.doc.content);
       editSources.prepare(tr);
       view.updateState(state);
+      tracked.clear();
       refreshNoteReferences(view, noteOffset, opts.authoring);
       opts.onChange?.(editSources.record(tr, before, state, () => countWordsIn(before.doc)));
       opts.onStateChange?.();
@@ -811,6 +830,7 @@ export function createEditor(
       if (authoring?.pending()) throw new Error("an endnote draft is still open");
       const next = schema.nodeFromJSON(docJsonFrom(input) as unknown as Record<string, unknown>);
       view.updateState(createState(next));
+      tracked.clear();
       editSources.reset();
       refreshNoteReferences(view, noteOffset, opts.authoring);
     },
@@ -903,6 +923,14 @@ export function createEditor(
       view.dispatch(view.state.tr.setMeta(commentsKey, anchors));
     },
     commentAnchors: () => commentsKey.getState(view.state)?.anchors ?? [],
+    trackRange(from, to) {
+      const range = { from, to };
+      tracked.add(range);
+      return {
+        current: () => tracked.has(range) && range.from < range.to ? { ...range } : null,
+        release: () => { tracked.delete(range); },
+      };
+    },
     commentsCapped: () => commentsKey.getState(view.state)?.capped ?? false,
     setCastNames(names: readonly CastNamePair[]): void {
       view.dispatch(view.state.tr.setMeta(castMarksKey, { names }));

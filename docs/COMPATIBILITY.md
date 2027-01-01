@@ -329,6 +329,11 @@ state that formatting, structure, and originals are omitted. These reader change
 keep the schema-17 creation target and the schema-aware preservation policy
 described above.
 
+On desktop, a copied passage pastes with its endnotes, scene breaks and blank
+paragraphs; each pasted endnote is a separate copy. Pasting over an existing
+endnote, figure or scene break is still refused. Inserting a scene break places it
+after the selected text and deletes nothing.
+
 EPUB export prepares scoped endnotes, figures, and scene breaks through isolated
 fixtures. Notes use book, typed chapter, or collection-story numbering; selected
 stories include only their own notes and verified originals. Figure media uses
