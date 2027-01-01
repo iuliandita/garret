@@ -52,6 +52,10 @@ pub struct FieldLocator {
     pub field: &'static str,
     pub from: usize,
     pub to: usize,
+    /// The words around it, on the first match of every field after the one the
+    /// hit's own snippet is from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
@@ -266,15 +270,15 @@ pub fn search(items: &[SearchItem<'_>], corpus: &Corpus, query: &str, limit: usi
                 let (folded, map) = fold_with_offsets(&field.text);
                 let ranges: Vec<(usize, usize)> = folded.match_indices(&needle)
                     .map(|(at, _)| (map[at], match_end(&map, at + needle.len()))).collect();
-                if let Some(&(start, end)) = ranges.first() {
-                    field_snippet.get_or_insert_with(|| snippet(&field.text, start, end));
-                }
+                let mut words = ranges.first().map(|&(start, end)| snippet(&field.text, start, end));
+                if field_snippet.is_none() { field_snippet = words.take(); }
                 locators.extend(field.places(&ranges).into_iter().map(|(from, to)| FieldLocator {
                     item_id: item.id.into(),
                     instance_id: field.instance_id.clone(),
                     field: field.field,
                     from,
                     to,
+                    snippet: words.take(),
                 }));
             }
         }
@@ -353,6 +357,20 @@ mod tests {
             skipped: 0,
             fields: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn every_field_after_the_first_brings_its_own_words_once() {
+        let note = |n: u8, body: &str| serde_json::json!({"type": "endnote", "attrs": {"id": format!("01900000-0000-7000-8000-00000000000{n}"), "fmt": "text", "body": body}});
+        let body = serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+            note(1, "tide tables"), note(2, "low tide, high tide"), note(3, "nothing")]}]}).to_string();
+        let mut corpus = corpus(&[]);
+        corpus.fields.insert("s".into(), crate::store::document_fields::fields(&body).unwrap());
+        let found = search(&[item("s", "scene", "One")], &corpus, "tide", 10);
+        let hit = &found.results[0];
+        assert_eq!(hit.snippet, "tide tables");
+        let snippets: Vec<_> = hit.locators.iter().map(|locator| locator.snippet.as_deref()).collect();
+        assert_eq!(snippets, [None, Some("low tide, high tide"), None]);
     }
 
     // -- the folding rule -------------------------------------------------

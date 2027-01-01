@@ -291,12 +291,13 @@ test("mobile book snippets omit the prose label while retaining attribute labels
   const f = fixture({ find: async () => ({ results: [{
     item_id: "b", title: "Departure", snippet: "A different tide", matches: 2,
     locators: [{ instance_id: null, field: "prose", from: 13, to: 17 },
-      { instance_id: "note", field: "note", from: 0, to: 4 }],
+      { instance_id: "note", field: "note", from: 0, to: 4 },
+      { instance_id: "second", field: "note", from: 0, to: 4, snippet: "tide tables" }],
   }], truncated: false, skipped: 0 }) });
   try {
     const dialog = await open(f, f.m.search); dialog.querySelector("input")!.value = "tide";
     click(dialog, f.m.searchBook); await ready(f.mount);
-    expect([...dialog.querySelectorAll("nav small")].map(snippet => snippet.textContent)).toEqual(["A different tide", "Endnotes: tide"]);
+    expect([...dialog.querySelectorAll("nav small")].map(snippet => snippet.textContent)).toEqual(["A different tide", "Endnotes: tide", "Endnotes: tide tables"]);
   } finally { await finish(f); }
 });
 

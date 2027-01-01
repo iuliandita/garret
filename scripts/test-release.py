@@ -104,6 +104,14 @@ class ReleaseTests(unittest.TestCase):
             folder.mkdir(parents=True, exist_ok=True)
             for suffix in suffixes:
                 (folder / f"garret{suffix}").write_bytes(suffix.encode())
+            portable = folder / f"garret{suffixes[0]}"
+            sidecar = folder / f"{portable.name}.sha256"
+            sidecar.write_text(f"{hashlib.sha256(b'another build').hexdigest()}  {portable.name}\n")
+            with patch.object(release.subprocess, "check_output", return_value="revision\n"):
+                with self.assertRaises(ValueError):
+                    release.collect(platform)
+            self.assertFalse((self.root / "app/dist-release" / platform).exists())
+            sidecar.write_text(f"{hashlib.sha256(portable.read_bytes()).hexdigest()}  {portable.name}\n")
             with patch.object(release.subprocess, "check_output", return_value="revision\n"):
                 with patch.object(sys, "argv", ["release.py", "collect", platform]):
                     release.main()

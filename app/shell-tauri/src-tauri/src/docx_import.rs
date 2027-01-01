@@ -855,11 +855,20 @@ fn equation(nodes: &[Node]) -> String {
             "nary" => format!("{}{}{} {}", property("chr").unwrap_or_else(|| "∫".into()),
                 script('_', part("sub")), script('^', part("sup")), part("e")),
             "func" => format!("{} {}", part("fName"), part("e")),
-            "acc" => format!("{}{}", part("e"), property("chr").unwrap_or_else(|| "\u{302}".into())),
+            "acc" => format!("{}{}", group(part("e")), property("chr").unwrap_or_else(|| "\u{302}".into())),
             "d" => format!("{}{}{}", property("begChr").unwrap_or_else(|| "(".into()),
                 rows("e").join(&property("sepChr").unwrap_or_else(|| "|".into())),
                 property("endChr").unwrap_or_else(|| ")".into())),
-            "m" => parts("mr").into_iter().map(equation).collect::<Vec<_>>().join("; "),
+            "m" => parts("mr").into_iter().map(|row| row.iter().filter_map(|cell| match cell {
+                // An empty cell still has its place.
+                Node::Element { name, children, .. } if name == "e" => Some(equation(children)),
+                _ => None,
+            }).collect::<Vec<_>>().join(", ")).collect::<Vec<_>>().join("; "),
+            "bar" => {
+                let line = if property("pos").as_deref() == Some("top") { '\u{305}' } else { '\u{332}' };
+                part("e").chars().flat_map(|c| [c, line]).collect()
+            }
+            "groupChr" => format!("{}{}", property("chr").unwrap_or_else(|| "\u{23df}".into()), group(part("e"))),
             "eqArr" => rows("e").join("; "),
             _ if name.ends_with("Pr") => continue,
             _ => equation(children),
@@ -877,8 +886,6 @@ fn equation(nodes: &[Node]) -> String {
             out.push_str(&format!("({text})"));
         } else {
             if name == "f" { fraction = Some(out.len()); }
-            // The cells of a matrix row.
-            if name == "e" && !out.is_empty() { out.push_str(", "); }
             out.push_str(&text);
         }
     }
@@ -1786,6 +1793,11 @@ mod tests {
             (format!("<m:rad><m:deg>{}</m:deg><m:e>{x}</m:e></m:rad>", r("3")), "x^(1/3)"),
             (format!("<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{x}</m:e></m:nary>", r("i=1"), r("n")), "∑_(i=1)^n x"),
             (format!("<m:d><m:dPr><m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/></m:dPr><m:e><m:m><m:mr><m:e>{x}</m:e><m:e>{two}</m:e></m:mr><m:mr><m:e>{two}</m:e><m:e>{x}</m:e></m:mr></m:m></m:e></m:d>"), "[x, 2; 2, x]"),
+            (format!("<m:m><m:mr><m:e>{two}</m:e><m:e/></m:mr><m:mr><m:e/><m:e>{two}</m:e></m:mr></m:m>"), "2, ; , 2"),
+            (format!("<m:bar><m:barPr><m:pos m:val=\"top\"/></m:barPr><m:e>{}</m:e></m:bar>", r("xy")), "x\u{305}y\u{305}"),
+            (format!("<m:bar><m:e>{x}</m:e></m:bar>"), "x\u{332}"),
+            (format!("<m:groupChr><m:e>{}</m:e></m:groupChr>", r("a+b")), "\u{23df}(a+b)"),
+            (format!("<m:acc><m:e>{}</m:e></m:acc>", r("AB")), "(AB)\u{302}"),
         ] {
             let (text, losses) = prose(&doc(&format!("<w:p><w:r><w:t>so </w:t></w:r><m:oMath>{math}</m:oMath><w:r><w:t>.</w:t></w:r></w:p>")));
             assert_eq!((text.as_str(), losses), (format!("so {expected}.").as_str(), Losses { equations: 1, ..Losses::default() }));

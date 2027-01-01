@@ -3,7 +3,7 @@ import { formatNumber, plural, t } from "./i18n";
 import { createIcon } from "./icons";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
 import { isContextMenuChord } from "./nav-context-menu";
-import { MATTER_ROOT_TYPES } from "./item-types";
+import { itemTypeLabel, MATTER_ROOT_TYPES } from "./item-types";
 import { isOpenableType } from "./open";
 import { manuscriptItemsIn, planMove, type MoveDirection, type OutlineOutcome } from "./outline";
 import { formatCount } from "./outline-counts";
@@ -43,18 +43,6 @@ export function createOutlineViewTransitions(deps: {
     returnToEditor() { ++generation; deps.returnToEditor(); },
     cancel() { ++generation; },
   };
-}
-
-function itemTypeLabel(type: string): string {
-  switch (type) {
-    case "part": return t("outline-view.type.part");
-    case "chapter": return t("outline-view.type.chapter");
-    case "scene": return t("outline-view.type.scene");
-    case "front": return t("outline-view.type.front");
-    case "back": return t("outline-view.type.back");
-    case "matter": return t("outline-view.type.matter");
-    default: return type;
-  }
 }
 
 export function outlinePage(items: readonly ProjectItem[], page: number): { rows: ProjectItem[]; page: number; pages: number; total: number } {

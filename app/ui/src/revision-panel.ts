@@ -396,11 +396,11 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
     entry.textContent = label;
     select.append(entry);
   }
-  function selectedTarget(): { id: string | null; title: string } {
+  function selectedTarget(): { id: string | null; title: string; missing?: true } {
     if (scope.value !== "selected") return { id: null, title: t("planning.scope-book") };
     const row = deps.selected();
     return row === null || !linkable(row)
-      ? { id: null, title: t("planning.no-selection") }
+      ? { id: null, title: t("planning.no-selection"), missing: true }
       : { id: row.id, title: row.title };
   }
   function linkable(row: SelectedRow): boolean {
@@ -604,14 +604,17 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
   taskBody.addEventListener("input", () => {
     taskDraftVersion += 1;
     taskDraftDirty = true;
-    if (draftTarget === null) draftTarget = selectedTarget();
+    if (draftTarget === null) {
+      const target = selectedTarget();
+      if (!target.missing) draftTarget = target;
+    }
     showTarget();
   });
   taskPass.addEventListener("change", () => { taskDraftVersion += 1; taskDraftDirty = true; });
   saveTask.addEventListener("click", () => {
     if (taskBody.value.trim() === "") { message.textContent = t("planning.task-required"); return; }
-    const target = draftTarget ?? selectedTarget();
-    if (editingTask === null && scope.value === "selected" && target.id === null) {
+    const target: ReturnType<typeof selectedTarget> = draftTarget ?? selectedTarget();
+    if (editingTask === null && target.missing) {
       message.textContent = t("planning.no-selection"); return;
     }
     const body = taskBody.value;

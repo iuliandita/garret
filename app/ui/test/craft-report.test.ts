@@ -65,6 +65,11 @@ describe("bounded craft reports", () => {
     ["“outside “inside words” end” “real words”", 2, 1],
     ["“one” “two", 1, 1],
     ["“a “b” c “d” e” then “f”", 1, 2],
+    ["„Guten Morgen“, sagte sie. „Ja.“", 3, 0],
+    ["„Dzień dobry” i „tak", 2, 1],
+    ["»Guten Morgen«, sagte sie. «Oui», dit-il.", 3, 0],
+    ["„Er sagte »nein« dazu.“", 4, 0],
+    ["„a „b“ c“ dann „d“", 1, 1],
   ])("nested quotations are uncertain, not dialogue: %s", (text, words, uncertain) => {
     const run = createCraftReport(options({ quote_convention: "curly_double" }));
     run.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text }]) });

@@ -12,6 +12,8 @@
 // have owned `TRASH_TYPE` first would be an import cycle written as a
 // convenience.
 
+import { t } from "./i18n";
+
 /** The item type of the bin deleted items are moved into.
  *
  *  Identified by TYPE and never by title: a writer may legitimately name a
@@ -110,3 +112,18 @@ export const RESERVED_ROOT_TYPES: readonly string[] = [
   ...NON_MANUSCRIPT_ROOT_TYPES,
   ...MATTER_ROOT_TYPES,
 ];
+
+/** What the writer calls a type. */
+export function itemTypeLabel(type: string): string {
+  switch (type) {
+    case "part": return t("outline-view.type.part");
+    case "chapter": return t("outline-view.type.chapter");
+    case "scene": return t("outline-view.type.scene");
+    case "front": return t("outline-view.type.front");
+    case "back": return t("outline-view.type.back");
+    case "matter": return t("outline-view.type.matter");
+    case BIBLE_TYPE: return t("outline.bible-title");
+    case NOTE_TYPE: return t("item-type.note");
+    default: return type;
+  }
+}

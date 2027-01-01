@@ -30,6 +30,7 @@
 import type { FieldLocator } from "./find-locate";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
+import { itemTypeLabel } from "./item-types";
 import { createPanelShell } from "./panel-shell";
 
 export interface FindHit {
@@ -301,8 +302,9 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     for (const hit of found.results) {
       const fields = new Set<string>();
       const targets = hit.locators?.filter(locator => {
-        if (fields.has(locator.field)) return false;
-        fields.add(locator.field); return true;
+        const place = [locator.field, locator.instance_id].join(" ");
+        if (fields.has(place)) return false;
+        fields.add(place); return true;
       });
       for (const [index, locator] of (targets?.length ? targets : [undefined]).entries()) {
       const row = document.createElement("div");
@@ -330,9 +332,10 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       // is there; repeating the title -- which is what the first version did --
       // renders the same string twice, one line under the other.
       const titleOnly = hit.snippet === "";
+      const kind = itemTypeLabel(hit.kind);
       const snippet = document.createElement("span");
       snippet.className = "find-snippet";
-      snippet.textContent = titleOnly ? hit.kind : [locator && locator.field !== "prose" ? t(`document.field.${locator.field}`) : "", index ? shownQuery : hit.snippet].filter(Boolean).join(": ");
+      snippet.textContent = titleOnly ? kind : [locator && locator.field !== "prose" ? t(`document.field.${locator.field}`) : "", locator?.snippet ?? (index ? shownQuery : hit.snippet)].filter(Boolean).join(": ");
 
       // The whole row's accessible name, because WebKitGTK prunes untyped
       // generic containers -- the two spans above are exactly that, and the
@@ -342,8 +345,8 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       row.setAttribute(
         "aria-label",
         titleOnly
-          ? t("find.result.label.title", { title: hit.title, kind: hit.kind })
-          : t("find.result.label", { title: hit.title, kind: hit.kind, snippet: snippet.textContent }),
+          ? t("find.result.label.title", { title: hit.title, kind })
+          : t("find.result.label", { title: hit.title, kind, snippet: snippet.textContent }),
       );
 
       row.append(title, snippet);
@@ -554,7 +557,9 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       const confirmation = t("find.replace-book.armed");
       replaceBook.textContent = confirmation;
       replaceBook.setAttribute("aria-label", confirmation);
-      status.textContent = [shownSummary, confirmation].filter(Boolean).join(" ");
+      // The count on screen belongs to the last search, which can be another word.
+      const about = shownQuery === query ? shownSummary : t("find.replace-book.unsearched", { query });
+      status.textContent = [about, confirmation].filter(Boolean).join(" ");
       replaceBook.setAttribute("data-armed", "true");
       // ARMED ONLY. This is the one chrome action with no inverse short of the
       // history, and the press that follows is the one that cannot be taken

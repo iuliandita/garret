@@ -275,7 +275,8 @@ A character inserted from a symbol font is kept where its Unicode form is known:
 all of Symbol, and the arrows and faces Word puts in from Wingdings. Any other
 leaves U+FFFD in the text and is counted as `symbols` in the CLI loss object.
 An equation is written on one line with signs for its layout, as in `(a+b)/2` or
-`x^2`, and counted as `equations`. A file embedded in or linked from the document
+`x^2`, and counted as `equations`. An empty cell of a matrix keeps its place, and
+a bar stays over or under its letters. A file embedded in or linked from the document
 is left out and counted as `embedded`. Two note numbers that differ only in
 leading zeros name the same note.
 A paragraph whose end is a tracked deletion joins the next one, as it does in
@@ -520,7 +521,8 @@ inclusive `from` and exclusive `to`. Prose ranges are absolute document position
 including structural positions, rather than offsets into flattened text or the
 snippet; prose locators have a null `instance_id`. Attribute ranges for `note`,
 `caption`, and `alt` are relative to the start of that field, and `instance_id`
-identifies the endnote or figure. This changes CLI output without a schema
+identifies the endnote or figure. The first match of every further field or note
+also has a `snippet` with its own words. This changes CLI output without a schema
 migration or book conversion.
 
 The command-line `design-apply` operation requires the exact current SQLite

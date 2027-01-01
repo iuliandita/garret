@@ -42,14 +42,25 @@ function add(target: Totals, source: Source, added: number, deleted: number): vo
   target[source].deleted += deleted;
 }
 
+function precedes(a: [number, number, string], b: [number, number, string]): boolean {
+  if (a[0] !== b[0]) return a[0] > b[0];
+  return a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2];
+}
+
 /** A restored book is a book of its own that carries the sessions it was made
- * with. Each session counts once, as the report that holds the most of it has it. */
+ * with. Each session counts once, as the report that holds the most of it has it,
+ * and then as it was corrected last. */
 function distinctSessions(reports: readonly Report[]): Session[] {
-  const held = new Map<string, { session: Session; events: number }>();
+  const held = new Map<string, { session: Session; rank: [events: number, corrected: number, tie: string] }>();
   for (const report of reports) for (const session of report.sessions) {
-    const events = session.segments.reduce((total, segment) => total + segment.minutes.length + segment.movements.length, 0);
+    const rank: [number, number, string] = [
+      session.segments.reduce((total, segment) => total + segment.minutes.length + segment.movements.length, 0),
+      Math.max(0, ...session.segments.map((segment) => segment.adjustment?.changed_ms ?? 0)),
+      // Whatever is left to differ, the order the books come in must not decide.
+      reports.length > 1 ? JSON.stringify(session.segments.map((segment) => segment.adjustment)) : "",
+    ];
     const other = held.get(session.id);
-    if (other === undefined || events > other.events) held.set(session.id, { session, events });
+    if (other === undefined || precedes(rank, other.rank)) held.set(session.id, { session, rank });
   }
   return [...held.values()].map((entry) => entry.session);
 }
