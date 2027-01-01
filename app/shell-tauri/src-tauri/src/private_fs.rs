@@ -45,6 +45,24 @@ pub(crate) fn file_options() -> OpenOptions {
     options
 }
 
+#[cfg(unix)]
+pub(crate) fn id_of(metadata: &std::fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (metadata.dev(), metadata.ino())
+}
+
+/// Which file `path` names, without opening it. Nothing on Windows, where an
+/// open database cannot be replaced.
+pub(crate) fn file_id(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    return std::fs::metadata(path).ok().map(|metadata| id_of(&metadata));
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Claim a new SQLite file before SQLite creates its journal and shared memory.
 #[cfg(unix)]
 pub(crate) fn prepare_database(path: &Path) -> std::io::Result<()> {

@@ -46,6 +46,8 @@ export interface CastNameMember {
 export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
   const names: CastNamePair[] = [];
   const seen = new Set<string>();
+  // Spelled as the prose is searched: O'Neil and O\u2019Neil are one name there.
+  const spelled = (text: string): string => plainApostrophes(text).normalize("NFC");
   const explicitAliases = new Set<string>();
   const tokenOwners = new Map<string, Set<string>>();
 
@@ -56,9 +58,10 @@ export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
     names.push({ text, memberId });
   };
   const addTokenOwner = (token: string, memberId: string): void => {
-    const owners = tokenOwners.get(token) ?? new Set<string>();
+    const key = spelled(token);
+    const owners = tokenOwners.get(key) ?? new Set<string>();
     owners.add(memberId);
-    tokenOwners.set(token, owners);
+    tokenOwners.set(key, owners);
   };
 
   for (const member of list) {
@@ -66,7 +69,7 @@ export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
     if (parts.length > 1) add(member.name, member.id);
     for (const alias of member.aliases) {
       add(alias, member.id);
-      explicitAliases.add(alias);
+      explicitAliases.add(spelled(alias));
     }
     addTokenOwner(parts[0] ?? "", member.id);
     if (parts.length > 1) addTokenOwner(parts[parts.length - 1] ?? "", member.id);
@@ -76,8 +79,8 @@ export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
     const parts = member.name.trim().split(/\p{White_Space}+/u);
     for (const part of parts.length === 1 ? [parts[0]] : [parts[0], parts[parts.length - 1]]) {
       if (part === undefined) continue;
-      if (explicitAliases.has(part)) continue;
-      if (tokenOwners.get(part)?.size !== 1) continue;
+      if (explicitAliases.has(spelled(part))) continue;
+      if (tokenOwners.get(spelled(part))?.size !== 1) continue;
       add(part, member.id);
     }
   }

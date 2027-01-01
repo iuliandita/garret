@@ -88,6 +88,21 @@ describe("castNamesFor", () => {
     ]);
   });
 
+  test("a name spelled two ways is still shared, and still somebody's alias", () => {
+    const shared = castNamesFor([
+      { id: "b", name: "Ada O\u2019Neil", aliases: [] },
+      { id: "a", name: "Sam O'Neil", aliases: [] },
+      { id: "c", name: "Zoe\u0301 Vale", aliases: [] },
+      { id: "d", name: "Zo\u00e9 Kell", aliases: [] },
+    ]);
+    expect(matchesInText("O\u2019Neil and O'Neil met Zo\u00e9.", shared)).toEqual([]);
+    const alias = castNamesFor([
+      { id: "a", name: "Sam O'Neil", aliases: [] },
+      { id: "z", name: "Tessa Vale", aliases: ["O\u2019Neil"] },
+    ]);
+    expect(matchesInText("O'Neil arrived.", alias)).toEqual([{ from: 0, to: 6, memberId: "z" }]);
+  });
+
   test("splits trimmed Unicode whitespace names, keeps hyphenated and non-Latin parts, and skips middle names", () => {
     const names = castNamesFor([
       { id: "maria", name: "  Мария\u2003Иванова-Петрова  ", aliases: [] },

@@ -481,7 +481,7 @@ pub(crate) async fn encrypted_archive_create(
         if project.generation != generation || project.path != source {
             return Err("the open project changed while choosing the archive".into());
         }
-        crate::book_open::require_identity(&source, &project.book_id)?;
+        crate::book_open::require_identity(&source, &project.book_id, project.store.file())?;
     }
     if dest == key_path { return Err("archive destination is the recovery key".into()); }
     let stage_home = data_home.0.clone();
@@ -876,14 +876,14 @@ pub(crate) async fn project_export_as(
     // the await would hold the store mutex — and therefore block every
     // `doc_flush`, which is on the writer's keystroke budget — for as long as
     // someone stands there deciding on a filename.
-    let (path, name, book_id) = {
+    let (path, name, book_id, file) = {
         let guard = locked(&state);
         let project = open_project(&guard)?;
         let name = if let Some(id) = &story_id {
             if generation != Some(project.generation) { return Err("the open book changed".into()); }
             crate::collection::story(&project.store, id)?.title
         } else { project.name.clone() };
-        (project.path.clone(), name, project.book_id.clone())
+        (project.path.clone(), name, project.book_id.clone(), project.store.file())
     };
 
     // Read before the dialog opens: an unreadable vault must stop the export,
@@ -901,7 +901,7 @@ pub(crate) async fn project_export_as(
     let Some(dest) = ask_for_export_path(&app, &dir, &dialog).await else {
         return Ok(None);
     };
-    crate::book_open::require_identity(&path, &book_id)?;
+    crate::book_open::require_identity(&path, &book_id, file)?;
     // THE ONE FORMAT WHOSE RENDER IS NOT THE FILE. `pdf::proof_document` answers
     // with HTML; the PDF is what a web engine makes of it, and the web engine
     // needs the platform webview's UI thread. Everything below the conversion -- the sibling

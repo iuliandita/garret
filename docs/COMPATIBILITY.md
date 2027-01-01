@@ -951,14 +951,21 @@ number in it has to be a whole number.
 An export, a statistics file or a copied note never replaces a file that is a
 book database, or one of its log files, even when the writer confirms the
 replacement in the save dialog. Exports, previews and encrypted backups are
-refused when another program has put a different book at the open book's path.
+refused when another program has put a different book, or another copy of the
+same one, at the open book's path. A review copy follows the same rule.
 
-While a book is being moved, `unfinished-move.json` beside `settings.json` says
-from where to where. If garret or the computer stops during the move, the next
-start reunites the database with its pictures and research folders and remembers
-the new place. Nothing is overwritten; what cannot be finished because a drive
-is away is tried again at the next start. An older version ignores the file, so
-start this version once after an interrupted move before going back.
+While a book is being moved, an `unfinished-move-` file beside `settings.json`
+says from where to where. If garret or the computer stops during the move, the
+next start reunites the database with its pictures and research folders and
+remembers the new place. Nothing is overwritten; what cannot be finished,
+because a drive is away or the book is now in both places, is left alone and
+tried again at the next start. An older version ignores the file, so start this
+version once after an interrupted move before going back. A link to a book is no
+longer moved in place of the book.
+
+On Linux and macOS, `window.lock` beside `settings.json` marks the library as
+open, so a launch from a shell without the desktop's environment also finds the
+open window. It can stay there; an older version ignores it.
 
 In EPUB, an untitled scene that starts a page gives it the book's name as page
 title and writes no empty heading, and a figure caption keeps its line breaks.

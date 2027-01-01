@@ -1,6 +1,7 @@
 package com.usegarret.app
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.CancellationSignal
@@ -45,9 +46,24 @@ class TransferPlugin(activity: Activity) : Plugin(activity) {
                 launcher = picker
             }
         }
-        fun pickerResult(result: ActivityResult) {
+        fun pickerResult(context: Context, result: ActivityResult) {
             val callback = synchronized(monitor) { pendingResult.also { pendingResult = null } }
-            callback?.invoke(result)
+            val creating = pickers(context).getBoolean(CREATING, false)
+            pickers(context).edit().remove(CREATING).apply()
+            if (callback != null) callback(result)
+            else if (creating && result.resultCode == Activity.RESULT_OK) result.data?.data?.let { removeEmpty(context, it) }
+        }
+        private const val CREATING = "creating"
+        private fun pickers(context: Context) = context.getSharedPreferences("transfer", Context.MODE_PRIVATE)
+        // Android ended the process while its picker was open, and the export with it.
+        // The document it still created would look like a finished copy.
+        private fun removeEmpty(context: Context, uri: Uri) {
+            Thread {
+                try {
+                    val empty = context.contentResolver.openInputStream(uri)?.use { it.read() == -1 } ?: false
+                    if (empty) DocumentsContract.deleteDocument(context.contentResolver, uri)
+                } catch (_: Exception) { }
+            }.start()
         }
     }
     private val context = activity.applicationContext
@@ -156,6 +172,8 @@ class TransferPlugin(activity: Activity) : Plugin(activity) {
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
             if (mode == "create") intent.putExtra(Intent.EXTRA_TITLE, name)
             synchronized(monitor) {
+                // Written before the picker opens: it has to outlive this process.
+                pickers(context).edit().putBoolean(CREATING, mode == "create").commit()
                 pendingResult = { result -> picked(next, result) }
                 try {
                     checkNotNull(launcher).launch(intent)

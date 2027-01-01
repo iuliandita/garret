@@ -4251,7 +4251,7 @@ fn open_from_library(
                 eprintln!("cannot create {}: {e}", library.display());
                 process::exit(1);
             }
-            library.join(DEFAULT_PROJECT)
+            projects::starter_path(library, DEFAULT_PROJECT)
         }
     };
     if path.exists() && startup_needs_choice(&path, data_home) {
@@ -4284,7 +4284,13 @@ fn content_invocation_allowed(label: &str) -> bool {
 fn main() {
     // Before tauri::Builder: seeding needs no window, no webview and no event
     // loop, and building one would only add ways for it to fail.
-    let argv: Vec<String> = std::env::args().collect();
+    let argv: Vec<String> = match std::env::args_os().map(|argument| argument.into_string()).collect() {
+        Ok(argv) => argv,
+        Err(argument) => {
+            eprintln!("{}: this name is not valid Unicode; rename the file or go through a link to it", argument.display());
+            process::exit(2);
+        }
+    };
     if argv.get(1).map(String::as_str) == Some("--seed") {
         let (fixture, db) = match (argv.get(2), argv.get(3)) {
             (Some(f), Some(d)) => (f, d),
@@ -4417,6 +4423,19 @@ fn main() {
         if let Some((_, path)) = &owned_socket { instance::release(path); }
         process::exit(1);
     }
+    #[cfg(unix)]
+    let _held = match instance::hold(&data_home, owned_socket.as_ref().map(|(_, path)| path.as_path())) {
+        instance::Hold::Held(file) => Some(file),
+        instance::Hold::Forwarded => {
+            eprintln!("another window is already open on this library; asked it to come forward");
+            if let Some((_, path)) = &owned_socket { instance::release(path); }
+            process::exit(0);
+        }
+        instance::Hold::Unavailable(why) => {
+            eprintln!("cannot rule out a second window on this library: {why}");
+            None
+        }
+    };
     let library = projects::library_dir(&data_home);
 
     // MUST be set before the window (and its webview's web process) exists.
@@ -4435,7 +4454,7 @@ fn main() {
     // between the two reads. This is also earlier than every prior launch
     // read it, which is what makes `startup_settings.start` available for the
     // match immediately below.
-    if let Err(error) = projects::finish_unfinished_move(&data_home) {
+    if let Err(error) = projects::finish_unfinished_moves(&data_home) {
         eprintln!("unfinished move: {error}");
     }
     let startup_settings = projects::read_settings(&data_home);

@@ -308,9 +308,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("old.db");
         v10(&path);
-        let raw = Store {
-            conn: Connection::open(&path).unwrap(),
-        };
+        let raw = Store::of(Connection::open(&path).unwrap());
         let item = raw.item_create(None, "scene", "One").unwrap();
         let entry = FlushEntry {
             item_id: item.id.clone(),
