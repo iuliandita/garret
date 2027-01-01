@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6a1f96178fedead38c33f03159f40246722978a79aed91ea3c1ac062d4fa6f1b"
+        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "exports name a cover they leave out and captionless figures lose their stray asterisks; the rest restores behavior the documents already describe",
+      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
       "source_sha256": "f2c783285d7f91ff8f22626468c72658d7a44d906f6455d3a9e07c0db8f6f22b"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6a1f96178fedead38c33f03159f40246722978a79aed91ea3c1ac062d4fa6f1b"
+        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "exports name a cover they leave out and captionless figures lose their stray asterisks; the rest restores behavior the documents already describe",
-      "source_sha256": "aaec1915007d0534df8fce82dce4178a88bcf00936bee51d58013f9e7ce6dac2"
+      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
+      "source_sha256": "17451ee5f706d3fb72f3996d40f504c8cf914739e538992cb1f23f5bbd4201df"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6a1f96178fedead38c33f03159f40246722978a79aed91ea3c1ac062d4fa6f1b"
+        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "exports name a cover they leave out and captionless figures lose their stray asterisks; the rest restores behavior the documents already describe",
+      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6a1f96178fedead38c33f03159f40246722978a79aed91ea3c1ac062d4fa6f1b"
+        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "exports name a cover they leave out and captionless figures lose their stray asterisks; the rest restores behavior the documents already describe",
-      "source_sha256": "dbda1eb7460e12cf5d34f2bd11487732b12d2b02c624e952de0e14ca2bd03eef"
+      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
+      "source_sha256": "c696b0255f5b168b0248b71665c4f3de1267dfaf57dc19206a354cfc0e35db28"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6a1f96178fedead38c33f03159f40246722978a79aed91ea3c1ac062d4fa6f1b"
+        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "exports name a cover they leave out and captionless figures lose their stray asterisks; the rest restores behavior the documents already describe",
-      "source_sha256": "01d2b51bfea8621b0350dedcc2538fcb8caee9560921a9cf4a0b013edeea14f9"
+      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
+      "source_sha256": "f3b0e93cd5c6d17c960c2155c787b8bfa3c25528f4372c09ef37cdd05c170746"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "6a1f96178fedead38c33f03159f40246722978a79aed91ea3c1ac062d4fa6f1b"
+        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "exports name a cover they leave out and captionless figures lose their stray asterisks; the rest restores behavior the documents already describe",
-      "source_sha256": "317eb78d3580feb19383ee2fd15bc832500635d2c2d10d7b6ad6d854024b03e4"
+      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
+      "source_sha256": "8d6563147cb52e602dc70967a8c9a1b590afa24652bad57fa169385109c8d9a1"
     }
   },
   "version": 1
