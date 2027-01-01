@@ -120,7 +120,6 @@ function importedAt(id: string): string {
 async function library(errorText?: string, resumeOpen = true, focusId?: string) {
   const root = element("section");
   root.className = "mobile-workspace mobile-library";
-  root.dataset.theme = theme;
   const header = element("header");
   const wordmark = element("span");
   wordmark.className = "mobile-wordmark";
@@ -129,13 +128,18 @@ async function library(errorText?: string, resumeOpen = true, focusId?: string) 
   header.append(wordmark);
   const appearance = element("button");
   appearance.className = "mobile-appearance";
-  appearance.append(createIcon(theme === "dark" ? "sun" : "moon"));
   appearance.type = "button";
-  appearance.setAttribute("aria-label", `${m.appearance}: ${theme === "dark" ? m.light : m.dark}`);
+  const showAppearance = () => {
+    root.dataset.theme = theme;
+    appearance.replaceChildren(createIcon(theme === "dark" ? "sun" : "moon"));
+    appearance.setAttribute("aria-label", `${m.appearance}: ${theme === "dark" ? m.light : m.dark}`);
+  };
+  showAppearance();
+  // In place: a rebuilt library would drop a typed book name.
   appearance.addEventListener("click", () => {
     theme = theme === "dark" ? "light" : "dark";
     appearanceBridge?.set(theme);
-    void library();
+    showAppearance();
   });
   header.append(appearance);
   const error = element("p", errorText ?? "");
@@ -187,7 +191,7 @@ async function library(errorText?: string, resumeOpen = true, focusId?: string) 
     form.addEventListener("submit", event => {
       event.preventDefault();
       const name = input.value.trim();
-      if (name) void openFromLibrary("mobile_create", { name });
+      if (name) void openFromLibrary("mobile_create", { name, locale });
     });
     const transfer = element("button", m.importBook); transfer.type = "button";
     transfer.addEventListener("click", () => {

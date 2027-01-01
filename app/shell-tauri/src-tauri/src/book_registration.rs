@@ -201,6 +201,7 @@ pub fn retry(home: &Path, token: &str) -> Result<projects::ProjectSummary, Strin
             projects::update_settings_checked(home, |settings| {
                 if vacated {
                     settings.books.retain(|book| book != old.as_ref());
+                    projects::move_recent(settings, &old, &recorded);
                 }
                 if outside && !settings.books.contains(&recorded) {
                     settings.books.push(recorded.clone());
@@ -336,6 +337,7 @@ mod tests {
         projects::update_settings_checked(home.path(), |settings| {
             settings.books.push(made.path.clone());
             settings.last_project = Some(made.path.clone());
+            projects::record_recent(settings, &from, 7);
             projects::record_book_location(settings, &book_id, &from);
             Ok(())
         })
@@ -371,6 +373,7 @@ mod tests {
         let settings = projects::read_settings_checked(home.path()).unwrap();
         assert!(!settings.books.contains(&made.path));
         assert!(settings.books.contains(&to.to_string_lossy().into_owned()));
+        assert_eq!(settings.recent[0].path, to.to_string_lossy());
         assert_eq!(
             projects::canonical_book_path(&settings, &book_id),
             Some(to.as_path())

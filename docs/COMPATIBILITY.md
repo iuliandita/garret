@@ -514,7 +514,16 @@ migration or book conversion.
 
 The command-line `design-apply` operation requires the exact current SQLite
 schema. Open older books in the application to upgrade them before applying a
-design; a preview token cannot bypass that requirement.
+design; a preview token cannot bypass that requirement. It refuses the database
+inside a recovery point before changing it.
+
+Commands refuse repeated options, options without their value, and options and
+extra arguments that do not apply to them, with exit code 1 and before opening a
+file. Older versions ignored them, so a script that
+passed `--json` to `export` or `restore` has to drop it. `garret import` adds
+`registration_warning` to its JSON and exits with 3 when the book was saved but
+the library could not record it. Do not import again in that case: the book is
+at the printed path.
 
 ## Before upgrading
 

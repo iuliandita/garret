@@ -256,9 +256,9 @@ describe("createLibrary", () => {
     await flush();
     const tile = document.querySelector<HTMLButtonElement>('#library-shelf button[data-path="b"]')!;
     expect(tile.getAttribute("aria-label")).toContain("Dracula · by Bram Stoker ·");
-    r.wordResolvers.get("a")!.resolve({ words: 1, took_ms: 1 });
+    r.wordResolvers.get("a")!.resolve({ words: 1, unreadable_documents: 0, took_ms: 1 });
     await flush();
-    r.wordResolvers.get("b")!.resolve({ words: 42, took_ms: 1 });
+    r.wordResolvers.get("b")!.resolve({ words: 42, unreadable_documents: 0, took_ms: 1 });
     await flush();
     expect(tile.getAttribute("aria-label")).toContain(" · 42 words");
   });
@@ -428,6 +428,44 @@ describe("createLibrary", () => {
     expect(r.library.isOpen()).toBe(false);
   });
 
+  test("a count that misses unreadable documents says so on the desk and the shelf", async () => {
+    const r = rig();
+    r.answer = overview([book({ path: "a", name: "A", opened_at: 9 }), book({ path: "b", name: "B" })]);
+    r.library.open();
+    await flush();
+    r.wordResolvers.get("a")?.resolve({ words: 42, unreadable_documents: 1, took_ms: 5 });
+    await flush();
+    r.wordResolvers.get("b")?.resolve({ words: 1, unreadable_documents: 2, took_ms: 5 });
+    await flush();
+    expect(document.querySelector("#library-desk .desk-meta")?.textContent).toContain("42 words without 1 unreadable document");
+    const tile = document.querySelector("#library-shelf .shelf-tile");
+    expect(tile?.textContent).toContain("1 word without 2 unreadable documents");
+    expect(tile?.getAttribute("aria-label")).toContain("1 word without 2 unreadable documents");
+  });
+
+  test("a typed book name and its kind outlast a pen name choice, and not the screen", async () => {
+    const r = rig();
+    r.currentPath = "/open/book.db";
+    r.answer = overview([book()], { identities: [{ id: "i1", name: "Ada", sort_name: "Ada", bio: "" }] });
+    r.library.open();
+    // No book can be made before the saved pen name is known.
+    expect(document.getElementById("library-new-book-tile") === null).toBe(true);
+    await flush();
+    document.getElementById("library-new-book-tile")?.click();
+    (document.getElementById("library-new-book-name") as HTMLInputElement).value = "The Harb";
+    const kind = () => document.querySelector<HTMLElement>('#library-new-book-preset [aria-pressed="true"]')?.dataset.preset;
+    document.querySelector<HTMLElement>('#library-new-book-preset [data-preset="collection"]')?.click();
+    document.querySelector<HTMLElement>('[data-identity-id="i1"]')?.click();
+    await flush();
+    expect((document.getElementById("library-new-book-name") as HTMLInputElement).value).toBe("The Harb");
+    expect(kind()).toBe("collection");
+    r.library.close();
+    r.library.open();
+    expect(document.getElementById("library-new-book-name") === null).toBe(true);
+    await flush();
+    expect(document.getElementById("library-new-book-tile") instanceof HTMLButtonElement).toBe(true);
+  });
+
   test("a word count arrives late and paints into the tile", async () => {
     const r = rig();
     r.answer = overview([book({ path: "a", name: "A" })]);
@@ -435,7 +473,7 @@ describe("createLibrary", () => {
     await flush();
     const resolver = r.wordResolvers.get("a");
     expect(resolver).toBeDefined();
-    resolver?.resolve({ words: 42, took_ms: 5 });
+    resolver?.resolve({ words: 42, unreadable_documents: 0, took_ms: 5 });
     await flush();
     const meta = document.querySelector("#library-desk .desk-meta");
     expect(meta?.textContent).toContain("42");
@@ -450,7 +488,7 @@ describe("createLibrary", () => {
     const before = document.querySelector("#library-desk .desk-meta")?.textContent;
     const resolver = r.wordResolvers.get("a");
     r.library.close();
-    resolver?.resolve({ words: 42, took_ms: 5 });
+    resolver?.resolve({ words: 42, unreadable_documents: 0, took_ms: 5 });
     await flush();
     // Reopen with a fresh, empty answer: if the stale resolve above had been
     // painted into anything, it could only have landed on the DOM this
@@ -528,9 +566,9 @@ describe("createLibrary", () => {
     r.answer = overview([book({ path: "a", name: "A" }), book({ path: "b", name: "B", opened_at: 1 })]);
     r.library.open();
     await flush();
-    r.wordResolvers.get("a")?.resolve({ words: 10, took_ms: 5 });
+    r.wordResolvers.get("a")?.resolve({ words: 10, unreadable_documents: 0, took_ms: 5 });
     await flush();
-    r.wordResolvers.get("b")?.resolve({ words: 20, took_ms: 40 });
+    r.wordResolvers.get("b")?.resolve({ words: 20, unreadable_documents: 0, took_ms: 40 });
     await flush();
     const timing = document.getElementById("library-timing");
     expect(timing?.textContent).toContain("40");
@@ -578,7 +616,7 @@ describe("createLibrary", () => {
     r.answer = overview([book({ path: "a", name: "A" })]);
     r.library.open();
     await flush();
-    r.wordResolvers.get("a")?.resolve({ words: 16319, took_ms: 8 });
+    r.wordResolvers.get("a")?.resolve({ words: 16319, unreadable_documents: 0, took_ms: 8 });
     await flush();
     const meta = document.querySelector("#library-desk .desk-meta");
     expect(meta?.textContent).toContain("16,319");
@@ -1129,6 +1167,7 @@ for (const result of ["unopened", "failure"] as const) {
     await flush();
     expect(document.activeElement?.id).toBe(result === "failure" ? "library-new-book-name" : "library-new-book-tile");
     if (result === "failure") expect((document.activeElement as HTMLInputElement).value).toBe("  Dracula  ");
+    expect(document.getElementById("library-new-book-name") !== null).toBe(result === "failure");
     expect(r.created).toEqual([{ name: "Dracula", identityId: null }]);
   });
 }
