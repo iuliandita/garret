@@ -41,8 +41,9 @@ fn fill(file: &mut impl Read, into: &mut [u8]) -> std::io::Result<usize> {
 /// Why part of the log at `path` cannot be replayed, or None when all of it can.
 ///
 /// Two ordinary states are not damage. Frames with other salts are left from
-/// before the last checkpoint. Frames that do not verify and are followed by no
-/// commit belong to a save that never finished.
+/// before the last checkpoint, and none of this log's own frames follow them.
+/// Frames that do not verify and are followed by no commit belong to a save that
+/// never finished.
 pub(crate) fn find(path: &Path) -> std::io::Result<Option<String>> {
     let mut file = BufReader::new(std::fs::File::open(path)?);
     let mut header = [0u8; HEADER];
@@ -75,13 +76,16 @@ pub(crate) fn find(path: &Path) -> std::io::Result<Option<String>> {
         number += 1;
         let current = &frame[8..16] == salts;
         if broken.is_none() {
-            if !current {
-                return Ok(None);
-            }
             checksum(&frame[..8], big, &mut sum);
             checksum(&frame[FRAME_HEADER..], big, &mut sum);
-            if read < frame.len() || sum != [stored(&frame[16..]), stored(&frame[20..])] {
+            let whole = read == frame.len() && sum == [stored(&frame[16..]), stored(&frame[20..])];
+            if !whole || !current {
                 broken = Some(number);
+            }
+            // The checksum leaves the salts out, so a frame that verifies here
+            // and names another log is this log's own, with a damaged salt.
+            if whole && !current {
+                return Ok(Some(format!("entry {number} in it is damaged")));
             }
         }
         if let Some(first) = broken {
@@ -154,6 +158,15 @@ mod tests {
         let mut page = bytes.clone();
         page[HEADER + frame + FRAME_HEADER + 40] ^= 1;
         assert_eq!(check(&dir, &page).as_deref(), Some("entry 2 in it is damaged"));
+        for salted in [frame, bytes.len() - HEADER - frame] {
+            let mut salt = bytes.clone();
+            salt[HEADER + salted + 9] ^= 1;
+            assert!(check(&dir, &salt).is_some(), "{salted}");
+        }
+        // Damaged in the salt and in the page: the saves after it still show.
+        let mut both = page.clone();
+        both[HEADER + frame + 9] ^= 1;
+        assert_eq!(check(&dir, &both).as_deref(), Some("entry 2 in it is damaged"));
         let cut = check(&dir, &bytes[..bytes.len() - 100]).unwrap();
         assert!(cut.contains("is damaged"), "{cut}");
     }

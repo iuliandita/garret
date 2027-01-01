@@ -1192,24 +1192,38 @@ fn extract(
     };
 
     let (members, members_ok, fields) = if version >= 7 {
-        // THE VERSION CHOOSES THE FIFTH COLUMN, and a `NULL` LITERAL is what a
-        // file behind schema 8 gets. Two SELECTs through ONE mapper and one
-        // walk: asking a v7 file for `picture_path` makes the prepare fail, and
-        // `walk`'s wrong-shape branch would then report the WHOLE cast table as
-        // unreadable -- every character sheet in an old project lost, by a check
-        // added to recover a photograph. That is the same guard rule one version
-        // on, and a test says so.
-        let member_select = if version >= 14 {
-            "SELECT id, kind, name, summary, picture_path, deleted_at FROM cast_member WHERE rowid = ?1"
-        } else if version >= 8 {
-            "SELECT id, kind, name, summary, picture_path, NULL FROM cast_member WHERE rowid = ?1"
-        } else {
-            "SELECT id, kind, name, summary, NULL, NULL FROM cast_member WHERE rowid = ?1"
+        // THE TABLE CHOOSES ITS LATER COLUMNS, and a `NULL` LITERAL is what a file
+        // without one gets. Asking a v7 file for `picture_path` makes the prepare
+        // fail, and `walk`'s wrong-shape branch would then report the WHOLE cast
+        // table as unreadable -- every character sheet in an old project lost, by
+        // a check added to recover a photograph. The version is not asked: it is
+        // a number in the header and can be the damaged part.
+        let shape = columns(&conn, "cast_member");
+        let later = |name: &'static str, since: i64, losses: &mut Vec<Loss>| {
+            if shape.iter().any(|column| column == name) {
+                return name;
+            }
+            if version >= since && shape.iter().any(|column| column == "name") {
+                losses.push(Loss {
+                    kind: KIND_SCHEMA_VERSION.into(),
+                    detail: format!(
+                        "this file says it is schema version {version} and its cast has no {name} \
+                         column, which arrived with version {since}; the rest of the cast was read"
+                    ),
+                    item_id: None,
+                });
+            }
+            "NULL"
         };
+        let member_select = format!(
+            "SELECT id, kind, name, summary, {}, {} FROM cast_member WHERE rowid = ?1",
+            later("picture_path", 8, &mut losses),
+            later("deleted_at", 14, &mut losses),
+        );
         let (members, members_ok) = walk(
             &conn,
             "cast_member",
-            member_select,
+            &member_select,
             KIND_CAST_MEMBER_ROW,
             &mut losses,
             |r| {
@@ -1451,7 +1465,8 @@ fn extract(
         let types: HashMap<String, String> = conn
             .prepare("SELECT id, type FROM item")
             .and_then(|mut stmt| {
-                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()
+                // One damaged row says nothing about the others.
+                Ok(stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(Result::ok).collect())
             })
             .unwrap_or_default();
         for item in &items {
@@ -3375,6 +3390,13 @@ fn stored_text(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<(Stri
     }
 }
 
+/// The columns of a table, or nothing when it is not there.
+fn columns(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
+    conn.prepare("SELECT name FROM pragma_table_info(?1)")
+        .and_then(|mut stmt| stmt.query_map([table], |r| r.get(0))?.collect())
+        .unwrap_or_default()
+}
+
 /// The version the tables in this file show it reached, from the last table or
 /// column each upgrade this build knows added. 0 when none is there.
 fn schema_evidence(conn: &rusqlite::Connection) -> i64 {
@@ -3392,16 +3414,11 @@ fn schema_evidence(conn: &rusqlite::Connection) -> i64 {
         (15, "analytics_session", ""),
         (16, "research_resource", ""),
         (17, "review_hunk", ""),
+        (18, "figure_asset", ""),
     ]
     .into_iter()
     .filter(|(_, table, column)| {
-        let shape = conn
-            .prepare("SELECT name FROM pragma_table_info(?1)")
-            .and_then(|mut stmt| {
-                stmt.query_map([table], |r| r.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .unwrap_or_default();
+        let shape = columns(conn, table);
         !shape.is_empty() && (column.is_empty() || shape.iter().any(|name| name == column))
     })
     .map(|(version, _, _)| version)
@@ -3409,10 +3426,32 @@ fn schema_evidence(conn: &rusqlite::Connection) -> i64 {
     .unwrap_or(0)
 }
 
-/// A timeline is stored as its own kind of document and never as prose.
+/// A timeline is stored as its own kind of document and never as prose. The page
+/// owns the details of its shape; this asks for the parts it cannot open without.
+/// A version this build does not know is kept and is not damage.
 fn reads_as_timeline(body: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(body)
-        .is_ok_and(|value| value.get("kind").and_then(serde_json::Value::as_str) == Some(store::TIMELINE_TYPE))
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    if value["kind"] != store::TIMELINE_TYPE {
+        return false;
+    }
+    let objects = |list: &serde_json::Value, text: &[&str]| {
+        list.as_array().is_some_and(|rows| {
+            rows.iter().all(|row| text.iter().all(|field| row[*field].is_string()))
+        })
+    };
+    match value["version"].as_i64() {
+        Some(1) => {
+            value["scale"]["unit"].is_string()
+                && value["scale"]["zero"].is_string()
+                && value["scale"]["eras"].is_array()
+                && objects(&value["tracks"], &["id", "name"])
+                && objects(&value["branches"], &["id", "name"])
+                && objects(&value["events"], &["id", "title"])
+        }
+        version => version > Some(1),
+    }
 }
 
 /// Every version whose blob is not stored: one `Loss` each.
@@ -3964,6 +4003,23 @@ pub(crate) mod tests {
         );
         assert_eq!(read(&out.join(CAST_NAME)), read(&dir.path().join("whole").join(CAST_NAME)));
         assert!(v.manuscript.is_some(), "{:?}", v.manuscript_omitted);
+
+        // One off, in both directions: nothing but the number shows it.
+        for (from, to) in [(7, 8), (13, 14), (14, 13), (17, 16)] {
+            let db = dir.path().join(format!("{from}-{to}.db"));
+            drop(crate::store::historical_test_store(&db, from));
+            damage(
+                &db,
+                    "INSERT INTO item (id, type, title, position, rev) VALUES ('p', 'part', 'Part', '0001', 1);
+                     INSERT INTO cast_member (id, kind, name, summary, created_at, updated_at)
+                       VALUES ('m', 'character', 'Ilse', '', 0, 0);",
+            );
+            assert!(salvage(&db, &dir.path().join(format!("as-{from}-{to}"))).unwrap().complete);
+            damage(&db, &format!("PRAGMA user_version = {to};"));
+            let v = salvage(&db, &dir.path().join(format!("off-{from}-{to}"))).unwrap();
+            assert_eq!(v.cast_members_recovered, 1, "{from} as {to}: {:?}", v.losses);
+            assert!(kinds(&v).contains(&KIND_SCHEMA_VERSION), "{from} as {to}: {:?}", v.losses);
+        }
     }
 
     #[test]
@@ -4005,6 +4061,11 @@ pub(crate) mod tests {
         assert!(!found.ok);
         assert_eq!(found.findings[0].kind, crate::validation::KIND_MISSING_DOC);
         assert!(found.refusal().unwrap().contains(&ids[1]));
+
+        // Damage to another row's type does not hide it.
+        damage(&db, &format!("UPDATE item SET type = CAST(X'ff' AS TEXT) WHERE id = '{}'", ids[0]));
+        let v = salvage(&db, &dir.path().join("again")).unwrap();
+        assert!(v.losses.iter().any(|loss| loss.kind == KIND_MISSING_DOC && loss.item_id.as_deref() == Some(ids[1].as_str())), "{:?}", v.losses);
     }
 
     #[test]
@@ -4032,7 +4093,9 @@ pub(crate) mod tests {
         // A timeline that is no longer one is still damage, in both places.
         let db = dir.path().join("damaged.db");
         let timeline = Store::open(&db).unwrap().item_create(None, "timeline", "Timeline").unwrap().id;
-        damage(&db, &format!("UPDATE doc SET body = '{{' WHERE item_id = '{timeline}'"));
+        damage(&db, &format!(
+            r#"UPDATE doc SET body = '{{"kind":"timeline","version":1,"events":null}}' WHERE item_id = '{timeline}'"#
+        ));
         with_snapshot(&db, "after");
         let v = salvage(&db, &dir.path().join("out")).unwrap();
         assert_eq!(kinds(&v), [KIND_UNREADABLE_BODY, KIND_UNREADABLE_VERSION_BODY]);
