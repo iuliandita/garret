@@ -49,7 +49,18 @@ describe("the editor's account of a save", () => {
     const partial = new EditAccount();
     step(partial, 1, 1, [4, 4, 5]);
     step(partial, 1, 0, [3, 5, 3], true);
-    expect(partial.toSend()).toEqual([[3, 4, 3]]);
+    expect(partial.toSend()).toEqual([[4, 4, 5], [3, 5, 3]]);
+    // Redo takes back an undo, but not one that a later edit made final.
+    const redone = new EditAccount();
+    step(redone, 1, 0, [1, 6, 1], true);
+    step(redone, 0, 1, [1, 1, 6], true);
+    expect(redone.toSend()).toBeUndefined();
+    const final = new EditAccount();
+    step(final, 1, 0, [1, 6, 1], true);
+    step(final, 0, 1, [9, 9, 10]);
+    step(final, 1, 0, [9, 10, 9], true);
+    step(final, 0, 1, [9, 9, 10], true);
+    expect(final.toSend()).toEqual([[1, 6, 1], [9, 9, 10]]);
   });
 
   test("a whole document put back is one edit", () => {

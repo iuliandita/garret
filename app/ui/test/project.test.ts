@@ -5530,6 +5530,34 @@ describe("a slow scene, and what the writer does meanwhile", () => {
     } finally { release(); mounted.destroy(); }
   });
 
+  test("a row picked again meanwhile stays picked", async () => {
+    const { mounted, release, pick } = await slow();
+    try {
+      await pick("scene-1");
+      one("#nav").focus();
+      for (const key of ["ArrowDown", "ArrowUp"]) document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      expect(chosen(mounted)).toBe("scene-0");
+      release();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(chosen(mounted)).toBe("scene-0");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  for (const refuse of [false, true]) {
+    test(`a match picked again survives the one it overtook (${refuse ? "refused" : "loaded"})`, async () => {
+      const { mounted, release, pick } = await slow(refuse);
+      try {
+        for (const id of ["scene-0", "scene-1", "scene-0"]) await pick(id);
+        const match = mounted.editor.selection();
+        expect(match.to).toBeGreaterThan(match.from);
+        release();
+        await settle(); await settle();
+        expect(mounted.editor.selection()).toEqual(match);
+      } finally { release(); mounted.destroy(); }
+    });
+  }
+
   test("the third pick still waits for the first after one that needed no wait", async () => {
     const { mounted, release, pick } = await slow();
     try {
@@ -5541,7 +5569,7 @@ describe("a slow scene, and what the writer does meanwhile", () => {
   });
 
   test("walking on in the outline keeps the focus there", async () => {
-    for (const walkOn of [true, false]) {
+    for (const keys of [["ArrowDown"], ["ArrowDown", "ArrowUp"], []]) {
       const { mounted, release } = await slow();
       try {
         const tree = one("#nav");
@@ -5551,11 +5579,11 @@ describe("a slow scene, and what the writer does meanwhile", () => {
         press("Enter");
         const at = document.activeElement;
         await settle();
-        if (walkOn) press("ArrowDown");
+        keys.forEach(press);
         release();
         await settle(); await settle();
         expect(mounted.session!.activeDocId()).toBe("scene-1");
-        expect(document.activeElement === at).toBe(walkOn);
+        expect(document.activeElement === at).toBe(keys.length > 0);
       } finally { release(); mounted.destroy(); tearDownShell(); document.body.replaceChildren(); }
     }
   });
@@ -5632,6 +5660,27 @@ describe("the edits a save reports", () => {
     expect(await edited(JSON.stringify(stored), ({ editor }) => {
       editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
     })).toEqual([[[13, 13, 15]]]);
+  });
+
+  test("leave out an undo that was redone, also of a step saved before", async () => {
+    expect(await edited(body("left."), async ({ editor, session }) => {
+      editor.restoreSelection(1, 1); editor.typeChar("Rose ");
+      await session!.flushPending();
+      editor.undo(); editor.redo();
+      editor.restoreSelection(11, 11); editor.typeChar("!");
+    })).toEqual([[[1, 1, 6]], [[11, 11, 12]]]);
+  });
+
+  test("leave out what was undone when the history had just dropped its oldest steps", async () => {
+    for (const steps of [119, 120, 121]) {
+      const sent = await edited(body("Rose left " + "a".repeat(20)), async ({ editor, session }) => {
+        for (let i = 0; i < steps; i++) { const at = i % 2 === 0 ? 12 : 20; editor.restoreSelection(at, at); editor.typeChar("b"); }
+        await session!.flushPending();
+        editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
+        editor.restoreSelection(7, 7); editor.typeChar("!");
+      });
+      expect(sent.at(-1)).toEqual([[7, 7, 8]]);
+    }
   });
 
   test("name the place again when what is undone was saved before", async () => {

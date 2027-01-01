@@ -87,9 +87,10 @@ function align(labels: WordSource[], depth: number): void {
 /** What one document has been through since its last save. */
 export class EditAccount {
   private edits: TextEdit[] = [];
-  /** The undo step each edit belongs to, counted from the oldest, or APART for
-   *  one that no undo takes back whole: it began before the last save, or never
-   *  was an undo step. The same text is not enough to tell. Two copies of a word
+  /** The undo step each edit belongs to, counted from the oldest, or its
+   *  negative for what undoing that step did, which a redo takes back. APART is
+   *  for one that neither takes back whole: it began before the last save, or
+   *  never was an undo step. The same text is not enough to tell. Two copies of a word
    *  that changed places leave the same text, and have still moved. */
   private steps: number[] = [];
   /** The document each edit was made to, for a discarded draft. */
@@ -98,7 +99,7 @@ export class EditAccount {
 
   /** Past this many separate places the host compares the texts instead. */
   static readonly LIMIT = 10_000;
-  private static readonly APART = -1;
+  private static readonly APART = 0;
 
   add(change: EditSourceChange | undefined): void {
     if (!this.known) return;
@@ -110,17 +111,21 @@ export class EditAccount {
     }
     const { undo } = change;
     let step = EditAccount.APART;
-    if (undo !== undefined && undo.after === undo.before - 1 && undo.reverting) {
+    if (undo?.reverting) {
+      // Undo takes back the newest step, redo what undoing it did.
+      const undoing = undo.after < undo.before;
+      const reverted = undoing ? undo.before : -undo.after;
       let at = this.steps.length;
-      while (at > 0 && this.steps[at - 1] === undo.before) at--;
+      while (at > 0 && this.steps[at - 1] === reverted) at--;
       if (at < this.steps.length) { this.keep(at); return; }
-    } else if (undo !== undefined && undo.after === undo.before + 1) {
-      step = undo.after;
-    } else if (undo !== undefined && undo.after === undo.before && this.steps.at(-1) === undo.after) {
-      step = undo.after;
-    } else if (undo !== undefined && undo.after < undo.before) {
-      // The oldest steps were dropped, so every later one has a new number.
-      this.steps.fill(EditAccount.APART);
+      step = -reverted;
+    } else if (undo !== undefined) {
+      // A new edit ends redoing. Past its limit the history also drops its
+      // oldest steps, and the others count from a later one.
+      const dropped = Math.max(0, undo.before + 1 - undo.after);
+      const joined = undo.after === undo.before;
+      this.steps = this.steps.map((old) => Math.max(EditAccount.APART, joined ? old : old - dropped));
+      if (!joined || this.steps.at(-1) === undo.after) step = undo.after;
     }
     change.edits.forEach((edit, index) => this.push(edit, step, index === 0 ? change.before : undefined));
   }

@@ -489,6 +489,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Where the focus was when the document now opening was asked for. */
   let openedFrom: Element | null = null;
   let openedRow: string | null = null;
+  let openedPicks = 0;
+  /** Rows the writer has picked in the outline. One who walked away and came
+   *  back to a row has picked it, which the row alone would not show. */
+  let outlinePicks = 0;
   /** The Back or Forward now loading. The trail moves when it lands. */
   let historyStep: { id: string; direction: "back" | "forward" } | null = null;
   /** A saved-word pause, resume or reset is settling saves and updating the
@@ -655,6 +659,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       });
     },
     onSelect: (itemId) => {
+      outlinePicks += 1;
       outlineView?.selectById(itemId);
       revisionPanel?.selectionChanged();
     },
@@ -1287,7 +1292,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       focusEditor: () => {
         // A writer who went somewhere else while it loaded is typing there.
         const at = document.activeElement;
-        if (at !== null && at !== document.body && (at !== openedFrom || selectedId() !== openedRow)) return;
+        if (at !== null && at !== document.body && (at !== openedFrom || selectedId() !== openedRow || outlinePicks !== openedPicks)) return;
         if (timelineMount !== null) timelineMount.focus();
         else editor.focus();
       },
@@ -1307,6 +1312,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       const wanted = (): boolean => mine === openRequest && !projectDestroyed;
       const from = document.activeElement;
       const row = selectedId();
+      const picks = outlinePicks;
       // The scene already open has nothing to wait for.
       const before = inflightOpens > 0 && itemId !== session?.activeDocId() ? opening : null;
       inflightOpens += 1;
@@ -1315,6 +1321,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (!wanted()) return;
         openedFrom = from;
         openedRow = row;
+        openedPicks = picks;
         await open(itemId, wanted);
       })();
       opening = Promise.allSettled([opening, run]).then(() => undefined);
@@ -1515,9 +1522,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       return false;
     }
     const selected = selectedId();
+    const picks = outlinePicks;
     await openDocument?.(id);
     if (projectDestroyed || session?.activeDocId() !== id) return false;
-    if (selectedId() === selected) showInOutline(id);
+    if (selectedId() === selected && outlinePicks === picks) showInOutline(id);
     return true;
   }
 
@@ -1531,7 +1539,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     items: latestItems,
     readSynopses: async (ids) => invoke === undefined ? [] : await invoke("synopsis_batch", { ids }) as { item_id: string; body: string }[],
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-    onSelect: (id) => navigator.revealAndSelectById?.(id),
+    onSelect: (id) => { outlinePicks += 1; navigator.revealAndSelectById?.(id); },
     onOpen: (id) => { showManuscript(); void jumpTo(id); },
     onMove: (id, direction, count) => moveItem?.(id, direction, count),
     onUndo: () => undoItem?.(),
@@ -1902,9 +1910,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // stays true and is not restated here.
       openItem: (itemId, query, locator) => {
         const asked = { scene: session?.activeDocId(), ...editor.selection() };
-        void jumpTo(itemId)
+        const jump = jumpTo(itemId);
+        const request = openRequest;
+        void jump
           .then((opened) => {
-            if (projectDestroyed || timelineMount !== null) return;
+            // A later pick answers for the selection now.
+            if (projectDestroyed || timelineMount !== null || request !== openRequest) return;
             // A refused or cancelled open leaves the previous scene in place.
             // An earlier match still selected there is not the one chosen, and
             // the next Replace would change it. A selection made since is the
