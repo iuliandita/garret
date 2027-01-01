@@ -42,6 +42,8 @@ test.each<[string, string, Run[][]]>([
   ["table cells apart", "<table><tr><td>a<br>b</td></tr></table>", [[["a\nb"]]]],
   ["a break that only ends its paragraph", "<p>One<br></p><p>Two</p>", [[["One"]], [["Two"]]]],
   ["a break between two paragraphs", "<p>One</p><br><p>Two</p>", [[["One"]], [["Two"]]]],
+  ["a break before the first line", "<p><br>One</p>", [[["One"]]]],
+  ["a break between a paragraph and bare text", "<p>One</p><br>Two", [[["One"]], [["Two"]]]],
   ["a blank paragraph", "<p>One</p><p><br></p><p>Two</p>", [[["One"]], [], [["Two"]]]],
   ["a wrapper that says it is not bold", '<b style="font-weight:normal"><p>plain <span style="font-weight:700">bold</span></p></b>', [[["plain "], ["bold", "strong"]]]],
   ["a light run in bold text", '<b>loud <span style="font-weight:normal">soft</span></b>', [[["loud ", "strong"], ["soft"]]]],

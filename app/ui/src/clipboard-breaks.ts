@@ -69,7 +69,7 @@ function restored(content: Fragment, own: boolean): Fragment {
     let text = child.text!;
     if (!own) {
       if (afterBreak) text = text.replace(/^ +/, "");
-      text = text.replace(new RegExp(` *${BREAK} *`, "g"), BREAK);
+      text = text.replace(/ *\uFDD0 */g, BREAK);
     }
     if (text === "") return;
     afterBreak = text.endsWith(BREAK);
