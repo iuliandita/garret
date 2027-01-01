@@ -160,9 +160,9 @@ describe("type-ahead in the outline", () => {
       return nav.activeTitle();
     } finally { nav.destroy(); container.remove(); }
   };
-  const TITLES = ["Start", "Ant", "Apple", "Apricot", "Pear", "\u{20000}end"];
+  const TITLES = ["Start", "Ant", "Apple", "Apricot", "Apply", "Pear", "\u{20000}end"];
   test.each([
-    [["A", "p"], "Apple"], [["a", "p", "r"], "Apricot"], [["a", "a"], "Apple"], [["a", "x"], "Ant"],
+    [["A", "p"], "Apple"], [["a", "p", "r"], "Apricot"], [["a", "a"], "Apple"], [["a", "p", "p"], "Apple"], [["a", "x"], "Ant"],
     [["a", "ArrowDown", "p"], "Pear"], [["\u{20000}"], "\u{20000}end"],
   ])("%j finds %s", (keys, title) => { expect(typing(TITLES, keys)).toBe(title); });
 
