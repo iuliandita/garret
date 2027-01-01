@@ -56,3 +56,12 @@ export function closeOnOutsideClick(
   doc.addEventListener("click", onDocumentClick, true);
   return () => doc.removeEventListener("click", onDocumentClick, true);
 }
+
+const OWNERS = ["dialog", '[role="dialog"]', '[role="menu"]'].join(",");
+
+/** Whether an Escape heard on the document is for `panel`: not when the key
+ *  went to another panel, menu or dialog, which closes itself and only itself. */
+export function escapeIsFor(panel: HTMLElement, event: Event): boolean {
+  const owner = event.target instanceof Element ? event.target.closest(OWNERS) : null;
+  return owner === null || owner === panel || panel.contains(owner) || owner.contains(panel);
+}

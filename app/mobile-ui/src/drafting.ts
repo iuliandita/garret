@@ -38,6 +38,7 @@ function field(text: string, input: HTMLElement) {
 }
 export function createDraftingTools(opts: Options) {
   const m = mobileMessages(opts.locale);
+  const counted = (n: number, one: string, many: string) => n === 1 ? one : many.replace("{n}", n.toLocaleString(opts.locale));
   let active: HTMLDialogElement | undefined;
   let pending = false;
   let unsaved: (() => (() => Promise<void>) | null) | undefined;
@@ -160,7 +161,7 @@ export function createDraftingTools(opts: Options) {
     form.addEventListener("submit", event => {
       event.preventDefault(); const query = input.value.trim(); if (!query) return;
       const doc = schema.nodeFromJSON(JSON.parse(opts.editor.serialize())); const matches = locateFieldMatches(doc, query);
-      results.replaceChildren(); status.replaceChildren(node("p", matches.length ? m.searchMatches.replace("{n}", matches.length.toLocaleString(opts.locale)) : m.noResults));
+      results.replaceChildren(); status.replaceChildren(node("p", matches.length ? counted(matches.length, m.searchMatchesOne, m.searchMatches) : m.noResults));
       if (matches.length > 200) status.append(node("p", m.sceneSearchLimited));
       for (const range of matches.slice(0, 200)) {
         const prose = range.locator.field === "prose";
@@ -214,7 +215,7 @@ export function createDraftingTools(opts: Options) {
   add(m.reference, async content => {
     const reference = await opts.host.reference(); const input = node("input"); input.type = "search";
     const list = node("div");
-    if (reference.skipped) content.append(node("p", m.referenceSkipped.replace("{n}", reference.skipped.toLocaleString(opts.locale))));
+    if (reference.skipped) content.append(node("p", counted(reference.skipped, m.referenceSkippedOne, m.referenceSkipped)));
     function paint() {
       const query = input.value.trim().toLocaleLowerCase(opts.locale); list.replaceChildren();
       for (const [title, records] of [[m.bible, reference.notes], [m.cast, reference.cast.map(member => ({ title: member.name, body: [member.summary, ...member.aliases, ...member.fields.map(field => `${field.label}: ${field.value}`)].join("\n") }))]] as const) {
@@ -229,7 +230,7 @@ export function createDraftingTools(opts: Options) {
   });
   add(m.comments, async (content, run, close) => {
     const id = opts.activeId();
-    function paint(comments: MobileComment[]) {
+    function paint(comments: MobileComment[], settled?: MobileComment["id"]) {
       content.replaceChildren();
       opts.editor.setCommentAnchors(comments.map(comment => ({ id: comment.id, from: comment.anchor_from, to: comment.anchor_to, resolved: comment.resolved })));
       if (!comments.length) content.append(node("p", m.noComments));
@@ -238,8 +239,10 @@ export function createDraftingTools(opts: Options) {
         if (comment.orphaned) article.append(node("p", m.orphaned));
         else article.append(button(m.showPassage, () => { close(); opts.editor.selectRange(comment.anchor_from, comment.anchor_to); opts.editor.focus(); }));
         if (comment.resolved) article.append(node("p", m.resolved));
-        else article.append(button(m.resolve, () => run(async () => paint(await opts.host.resolve(id, comment.id)))));
+        else article.append(button(m.resolve, () => run(async () => paint(await opts.host.resolve(id, comment.id), comment.id))));
         content.append(article);
+        // The button that settled it is gone with the old list.
+        if (comment.id === settled) { article.tabIndex = -1; article.focus(); }
       }
     }
     paint(await opts.host.comments(id));

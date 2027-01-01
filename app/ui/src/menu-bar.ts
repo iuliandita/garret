@@ -532,6 +532,7 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
     onClose: () => {
       if (painted !== null) close();
     },
+    returnFocus: () => button.focus(),
   });
 
   // ONE BUTTON, ONE LIST, ONE DROPDOWN. The four titles are rows in

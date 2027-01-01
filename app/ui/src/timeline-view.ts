@@ -67,7 +67,7 @@ import { createTimelineScalePanel } from "./timeline-scale-panel";
 import { placeBubble } from "./bubble-placement";
 import { createTooltip, type Tooltip } from "./tooltip";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
-import { closeOnOutsideClick } from "./dismiss-outside";
+import { closeOnOutsideClick, escapeIsFor } from "./dismiss-outside";
 import { isContextMenuChord } from "./nav-context-menu";
 import type { CastMemberRow } from "./cast-panel";
 import type { QuickOpenItem } from "./quick-open";
@@ -1519,7 +1519,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   );
   const onBranchFormKeyDown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent) || isCompositionKey(event) || event.key !== "Escape") return;
-    if (branchForm.hidden) return;
+    if (branchForm.hidden || !escapeIsFor(branchForm, event)) return;
     event.preventDefault();
     closeBranchForm();
   };

@@ -32,6 +32,10 @@ describe("number grouping follows the language", () => {
     expect(formatNumber(7)).toBe("7");
   });
 
+  test("names sort in the selected language", () => {
+    expect(["Zürich", "Änne", "Berlin"].sort(createMessages(DE, "de").compare)).toEqual(["Änne", "Berlin", "Zürich"]);
+  });
+
   test("display dates use the selected language without changing machine timestamps", () => {
     const atMs = Date.UTC(2026, 5, 15, 12, 34);
     const instant = new Date(atMs);
@@ -55,7 +59,7 @@ describe("number grouping follows the language", () => {
       sites += (text.match(/formatNumber\(/g) ?? []).length;
       for (const [index, line] of text.split("\n").entries()) {
         if (/^\s*(\/\/|\*)/.test(line)) continue;
-        if (line.includes("toLocaleString(")) offenders.push(`${rel}:${index + 1}`);
+        if (/toLocale(Date|Time)?String\(/.test(line)) offenders.push(`${rel}:${index + 1}`);
       }
     }
     expect(offenders).toEqual([]);

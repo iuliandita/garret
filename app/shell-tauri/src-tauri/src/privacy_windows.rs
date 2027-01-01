@@ -572,7 +572,7 @@ impl Surface {
             .iter()
             .map(|n| match n {
                 None => strings.t("privacy.idle_off"),
-                Some(n) => strings.f("privacy.minutes", &[("minutes", &n.to_string())]),
+                Some(n) => strings.count("privacy.minutes", "minutes", u64::from(*n)),
             })
             .collect::<Vec<_>>();
         self.combo(

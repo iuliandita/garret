@@ -157,6 +157,14 @@ impl Strings {
         }
     }
 
+    /// `key` with its figure filled in, or `key_one` for exactly one.
+    pub fn count(&self, key: &str, name: &str, n: u64) -> String {
+        if n == 1 {
+            return self.t(&format!("{key}_one"));
+        }
+        self.f(key, &[(name, &n.to_string())])
+    }
+
     /// Whether this catalog holds `key`. For guards, not for call sites: a
     /// call site that has to ask has a missing key.
     #[cfg(test)]
@@ -241,6 +249,27 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("backup.dialog.destination", "Choose encrypted backup folder"),
     ("book.contents", "Contents"),
     ("book.notes", "Notes"),
+    ("dialog.design.filter", "Book design"),
+    ("dialog.design.open", "Preview book design or salvage manifest"),
+    ("dialog.design.open_filter", "JSON design or salvage manifest"),
+    ("dialog.design.save", "Save book design"),
+    ("dialog.encrypted.filter", "Encrypted archive"),
+    ("dialog.encrypted.open", "Open encrypted archive"),
+    ("dialog.encrypted.save", "Save encrypted archive"),
+    ("dialog.export.docx", "Save DOCX"),
+    ("dialog.export.epub", "Save EPUB"),
+    ("dialog.export.markdown", "Export manuscript"),
+    ("dialog.export.pdf", "Save PDF proof"),
+    ("dialog.export.statistics", "Export statistics"),
+    ("dialog.folder", "Where to keep this book"),
+    ("dialog.import", "Import manuscript"),
+    ("dialog.import_filter", "Manuscripts"),
+    ("dialog.key.filter", "Recovery key"),
+    ("dialog.key.open", "Choose recovery key"),
+    ("dialog.key.save", "Save recovery key"),
+    ("dialog.move", "Move this book to"),
+    ("dialog.picture", "Choose a picture"),
+    ("dialog.picture_filter", "Pictures"),
     ("item.numbered.chapter", "Chapter {n}"),
     ("item.numbered.part", "Part {n}"),
     ("item.numbered.scene", "Scene {n}"),
@@ -268,6 +297,7 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("privacy.locked", "Application locked"),
     ("privacy.locked_again", "The application locked again. Enter your password or PIN to continue."),
     ("privacy.minutes", "{minutes} minutes"),
+    ("privacy.minutes_one", "1 minute"),
     ("privacy.more_preferences", "More lock preferences below. Scroll to review them."),
     ("privacy.neutral", "Writing application"),
     ("privacy.neutral_option", "Keep the window title neutral while unlocked"),
@@ -281,6 +311,7 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("privacy.requirements", "Use a password of at least 8 characters (up to 1024 bytes), or a PIN of 6 to 128 digits. Spaces and Unicode are allowed in passwords."),
     ("privacy.reset_advice", "If you forget the secret: close the application, back up privacy.json in its data directory, then remove only that file. This disables the lock without changing your books."),
     ("privacy.retry", "Try again in {seconds} seconds."),
+    ("privacy.retry_one", "Try again in 1 second."),
     ("privacy.save_failed", "Some changes are not saved. Unlock to resolve them before quitting."),
     ("privacy.save_policy", "Save lock preferences"),
     ("privacy.secret", "Password or PIN"),
@@ -401,6 +432,27 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("backup.dialog.destination", "Ordner für verschlüsselte Sicherungen wählen"),
     ("book.contents", "Inhalt"),
     ("book.notes", "Anmerkungen"),
+    ("dialog.design.filter", "Buchgestaltung"),
+    ("dialog.design.open", "Buchgestaltung oder Wiederherstellungsmanifest ansehen"),
+    ("dialog.design.open_filter", "JSON-Gestaltung oder Wiederherstellungsmanifest"),
+    ("dialog.design.save", "Buchgestaltung speichern"),
+    ("dialog.encrypted.filter", "Verschlüsseltes Archiv"),
+    ("dialog.encrypted.open", "Verschlüsseltes Archiv öffnen"),
+    ("dialog.encrypted.save", "Verschlüsseltes Archiv speichern"),
+    ("dialog.export.docx", "DOCX speichern"),
+    ("dialog.export.epub", "EPUB speichern"),
+    ("dialog.export.markdown", "Manuskript exportieren"),
+    ("dialog.export.pdf", "PDF-Probedruck speichern"),
+    ("dialog.export.statistics", "Statistik exportieren"),
+    ("dialog.folder", "Speicherort für dieses Buch"),
+    ("dialog.import", "Manuskript importieren"),
+    ("dialog.import_filter", "Manuskripte"),
+    ("dialog.key.filter", "Wiederherstellungsschlüssel"),
+    ("dialog.key.open", "Wiederherstellungsschlüssel auswählen"),
+    ("dialog.key.save", "Wiederherstellungsschlüssel speichern"),
+    ("dialog.move", "Dieses Buch verschieben nach"),
+    ("dialog.picture", "Bild auswählen"),
+    ("dialog.picture_filter", "Bilder"),
     ("item.numbered.chapter", "Kapitel {n}"),
     ("item.numbered.part", "Teil {n}"),
     ("item.numbered.scene", "Szene {n}"),
@@ -426,6 +478,7 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("privacy.locked", "Anwendung gesperrt"),
     ("privacy.locked_again", "Die Anwendung wurde erneut gesperrt. Geben Sie Ihr Passwort oder Ihre PIN ein."),
     ("privacy.minutes", "{minutes} Minuten"),
+    ("privacy.minutes_one", "1 Minute"),
     ("privacy.more_preferences", "Weitere Sperreinstellungen folgen unten. Scrollen Sie, um sie zu prüfen."),
     ("privacy.neutral", "Schreibanwendung"),
     ("privacy.neutral_option", "Fenstertitel auch im entsperrten Zustand neutral halten"),
@@ -439,6 +492,7 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("privacy.requirements", "Verwenden Sie ein Passwort mit mindestens 8 Zeichen (höchstens 1024 Bytes) oder eine PIN mit 6 bis 128 Ziffern. Passwörter dürfen Leerzeichen und Unicode enthalten."),
     ("privacy.reset_advice", "Falls Sie das Geheimnis vergessen: Schließen Sie die Anwendung, sichern Sie privacy.json in ihrem Datenordner und entfernen Sie nur diese Datei. Damit wird die Sperre deaktiviert; Ihre Bücher bleiben unverändert."),
     ("privacy.retry", "In {seconds} Sekunden erneut versuchen."),
+    ("privacy.retry_one", "In 1 Sekunde erneut versuchen."),
     ("privacy.save_failed", "Einige Änderungen sind nicht gespeichert. Entsperren Sie die Anwendung, um sie vor dem Beenden zu sichern."),
     ("privacy.save_policy", "Sperreinstellungen speichern"),
     ("privacy.secret", "Passwort oder PIN"),
@@ -671,6 +725,17 @@ mod tests {
         // rule this file actually implements, not the one a locale-aware
         // library might.
         assert_eq!(locale_for("de-AT").tag(), "en");
+    }
+
+    #[test]
+    fn one_is_counted_in_the_singular() {
+        for (strings, minutes, retry) in [
+            (Strings::new(&EN), ["1 minute", "5 minutes"], ["Try again in 1 second.", "Try again in 2 seconds."]),
+            (Strings::new(&DE), ["1 Minute", "5 Minuten"], ["In 1 Sekunde erneut versuchen.", "In 2 Sekunden erneut versuchen."]),
+        ] {
+            assert_eq!([1, 5].map(|n| strings.count("privacy.minutes", "minutes", n)), minutes);
+            assert_eq!([1, 2].map(|n| strings.count("privacy.retry", "seconds", n)), retry);
+        }
     }
 
     #[test]

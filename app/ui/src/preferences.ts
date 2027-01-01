@@ -22,7 +22,7 @@
 // made because a listbox is a second keyboard interaction model in a page whose
 // panels are all click-and-Escape.
 import { isCompositionKey } from "./composition-key";
-import { formatNumber, t } from "./i18n";
+import { compareText, formatNumber, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { createHelpTip } from "./help-tip";
 import {
@@ -793,7 +793,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     try {
       const words = await read();
       if (destroyed || generation !== dictGeneration) return;
-      dictWords.push(...[...words].sort((a, b) => a.localeCompare(b)));
+      dictWords.push(...[...words].sort(compareText));
       dictReady = true;
     } catch {
       if (destroyed || generation !== dictGeneration) return;
@@ -803,7 +803,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   }
 
   function insertSorted(word: string): void {
-    const at = dictWords.findIndex((existing) => existing.localeCompare(word) > 0);
+    const at = dictWords.findIndex((existing) => compareText(existing, word) > 0);
     if (at === -1) dictWords.push(word);
     else dictWords.splice(at, 0, word);
   }
@@ -1286,7 +1286,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       dictInput.value = "";
       dictGroup.hidden = words === null;
       dictWords.length = 0;
-      if (words !== null) dictWords.push(...[...words].sort((a, b) => a.localeCompare(b)));
+      if (words !== null) dictWords.push(...[...words].sort(compareText));
       paintDict();
     },
     invalidateDictionary,

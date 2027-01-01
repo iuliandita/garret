@@ -11,6 +11,10 @@ use tauri::{Manager, State};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 
+// The `_TITLE` constants, and the filter names that are words rather than a
+// format, are keys in `strings.rs`, so a dialog speaks the writer's language.
+// The rigs run in English and look for the English titles.
+
 /// The title the MARKDOWN export dialog carries. Named by this application
 /// rather than left to GTK's default ("Save File"), because `dialog-cli` finds
 /// the window by title — the dialog inherits the app's own `WM_CLASS`, so a
@@ -18,7 +22,7 @@ use std::sync::Mutex;
 /// guard fires. A default chosen by the toolkit can change under us; this one
 /// cannot. `dialog-cli.ts` restates it and locates the window by it, so it is a
 /// rig-visible string: changing it changes what a graded run can find.
-const EXPORT_DIALOG_TITLE: &str = "Export manuscript";
+const EXPORT_DIALOG_TITLE: &str = "dialog.export.markdown";
 
 /// The name the file-type filter carries, beside `Format::extension`.
 const MARKDOWN_FILTER_LABEL: &str = "Markdown";
@@ -31,32 +35,32 @@ const MARKDOWN_FILTER_LABEL: &str = "Markdown";
 /// which dialog it found, and a rig that cannot tell two windows apart is the
 /// recorded shape of a run that reports a plausible number about the wrong
 /// thing. Rig-visible for the same reason the Markdown one is.
-const EPUB_DIALOG_TITLE: &str = "Save EPUB";
+const EPUB_DIALOG_TITLE: &str = "dialog.export.epub";
 const EPUB_FILTER_LABEL: &str = "EPUB";
 
 /// 044's, and a title of its own for `EPUB_DIALOG_TITLE`'s recorded reason:
 /// `dialog-cli` finds a dialog by TITLE, so two dialogs sharing one would be
 /// two dialogs the rig cannot tell apart.
-const PDF_DIALOG_TITLE: &str = "Save PDF proof";
+const PDF_DIALOG_TITLE: &str = "dialog.export.pdf";
 const PDF_FILTER_LABEL: &str = "PDF";
 
 /// 092's, and a title of its own for `EPUB_DIALOG_TITLE`'s recorded reason.
-const DOCX_DIALOG_TITLE: &str = "Save DOCX";
+const DOCX_DIALOG_TITLE: &str = "dialog.export.docx";
 const DOCX_FILTER_LABEL: &str = "DOCX";
 
 /// The statistics file's dialog. A title of its own for the recorded reason,
 /// and one title for both kinds: the two are never open at once, and the kind
 /// is in the filter and the default name.
-const STATISTICS_DIALOG_TITLE: &str = "Export statistics";
+const STATISTICS_DIALOG_TITLE: &str = "dialog.export.statistics";
 
 /// The open dialog's title, for the same reason.
-const IMPORT_DIALOG_TITLE: &str = "Import manuscript";
-const KEY_SAVE_DIALOG_TITLE: &str = "Save recovery key";
-const KEY_OPEN_DIALOG_TITLE: &str = "Choose recovery key";
-const ENCRYPTED_SAVE_DIALOG_TITLE: &str = "Save encrypted archive";
-const ENCRYPTED_OPEN_DIALOG_TITLE: &str = "Open encrypted archive";
-const DESIGN_SAVE_DIALOG_TITLE: &str = "Save book design";
-const DESIGN_OPEN_DIALOG_TITLE: &str = "Preview book design or salvage manifest";
+const IMPORT_DIALOG_TITLE: &str = "dialog.import";
+const KEY_SAVE_DIALOG_TITLE: &str = "dialog.key.save";
+const KEY_OPEN_DIALOG_TITLE: &str = "dialog.key.open";
+const ENCRYPTED_SAVE_DIALOG_TITLE: &str = "dialog.encrypted.save";
+const ENCRYPTED_OPEN_DIALOG_TITLE: &str = "dialog.encrypted.open";
+const DESIGN_SAVE_DIALOG_TITLE: &str = "dialog.design.save";
+const DESIGN_OPEN_DIALOG_TITLE: &str = "dialog.design.open";
 
 #[derive(Clone)]
 struct PendingDesign {
@@ -73,17 +77,17 @@ pub(crate) struct DesignTransferPending(Mutex<Option<PendingDesign>>);
 /// `ask_for_import_path`'s own note for why one filter names both formats.
 /// Named apart from that (untestable, async) call so a test can pin the
 /// label and the extension list without driving a dialog at all.
-const IMPORT_FILTER_LABEL: &str = "Manuscripts";
+const IMPORT_FILTER_LABEL: &str = "dialog.import_filter";
 const IMPORT_FILTER_EXTENSIONS: &[&str] = &["md", "docx"];
 
 /// The folder dialog's title, for the same reason again.
-const FOLDER_DIALOG_TITLE: &str = "Where to keep this book";
+const FOLDER_DIALOG_TITLE: &str = "dialog.folder";
 
 /// The folder dialog a MOVE opens. Its own title, for `dialog-cli`'s reason.
-const MOVE_DIALOG_TITLE: &str = "Move this book to";
+const MOVE_DIALOG_TITLE: &str = "dialog.move";
 
 /// The picture dialog's title, for the same reason again.
-const PICTURE_DIALOG_TITLE: &str = "Choose a picture";
+const PICTURE_DIALOG_TITLE: &str = "dialog.picture";
 
 /// Everything about a save dialog that depends on WHICH FORMAT is being
 /// written, decided away from the toolkit so a test can read it.
@@ -94,11 +98,11 @@ const PICTURE_DIALOG_TITLE: &str = "Choose a picture";
 /// extension, or a default filename ending in one format while the file holds
 /// another, is a defect no unit test could otherwise reach and `dialog-cli` only
 /// sees for the format it happens to drive.
-pub(crate) struct SaveDialog<'a> {
+pub(crate) struct SaveDialog {
     /// The window title. Rig-visible: `dialog-cli` locates the dialog by it.
-    pub(crate) title: &'a str,
+    pub(crate) title: String,
     /// The name of the file-type filter, e.g. `Markdown`.
-    pub(crate) filter_label: &'a str,
+    pub(crate) filter_label: String,
     /// The extensions that filter accepts, without dots.
     pub(crate) extensions: &'static [&'static str],
     /// What the name field starts at.
@@ -113,7 +117,7 @@ pub(crate) struct SaveDialog<'a> {
 /// extension comes from `Format` because the FILE's name and the RESULT's
 /// reported format must not be able to disagree; the words beside it live here
 /// because `export.rs` is pure and holds no host chrome.
-pub(crate) fn export_save_dialog(name: &str, format: Format) -> SaveDialog<'static> {
+pub(crate) fn export_save_dialog(name: &str, format: Format, strings: &crate::strings::Strings) -> SaveDialog {
     let (title, filter_label, extensions): (&'static str, &'static str, &'static [&'static str]) =
         match format {
             Format::Markdown => (EXPORT_DIALOG_TITLE, MARKDOWN_FILTER_LABEL, &["md"]),
@@ -122,8 +126,8 @@ pub(crate) fn export_save_dialog(name: &str, format: Format) -> SaveDialog<'stat
             Format::Docx => (DOCX_DIALOG_TITLE, DOCX_FILTER_LABEL, &["docx"]),
         };
     SaveDialog {
-        title,
-        filter_label,
+        title: strings.t(title),
+        filter_label: filter_label.into(),
         extensions,
         default_name: format!("{}.{}", export_slug(name), format.extension()),
     }
@@ -164,10 +168,10 @@ impl StatisticsKind {
 /// The save dialog for the statistics of `name` as `kind`. `-statistics` in
 /// the default name so the file cannot be mistaken for the manuscript's own
 /// export sitting beside it in the same directory.
-pub(crate) fn statistics_save_dialog(name: &str, kind: StatisticsKind) -> SaveDialog<'static> {
+pub(crate) fn statistics_save_dialog(name: &str, kind: StatisticsKind, strings: &crate::strings::Strings) -> SaveDialog {
     SaveDialog {
-        title: STATISTICS_DIALOG_TITLE,
-        filter_label: kind.filter_label(),
+        title: strings.t(STATISTICS_DIALOG_TITLE),
+        filter_label: kind.filter_label().into(),
         extensions: match kind {
             StatisticsKind::Csv => &["csv"],
             StatisticsKind::Json => &["json"],
@@ -188,12 +192,12 @@ pub(crate) fn statistics_save_dialog(name: &str, kind: StatisticsKind) -> SaveDi
 pub(crate) async fn ask_for_export_path(
     app: &tauri::AppHandle,
     dir: &Path,
-    dialog: &SaveDialog<'_>,
+    dialog: &SaveDialog,
 ) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
-    { crate::privacy_native::pick(app, gtk::FileChooserAction::Save, dialog.title.into(), dir.to_path_buf(), Some(dialog.default_name.clone()), Some((dialog.filter_label.into(), dialog.extensions.iter().map(|s| s.to_string()).collect()))).await }
+    { crate::privacy_native::pick(app, gtk::FileChooserAction::Save, dialog.title.clone(), dir.to_path_buf(), Some(dialog.default_name.clone()), Some((dialog.filter_label.clone(), dialog.extensions.iter().map(|s| s.to_string()).collect()))).await }
     #[cfg(windows)]
-    { crate::privacy_windows::pick(app, crate::privacy_windows::PickAction::Save, dialog.title.into(), dir.to_path_buf(), Some(dialog.default_name.clone()), Some((dialog.filter_label.into(), dialog.extensions.iter().map(|s| s.to_string()).collect()))).await }
+    { crate::privacy_windows::pick(app, crate::privacy_windows::PickAction::Save, dialog.title.clone(), dir.to_path_buf(), Some(dialog.default_name.clone()), Some((dialog.filter_label.clone(), dialog.extensions.iter().map(|s| s.to_string()).collect()))).await }
     #[cfg(target_os = "macos")]
     {
 
@@ -201,10 +205,10 @@ pub(crate) async fn ask_for_export_path(
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     app.dialog()
         .file()
-        .set_title(dialog.title)
+        .set_title(&dialog.title)
         .set_directory(dir)
         .set_file_name(&dialog.default_name)
-        .add_filter(dialog.filter_label, dialog.extensions)
+        .add_filter(&dialog.filter_label, dialog.extensions)
         .save_file(move |picked| {
             // The receiver is alive until this fires; a send error would mean the
             // command was dropped, in which case there is nobody to tell.
@@ -222,10 +226,12 @@ pub(crate) async fn ask_for_export_path(
 /// deciding which format it is in, and `import_path` sniffs the content
 /// regardless of what this filter offered (decision 8).
 async fn ask_for_import_path(app: &tauri::AppHandle, dir: &Path) -> Option<PathBuf> {
+    let strings = crate::privacy_host::strings(app);
+    let (title, label) = (strings.t(IMPORT_DIALOG_TITLE), strings.t(IMPORT_FILTER_LABEL));
     #[cfg(target_os = "linux")]
-    { crate::privacy_native::pick(app, gtk::FileChooserAction::Open, IMPORT_DIALOG_TITLE.into(), dir.to_path_buf(), None, Some((IMPORT_FILTER_LABEL.into(), IMPORT_FILTER_EXTENSIONS.iter().map(|s| s.to_string()).collect()))).await }
+    { crate::privacy_native::pick(app, gtk::FileChooserAction::Open, title, dir.to_path_buf(), None, Some((label, IMPORT_FILTER_EXTENSIONS.iter().map(|s| s.to_string()).collect()))).await }
     #[cfg(windows)]
-    { crate::privacy_windows::pick(app, crate::privacy_windows::PickAction::Open, IMPORT_DIALOG_TITLE.into(), dir.to_path_buf(), None, Some((IMPORT_FILTER_LABEL.into(), IMPORT_FILTER_EXTENSIONS.iter().map(|s| s.to_string()).collect()))).await }
+    { crate::privacy_windows::pick(app, crate::privacy_windows::PickAction::Open, title, dir.to_path_buf(), None, Some((label, IMPORT_FILTER_EXTENSIONS.iter().map(|s| s.to_string()).collect()))).await }
     #[cfg(target_os = "macos")]
     {
 
@@ -233,9 +239,9 @@ async fn ask_for_import_path(app: &tauri::AppHandle, dir: &Path) -> Option<PathB
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     app.dialog()
         .file()
-        .set_title(IMPORT_DIALOG_TITLE)
+        .set_title(title)
         .set_directory(dir)
-        .add_filter(IMPORT_FILTER_LABEL, IMPORT_FILTER_EXTENSIONS)
+        .add_filter(label, IMPORT_FILTER_EXTENSIONS)
         .pick_file(move |picked| {
             let _ = tx.blocking_send(picked);
         });
@@ -285,8 +291,8 @@ pub(crate) async fn design_export_as(
     let dir = export_dir(&data_home.0);
     projects::create_export_dir(&data_home.0, &dir).map_err(|e| format!("design export directory unavailable: {e}"))?;
     let dialog = SaveDialog {
-        title: DESIGN_SAVE_DIALOG_TITLE,
-        filter_label: "Book design",
+        title: crate::privacy_host::strings(&app).t(DESIGN_SAVE_DIALOG_TITLE),
+        filter_label: crate::privacy_host::strings(&app).t("dialog.design.filter"),
         extensions: &["json"],
         default_name: format!("{}.book-design.json", export_slug(&name)),
     };
@@ -314,7 +320,7 @@ pub(crate) async fn design_import_preview(
         open_project(&guard)?.generation
     };
     let dir = export_dir(&data_home.0);
-    let Some(source) = ask_for_named_open(&app, &dir, DESIGN_OPEN_DIALOG_TITLE, "JSON design or salvage manifest", "json").await else { return Ok(None); };
+    let Some(source) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(DESIGN_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.design.open_filter"), "json").await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
     let guard = locked(&state);
     let project = open_project(&guard)?;
@@ -432,7 +438,7 @@ pub(crate) async fn encrypted_key_generate(
     dialog_still_owned(&app, epoch)?;
     let dir = export_dir(&data_home.0);
     projects::create_export_dir(&data_home.0, &dir).map_err(|e| format!("key destination unavailable: {e}"))?;
-    let dialog = SaveDialog { title: KEY_SAVE_DIALOG_TITLE, filter_label: "Recovery key", extensions: &["txt"], default_name: "recovery-key.txt".into() };
+    let dialog = SaveDialog { title: crate::privacy_host::strings(&app).t(KEY_SAVE_DIALOG_TITLE), filter_label: crate::privacy_host::strings(&app).t("dialog.key.filter"), extensions: &["txt"], default_name: "recovery-key.txt".into() };
     let Some(dest) = ask_for_export_path(&app, &dir, &dialog).await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
     crate::encrypted_archive::generate_key(&dest).map(Some)
@@ -460,13 +466,13 @@ pub(crate) async fn encrypted_archive_create(
     dialog_still_owned(&app, epoch)?;
     let dir = encrypted_backup_start(&data_home.0)?;
     let key_dir = export_dir(&data_home.0);
-    let Some(key_path) = ask_for_named_open(&app, &key_dir, KEY_OPEN_DIALOG_TITLE, "Recovery key", "txt").await else { return Ok(None); };
+    let Some(key_path) = ask_for_named_open(&app, &key_dir, &crate::privacy_host::strings(&app).t(KEY_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.key.filter"), "txt").await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
     let key = crate::encrypted_archive::key_from_path(&key_path)?;
     if !dir.is_dir() {
         return Err("encrypted backup folder unavailable; reconnect it or choose another folder".into());
     }
-    let dialog = SaveDialog { title: ENCRYPTED_SAVE_DIALOG_TITLE, filter_label: "Encrypted archive", extensions: &["age"], default_name: encrypted_archive_default_name(&dir, crate::store::now_ms()) };
+    let dialog = SaveDialog { title: crate::privacy_host::strings(&app).t(ENCRYPTED_SAVE_DIALOG_TITLE), filter_label: crate::privacy_host::strings(&app).t("dialog.encrypted.filter"), extensions: &["age"], default_name: encrypted_archive_default_name(&dir, crate::store::now_ms()) };
     let Some(dest) = ask_for_export_path(&app, &dir, &dialog).await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
     {
@@ -498,9 +504,9 @@ pub(crate) async fn encrypted_archive_verify(
     let epoch = dialog_epoch(&app);
     dialog_still_owned(&app, epoch)?;
     let dir = export_dir(&data_home.0);
-    let Some(cipher) = ask_for_named_open(&app, &dir, ENCRYPTED_OPEN_DIALOG_TITLE, "Encrypted archive", "age").await else { return Ok(None); };
+    let Some(cipher) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(ENCRYPTED_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.encrypted.filter"), "age").await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
-    let Some(key_path) = ask_for_named_open(&app, &dir, KEY_OPEN_DIALOG_TITLE, "Recovery key", "txt").await else { return Ok(None); };
+    let Some(key_path) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(KEY_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.key.filter"), "txt").await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
     let key = crate::encrypted_archive::key_from_path(&key_path)?;
     let info = crate::encrypted_archive::ArchiveInfo { file: cipher.file_name().unwrap_or_default().to_string_lossy().into_owned(), bytes: fs::metadata(&cipher).map_err(|_| "encrypted archive unreadable")?.len(), recipient: key.to_public().to_string(), encrypted: true };
@@ -518,9 +524,9 @@ pub(crate) async fn encrypted_archive_restore(
     let epoch = dialog_epoch(&app);
     dialog_still_owned(&app, epoch)?;
     let dir = export_dir(&data_home.0);
-    let Some(cipher) = ask_for_named_open(&app, &dir, ENCRYPTED_OPEN_DIALOG_TITLE, "Encrypted archive", "age").await else { return Ok(None); };
+    let Some(cipher) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(ENCRYPTED_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.encrypted.filter"), "age").await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
-    let Some(key_path) = ask_for_named_open(&app, &dir, KEY_OPEN_DIALOG_TITLE, "Recovery key", "txt").await else { return Ok(None); };
+    let Some(key_path) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(KEY_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.key.filter"), "txt").await else { return Ok(None); };
     dialog_still_owned(&app, epoch)?;
     let key = crate::encrypted_archive::key_from_path(&key_path)?;
     let library = new_book_dir(&data_home.0)?;
@@ -539,7 +545,7 @@ pub(crate) async fn encrypted_archive_restore(
 /// at all from a synchronous command, because the command thread parks forever
 /// while the GTK loop it needs is the one it is blocking.
 async fn ask_for_book_folder(app: &tauri::AppHandle, dir: &Path) -> Option<PathBuf> {
-    ask_for_folder(app, dir, FOLDER_DIALOG_TITLE).await
+    ask_for_folder(app, dir, &crate::privacy_host::strings(app).t(FOLDER_DIALOG_TITLE)).await
 }
 
 async fn ask_for_folder(app: &tauri::AppHandle, dir: &Path, title: &str) -> Option<PathBuf> {
@@ -623,7 +629,7 @@ pub(crate) async fn project_move(
         Some(p) => p.to_path_buf(),
         None => new_book_dir(&data_home.0)?,
     };
-    let Some(dir) = ask_for_folder(&app, &start, MOVE_DIALOG_TITLE).await else {
+    let Some(dir) = ask_for_folder(&app, &start, &crate::privacy_host::strings(&app).t(MOVE_DIALOG_TITLE)).await else {
         return Ok(None);
     };
     let to = projects::move_target(&from, &dir)?;
@@ -888,7 +894,7 @@ pub(crate) async fn project_export_as(
     let dir = export_dir(&data_home.0);
     projects::create_export_dir(&data_home.0, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 
-    let dialog = export_save_dialog(&name, format);
+    let dialog = export_save_dialog(&name, format, &crate::privacy_host::strings(&app));
     let Some(dest) = ask_for_export_path(&app, &dir, &dialog).await else {
         return Ok(None);
     };
@@ -986,7 +992,7 @@ pub(crate) async fn statistics_export_as(
     };
     let dir = export_dir(&data_home.0);
     projects::create_export_dir(&data_home.0, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dialog = statistics_save_dialog(&name, kind);
+    let dialog = statistics_save_dialog(&name, kind, &crate::privacy_host::strings(&app));
     let Some(dest) = ask_for_export_path(&app, &dir, &dialog).await else {
         return Ok(None);
     };
@@ -1033,10 +1039,12 @@ pub(crate) async fn project_import_pick(
 /// `pictures::attach`'s sniff of the CONTENT, because a filter keyed on an
 /// extension is exactly the thing this slice must not trust.
 async fn ask_for_picture_path(app: &tauri::AppHandle, dir: &Path) -> Option<PathBuf> {
+    let strings = crate::privacy_host::strings(app);
+    let (title, label) = (strings.t(PICTURE_DIALOG_TITLE), strings.t("dialog.picture_filter"));
     #[cfg(target_os = "linux")]
-    { crate::privacy_native::pick(app, gtk::FileChooserAction::Open, PICTURE_DIALOG_TITLE.into(), dir.to_path_buf(), None, Some(("Pictures".into(), vec!["png".into(), "jpg".into(), "jpeg".into()]))).await }
+    { crate::privacy_native::pick(app, gtk::FileChooserAction::Open, title, dir.to_path_buf(), None, Some((label, vec!["png".into(), "jpg".into(), "jpeg".into()]))).await }
     #[cfg(windows)]
-    { crate::privacy_windows::pick(app, crate::privacy_windows::PickAction::Open, PICTURE_DIALOG_TITLE.into(), dir.to_path_buf(), None, Some(("Pictures".into(), vec!["png".into(), "jpg".into(), "jpeg".into()]))).await }
+    { crate::privacy_windows::pick(app, crate::privacy_windows::PickAction::Open, title, dir.to_path_buf(), None, Some((label, vec!["png".into(), "jpg".into(), "jpeg".into()]))).await }
     #[cfg(target_os = "macos")]
     {
 
@@ -1044,9 +1052,9 @@ async fn ask_for_picture_path(app: &tauri::AppHandle, dir: &Path) -> Option<Path
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     app.dialog()
         .file()
-        .set_title(PICTURE_DIALOG_TITLE)
+        .set_title(title)
         .set_directory(dir)
-        .add_filter("Pictures", &["png", "jpg", "jpeg"])
+        .add_filter(label, &["png", "jpg", "jpeg"])
         .pick_file(move |picked| {
             let _ = tx.blocking_send(picked);
         });
@@ -1438,7 +1446,7 @@ mod tests {
 
     #[test]
     fn the_markdown_save_dialog_offers_markdown_and_nothing_else() {
-        let dialog = export_save_dialog("The Harbour", Format::Markdown);
+        let dialog = export_save_dialog("The Harbour", Format::Markdown, &crate::strings::Strings::english());
         // The whole value, field by field. `dialog-cli` finds the window by the
         // title and a writer picks the file by the filter, and neither is
         // reachable from any other test in this crate.
@@ -1453,14 +1461,14 @@ mod tests {
         // Restated by `app/harness/src/dialog-cli.ts`. A rename here that the
         // rig did not learn about turns a graded dialog run into "no dialog
         // appeared", which reads as a broken feature rather than a renamed one.
-        assert_eq!(EXPORT_DIALOG_TITLE, "Export manuscript");
+        assert_eq!(crate::strings::Strings::english().t(EXPORT_DIALOG_TITLE), "Export manuscript");
     }
 
     #[test]
     fn the_default_name_ends_in_the_formats_own_extension() {
         // The filename and the reported format come from ONE answer, so a file
         // called `.md` holding something else is not constructible here.
-        let dialog = export_save_dialog("The Harbour", Format::Markdown);
+        let dialog = export_save_dialog("The Harbour", Format::Markdown, &crate::strings::Strings::english());
         assert!(
             dialog
                 .default_name
@@ -1474,19 +1482,19 @@ mod tests {
     fn a_name_that_slugifies_to_nothing_still_gets_a_findable_filename() {
         // `export_slug`'s fallback, seen through the dialog: a name field
         // pre-filled with `.md` is a hidden file with no name.
-        let dialog = export_save_dialog("***", Format::Markdown);
+        let dialog = export_save_dialog("***", Format::Markdown, &crate::strings::Strings::english());
         assert_eq!(dialog.default_name, "manuscript.md");
     }
 
     #[test]
     fn the_statistics_dialog_names_the_kind_and_not_the_manuscript() {
         use super::{statistics_save_dialog, StatisticsKind};
-        let csv = statistics_save_dialog("The Harbour", StatisticsKind::Csv);
+        let csv = statistics_save_dialog("The Harbour", StatisticsKind::Csv, &crate::strings::Strings::english());
         assert_eq!(csv.title, "Export statistics");
         assert_eq!(csv.filter_label, "CSV");
         assert_eq!(csv.extensions, &["csv"]);
         assert_eq!(csv.default_name, "the-harbour-statistics.csv");
-        let json = statistics_save_dialog("***", StatisticsKind::Json);
+        let json = statistics_save_dialog("***", StatisticsKind::Json, &crate::strings::Strings::english());
         assert_eq!(json.filter_label, "JSON");
         assert_eq!(json.extensions, &["json"]);
         assert_eq!(json.default_name, "manuscript-statistics.json");
@@ -1498,7 +1506,7 @@ mod tests {
         // since `import_path` sniffs the content and the writer is picking
         // a manuscript rather than deciding its format.
         use super::{IMPORT_FILTER_EXTENSIONS, IMPORT_FILTER_LABEL};
-        assert_eq!(IMPORT_FILTER_LABEL, "Manuscripts");
+        assert_eq!(crate::strings::Strings::english().t(IMPORT_FILTER_LABEL), "Manuscripts");
         assert_eq!(IMPORT_FILTER_EXTENSIONS, &["md", "docx"]);
     }
 

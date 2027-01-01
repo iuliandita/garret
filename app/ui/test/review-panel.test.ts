@@ -249,3 +249,29 @@ test("opaque review atoms render their exact payload safely in manuscript order"
   expect(rendered.firstElementChild?.textContent).toBe(`😀${JSON.stringify(atoms[0].kind === "atom" ? atoms[0].node : null)}🦊`);
   expect(rendered.querySelectorAll("img,script").length).toBe(0);
 });
+
+test("Escape asks about unsent text, and a second Escape keeps editing", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.writeMessage("unsent");
+  const escape = () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); };
+  r.get<HTMLTextAreaElement>("#review-message").focus(); escape();
+  expect(r.get<HTMLElement>("#review-leave").hidden).toBe(false);
+  escape();
+  expect(r.get<HTMLElement>("#review-leave").hidden).toBe(true);
+  expect(r.el.hidden).toBe(false); expect(r.panel.hasUnsaved()).toBe(true);
+});
+
+test("opening a proposal keeps the keyboard on it", async () => {
+  const r = rig(); await r.panel.open("scene", "One");
+  r.get<HTMLButtonElement>('[data-group="7"]').focus(); await r.select();
+  expect((document.activeElement as HTMLElement).dataset.group).toBe("7");
+});
+
+test("a proposal whose details could not be read again is no longer marked as open", async () => {
+  let fail = false;
+  const r = rig({ group: async (id) => { if (fail) throw new Error("gone"); return group(id); } });
+  await r.panel.open("scene", "One"); await r.select();
+  const pressed = () => r.get<HTMLButtonElement>('[data-group="7"]').getAttribute("aria-pressed");
+  expect(pressed()).toBe("true");
+  fail = true; r.click("review.refresh"); await tick();
+  expect(pressed()).toBe("false");
+});

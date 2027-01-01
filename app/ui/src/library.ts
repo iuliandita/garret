@@ -274,7 +274,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   menuButton.setAttribute("aria-haspopup", "menu");
   menuButton.setAttribute("aria-expanded", "false");
   menuButton.setAttribute("aria-controls", "library-menu-panel");
-  const menu = createMenuPanel({ id: "library-menu-panel", onClose: () => menuButton.setAttribute("aria-expanded", "false") });
+  const menu = createMenuPanel({ id: "library-menu-panel", onClose: () => menuButton.setAttribute("aria-expanded", "false"), returnFocus: () => menuButton.focus() });
   // A refused close (a dirty membership draft, a busy room) opens nothing.
   const leaveFor = (focus: "list" | "import" | "restore" | "backups") => (): void => { close(); if (!isOpen) deps.openBooks(focus); };
   const menuAnchor = document.createElement("div");

@@ -269,6 +269,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     transport?.setAuthors(state?.authors ?? []);
   }
   function paintList(): void {
+    const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.group : undefined;
     list.replaceChildren();
     for (const group of state?.page.groups ?? []) {
       const row = node("li"); const open = button("review.proposals", () => { void selectGroup(group.id); });
@@ -277,6 +278,12 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
       row.append(open); list.append(row);
     }
     if (!state?.page.groups.length) list.append(node("li", t("review.empty")));
+    if (focused !== undefined) (list.querySelector<HTMLElement>(`[data-group="${focused}"]`) ?? panel).focus();
+  }
+  function paintSelected(): void {
+    for (const open of list.querySelectorAll<HTMLElement>("[data-group]")) {
+      open.setAttribute("aria-pressed", String(open.dataset.group === String(selected?.id)));
+    }
   }
   function stateText(value: string): string {
     return ["pending", "conflicted", "accepted", "rejected"].includes(value) ? t(`review.state.${value}`) : t("review.state.unknown");
@@ -313,7 +320,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   async function selectGroup(id: number): Promise<void> {
     if (mutating || leaving || destroyed || transport?.hasPreview() || transport?.busy()) return;
     const mine = ++selecting, session = epoch;
-    selected = null; detail.replaceChildren(); discussion.replaceChildren(); update();
+    selected = null; detail.replaceChildren(); discussion.replaceChildren(); paintSelected(); update();
     try {
       const [group, messages] = await Promise.all([deps.group(id), deps.messages(id)]);
       if (destroyed || session !== epoch || mine !== selecting) return;
@@ -377,7 +384,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     if (event.key !== "Escape" || isCompositionKey(event)) return;
     event.preventDefault(); event.stopPropagation();
     if (leaveResolve) finishLeave(false); else void requestClose();
-  });
+  }, true);
   if (deps.transport) transport = createReviewTransportPanel({
     ...deps.transport, container: transportMount, onStateChange: update,
     onDone: () => { selected = null; detail.replaceChildren(); discussion.replaceChildren(); void reload(); },

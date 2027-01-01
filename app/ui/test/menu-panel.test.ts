@@ -44,6 +44,27 @@ describe("clampToViewport", () => {
   });
 });
 
+test("an item that moves the keyboard nowhere gives it back to the opener", () => {
+  const opener = document.createElement("button");
+  const field = document.createElement("input");
+  document.body.append(opener, field);
+  const panel = createMenuPanel({ id: "test-menu-panel", returnFocus: () => opener.focus() });
+  document.body.append(panel.element);
+  const choose = (run: () => void): Element | null => {
+    panel.paint([{ id: "a", label: () => "A", run }], "Menu");
+    panel.focusItem(0);
+    // A browser drops focus to the body when the focused item is hidden.
+    (document.activeElement as HTMLElement).blur();
+    document.getElementById("a")!.click();
+    return document.activeElement;
+  };
+  expect(choose(() => undefined) === opener).toBe(true);
+  expect(choose(() => field.focus()) === field).toBe(true);
+  panel.destroy();
+  opener.remove();
+  field.remove();
+});
+
 describe("painting", () => {
   test("radio items announce the current view at paint time", () => {
     const panel = mount();

@@ -164,11 +164,19 @@ test("undoing a synopsis change while a background save runs stores what the fie
   await finish(f);
 });
 
+test("one match is counted in the singular", async () => {
+  const f = fixture(); const dialog = await open(f, f.m.search);
+  dialog.querySelector("input")!.value = "dawn";
+  dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  expect(dialog.querySelector("[role=status]")!.textContent).toBe("1 match");
+  await finish(f);
+});
+
 test("mobile reference lookup searches aliases and fields and exposes no editing controls", async () => {
   for (const locale of ["en", "de"] as const) {
     const f = fixture({}, locale); const before = f.workspace.editor.serialize(); const dialog = await open(f, f.m.reference);
     expect(dialog.querySelectorAll("details")).toHaveLength(2);
-    expect(dialog.textContent).toContain(f.m.referenceSkipped.replace("{n}", "1"));
+    expect(dialog.textContent).toContain(f.m.referenceSkippedOne);
     const input = dialog.querySelector("input")!; input.value = "Skipper"; input.dispatchEvent(new Event("input"));
     expect(dialog.querySelectorAll("details")).toHaveLength(1); expect(dialog.querySelector("summary")!.textContent).toBe("Ada");
     input.value = "Ferry"; input.dispatchEvent(new Event("input")); expect(dialog.textContent).toContain("Ship: Ferry");
@@ -186,6 +194,7 @@ test("mobile comments retain quotes and orphan status and refresh resolved edito
   expect(dialog.textContent).toContain("Lost"); expect(dialog.textContent).toContain(f.m.orphaned);
   (dialog.querySelectorAll("article button")[1] as HTMLButtonElement).click(); await ready(f.mount);
   expect(calls).toEqual([["a", 7]]); expect(dialog.textContent).toContain(f.m.resolved);
+  expect(document.activeElement?.tagName).toBe("ARTICLE"); expect(dialog.contains(document.activeElement)).toBe(true);
   expect(f.workspace.editor.commentAnchors()[0].resolved).toBe(true); expect(f.workspace.editor.serialize()).toBe(before); expect(f.writes).toHaveLength(0);
   await finish(f);
 });

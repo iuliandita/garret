@@ -13,6 +13,7 @@
 // one: `open()` replaces the panel's children outright, which is what keeps
 // read/edit and one event/another event from being four states of one
 // long-lived form instead of two renders of a short-lived one.
+import { escapeIsFor } from "./dismiss-outside";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, t } from "./i18n";
 import { placeBubble, type Rect } from "./bubble-placement";
@@ -498,7 +499,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
   const onKeyDown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent) || isCompositionKey(event)) return;
     if (event.key !== "Escape") return;
-    if (panel.hidden) return;
+    if (panel.hidden || !escapeIsFor(panel, event)) return;
     event.preventDefault();
     close();
     deps.onDismiss();
