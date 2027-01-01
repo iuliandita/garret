@@ -476,8 +476,8 @@ fn verify_database(bundle: &Path) -> Result<Inventory, String> {
     }
     let validation =
         crate::validation::validate(&db).map_err(|_| "snapshot database unreadable".to_string())?;
-    if !validation.ok {
-        return Err("snapshot database failed validation".into());
+    if let Some(refusal) = validation.refusal() {
+        return Err(refusal);
     }
     let marker = read_marker(&db)?;
     let inventory = read_inventory(bundle)?;

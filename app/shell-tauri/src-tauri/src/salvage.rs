@@ -82,6 +82,12 @@ pub const KIND_TRUNCATED: &str = "file_truncated";
 pub const KIND_UNREADABLE_LOG: &str = "unreadable_log";
 /// A body reads as a document but carries parts this build cannot write out.
 pub const KIND_UNKNOWN_CONTENT: &str = "unknown_content";
+/// A stored text with bytes in it that are not text. The rest of it is written.
+pub const KIND_DAMAGED_TEXT: &str = "damaged_text";
+/// The header names an older version than the tables in the file show.
+pub const KIND_SCHEMA_VERSION: &str = "damaged_schema_version";
+/// A scene, note, matter page or timeline with no stored text.
+pub const KIND_MISSING_DOC: &str = "missing_doc";
 /// One `item` row could not be read.
 pub const KIND_ITEM_ROW: &str = "unreadable_item_row";
 /// One `doc` row could not be read.
@@ -662,8 +668,8 @@ struct Working {
     _dir: tempfile::TempDir,
     db: PathBuf,
     sidecars: Vec<String>,
-    /// A log that is there and could not be copied, with the reason. The newest
-    /// writing may be in it and nowhere else.
+    /// A log that is there and could not be copied or replayed, as the sentence
+    /// the report carries. The newest writing may be in it and nowhere else.
     lost_logs: Vec<String>,
     /// What the header claimed and what the file holds, when the copy's header
     /// had to be distrusted. None on every undamaged file.
@@ -689,14 +695,36 @@ impl Working {
         for suffix in SIDECARS {
             let from = sidecar_path(source, suffix);
             match std::fs::copy(&from, sidecar_path(&db, suffix)) {
-                Ok(_) => sidecars.push(suffix.trim_start_matches('-').to_string()),
+                Ok(_) => {
+                    sidecars.push(suffix.trim_start_matches('-').to_string());
+                    // Asked before SQLite opens the copy, and it would not say.
+                    if suffix == "-wal" {
+                        let found = crate::wal_damage::find(&sidecar_path(&db, suffix))
+                            .unwrap_or_else(|error| Some(error.to_string()));
+                        if let Some(what) = found {
+                            lost_logs.push(format!(
+                                "the log beside this file could not be replayed in full ({}: {what}). \
+                                 This recovery holds what the log still gives; writing saved after \
+                                 that is missing from it. Keep the log, and try a copy of the book \
+                                 and its log made earlier",
+                                from.display()
+                            ));
+                        }
+                    }
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
                     // Half a log is worse than none: SQLite would read it.
                     let _ = std::fs::remove_file(sidecar_path(&db, suffix));
                     // The shared-memory file is an index of the log and holds
                     // no writing. SQLite builds it again.
-                    if suffix != "-shm" { lost_logs.push(format!("{}: {error}", from.display())); }
+                    if suffix != "-shm" { 
+                        lost_logs.push(format!(
+                            "the log beside this file could not be read ({}: {error}). Writing that was saved \
+                             only there is missing from this recovery; make the log readable and run it again",
+                            from.display()
+                        ));
+                    }
                 }
             }
         }
@@ -987,6 +1015,24 @@ fn extract(
 
     let mut losses: Vec<Loss> = Vec::new();
 
+    // THE NUMBER IS ONE FIELD OF THE HEADER AND CAN BE DAMAGED LIKE ANY OTHER.
+    // Every guard below asks it which tables to expect, so a low one would leave
+    // the cast out without a word. Each upgrade adds its tables and its number
+    // in one transaction: a table from a later version than the file names means
+    // the number is wrong, and never that the file is old.
+    let declared = schema_version.unwrap_or(0);
+    let version = declared.max(schema_evidence(&conn));
+    if version > declared {
+        losses.push(Loss {
+            kind: KIND_SCHEMA_VERSION.into(),
+            detail: format!(
+                "this file says it is schema version {declared} and holds tables that arrived \
+                 with version {version}, so that number is damaged; the tables were read anyway"
+            ),
+            item_id: None,
+        });
+    }
+
     // THE TRUNCATION IS REPORTED BEFORE ANY TABLE IS READ, and it is reported
     // even when everything below then succeeds: a file missing its tail is not a
     // complete recovery whatever the b-trees that survived say, and this is the
@@ -1007,10 +1053,7 @@ fn extract(
     for detail in &work.lost_logs {
         losses.push(Loss {
             kind: KIND_UNREADABLE_LOG.into(),
-            detail: format!(
-                "the log beside this file could not be read ({detail}). Writing that was saved \
-                 only there is missing from this recovery; make the log readable and run it again"
-            ),
+            detail: detail.clone(),
             item_id: None,
         });
     }
@@ -1056,11 +1099,12 @@ fn extract(
     };
 
     // ------------------------------------------------------------- docs
+    let mut damaged_bytes: HashMap<String, Vec<u8>> = HashMap::new();
     let (docs, doc_table_ok) = match rowids(&conn, "doc") {
         Ok((ids, mut stopped)) => {
             losses.append(&mut stopped);
             // The same fix, and here what the silence cost was the PROSE.
-            match read_docs(&conn, &ids) {
+            match read_docs(&conn, &ids, &mut damaged_bytes) {
                 Ok((rows, mut bad)) => {
                     losses.append(&mut bad);
                     (rows, true)
@@ -1129,7 +1173,7 @@ fn extract(
     // A file that CLAIMS the version and has lost the table is the other case
     // entirely, and it lands as `table_unreadable` through `walk`. That is the
     // damage this command exists for.
-    let (synopses, _) = if schema_version.unwrap_or(0) >= 6 {
+    let (synopses, _) = if version >= 6 {
         walk(
             &conn,
             "synopsis",
@@ -1147,7 +1191,7 @@ fn extract(
         (Vec::new(), false)
     };
 
-    let (members, members_ok, fields) = if schema_version.unwrap_or(0) >= 7 {
+    let (members, members_ok, fields) = if version >= 7 {
         // THE VERSION CHOOSES THE FIFTH COLUMN, and a `NULL` LITERAL is what a
         // file behind schema 8 gets. Two SELECTs through ONE mapper and one
         // walk: asking a v7 file for `picture_path` makes the prepare fail, and
@@ -1155,9 +1199,9 @@ fn extract(
         // unreadable -- every character sheet in an old project lost, by a check
         // added to recover a photograph. That is the same guard rule one version
         // on, and a test says so.
-        let member_select = if schema_version.unwrap_or(0) >= 14 {
+        let member_select = if version >= 14 {
             "SELECT id, kind, name, summary, picture_path, deleted_at FROM cast_member WHERE rowid = ?1"
-        } else if schema_version.unwrap_or(0) >= 8 {
+        } else if version >= 8 {
             "SELECT id, kind, name, summary, picture_path, NULL FROM cast_member WHERE rowid = ?1"
         } else {
             "SELECT id, kind, name, summary, NULL, NULL FROM cast_member WHERE rowid = ?1"
@@ -1206,7 +1250,7 @@ fn extract(
     // `cast_alias` table, and one guard covering both versions reads it
     // wrongly at this end -- the picture column's own precedent one version
     // on.
-    let (aliases, _) = if schema_version.unwrap_or(0) >= 10 {
+    let (aliases, _) = if version >= 10 {
         walk(
             &conn,
             "cast_alias",
@@ -1229,7 +1273,7 @@ fn extract(
     //
     // v9's table, guarded on its own version for the reason the two above are:
     // a v8 file has no `appearance` table and is not thereby damaged.
-    let (appearances, _) = if schema_version.unwrap_or(0) >= 9 {
+    let (appearances, _) = if version >= 9 {
         walk(
             &conn,
             "appearance",
@@ -1253,7 +1297,7 @@ fn extract(
     // its own: a v3 file has no `comment` table and is not thereby damaged, and
     // one guard covering two versions reads the file between them wrongly at one
     // end.
-    let (comments, _) = if schema_version.unwrap_or(0) >= 4 {
+    let (comments, _) = if version >= 4 {
         walk(
             &conn,
             "comment",
@@ -1280,7 +1324,7 @@ fn extract(
         (Vec::new(), false)
     };
 
-    let (revision_passes, revision_tasks) = if schema_version.unwrap_or(0) >= 13 {
+    let (revision_passes, revision_tasks) = if version >= 13 {
         let (passes, _) = walk(
             &conn, "revision_pass",
             "SELECT id,name,purpose,created_at,updated_at FROM revision_pass WHERE rowid=?1",
@@ -1304,7 +1348,7 @@ fn extract(
     // ------------------------------------------------- the spelling wordlist
     //
     // v5's table, on the same rule again.
-    let (wordlist, _) = if schema_version.unwrap_or(0) >= 5 {
+    let (wordlist, _) = if version >= 5 {
         walk(
             &conn,
             "dict_word",
@@ -1328,7 +1372,7 @@ fn extract(
     // version knows which snapshot it belongs to and nothing else about it: the
     // LABEL is the whole reason a named moment is worth recovering and it lives
     // only here.
-    let (snapshots, snapshots_ok) = if schema_version.unwrap_or(0) >= 2 {
+    let (snapshots, snapshots_ok) = if version >= 2 {
         walk(
             &conn,
             "snapshot",
@@ -1346,7 +1390,7 @@ fn extract(
     } else {
         (Vec::new(), false)
     };
-    let (versions, _) = if schema_version.unwrap_or(0) >= 2 {
+    let (versions, _) = if version >= 2 {
         walk(
             &conn,
             "doc_version",
@@ -1397,6 +1441,33 @@ fn extract(
                 ),
                 item_id: Some(id.clone()),
             });
+        }
+    }
+    // THE OTHER WAY ROUND: a scene with a title and no text. Judged only against
+    // tables that were read, and asked of the live table for the type, which no
+    // recovered row carries.
+    if item_table_ok && doc_table_ok {
+        let stored: HashSet<&str> = docs.iter().map(|(id, _)| id.as_str()).collect();
+        let types: HashMap<String, String> = conn
+            .prepare("SELECT id, type FROM item")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()
+            })
+            .unwrap_or_default();
+        for item in &items {
+            if types.get(&item.id).is_some_and(|kind| store::carries_document(kind))
+                && !stored.contains(item.id.as_str())
+            {
+                losses.push(Loss {
+                    kind: KIND_MISSING_DOC.into(),
+                    detail: format!(
+                        "no text could be read for {:?} ({}); its title and its place in the book \
+                         are recovered, and an earlier snapshot or backup may still hold what it said",
+                        item.title, item.id
+                    ),
+                    item_id: Some(item.id.clone()),
+                });
+            }
         }
     }
     for syn in &synopses {
@@ -1549,7 +1620,7 @@ fn extract(
     // not there answers the fetch with `QueryReturnedNoRows` and the writer
     // prints the same line either way. A guard nothing can reach is worse than
     // none, because a reader credits it.
-    if schema_version.unwrap_or(0) >= 2 {
+    if version >= 2 {
         match missing_blobs(&conn) {
             Ok(mut found) => losses.append(&mut found),
             Err(e) => losses.push(Loss {
@@ -1632,10 +1703,20 @@ fn extract(
                         .map_err(|e| e.to_string())?;
                 }
                 let unknown = unknown_parts(body);
-                if !unknown.is_empty() {
+                let damaged = damaged_bytes.get(id);
+                let raw = if unknown.is_empty() && damaged.is_none() { String::new() } else {
                     let raw = names.pick(id, RAW_EXT);
-                    std::fs::write(out_dir.join(DOCUMENTS_DIR).join(&raw), body)
-                        .map_err(|e| e.to_string())?;
+                    std::fs::write(
+                        out_dir.join(DOCUMENTS_DIR).join(&raw),
+                        damaged.map_or(body.as_bytes(), Vec::as_slice),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    raw
+                };
+                if damaged.is_some() {
+                    losses.push(damaged_text_loss(&format!("the text of {id}"), id, &format!("{DOCUMENTS_DIR}/{raw}")));
+                }
+                if !unknown.is_empty() {
                     losses.push(Loss {
                         kind: KIND_UNKNOWN_CONTENT.into(),
                         detail: format!(
@@ -1664,8 +1745,11 @@ fn extract(
             None => {
                 let file = names.pick(id, RAW_EXT);
                 renamed.insert(id.clone(), file.clone());
-                std::fs::write(out_dir.join(DOCUMENTS_DIR).join(&file), body)
-                    .map_err(|e| e.to_string())?;
+                std::fs::write(
+                    out_dir.join(DOCUMENTS_DIR).join(&file),
+                    damaged_bytes.get(id).map_or(body.as_bytes(), Vec::as_slice),
+                )
+                .map_err(|e| e.to_string())?;
                 // A TIMELINE'S BODY IS NEVER "NOT A DOCUMENT THIS BUILD CAN
                 // READ" -- MAJOR review finding, item 9, `validate`'s own
                 // reason: by design it is not a document at all, so it
@@ -1674,7 +1758,10 @@ fn extract(
                 // own doc comment ties its length to the `words` undercount
                 // -- a timeline was never going to be counted as words in
                 // the first place, so it is not an undercount to report.
-                if timeline_ids.contains(id) {
+                if timeline_ids.contains(id) && reads_as_timeline(body) {
+                    if damaged_bytes.contains_key(id) {
+                        losses.push(damaged_text_loss(&format!("the timeline {id}"), id, &format!("{DOCUMENTS_DIR}/{file}")));
+                    }
                     continue;
                 }
                 raw_bodies.push(id.clone());
@@ -1801,7 +1888,7 @@ fn extract(
     // fall out of step with the first.
     let meta = read_meta(&conn, &mut losses);
     let design = meta.as_ref().map(RecoveredDesign::from_meta);
-    let review_present = schema_version.unwrap_or(0) >= 17
+    let review_present = version >= 17
         || match crate::review_validation::has_review_tables(&conn) {
             Ok(present) => present,
             Err(error) => {
@@ -1813,12 +1900,11 @@ fn extract(
                 true
             }
         };
-    if review_present && schema_version.unwrap_or(0) < 17 {
+    if review_present && declared < 17 {
         losses.push(Loss {
             kind: crate::review_validation::INVALID.into(),
             detail: format!(
-                "review tables exist below schema version 17 (found version {})",
-                schema_version.unwrap_or(0)
+                "review tables exist below schema version 17 (found version {declared})"
             ),
             item_id: None,
         });
@@ -1827,11 +1913,11 @@ fn extract(
         let (file, counts) = crate::review_salvage::recover(&conn, out_dir, &mut losses)?;
         (Some(file), counts)
     } else { (None, crate::review_validation::Counts::default()) };
-    let analytics_file = if schema_version.unwrap_or(0) >= 15 {
+    let analytics_file = if version >= 15 {
         Some(analytics_salvage::recover(&conn, out_dir, &mut losses)?)
     } else { None };
     let (research_resources_recovered, knowledge_links_recovered, research_originals_recovered,
-        knowledge_file, research_dir) = if schema_version.unwrap_or(0) >= 16 {
+        knowledge_file, research_dir) = if version >= 16 {
         write_knowledge(&conn, source, out_dir, &items, item_table_ok, &members, members_ok, &mut losses)?
     } else { (0, 0, 0, None, None) };
     // READ THROUGH THE RAW CONNECTION, `project_name`'s rule: a file damaged
@@ -1909,12 +1995,23 @@ fn extract(
     Ok(out)
 }
 
+fn damaged_text_loss(what: &str, item_id: &str, raw: &str) -> Loss {
+    Loss {
+        kind: KIND_DAMAGED_TEXT.into(),
+        detail: format!(
+            "{what} holds bytes that are not text; each was replaced with a mark in what was \
+             written, and the stored bytes are in {raw}"
+        ),
+        item_id: Some(item_id.to_string()),
+    }
+}
+
 fn loss_report(losses: &[Loss], strings: crate::strings::Strings) -> String {
     let mut report = format!("{}\n\n{}\n", strings.t("salvage.loss-report.heading"), strings.t("salvage.loss-report.detail"));
     if losses.is_empty() { report.push_str(&format!("\n{}\n", strings.t("salvage.loss-report.none"))); }
     for (index, loss) in losses.iter().enumerate() {
         let key = match loss.kind.as_str() {
-            "corrupt_figure_original" | "unreadable_figure_directory" | "document_structure_flattened" | "missing_figure_original" | "unreadable_figure_registry" | "unregistered_figure_original" | "enumeration_stopped" | "file_truncated" | "missing_blob" | "missing_cover" | "missing_picture" | "orphan_appearance" | "orphan_cast_alias" | "orphan_cast_field" | "orphan_comment" | "orphan_doc" | "orphan_item" | "orphan_synopsis" | "orphan_version" | "structure" | "table_unreadable" | "unreadable_appearance_row" | "unreadable_blob_row" | "unreadable_body" | "unreadable_log" | "unknown_content" | "unreadable_cast_alias_row" | "unreadable_cast_field_row" | "unreadable_cast_member_row" | "unreadable_comment_row" | "unreadable_cover" | "unreadable_design_row" | "unreadable_doc_row" | "unreadable_item_row" | "unreadable_meta_row" | "unreadable_picture" | "unreadable_revision_pass_row" | "unreadable_revision_task_row" | "unreadable_snapshot_row" | "unreadable_synopsis_row" | "unreadable_version_body" | "unreadable_version_row" | "unreadable_wordlist_row" | "unreadable_analytics_row" | "unreadable_research_row" | "unreadable_knowledge_link_row" | "missing_research_original" | "corrupt_research_original" | "orphan_research_original" | "orphan_knowledge_link" | "invalid_review_record" | "unreadable_review_record" => format!("salvage.loss.{}", loss.kind),
+            "corrupt_figure_original" | "unreadable_figure_directory" | "document_structure_flattened" | "missing_figure_original" | "unreadable_figure_registry" | "unregistered_figure_original" | "enumeration_stopped" | "file_truncated" | "missing_blob" | "missing_cover" | "missing_picture" | "orphan_appearance" | "orphan_cast_alias" | "orphan_cast_field" | "orphan_comment" | "orphan_doc" | "orphan_item" | "orphan_synopsis" | "orphan_version" | "structure" | "table_unreadable" | "unreadable_appearance_row" | "unreadable_blob_row" | "unreadable_body" | "unreadable_log" | "unknown_content" | "damaged_text" | "damaged_schema_version" | "missing_doc" | "unreadable_cast_alias_row" | "unreadable_cast_field_row" | "unreadable_cast_member_row" | "unreadable_comment_row" | "unreadable_cover" | "unreadable_design_row" | "unreadable_doc_row" | "unreadable_item_row" | "unreadable_meta_row" | "unreadable_picture" | "unreadable_revision_pass_row" | "unreadable_revision_task_row" | "unreadable_snapshot_row" | "unreadable_synopsis_row" | "unreadable_version_body" | "unreadable_version_row" | "unreadable_wordlist_row" | "unreadable_analytics_row" | "unreadable_research_row" | "unreadable_knowledge_link_row" | "missing_research_original" | "corrupt_research_original" | "orphan_research_original" | "orphan_knowledge_link" | "invalid_review_record" | "unreadable_review_record" => format!("salvage.loss.{}", loss.kind),
             _ => "salvage.loss.unknown".into(),
         };
         report.push_str(&format!("\n{}. {} [{}; {}]\n", index + 1, strings.t(&key), loss.kind, serde_json::to_string(&loss.item_id).expect("optional string serializes")));
@@ -2277,7 +2374,7 @@ fn write_snapshots(
             };
             let body = match blob.as_mut() {
                 None => None,
-                Some(stmt) => match stmt.query_row([&v.blob_key], |r| r.get::<_, String>(0)) {
+                Some(stmt) => match stmt.query_row([&v.blob_key], |r| stored_text(r, 0)) {
                     Ok(body) => Some(body),
                     // THE ABSENT BLOB IS `missing_blobs`' FINDING AND GETS NO
                     // SECOND ONE HERE. That check has already walked exactly
@@ -2302,7 +2399,7 @@ fn write_snapshots(
                     }
                 },
             };
-            let Some(body) = body else {
+            let Some((body, damaged)) = body else {
                 text.push_str(&format!(
                     "{label} {}\n",
                     strings.t("salvage.snapshots.not_stored")
@@ -2333,10 +2430,20 @@ fn write_snapshots(
                         text.push_str(&format!("{label} {SNAPSHOTS_DIR}/{sid}/{raw}\n"));
                     }
                     let unknown = unknown_parts(&body);
-                    if !unknown.is_empty() {
+                    let raw = if unknown.is_empty() && damaged.is_none() { String::new() } else {
                         let raw = names.pick(&v.item_id, RAW_EXT);
-                        std::fs::write(into.join(&raw), &body).map_err(|e| e.to_string())?;
+                        std::fs::write(into.join(&raw), damaged.as_deref().unwrap_or(body.as_bytes()))
+                            .map_err(|e| e.to_string())?;
                         text.push_str(&format!("{label} {SNAPSHOTS_DIR}/{sid}/{raw}\n"));
+                        raw
+                    };
+                    if damaged.is_some() {
+                        losses.push(damaged_text_loss(
+                            &format!("version {} of {}", v.id, v.item_id), &v.item_id,
+                            &format!("{SNAPSHOTS_DIR}/{sid}/{raw}"),
+                        ));
+                    }
+                    if !unknown.is_empty() {
                         losses.push(Loss {
                             kind: KIND_UNKNOWN_CONTENT.into(),
                             detail: format!(
@@ -2351,7 +2458,15 @@ fn write_snapshots(
                 }
                 None => {
                     let file = names.pick(&v.item_id, RAW_EXT);
-                    std::fs::write(into.join(&file), &body).map_err(|e| e.to_string())?;
+                    std::fs::write(into.join(&file), damaged.as_deref().unwrap_or(body.as_bytes()))
+                        .map_err(|e| e.to_string())?;
+                    // A timeline is kept as it is stored, like the one in the
+                    // book. The body says so itself: its outline row can be gone.
+                    if damaged.is_none() && reads_as_timeline(&body) {
+                        text.push_str(&format!("{label} {SNAPSHOTS_DIR}/{sid}/{file}\n"));
+                        recovered += 1;
+                        continue;
+                    }
                     text.push_str(&format!(
                         "{label} {SNAPSHOTS_DIR}/{sid}/{file} (not a document this build can read)\n"
                     ));
@@ -3211,7 +3326,14 @@ fn read_items(conn: &rusqlite::Connection, ids: &[i64]) -> Result<Rows<Recovered
 }
 
 /// Err is a prepare that failed -- see `read_items`.
-fn read_docs(conn: &rusqlite::Connection, ids: &[i64]) -> Result<Rows<(String, String)>, String> {
+///
+/// A body that is not valid text comes back with its bad bytes replaced, so the
+/// rest of the scene can still be read, and its own bytes go into `damaged`.
+fn read_docs(
+    conn: &rusqlite::Connection,
+    ids: &[i64],
+    damaged: &mut HashMap<String, Vec<u8>>,
+) -> Result<Rows<(String, String)>, String> {
     let mut out = Vec::new();
     let mut losses = Vec::new();
     let mut stmt = conn
@@ -3219,10 +3341,15 @@ fn read_docs(conn: &rusqlite::Connection, ids: &[i64]) -> Result<Rows<(String, S
         .map_err(|e| e.to_string())?;
     for rowid in ids {
         let row = stmt.query_row([rowid], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            Ok((r.get::<_, String>(0)?, stored_text(r, 1)?))
         });
         match row {
-            Ok(pair) => out.push(pair),
+            Ok((id, (body, bytes))) => {
+                if let Some(bytes) = bytes {
+                    damaged.insert(id.clone(), bytes);
+                }
+                out.push((id, body));
+            }
             Err(e) => losses.push(Loss {
                 kind: KIND_DOC_ROW.into(),
                 detail: format!(
@@ -3235,6 +3362,57 @@ fn read_docs(conn: &rusqlite::Connection, ids: &[i64]) -> Result<Rows<(String, S
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok((out, losses))
+}
+
+/// A text column as text, and its own bytes when they are not valid text.
+fn stored_text(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<(String, Option<Vec<u8>>)> {
+    match row.get_ref(column)? {
+        rusqlite::types::ValueRef::Text(bytes) => Ok(match std::str::from_utf8(bytes) {
+            Ok(text) => (text.to_string(), None),
+            Err(_) => (String::from_utf8_lossy(bytes).into_owned(), Some(bytes.to_vec())),
+        }),
+        _ => Ok((row.get(column)?, None)),
+    }
+}
+
+/// The version the tables in this file show it reached, from the last table or
+/// column each upgrade this build knows added. 0 when none is there.
+fn schema_evidence(conn: &rusqlite::Connection) -> i64 {
+    [
+        (2, "doc_version", ""),
+        (4, "comment", ""),
+        (5, "dict_word", ""),
+        (6, "synopsis", ""),
+        (7, "cast_member", ""),
+        (8, "cast_member", "picture_path"),
+        (9, "appearance", ""),
+        (10, "cast_alias", ""),
+        (13, "revision_pass", ""),
+        (14, "cast_member", "deleted_at"),
+        (15, "analytics_session", ""),
+        (16, "research_resource", ""),
+        (17, "review_hunk", ""),
+    ]
+    .into_iter()
+    .filter(|(_, table, column)| {
+        let shape = conn
+            .prepare("SELECT name FROM pragma_table_info(?1)")
+            .and_then(|mut stmt| {
+                stmt.query_map([table], |r| r.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap_or_default();
+        !shape.is_empty() && (column.is_empty() || shape.iter().any(|name| name == column))
+    })
+    .map(|(version, _, _)| version)
+    .max()
+    .unwrap_or(0)
+}
+
+/// A timeline is stored as its own kind of document and never as prose.
+fn reads_as_timeline(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body)
+        .is_ok_and(|value| value.get("kind").and_then(serde_json::Value::as_str) == Some(store::TIMELINE_TYPE))
 }
 
 /// Every version whose blob is not stored: one `Loss` each.
@@ -3726,6 +3904,138 @@ pub(crate) mod tests {
         let raw = format!("{SNAPSHOTS_DIR}/{snapshot}/{}.{RAW_EXT}", ids[0]);
         assert_eq!(read(&out.join(&raw)), damaged);
         assert!(read(&out.join(SNAPSHOTS_NAME)).contains(&raw));
+    }
+
+    #[test]
+    fn a_body_with_a_damaged_byte_keeps_its_words_and_its_own_bytes() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        let ids = fixture(&db);
+        let mut bytes = body("words before and after").into_bytes();
+        let at = bytes.windows(3).position(|w| w == b"and").unwrap();
+        bytes[at] = 0xff;
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let set = |bytes: &[u8]| {
+            conn.execute("UPDATE doc SET body = CAST(?1 AS TEXT) WHERE item_id = ?2", rusqlite::params![bytes, ids[0]])
+                .unwrap();
+        };
+        set(&bytes);
+        conn.execute_batch(&format!(
+            "INSERT INTO snapshot (id, label, created_at) VALUES (1, 'before', 0);
+             INSERT INTO blob (key, body) SELECT 'k1', body FROM doc WHERE item_id = '{0}';
+             INSERT INTO doc_version (item_id, blob_key, words, created_at, snapshot_id)
+               VALUES ('{0}', 'k1', 4, 0, 1);",
+            ids[0]
+        ))
+        .unwrap();
+        let out = dir.path().join("out");
+        let v = salvage(&db, &out).unwrap();
+        assert_eq!(kinds(&v), [KIND_DAMAGED_TEXT, KIND_DAMAGED_TEXT]);
+        assert!(v.losses.iter().all(|loss| loss.item_id.as_deref() == Some(ids[0].as_str())));
+        for folder in [out.join(DOCUMENTS_DIR), out.join(SNAPSHOTS_DIR).join("1")] {
+            assert!(read(&folder.join(format!("{}.md", ids[0]))).contains("words before \u{fffd}nd after"));
+            assert_eq!(std::fs::read(folder.join(format!("{}.{RAW_EXT}", ids[0]))).unwrap(), bytes);
+        }
+        assert!(read(&out.join(MANUSCRIPT_NAME)).contains("words before"));
+
+        // Not a document at all, and not text either.
+        set(b"\xffnothing");
+        let out = dir.path().join("again");
+        let v = salvage(&db, &out).unwrap();
+        assert!(kinds(&v).contains(&KIND_UNREADABLE_BODY), "{:?}", v.losses);
+        assert_eq!(std::fs::read(out.join(DOCUMENTS_DIR).join(format!("{}.{RAW_EXT}", ids[0]))).unwrap(), b"\xffnothing");
+    }
+
+    #[test]
+    fn a_damaged_schema_version_hides_nothing() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        fixture_with_everything(&db);
+        let whole = salvage(&db, &dir.path().join("whole")).unwrap();
+        assert!(whole.complete && whole.cast_members_recovered > 0);
+        damage(&db, "PRAGMA user_version = 1;");
+        let out = dir.path().join("out");
+        let v = salvage(&db, &out).unwrap();
+        assert_eq!(v.schema_version, Some(1));
+        assert!(kinds(&v).contains(&KIND_SCHEMA_VERSION), "{:?}", v.losses);
+        assert_eq!(
+            (v.synopses_recovered, v.cast_members_recovered, v.cast_fields_recovered),
+            (whole.synopses_recovered, whole.cast_members_recovered, whole.cast_fields_recovered)
+        );
+        assert_eq!(read(&out.join(CAST_NAME)), read(&dir.path().join("whole").join(CAST_NAME)));
+        assert!(v.manuscript.is_some(), "{:?}", v.manuscript_omitted);
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_replayed_is_reported_as_a_loss() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        let store = Store::open(&db).unwrap();
+        let s = store.item_create(None, "scene", "Arrival").unwrap();
+        store
+            .flush(&[FlushEntry { item_id: s.id, body: body("newer"), base_rev: 1, comments: None }])
+            .unwrap();
+        // Copied while the store is open: closing it empties the log.
+        let copy = dir.path().join("copy.db");
+        std::fs::copy(&db, &copy).unwrap();
+        let mut log = std::fs::read(sidecar_path(&db, "-wal")).unwrap();
+        std::fs::write(sidecar_path(&copy, "-wal"), &log).unwrap();
+        let healthy = salvage(&copy, &dir.path().join("healthy")).unwrap();
+        assert!(healthy.complete, "{:?}", healthy.losses);
+        // The last save: everything before it is still replayed.
+        let end = log.len() - 9;
+        log[end] ^= 1;
+        std::fs::write(sidecar_path(&copy, "-wal"), &log).unwrap();
+        let v = salvage(&copy, &dir.path().join("out")).unwrap();
+        assert_eq!(kinds(&v), [KIND_UNREADABLE_LOG]);
+        assert!(v.losses[0].detail.contains("could not be replayed in full"), "{}", v.losses[0].detail);
+        assert!(!v.complete);
+    }
+
+    #[test]
+    fn an_outline_row_without_its_text_is_named() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        let ids = fixture(&db);
+        damage(&db, &format!("DELETE FROM doc WHERE item_id = '{}'", ids[1]));
+        let v = salvage(&db, &dir.path().join("out")).unwrap();
+        assert_eq!(kinds(&v), [KIND_MISSING_DOC]);
+        assert_eq!(v.losses[0].item_id.as_deref(), Some(ids[1].as_str()));
+        let found = crate::validation::validate(&db).unwrap();
+        assert!(!found.ok);
+        assert_eq!(found.findings[0].kind, crate::validation::KIND_MISSING_DOC);
+        assert!(found.refusal().unwrap().contains(&ids[1]));
+    }
+
+    #[test]
+    fn a_timeline_in_a_snapshot_is_kept_and_is_not_damage() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        fixture(&db);
+        let timeline = Store::open(&db).unwrap().item_create(None, "timeline", "Timeline").unwrap().id;
+        let snapshot = with_snapshot(&db, "before");
+        // Its outline row can be gone by the time somebody needs the snapshot.
+        for (gone, kinds_expected) in [(false, vec![]), (true, vec![KIND_ORPHAN_DOC])] {
+            if gone {
+                damage(&db, &format!("DELETE FROM item WHERE id = '{timeline}'"));
+            }
+            let out = dir.path().join(format!("out-{gone}"));
+            let v = salvage(&db, &out).unwrap();
+            assert!(!kinds(&v).contains(&KIND_UNREADABLE_VERSION_BODY), "{:?}", v.losses);
+            assert!(kinds_expected.iter().all(|kind| kinds(&v).contains(kind)), "{:?}", v.losses);
+            assert_eq!(v.complete, !gone, "{:?}", v.losses);
+            let raw = format!("{SNAPSHOTS_DIR}/{snapshot}/{timeline}.{RAW_EXT}");
+            assert_eq!(read(&out.join(&raw)), crate::store::EMPTY_TIMELINE_BODY);
+            assert!(read(&out.join(SNAPSHOTS_NAME)).contains(&raw));
+        }
+
+        // A timeline that is no longer one is still damage, in both places.
+        let db = dir.path().join("damaged.db");
+        let timeline = Store::open(&db).unwrap().item_create(None, "timeline", "Timeline").unwrap().id;
+        damage(&db, &format!("UPDATE doc SET body = '{{' WHERE item_id = '{timeline}'"));
+        with_snapshot(&db, "after");
+        let v = salvage(&db, &dir.path().join("out")).unwrap();
+        assert_eq!(kinds(&v), [KIND_UNREADABLE_BODY, KIND_UNREADABLE_VERSION_BODY]);
     }
 
     // ------------------------------------------------- the truncated file

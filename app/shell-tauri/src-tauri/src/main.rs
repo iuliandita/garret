@@ -88,6 +88,7 @@ mod salvage;
 mod store;
 mod strings;
 mod validation;
+mod wal_damage;
 #[cfg(test)]
 mod mobile;
 #[cfg(test)]
