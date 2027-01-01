@@ -432,6 +432,13 @@ pub struct TocEntry {
     pub level: usize,
 }
 
+impl TocEntry {
+    /// Whether a printed contents lists this. An untitled scene would leave an
+    /// empty line, and an EPUB reader refuses a link without words. Markdown
+    /// keeps every entry, because import compares the list with the headings.
+    pub fn is_printed(&self) -> bool { !self.title.trim().is_empty() }
+}
+
 #[derive(Default)]
 pub struct Publication {
     pub author: Option<String>,

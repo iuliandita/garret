@@ -739,16 +739,13 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     // empty list.
     let nav_heading = if epub.book.single_scene { String::new() }
         else { format!("<h1>{}</h1>\n", xml_escape(epub.book.contents_title)) };
-    // Readers refuse a contents entry without words.
-    let untitled = crate::strings::Strings::new(crate::strings::locale_for(epub.language)).t("book.untitled");
-    let label = |title: &str| xml_escape(if title.trim().is_empty() { &untitled } else { title });
     let mut nav = format!(
         "<nav epub:type=\"toc\" id=\"toc\">{nav_heading}<ol>\n<li><a href=\"{TITLE_HREF}\">{}</a>",
-        label(epub.book.name),
+        xml_escape(epub.book.name),
     );
     let item_order: HashMap<_, _> = epub.book.front.iter().chain(epub.book.chapters).chain(epub.book.back)
         .enumerate().map(|(index, row)| (row.0.as_str(), index)).collect();
-    let mut navigation: Vec<_> = contents.iter().map(|entry| (
+    let mut navigation: Vec<_> = contents.iter().filter(|entry| entry.is_printed()).map(|entry| (
         item_order[entry.id.as_str()], 0, entry.level, entry.title.clone(),
         targets.get(&entry.id).cloned().unwrap_or_else(|| TITLE_HREF.to_string()),
     )).collect();
@@ -784,7 +781,7 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         }
         nav.push_str(&format!(
             "<a href=\"{href}\">{}</a>",
-            label(&title)
+            xml_escape(&title)
         ));
     }
     while open > 0 {
@@ -1350,11 +1347,11 @@ mod tests {
     }
 
     #[test]
-    fn an_untitled_scene_has_words_in_the_contents() {
-        let rows = chapters(&[("a", "", 0), ("b", " ", 0)]);
+    fn an_untitled_scene_is_left_out_of_the_contents() {
+        let rows = chapters(&[("a", "", 0), ("b", " ", 1), ("c", "Named", 2)]);
         let archive = render(&input(&plain("My Novel", &rows), &bodies(&[])));
         let nav = named(&archive, &format!("{OEBPS}/{NAV_HREF}"));
-        assert_eq!(nav.matches(">Untitled</a>").count(), 2, "{nav}");
+        assert_eq!(hrefs_of(&nav, "<a "), vec![TITLE_HREF.to_string(), "0001.xhtml#h3".to_string()], "{nav}");
     }
 
     #[test]

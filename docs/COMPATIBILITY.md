@@ -283,6 +283,8 @@ version, stays. Markdown
 exports separate touching bold and italic text with `*` and `_`, and escape a
 colon after a note that opens a line.
 
+The contents of an EPUB, PDF or Word file leaves out scenes without a title.
+
 An EPUB or Word file that would need more than 65,535 parts or 4 GB is refused
 before anything is written. PDF proofs are made on Linux and Windows only; on
 macOS the app says so before asking for a file name. On Windows they need the
@@ -386,7 +388,7 @@ after the selected text and deletes nothing.
 EPUB export includes endnotes, figures, and scene breaks. Notes use book, typed chapter, or collection-story numbering; selected
 stories include only their own notes and verified originals. Figure media uses
 relative hashed names and declared MIME types. Endnotes include reference links,
-backlinks, and contents entries; an untitled scene is listed as "Untitled"; a page-width preference is a reflowable break
+backlinks, and contents entries; a page-width preference is a reflowable break
 hint. Bodies containing new nodes use strict publication validation, refusing
 unsupported content, unresolved figures, missing or changed originals, blank
 alternative text. Direct publication-plan inputs still refuse XML-forbidden
