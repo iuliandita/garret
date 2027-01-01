@@ -126,6 +126,9 @@ export function planSelected(
  *  null only when the document holds nothing Replace could change.
  */
 export function nextMatchAfter(doc: PmNode, query: string, pos: number): MatchRange | null {
-  const matches = locateMatches(doc, query).filter((range) => withinOneBlock(doc, range));
-  return matches.find((m) => m.from >= pos) ?? matches[0] ?? null;
+  // Checked one candidate at a time: resolving a position walks the blocks
+  // before it, which for every match of a long scene takes a second or more.
+  const matches = locateMatches(doc, query);
+  return matches.find((m) => m.from >= pos && withinOneBlock(doc, m))
+    ?? matches.find((m) => withinOneBlock(doc, m)) ?? null;
 }

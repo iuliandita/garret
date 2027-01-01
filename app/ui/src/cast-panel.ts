@@ -1018,6 +1018,9 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       // still have — the recorded `renderImports([])` defect. The controls are
       // disabled so nothing can be written against a list nobody read.
       entries.replaceChildren();
+      // The form is about to close; what it holds beyond the store stays.
+      const shown = members.find((m) => m.id === editing);
+      if (mode === "edit" && (shown === undefined || !sameDraft(readForm(), draftOf(shown)))) stash();
       clearSelection();
       newButton.disabled = true;
       deletedToggle.disabled = true;
@@ -1099,6 +1102,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
           const draft = unsavedDraft(id);
           return draft !== undefined && !sameDraft(draft, form);
         };
+        members = members.map((m) => (m.id === id ? saved : m));
         if (!typedSince()) drafts.delete(id);
         else if (editing === id) stash();
         deps.onDone(t("cast.done.saved", { name: saved.name }));

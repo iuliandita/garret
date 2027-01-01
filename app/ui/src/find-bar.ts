@@ -84,7 +84,7 @@ export interface FindBarDeps {
    *  `spanning` counts matches LEFT ALONE because they cross a paragraph break -
    *  replacing one of those merges the two blocks. Optional for the same
    *  reason. */
-  replaceAll?: (query: string, replacement: string) => { replaced: number; spanning: number };
+  replaceAll?: (query: string, replacement: string) => { replaced: number; spanning: number; unchanged?: number };
   /** Rewrite the term across the WHOLE manuscript, in the host, having first
    *  taken a named snapshot of every document.
    *
@@ -456,10 +456,10 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     const query = liveQuery();
     if (deps.replaceAll === undefined) return;
     if (refuseWithoutQuery(query)) return;
-    const { replaced, spanning } = deps.replaceAll(query, replaceInput.value);
+    const { replaced, spanning, unchanged = 0 } = deps.replaceAll(query, replaceInput.value);
     if (replaced === 0) {
       status.textContent =
-        spanning === 0
+        spanning === 0 && unchanged === 0
           ? t("find.replaced.no-occurrences", { query })
           : replaceReport(0, spanning);
       return;

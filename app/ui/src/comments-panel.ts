@@ -483,7 +483,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     try {
       const made = await deps.create(target.itemId, body, sent.from, sent.to, deps.quoteAt(sent.from, sent.to));
       if (destroyed) return;
-      const reached = target.itemId === deps.activeDocId() ? target.range.current() : null;
+      const reached = target.itemId === deps.activeDocId() ? target.range.reached() : null;
       if (reached !== null) deps.adopt(made.id, sent, reached);
       if (composeTarget === target) setTarget(null);
       if (editing === null && composeField.value === typed) composeField.value = "";
