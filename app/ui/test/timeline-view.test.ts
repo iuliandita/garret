@@ -270,6 +270,20 @@ describe("mountTimeline", () => {
   // CAPTURE-FOUND: "Kellstide 1, year 1 after Kell" ticks overlapped
   // their neighbours at every zoom; with a calendar a tick reads month and
   // day only (the band row names the year) and ticks stand 130px apart.
+  test("zooming out never zooms in once a far event is deleted", () => {
+    const at = (id: string, day: number) => ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m } = mount(baseBody({ events: [at("v1", 0), at("v2", 3_000_000)] }));
+    const fitted = m.view().pxPerUnit;
+    for (let i = 0; i < 2; i++) {
+      const far = container.querySelector<HTMLElement>('[data-event-id="v2"]')!;
+      far.focus(); far.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    }
+    expect(container.querySelectorAll(".tl-event")).toHaveLength(1);
+    container.querySelector<HTMLElement>("#timeline-view")!.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+    expect(m.view().pxPerUnit).toBeCloseTo(fitted, 9);
+    m.destroy();
+  });
+
   test("a long timeline shows every event after Fit, with a bounded number of bands", () => {
     const calendar = { yearLabel: "Year {n}", epochYear: 1, months: [{ name: "Frost", days: 30, season: "Winter" }] };
     const at = (id: string, day: number) => ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
@@ -973,6 +987,20 @@ describe("mountTimeline", () => {
       expect(parsed.events.find((e: { id: string }) => e.id === "v2")).toBeUndefined();
       expect(parsed.events.find((e: { id: string }) => e.id === "v1")).toBeDefined();
       expect(dones).toEqual(["Deletes 1 event with it.", "Deletes 1 event with it."]);
+      m.destroy();
+    });
+
+    test("a branch that changed since the first press is announced again", () => {
+      const { mount: m, dirty, dones } = mount(branchBody());
+      const armed = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".timeline-branch-delete")!;
+      armed().click();
+      container.querySelector<HTMLElement>(".timeline-branch-group .timeline-lane-events")!
+        .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 }));
+      const before = dirty.length;
+      armed().click();
+      expect([dirty.length, dones.at(-1)]).toEqual([before, "Deletes 2 events with it."]);
+      armed().click();
+      expect(JSON.parse(dirty.at(-1)!).branches).toEqual([]);
       m.destroy();
     });
 

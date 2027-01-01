@@ -384,8 +384,8 @@ export function zoomAround(
 }
 
 /** Zooms `view` around `pointerPx` by `factor` repeatedly, stopping the
- *  moment `events` (one dot's group) no longer collapses into a single dot
- *  at `minGapPx`, or at `MAX_PX_PER_UNIT`. Anchored at the DOT's own pixel
+ *  moment `events` (one dot's group) is as separate as any zoom makes it at
+ *  `minGapPx`: events at one moment stay a dot. Anchored at the DOT's own pixel
  *  position, not the viewport centre -- "Enter zooms in around the dot until
  *  they separate" (design section 4, plan item 5), and mutation target 6
  *  ("zooms around the centre instead of the dot"). A group of one event is
@@ -398,10 +398,10 @@ export function zoomToSeparate(
   minGapPx: number,
   factor: number,
 ): TimelineViewState {
+  const most = collapse(events, { ...view, pxPerUnit: MAX_PX_PER_UNIT }, minGapPx).length;
   let v = view;
   for (let i = 0; i < 600; i++) {
-    const items = collapse(events, v, minGapPx);
-    if (items.length >= events.length) break;
+    if (collapse(events, v, minGapPx).length >= most) break;
     if (v.pxPerUnit >= MAX_PX_PER_UNIT) break;
     v = zoomAround(v, factor, pointerPx, v.pxPerUnit);
   }

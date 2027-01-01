@@ -1293,6 +1293,10 @@ pub struct Status {
     /// slice reads it, and the surface that escalates on it (design section 7)
     /// chooses the number beside the thing it renders.
     pub consecutive_failures: u32,
+    /// The verified points listed when this was written. Absent from files
+    /// written by 0.0.12 and earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_points: Option<Vec<String>>,
 }
 
 pub fn next_status(prev: Option<Status>, now_ms: i64, outcome: Result<Point, String>) -> Status {
@@ -1308,6 +1312,7 @@ pub fn next_status(prev: Option<Status>, now_ms: i64, outcome: Result<Point, Str
                 last_verified_ms
             },
             consecutive_failures: 0,
+            known_points: None,
         },
         Err(e) => Status {
             last_attempt_ms: now_ms,
@@ -1315,6 +1320,7 @@ pub fn next_status(prev: Option<Status>, now_ms: i64, outcome: Result<Point, Str
             last_error: Some(e),
             last_verified_ms,
             consecutive_failures: prev.map(|p| p.consecutive_failures).unwrap_or(0) + 1,
+            known_points: None,
         },
     }
 }
@@ -1331,20 +1337,24 @@ pub fn read_status(dir: &Path) -> Option<Status> {
 ///
 /// A point is listed before its attempt is recorded. Stopped in between, the
 /// file still tells of an older failure while a newer verified point exists.
-/// Newer than both recorded times: after a clock correction a later failure
-/// can carry an earlier time than the point before it.
+/// Such a point is one the file does not know. Times cannot tell: after a clock
+/// correction a later failure can carry an earlier time than the point before it.
 fn current_status(dir: &Path, entries: &[Point]) -> Option<Status> {
     let status = read_status(dir)?;
-    let newest = entries.iter().filter(|p| p.verified).filter_map(|p| p.verified_at).max();
+    let unrecorded = |p: &&Point| match (&status.known_points, p.verified_at) {
+        (Some(known), _) => !known.contains(&p.id),
+        (None, Some(at)) => at > status.last_attempt_ms && status.last_verified_ms.is_none_or(|known| at > known),
+        (None, None) => false,
+    };
+    let newest = entries.iter().filter(|p| p.verified).filter(unrecorded).filter_map(|p| p.verified_at).max();
     match newest {
-        Some(at) if !status.last_attempt_ok
-            && at > status.last_attempt_ms
-            && status.last_verified_ms.is_none_or(|known| at > known) => Some(Status {
+        Some(at) if !status.last_attempt_ok => Some(Status {
                 last_attempt_ms: at,
                 last_attempt_ok: true,
                 last_error: None,
                 last_verified_ms: Some(at),
                 consecutive_failures: 0,
+                known_points: None,
             }),
         _ => Some(status),
     }
@@ -1672,7 +1682,8 @@ pub fn attempt_in_dir(
     if let Err(e) = &outcome {
         eprintln!("recovery: {} was not backed up: {e}", path.display());
     }
-    let status = next_status(previous, now_ms, outcome.clone());
+    let mut status = next_status(previous, now_ms, outcome.clone());
+    status.known_points = Some(listed_points(dir).into_iter().filter(|p| p.verified).map(|p| p.id).collect());
     if let Err(e) = write_status(&dir, &status) {
         eprintln!("recovery: cannot record the attempt: {e}");
     }
@@ -4112,6 +4123,7 @@ mod tests {
                 last_error: Some("no space left on device".into()),
                 last_verified_ms: Some(NOW - HOUR),
                 consecutive_failures: 3,
+                known_points: None,
             },
         )
         .unwrap();
@@ -4137,6 +4149,7 @@ mod tests {
             last_error: Some("disk full".into()),
             last_verified_ms: known,
             consecutive_failures: 3,
+            known_points: None,
         };
         let stamped = Point { verified_at: Some(NOW), ..pt(NOW, true) };
         let dir = tempfile::tempdir().unwrap();
@@ -4155,6 +4168,25 @@ mod tests {
         manifest_of(dir.path(), vec![Point { verified: false, database_verified: true, ..stamped }]);
         write_status(dir.path(), &failed(NOW - HOUR, None)).unwrap();
         assert!(!describe_dir(dir.path(), "my-book").status.unwrap().last_attempt_ok);
+    }
+
+    #[test]
+    fn a_failure_after_the_clock_went_back_stays_a_failure() {
+        let at = |ms: i64| Point { verified_at: Some(ms), ..pt(ms, true) };
+        let dir = tempfile::tempdir().unwrap();
+        let fail = |ms: i64| attempt_in_dir(Path::new("book.db"), "Book", "my-book", dir.path(), ms, |_, _, _, _, _| Err("disk full".into())).unwrap_err();
+        let status = || describe_dir(dir.path(), "my-book").status.unwrap();
+        // The point taken last carries the earlier time, and the failure after
+        // it one in between.
+        manifest_of(dir.path(), vec![at(NOW), at(NOW - DAY)]);
+        fail(NOW - HOUR);
+        assert!(!status().last_attempt_ok);
+        // A point listed since then, whatever its time, ends it.
+        manifest_of(dir.path(), vec![at(NOW), at(NOW - HOUR - 1), at(NOW - DAY)]);
+        assert!(status().last_attempt_ok);
+        assert_eq!(status().last_verified_ms, Some(NOW - HOUR - 1));
+        fail(NOW - 2);
+        assert_eq!((status().last_attempt_ok, status().consecutive_failures), (false, 1));
     }
 
     #[test]

@@ -33,6 +33,9 @@ export interface SessionDeps {
   /** An endnote or figure the writer has open but not finished. It commits into
    *  whatever document the editor then holds, so no switch may pass it. */
   draftOpen?(): boolean;
+  /** A comment on its way to the store, or null. Its passage is only known in
+   *  the document it was written in, so a switch waits for it. */
+  commentSaving?(): Promise<void> | null;
   /** True for an item this session must hand to `onTimelineDoc` rather than
    *  `editor.replaceDoc`. Absent (or answering false for every id)
    *  reproduces the earlier behaviour exactly: every switch is a prose
@@ -71,6 +74,13 @@ export function createSession(deps: SessionDeps): Session {
   const { editor, flusher, loadDoc } = deps;
   let docId = deps.docId;
   let switching = false;
+  const saveOutgoing = async (): Promise<void> => {
+    do {
+      const comment = deps.commentSaving?.() ?? null;
+      if (comment !== null) await comment;
+      await flusher.drain();
+    } while ((deps.commentSaving?.() ?? null) !== null);
+  };
 
   return {
     activeDocId: () => docId,
@@ -90,7 +100,7 @@ export function createSession(deps: SessionDeps): Session {
       try {
         // 1. The outgoing document reaches the store before anything else
         //    happens, so the load below reads an authoritative copy.
-        await flusher.drain();
+        await saveOutgoing();
         // 2. Autosave is broken and the failure banner is already up.
         if (flusher.failed()) {
           return { kind: "failed", reason: t("session.save-refused") };
@@ -113,7 +123,7 @@ export function createSession(deps: SessionDeps): Session {
         const json = timeline ? null : (JSON.parse(doc.body) as PmNodeJson);
         // Loading yields while the outgoing editor remains writable. Its last
         // body and live comment positions must land before that editor goes.
-        await flusher.drain();
+        await saveOutgoing();
         if (flusher.failed()) {
           return { kind: "failed", reason: t("session.late-save-refused") };
         }

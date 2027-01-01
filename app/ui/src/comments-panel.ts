@@ -155,6 +155,8 @@ export interface CommentsPanel {
   documentChanged(): void;
   /** Whether the note field holds typing the store has not taken. */
   hasUnsaved(): boolean;
+  /** The comment on its way to the store, or null. */
+  saving(): Promise<void> | null;
   destroy(): void;
 }
 
@@ -262,7 +264,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
    *  THE SCENE IS PART OF IT, and the range follows the prose: positions alone
    *  mean other words after an edit and another passage in another scene. */
   interface Target { itemId: string; range: TrackedRange } let composeTarget: Target | null = null;
-  let submitting = false;
+  let submitting: Promise<void> | null = null;
   /** The passage of the note on its way to the store. It is followed until the
    *  note has landed, also when the writer starts another one. */
   let sending: Target | null = null;
@@ -441,16 +443,13 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     paintCompose();
   }
 
-  async function submit(): Promise<void> {
-    if (submitting) return;
-    submitting = true;
+  function submit(): void {
+    if (submitting !== null) return;
     composeAdd.disabled = true;
-    try {
-      await send();
-    } finally {
-      submitting = false;
+    submitting = send().finally(() => {
+      submitting = null;
       composeAdd.disabled = false;
-    }
+    });
   }
 
   async function send(): Promise<void> {
@@ -639,7 +638,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
 
   list.addEventListener("click", onListClick);
   showResolved.addEventListener("click", onToggleResolvedVisible);
-  composeAdd.addEventListener("click", () => void submit());
+  composeAdd.addEventListener("click", submit);
   composeCancel.addEventListener("click", cancelEdit);
 
   // Close, Escape and a click elsewhere (the shell's).
@@ -692,6 +691,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       return !panel.hidden;
     },
     hasUnsaved,
+    saving: () => submitting,
     destroy(): void {
       destroyed = true;
       setTarget(null);

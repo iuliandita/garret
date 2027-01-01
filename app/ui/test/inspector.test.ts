@@ -111,13 +111,16 @@ describe("the inspector", () => {
   test("a panel holding work refuses: the newcomer stands down and the holder asks", async () => {
     let refuse = true;
     const a = rig("a", () => !refuse);
-    const b = rig("b");
+    let replaced = 0;
+    const b = rig("b", () => { replaced += 1; b.panel.hidden = true; return true; });
     open(a);
     await waitFor("panel a to become the open inspector", () => openInspector() === a.panel);
     open(b);
     await waitFor("both panels to close after replacement is refused", () => Boolean(b.panel.hidden && a.panel.hidden));
     expect(b.panel.hidden).toBe(true);
     expect(a.panel.hidden).toBe(true);
+    // The newcomer gave way as for any other panel, so it keeps what it holds.
+    expect([b.closes, replaced]).toEqual([0, 1]);
     // The holder's close is its leave question; this one simply closes.
     expect(a.closes).toBe(1);
     refuse = false;

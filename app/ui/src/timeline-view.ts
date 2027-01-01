@@ -312,6 +312,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   let zoomSamples: number[] = [];
   let armedDeleteId: string | null = null;
   let armedBranchDeleteId: string | null = null;
+  /** The events that press announced. */
+  let armedBranchEvents = "";
   let rafScheduled = false;
   let pendingZoomStart: number | null = null;
   let pointerStillTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1146,8 +1148,10 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   function deleteBranch(branchId: string): void {
     if (!formSettled() || timeline === null) return;
     const orphans = timeline.events.filter((e) => e.branch === branchId);
-    if (armedBranchDeleteId !== branchId) {
+    const going = orphans.map((e) => e.id).sort().join();
+    if (armedBranchDeleteId !== branchId || armedBranchEvents !== going) {
       armedBranchDeleteId = branchId;
+      armedBranchEvents = going;
       // ANNOUNCED ON ARMING TOO (review, MINOR): the armed label is the
       // bare "Delete for good?", which never told the writer how many
       // events would go with it before they had to agree -- only the
@@ -1511,7 +1515,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   function zoom(factor: number, pointerPx: number): void {
     if (timeline === null) return;
     const fitted = fitView(timeline.events, widthPx(), EVENT_MAX_WIDTH_PX).pxPerUnit;
-    view = zoomAround(view, factor, pointerPx, Math.min(MIN_PX_PER_UNIT, fitted));
+    // Deleting a far event can leave the view below what now fits.
+    view = zoomAround(view, factor, pointerPx, Math.min(MIN_PX_PER_UNIT, fitted, view.pxPerUnit));
     scheduleRepaint(true);
   }
 

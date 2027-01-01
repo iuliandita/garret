@@ -249,8 +249,10 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     const send = (): Promise<void> => deps.write(row.id, chosen);
     const run = (writing === null ? send() : writing.then(send))
       .then(() => {
-        if (destroyed || mine !== generation) return;
-        kept = chosen.join();
+        if (destroyed) return;
+        // Also when a later save is waiting: that one may fail.
+        if (editing === row) kept = chosen.join();
+        if (mine !== generation) return;
         // Ticked while it was being saved: still there for the next Save.
         if (ticked().join() === chosen.join()) close();
         deps.onDone(

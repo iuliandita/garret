@@ -636,6 +636,14 @@ describe("zoomToSeparate", () => {
     expect(items.length).toBe(2);
   });
 
+  test("stops once only events at one moment share a dot", () => {
+    const events = [event({ id: "v1", at: 100 }), event({ id: "v2", at: 100 }), event({ id: "v3", at: 101 })];
+    const v0 = view(1);
+    const result = zoomToSeparate(v0, events, unitToPx(100.5, v0), 24, 1.15);
+    expect(collapse(events, result, 24)).toHaveLength(2);
+    expect(result.pxPerUnit).toBeLessThan(24 * 1.15);
+  });
+
   test("a single-event group is never a dot and needs no zoom", () => {
     const events = [event({ id: "v1", at: 100 })];
     const v0 = view(1);

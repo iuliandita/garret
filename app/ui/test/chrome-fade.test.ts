@@ -80,6 +80,15 @@ test("the outline shortcut brings the chrome back, other shortcuts do not", () =
   chord("o"); expect(r.hidden()).toBe(false);
 });
 
+test("Find and Go to bring back the header they open from", () => {
+  const r = rig();
+  for (const init of [{ key: "f", ctrlKey: true }, { key: "P", metaKey: true }]) {
+    r.fade.onType(); r.fire(); expect(r.hidden()).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { ...init, altKey: true, bubbles: true })); expect(r.hidden()).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true })); expect(r.hidden()).toBe(false);
+  }
+});
+
 describe("hiding", () => {
   test("mounting with focus mode on hides without typing or a timer", () => {
     const r = rig("paragraph", false);

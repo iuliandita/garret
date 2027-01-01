@@ -1004,7 +1004,7 @@ export const EN = {
   "help.indent": "Change an item's depth (while the outline has focus)",
   "help.delete": "Move the selected item to the Trash",
   "help.context-menu":
-    "Open the context menu for the selected item (a scene or note also offers Synopsis and Who appears here)",
+    "Open the context menu for the selected item (a scene or note also offers Synopsis and, except in nonfiction books, Who appears here)",
   "help.rename": "Commit a rename",
   "help.outline-undo": "Undo or redo the last change to the outline (while the outline has focus)",
   "help.menu.file": "File menu",
@@ -1315,7 +1315,7 @@ export const EN = {
   // NOT AN EMPTY LIST OF CHECKBOXES. Tagging is impossible before there is
   // anybody to tag, and a blank panel would read as a surface that failed to
   // paint -- the recorded `renderProjects` defect. It names the route out.
-  "appears.empty-cast": "This book has nobody in it yet. Add a character, a place or a point of interest under Outline \u203a Cast\u2026 and they can appear here.",
+  "appears.empty-cast": "This book has nobody in it yet. Add a character, a place or a point of interest with Cast\u2026 under Outline \u203a Planning and they can appear here.",
   "appears.save": "Save",
   "appears.unsaved": "Who appears in {title} is not saved yet. Save it, or close this panel to drop the change, before opening another one.",
   "appears.done.saved": "Saved who appears in {title}.",
@@ -1332,11 +1332,11 @@ export const EN = {
   "appears.map.scope": "Shows the manuscript, including front and back matter. Tags on bible documents and deleted items are kept but hidden from this map.",
   "appears.map.reading": "Reading the book\u2026",
   "appears.map.list.label": "the parts, chapters and scenes somebody appears in",
-  "appears.map.empty-cast": "This book has nobody in it yet. Add a character, a place or a point of interest under Outline \u203a Cast\u2026 first.",
+  "appears.map.empty-cast": "This book has nobody in it yet. Add a character, a place or a point of interest with Cast\u2026 under Outline \u203a Planning first.",
   // THE OTHER EMPTY STATE, and a different one. The book HAS a cast and nobody
   // has been placed in it yet, so the route out is the tagging panel rather
   // than the cast panel.
-  "appears.map.empty": "Nobody has been placed yet. Choose a part, a chapter or a scene and use Outline \u203a Who appears here\u2026",
+  "appears.map.empty": "Nobody has been placed yet. Choose a part, a chapter or a scene and use Who appears here\u2026 under Outline \u203a Planning.",
   // TWO LISTS PER ROW AND THEY ARE DISJOINT. "Here" is what the writer said
   // about this row itself; "Further down" is what arrived from the scenes
   // underneath it and is derived. Saying which is which is the difference
@@ -1756,7 +1756,7 @@ export const EN = {
   // `design.page.readout`'s reason: it is the only thing on the panel that says
   // where every number below it came from, and a writer who disagrees with the
   // verdict needs to know which page produced it.
-  "covers.page": "Checked against a {width} x {height} mm ({widthIn} x {heightIn} in) page. Change it in File\u00a0\u203a\u00a0Book\u00a0design.",
+  "covers.page": "Checked against a {width} x {height} mm ({widthIn} x {heightIn} in) page. Change it in File\u00a0\u203a\u00a0Publishing\u00a0\u203a\u00a0Book\u00a0design.",
   "covers.none": "No cover yet.",
   "covers.missing": "The cover file is not where this book keeps it.",
   "covers.unreadable": "That cover could not be read.",
@@ -2873,7 +2873,7 @@ export const EN = {
 
   // ---- main.ts: the surface a writer sees when nothing else could be built -
   "startup.failed.title": "This book could not be opened",
-  "startup.failed.advice": "Your work is not lost: the book file itself is untouched. Close this window and open a different book. To look at this one without opening it, run the application from a terminal: `garret validate <project.db>`, or `salvage <project.db> <out-dir>` to write out what can be recovered.",
+  "startup.failed.advice": "Your work is not lost: the book file itself is untouched. Close this window and open a different book. To look at this one without opening it, run the application from a terminal: `garret validate <project.db>`, or `garret salvage <project.db> <out-dir>` to write out what can be recovered.",
 
   // ---- close-prompt.ts: the blocking prompt at close with a failed autosave
   "close-prompt.preferences.heading": "Unsaved preferences",

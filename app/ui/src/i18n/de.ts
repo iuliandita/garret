@@ -997,7 +997,7 @@ export const DE = {
   "help.indent": "Die Ebene eines Eintrags ändern (solange die Gliederung den Fokus hat)",
   "help.delete": "Den gewählten Eintrag in den Papierkorb legen",
   "help.context-menu":
-    "Das Kontextmenü zum gewählten Eintrag öffnen (bei einer Szene oder Notiz auch Inhaltsangabe und Wer hier auftritt)",
+    "Das Kontextmenü zum gewählten Eintrag öffnen (bei einer Szene oder Notiz auch Inhaltsangabe und, außer in Sachbüchern, Wer hier auftritt)",
   "help.rename": "Eine Umbenennung übernehmen",
   "help.outline-undo": "Die letzte Änderung an der Gliederung rückgängig machen oder wiederholen (solange die Gliederung den Fokus hat)",
   "help.menu.file": "Menü Datei",
@@ -1243,7 +1243,7 @@ export const DE = {
   "appears.about": "Wer in {title} auftritt",
   "appears.reading": "Wird gelesen…",
   "appears.list.label": "wer hier auftritt",
-  "appears.empty-cast": "In diesem Buch ist noch niemand. Legen Sie unter Gliederung › Figurenverzeichnis… eine Figur, einen Ort oder ein Objekt an, dann können sie hier auftreten.",
+  "appears.empty-cast": "In diesem Buch ist noch niemand. Legen Sie mit Figurenverzeichnis… unter Gliederung › Planung eine Figur, einen Ort oder ein Objekt an, dann können sie hier auftreten.",
   "appears.save": "Sichern",
   "appears.unsaved": "Wer in {title} auftritt, ist noch nicht gesichert. Sichern Sie es oder schließen Sie diesen Bereich, um die Änderung zu verwerfen, bevor Sie einen anderen öffnen.",
   "appears.done.saved": "Gesichert, wer in {title} auftritt.",
@@ -1257,8 +1257,8 @@ export const DE = {
   "appears.map.scope": "Zeigt das Manuskript einschließlich Vor- und Nachspann. Einträge bei Bibeldokumenten und gelöschten Elementen bleiben erhalten, werden hier aber nicht angezeigt.",
   "appears.map.reading": "Das Buch wird gelesen…",
   "appears.map.list.label": "die Teile, Kapitel und Szenen, in denen jemand auftritt",
-  "appears.map.empty-cast": "In diesem Buch ist noch niemand. Legen Sie zuerst unter Gliederung › Figurenverzeichnis… eine Figur, einen Ort oder ein Objekt an.",
-  "appears.map.empty": "Es wurde noch niemand eingetragen. Wählen Sie einen Teil, ein Kapitel oder eine Szene und nutzen Sie Gliederung › Wer hier auftritt…",
+  "appears.map.empty-cast": "In diesem Buch ist noch niemand. Legen Sie zuerst mit Figurenverzeichnis… unter Gliederung › Planung eine Figur, einen Ort oder ein Objekt an.",
+  "appears.map.empty": "Es wurde noch niemand eingetragen. Wählen Sie einen Teil, ein Kapitel oder eine Szene und nutzen Sie Wer hier auftritt… unter Gliederung › Planung.",
   "appears.map.here": "Hier: {names}",
   "appears.map.aria.here": "{kind} hier: {names}",
   "appears.map.aria.below": "{kind} weiter unten: {names}",
@@ -1578,7 +1578,7 @@ export const DE = {
   "covers.heading": "Umschläge",
   "covers.side.front": "Vorn",
   "covers.side.back": "Hinten",
-  "covers.page": "Geprüft gegen eine Seite von {width} x {height} mm ({widthIn} x {heightIn} in). Ändern lässt sich das unter Datei › Buchgestaltung.",
+  "covers.page": "Geprüft gegen eine Seite von {width} x {height} mm ({widthIn} x {heightIn} in). Ändern lässt sich das unter Datei › Veröffentlichen › Buchgestaltung.",
   "covers.none": "Noch kein Umschlag.",
   "covers.missing": "Die Umschlagdatei liegt nicht dort, wo dieses Buch sie ablegt.",
   "covers.unreadable": "Dieser Umschlag konnte nicht gelesen werden.",
@@ -2457,7 +2457,7 @@ export const DE = {
 
   // ---- main.ts: the surface a writer sees when nothing else could be built -
   "startup.failed.title": "Dieses Buch konnte nicht geöffnet werden",
-  "startup.failed.advice": "Ihre Arbeit ist nicht verloren: Die Buchdatei selbst ist unangetastet. Schließen Sie dieses Fenster und öffnen Sie ein anderes Buch. Um dieses hier anzusehen, ohne es zu öffnen, rufen Sie die Anwendung in einem Terminal auf: `garret validate <project.db>`, oder `salvage <project.db> <out-dir>`, um herauszuschreiben, was sich retten lässt.",
+  "startup.failed.advice": "Ihre Arbeit ist nicht verloren: Die Buchdatei selbst ist unangetastet. Schließen Sie dieses Fenster und öffnen Sie ein anderes Buch. Um dieses hier anzusehen, ohne es zu öffnen, rufen Sie die Anwendung in einem Terminal auf: `garret validate <project.db>`, oder `garret salvage <project.db> <out-dir>`, um herauszuschreiben, was sich retten lässt.",
 
   // ---- close-prompt.ts: the blocking prompt at close with a failed autosave
   "close-prompt.preferences.heading": "Ungesicherte Einstellungen",

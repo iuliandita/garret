@@ -80,8 +80,9 @@ function laterOffset(session: Session, at: number): number {
 /** The local day a segment began on, by the clock its first save was made under:
  * the writer may have travelled, or the clocks changed, since the session began. */
 function segmentDay(session: Session, segment: Segment): string {
-  // The first one begins with its session, whose day is on record.
-  if (segment === session.segments[0]) return session.start_day;
+  // The first one begins with its session, whose day is on record. It need not
+  // come first in the list: the clock can be set back in between.
+  if (segment.started_ms === session.started_ms) return session.start_day;
   const offset = (segment.minutes[0] ?? segment.movements[0])?.offset_min ?? laterOffset(session, segment.started_ms);
   const at = new Date(segment.started_ms + offset * 60_000);
   return Number.isNaN(at.getTime()) ? "" : at.toISOString().slice(0, 10);

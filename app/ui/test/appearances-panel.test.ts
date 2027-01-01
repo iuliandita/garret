@@ -389,6 +389,25 @@ describe("saving", () => {
     expect(r.panel.hasUnsaved()).toBe(false);
   });
 
+  test("the first of two saves counts when the second fails", async () => {
+    const r = rig();
+    await r.panel.open("ch1", "Chapter One");
+    boxFor("m-bo").checked = true;
+    r.holdWrite = { release: () => undefined };
+    save().click();
+    await Promise.resolve();
+    boxFor("m-ada").checked = true;
+    save().click();
+    r.holdWrite.release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    r.fail.write = true;
+    r.holdWrite.release();
+    await r.panel.settled();
+    expect([r.stored.get("ch1"), r.notices.length, r.panel.hasUnsaved()]).toEqual([["m-bo"], 1, true]);
+    boxFor("m-ada").checked = false;
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
   test("a save that fails after the writer went to another row is still reported", async () => {
     const r = rig();
     r.fail.write = true;
