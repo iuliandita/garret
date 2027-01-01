@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "105bf5aea9b601d26c93184b45748a78eb99aedc624ade5ed2dc2cff910a2f8f"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "da0f3bed02a890829e1ab4b958cc08ca7844b4735a2f21fa8ecc6d8cb6a2bc7d"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "105bf5aea9b601d26c93184b45748a78eb99aedc624ade5ed2dc2cff910a2f8f"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "b9de2e5609a853a3423d8cf44701d517937a3eefc9337aab462cb7f074e44a79"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "105bf5aea9b601d26c93184b45748a78eb99aedc624ade5ed2dc2cff910a2f8f"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "105bf5aea9b601d26c93184b45748a78eb99aedc624ade5ed2dc2cff910a2f8f"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "0b397cbcda133c12a71a17f1cc568fc9d501aabde795b3e5fb30183692276b93"
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "d295a08953eb6fe01a032594e117e6af972b96823785e12dd74b574f4f29053d"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,21 +63,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "105bf5aea9b601d26c93184b45748a78eb99aedc624ade5ed2dc2cff910a2f8f"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "8d6e9856b34d95226838a8c31de22e18c83f824cff4416973642c090eb169bca"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "105bf5aea9b601d26c93184b45748a78eb99aedc624ade5ed2dc2cff910a2f8f"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
     }
   },
