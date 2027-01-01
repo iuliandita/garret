@@ -34,9 +34,9 @@ pub(crate) fn require_identity(path: &Path, book_id: &str, file: Option<(u64, u6
         if file == crate::private_fs::file_id(path) {
             return Ok(());
         }
-        return Err(format!("{}: another copy of this book is now at this location; nothing was written", path.display()));
+        return Err(format!("{}: another copy of this book is now at this location; nothing was read or written", path.display()));
     }
-    Err(format!("{}: a different book is now at this location; nothing was written", path.display()))
+    Err(format!("{}: a different book is now at this location; nothing was read or written", path.display()))
 }
 
 pub fn require_canonical(

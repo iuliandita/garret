@@ -15,72 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+        "docs/COMPATIBILITY.md": "5792934aeb59822163048e8d0e5a632e3e0b761ff7e228f04afb6c66656f9793"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "protect books from exports, swaps, interrupted moves and failed restores",
-      "source_sha256": "6591e3d770d1e93f39e88219b91711c810a9d4f5d445eb13b03dd43f3488151a"
+      "note": "open-book checks, interrupted moves, word equations and embedded files described; analytics wording and speed need no docs",
+      "source_sha256": "3adadfb2e0bfeaf20dab73b34ae9960a41fcae668366a63d54ca13fd9a30174d"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+        "docs/COMPATIBILITY.md": "5792934aeb59822163048e8d0e5a632e3e0b761ff7e228f04afb6c66656f9793"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "protect books from exports, swaps, interrupted moves and failed restores",
-      "source_sha256": "26fc03de8582a36af4fd230d5004c11a632fbbbf85207e167b26dcbc42add9c4"
+      "note": "open-book checks, interrupted moves, word equations and embedded files described; analytics wording and speed need no docs",
+      "source_sha256": "6793755b184ca2e80a62ac6891231470be5c57ecabb1d2bea3e9f87dbf46ba46"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+        "docs/COMPATIBILITY.md": "5792934aeb59822163048e8d0e5a632e3e0b761ff7e228f04afb6c66656f9793"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "protect books from exports, swaps, interrupted moves and failed restores",
-      "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
+      "note": "open-book checks, interrupted moves, word equations and embedded files described; analytics wording and speed need no docs",
+      "source_sha256": "7d4f76e3dcc23e2d96752fcb04915c93de90962cc6e2ce92850021a492186e6c"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+        "docs/COMPATIBILITY.md": "5792934aeb59822163048e8d0e5a632e3e0b761ff7e228f04afb6c66656f9793"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "protect books from exports, swaps, interrupted moves and failed restores",
-      "source_sha256": "7488e4d4a188a28bf8bf8328d45ea9cf09e4b9e1ff1f6ca2933b00497c62c894"
+      "note": "open-book checks, interrupted moves, word equations and embedded files described; analytics wording and speed need no docs",
+      "source_sha256": "ecd9322a8bf9bce629ed6dd10f1904c69469a6d0cb1f86a30cc99b2a1d625f7c"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+        "docs/COMPATIBILITY.md": "5792934aeb59822163048e8d0e5a632e3e0b761ff7e228f04afb6c66656f9793"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "protect books from exports, swaps, interrupted moves and failed restores",
+      "note": "open-book checks, interrupted moves, word equations and embedded files described; analytics wording and speed need no docs",
       "source_sha256": "b9b052ff89fc2b23a06e45158087cdd73bb4c0cd57e6f1f550922d3d0e2e68bc"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+        "docs/COMPATIBILITY.md": "5792934aeb59822163048e8d0e5a632e3e0b761ff7e228f04afb6c66656f9793"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "protect books from exports, swaps, interrupted moves and failed restores",
-      "source_sha256": "49f2542dff48181d874cc3f4ef1e25cb5b5e745b6551c049489e3241f7599435"
+      "note": "open-book checks, interrupted moves, word equations and embedded files described; analytics wording and speed need no docs",
+      "source_sha256": "f3dc7c65374f8a08af5a7907c8a47581f06abe56566bac3beb5dc952f2850f98"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+        "docs/COMPATIBILITY.md": "5792934aeb59822163048e8d0e5a632e3e0b761ff7e228f04afb6c66656f9793"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "protect books from exports, swaps, interrupted moves and failed restores",
-      "source_sha256": "1d928a68d6b3ed2a84facc1f95f610f8af6074ef9fa34e1168f92fbc759b9657"
+      "note": "open-book checks, interrupted moves, word equations and embedded files described; analytics wording and speed need no docs",
+      "source_sha256": "eb404b3ae1360ba587df2edcdd24e0aa8181ef7fd9ca5d353f4c824f0c4b00d1"
     }
   },
   "version": 1

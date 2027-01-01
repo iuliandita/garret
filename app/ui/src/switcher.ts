@@ -90,6 +90,8 @@ export interface ImportLosses {
   note_drawings: number;
   phonetic_guides: number;
   symbols: number;
+  equations: number;
+  embedded: number;
   comments: number;
   links: number;
   fields: number;
@@ -285,6 +287,8 @@ export function lossesNotice(losses: ImportLosses, derivedContents?: string | nu
     ["note_drawings", "import.loss.note_drawings"],
     ["phonetic_guides", "import.loss.phonetic_guides"],
     ["symbols", "import.loss.symbols"],
+    ["equations", "import.loss.equations"],
+    ["embedded", "import.loss.embedded"],
     ["comments", "import.loss.comments"],
     ["links", "import.loss.links"],
     ["fields", "import.loss.fields"],

@@ -167,6 +167,7 @@ pub fn import_copy(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("research source has no usable filename")?;
+    crate::private_fs::refuse_held(source)?;
     let dir = dir_for(project_db);
     private_dir(&dir)?;
     let stage = dir.join(format!(".import-{}.partial", uuid::Uuid::now_v7()));

@@ -274,6 +274,10 @@ tab as a space, and ignores a page or column break at the edge of a paragraph.
 A character inserted from a symbol font is kept where its Unicode form is known:
 all of Symbol, and the arrows and faces Word puts in from Wingdings. Any other
 leaves U+FFFD in the text and is counted as `symbols` in the CLI loss object.
+An equation is written on one line with signs for its layout, as in `(a+b)/2` or
+`x^2`, and counted as `equations`. A file embedded in or linked from the document
+is left out and counted as `embedded`. Two note numbers that differ only in
+leading zeros name the same note.
 A paragraph whose end is a tracked deletion joins the next one, as it does in
 Word once the change is accepted, in notes too. A blank title or first heading
 leaves the book named after the file. The import report also counts tracked changes
@@ -952,7 +956,10 @@ An export, a statistics file or a copied note never replaces a file that is a
 book database, or one of its log files, even when the writer confirms the
 replacement in the save dialog. Exports, previews and encrypted backups are
 refused when another program has put a different book, or another copy of the
-same one, at the open book's path. A review copy follows the same rule.
+same one, at the open book's path. A review copy follows the same rule, and so
+do a move, recovery points, archives, the readable folder, search and analytics.
+On Linux and macOS the file of an open book cannot be picked as an import,
+research file, picture, key or archive either, under any name.
 
 While a book is being moved, an `unfinished-move-` file beside `settings.json`
 says from where to where. If garret or the computer stops during the move, the
@@ -960,7 +967,8 @@ next start reunites the database with its pictures and research folders and
 remembers the new place. Nothing is overwritten; what cannot be finished,
 because a drive is away or the book is now in both places, is left alone and
 tried again at the next start. An older version ignores the file, so start this
-version once after an interrupted move before going back. A link to a book is no
+version once after an interrupted move before going back. Only the folders the
+move named count, not others that are at their paths by then. A link to a book is no
 longer moved in place of the book.
 
 On Linux and macOS, `window.lock` beside `settings.json` marks the library as

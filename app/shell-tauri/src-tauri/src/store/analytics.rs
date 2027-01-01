@@ -66,6 +66,9 @@ pub const METRIC_VERSION: i64 = 1;
 const CONSENT_KEY: &str = "analytics_recording_enabled";
 const CATEGORY_KEY: &str = "analytics_selected_category";
 const MOTIVATION_KEY: &str = "analytics_motivation_since";
+/// `{MOTIVATION_KEY}:{local day}`. The day the writer started over on stays
+/// that day in every time zone. Only good for the time it was written with.
+const MOTIVATION_DAY_KEY: &str = "analytics_motivation_since_day";
 const MOTIVATION_VISIBLE_KEY: &str = "analytics_motivation_visible";
 const FORECAST_GOAL_KEY: &str = "analytics_forecast_goal_words";
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
@@ -546,6 +549,21 @@ mod tests {
         }).unwrap();
         store.analytics_change_category(&second, &drafting()).unwrap();
         assert_eq!(excluded(), [true, false, false]);
+    }
+
+    #[test]
+    fn starting_over_keeps_its_day_and_only_with_its_own_time() {
+        let (_dir, store, _item) = setup();
+        let day = || store.analytics_report(None).unwrap().motivation_since_day;
+        assert_eq!(day(), None);
+        let now = store.analytics_reset_motivation().unwrap();
+        assert_eq!(day().as_deref(), Some(stamp_at(&store.conn, now).unwrap().day()));
+        // An older garret writes the time alone.
+        store.set_meta(MOTIVATION_KEY, &(now + 1).to_string()).unwrap();
+        assert_eq!(day(), None);
+        store.analytics_reset_motivation().unwrap();
+        store.analytics_purge().unwrap();
+        assert_eq!(store.get_meta(MOTIVATION_DAY_KEY).unwrap(), None);
     }
 
     fn drafting() -> Category {
@@ -1201,6 +1219,7 @@ pub struct Report {
     pub recording_enabled: bool,
     pub metric_version: i64,
     pub motivation_since_ms: Option<i64>,
+    pub motivation_since_day: Option<String>,
     pub motivation_visible: bool,
     pub forecast_goal_words: Option<u64>,
     pub sessions: Vec<Session>,
@@ -1424,6 +1443,10 @@ impl Store {
                 })
             })
             .transpose()?;
+        let motivation_since_day = baseline.and_then(|ms| {
+            let stored = self.get_meta(MOTIVATION_DAY_KEY).transpose()?;
+            Some(stored.map(|raw| raw.strip_prefix(&format!("{ms}:")).map(str::to_string)))
+        }).transpose()?.flatten();
         let motivation_visible = match self.get_meta(MOTIVATION_VISIBLE_KEY)?.as_deref() {
             None | Some("0") => false,
             Some("1") => true,
@@ -1602,7 +1625,7 @@ impl Store {
             });
         }
         Ok(Report {
-            recording_enabled:enabled,metric_version:METRIC_VERSION,motivation_since_ms:baseline,
+            recording_enabled:enabled,metric_version:METRIC_VERSION,motivation_since_ms:baseline,motivation_since_day,
             motivation_visible,forecast_goal_words,
             more_sessions:(total as u64).saturating_sub(sessions.len() as u64),sessions,
             source_definition:"Attributed added/deleted words; net checked against saved word-count change. Gross text edits are not independently measured.",
@@ -1724,6 +1747,7 @@ impl Store {
 
     pub fn analytics_reset_motivation(&self) -> Result<i64> {
         let now = now_ms();
+        self.set_meta(MOTIVATION_DAY_KEY, &format!("{now}:{}", stamp_at(&self.conn, now)?.day()))?;
         self.set_meta(MOTIVATION_KEY, &now.to_string())?;
         Ok(now)
     }
@@ -1758,7 +1782,7 @@ impl Store {
         let result = (|| {
             self.conn.execute("DELETE FROM analytics_session", [])?;
             self.conn
-                .execute("DELETE FROM meta WHERE key=?1", [MOTIVATION_KEY])?;
+                .execute("DELETE FROM meta WHERE key IN (?1,?2)", [MOTIVATION_KEY, MOTIVATION_DAY_KEY])?;
             self.conn.execute("INSERT INTO meta(key,value) VALUES(?1,'0') ON CONFLICT(key) DO UPDATE SET value='0'",[CONSENT_KEY])?;
             Ok(())
         })();

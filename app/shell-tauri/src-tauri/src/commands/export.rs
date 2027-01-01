@@ -269,7 +269,7 @@ pub(crate) fn refuse_book_file(dest: &Path) -> std::result::Result<(), String> {
     // Known by its name, and not opened: closing a file again gives up the
     // locks this process holds on it, and it may be the book that is open.
     let named = dest.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("db"));
-    if log || named && crate::projects::occupied(dest) {
+    if log || named && crate::projects::occupied(dest) || crate::private_fs::refuse_held(dest).is_err() {
         return refused();
     }
     let mut head = Vec::new();

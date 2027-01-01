@@ -5,13 +5,14 @@ import type { AnalyticsView } from "../src/analytics-metrics";
 import type { LibraryOverview } from "../src/library";
 import type { BookStats } from "../src/library-summary";
 import { HostCommandError } from "../src/command-error";
+import { formatShortDate, t } from "../src/i18n";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
 function view(): AnalyticsView {
   return { generation: 7, session_id: null, selected_category: null, custom_categories: [], tracking_on: true,
     structure: { parts: 0, chapters: 1, scenes: 1, revision_states: {}, revision_passes: 0, tasks_open: 0, tasks_done: 0, comments_open: 0, comments_resolved: 0 }, report: {
-    recording_enabled: false, metric_version: 1, motivation_since_ms: null, motivation_visible: false,
+    recording_enabled: false, metric_version: 1, motivation_since_ms: null, motivation_since_day: null, motivation_visible: false,
     forecast_goal_words: null, sessions: [], more_sessions: 0, source_definition: "", coverage_definition: "",
   } };
 }
@@ -150,6 +151,15 @@ test("library scope rejects a report whose pin changed after the overview", asyn
   expect(document.getElementById("analytics-workspace")?.textContent).toContain("Sessions for 1 book were unavailable.");
   // Non-zero reasons only: nothing was left out for copies.
   expect(document.getElementById("analytics-workspace")?.textContent).not.toContain("have copies");
+
+  overview.books = [book, { ...book, path: "copy.db" }];
+  const series = () => document.getElementById("analytics-scope-series") as HTMLSelectElement;
+  series().focus();
+  series().dispatchEvent(new Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(series());
+  const copies = document.getElementById("analytics-copy-book-id") as HTMLSelectElement;
+  expect([...copies.options].slice(1).map((option) => option.textContent)).toEqual(["Book (book.db)", "Book (copy.db)"]);
   workspace.destroy();
 });
 
@@ -305,5 +315,20 @@ test("starting streaks over leaves the forecast alone", async () => {
   current.report.motivation_since_ms = Date.now();
   workspace.close(); await workspace.open();
   expect(line()).toBe(before);
+  // The day it was where the writer started over, not the day it was here.
+  current.report.motivation_since_ms = 0; current.report.motivation_since_day = day;
+  workspace.close(); await workspace.open();
+  const since = [...document.querySelectorAll("#analytics-workspace p")].map((p) => p.textContent);
+  expect(since).toContain(t("analytics.motivation.since", { date: formatShortDate(yesterday.getTime()) }));
+  const typed = (net: number) => {
+    current.report.sessions[0]!.segments[0]!.movements = [{ item_id: "scene", utc_ms: 1, utc_minute: 1, local_day: day, offset_min: 0, source: "typing", added: net, deleted: 0 }];
+  };
+  typed(1);
+  workspace.close(); await workspace.open();
+  expect(document.querySelector(".analytics-day")?.textContent).toContain("1 word typed (net)");
+  typed(12345);
+  workspace.close(); await workspace.open();
+  expect(document.querySelector(".analytics-day")?.textContent).toContain("12,345 words typed (net)");
+  expect(document.querySelector(".analytics-table")?.textContent).toContain("12,345");
   workspace.destroy();
 });

@@ -658,6 +658,11 @@ pub(crate) async fn project_move(
             from.display()
         ));
     }
+    // What is at the path now is what would be opened after the move.
+    if let Err(error) = crate::book_open::require_identity(&project.path, &project.book_id, project.store.file()) {
+        *guard = Some(project);
+        return Err(error);
+    }
     let OpenProject {
         store,
         name,

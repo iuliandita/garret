@@ -1494,6 +1494,8 @@ pub struct Source {
     pub name: String,
     pub book_id: String,
     pub registry_home: Option<PathBuf>,
+    /// The file the book was opened from, as `Store::file` knows it.
+    pub file: Option<(u64, u64)>,
 }
 
 impl Source {
@@ -1504,6 +1506,7 @@ impl Source {
             name: project.name.clone(),
             book_id: project.book_id.clone(),
             registry_home: project.registry_home.clone(),
+            file: project.store.file(),
         })
     }
 
@@ -1513,16 +1516,7 @@ impl Source {
         if self.registry_home.is_some() {
             crate::book_open::require_canonical(&settings, &self.book_id, &self.path)?;
         }
-        let reader =
-            crate::store::Store::open_readonly(&self.path).map_err(|error| error.to_string())?;
-        if reader
-            .book_id()
-            .map_err(|error| error.to_string())?
-            .as_deref()
-            != Some(&self.book_id)
-        {
-            return Err("the recovery source identity changed; reopen the book".into());
-        }
+        crate::book_open::require_identity(&self.path, &self.book_id, self.file)?;
         let slug = target_slug(Some(&self.path), None, None)
             .ok_or("the recovery source has no usable file name")?;
         let key = crate::protection::key_for(
@@ -2137,6 +2131,15 @@ mod tests {
         })
         .unwrap();
         assert!(source.destination(home.path()).is_ok());
+        #[cfg(unix)]
+        {
+            // An older copy of the same book put where the open one is.
+            let aside = home.path().join("aside.db");
+            std::fs::rename(&original, &aside).unwrap();
+            std::fs::copy(&copy, &original).unwrap();
+            assert!(source.destination(home.path()).unwrap_err().contains("another copy"));
+            std::fs::rename(&aside, &original).unwrap();
+        }
         crate::projects::update_settings(home.path(), |settings| {
             crate::projects::record_book_location(settings, &id, &copy);
         })

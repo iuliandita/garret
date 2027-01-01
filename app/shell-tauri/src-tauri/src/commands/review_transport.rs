@@ -572,6 +572,7 @@ fn read_package(path: &Path) -> Result<Vec<u8>, String> {
     if !before.is_file() || before.len() > MAX_FILE {
         return Err("review source must be an ordinary file of at most 64 MiB".into());
     }
+    crate::private_fs::refuse_held(path)?;
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "linux")]

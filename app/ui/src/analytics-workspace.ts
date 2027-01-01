@@ -347,22 +347,24 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     categoryFilterSelect.addEventListener("change", () => { categoryFilter = categoryFilterSelect.value || null; paint(); });
     filters.append(label("analytics.category.filter", categoryFilterSelect));
     if (scope === "library" && library !== null) {
-      const selector = (key: string, entries: readonly { id: string; name: string }[], current: string | null, change: (value: string | null) => void): void => {
+      const selector = (id: string, key: string, entries: readonly { id: string; name: string }[], current: string | null, change: (value: string | null) => void): void => {
         const select = node("select");
+        select.id = id;
         const allOption = node("option", "", "analytics.scope.all"); allOption.value = ""; select.append(allOption);
         for (const entry of entries) { const option = node("option"); option.value = entry.id; option.textContent = entry.name; select.append(option); }
         select.value = current ?? "";
         select.addEventListener("change", () => { change(select.value || null); void reload(); });
         filters.append(label(key, select));
       };
-      selector("analytics.identity", library.identities, scopeFilter.identity, (value) => { scopeFilter.identity = value; });
-      selector("analytics.series", groupsOf(library.books, "series").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.series, (value) => { scopeFilter.series = value; });
-      selector("analytics.universe", groupsOf(library.books, "universe").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.universe, (value) => { scopeFilter.universe = value; });
+      selector("analytics-scope-identity", "analytics.identity", library.identities, scopeFilter.identity, (value) => { scopeFilter.identity = value; });
+      selector("analytics-scope-series", "analytics.series", groupsOf(library.books, "series").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.series, (value) => { scopeFilter.series = value; });
+      selector("analytics-scope-universe", "analytics.universe", groupsOf(library.books, "universe").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.universe, (value) => { scopeFilter.universe = value; });
       const chosen = selectLibraryBooks(library.books, scopeFilter, representatives, library.more);
       for (const copies of duplicateCopies(library.books).values()) {
         const select = node("select");
+        select.id = `analytics-copy-${copies[0].book_id!}`;
         const prompt = node("option", "", "analytics.duplicate.skip"); prompt.value = ""; select.append(prompt);
-        for (const copy of copies) { const option = node("option"); option.value = copy.path; option.textContent = copy.name; select.append(option); }
+        for (const copy of copies) { const option = node("option"); option.value = copy.path; option.textContent = t("analytics.duplicate.copy", { name: copy.name, path: copy.path }); select.append(option); }
         select.value = representatives.get(copies[0].book_id!) ?? "";
         select.addEventListener("change", () => { if (select.value) representatives.set(copies[0].book_id!, select.value); else representatives.delete(copies[0].book_id!); void reload(); });
         filters.append(label("analytics.duplicate.choose", select));
@@ -427,7 +429,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     for (const source of SOURCES) {
       const row = node("tr");
       const adjusted = summary.adjusted[source], observed = summary.observed[source];
-      for (const value of [t(`analytics.source.${source}`), String(adjusted.added), String(adjusted.deleted), String(adjusted.added - adjusted.deleted), String(observed.added - observed.deleted)]) {
+      for (const value of [t(`analytics.source.${source}`), ...[adjusted.added, adjusted.deleted, adjusted.added - adjusted.deleted, observed.added - observed.deleted].map((count) => formatNumber(count))]) {
         const cell = node("td"); cell.textContent = value; row.append(cell);
       }
       table.append(row);
@@ -440,7 +442,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       const fill = node("span", "analytics-day-fill");
       fill.style.setProperty("--activity", String(Math.min(1, day.minutes / 8)));
       line.append(fill);
-      const words = node("span"); words.textContent = plural("analytics.day", day.minutes, { date: dayLabel(day.day), count: formatNumber(day.minutes), net: formatNumber(day.typingNet) });
+      const words = node("span"); words.textContent = plural("analytics.day", day.minutes, { date: dayLabel(day.day), count: formatNumber(day.minutes),
+        net: plural("analytics.day.words", day.typingNet, { count: formatNumber(day.typingNet) }) });
       line.append(words); daily.append(line);
     }
     metrics.append(daily);
@@ -481,7 +484,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     goal.addEventListener("change", saveMotivation);
     if (report.motivation_visible) {
       const today = localDate(new Date());
-      const baselineDay = report.motivation_since_ms === null ? null : localDate(new Date(report.motivation_since_ms));
+      const baselineDay = report.motivation_since_ms === null ? null
+        : report.motivation_since_day ?? localDate(new Date(report.motivation_since_ms));
       const motivationDays = baselineDay === null ? summary.days : summary.days.filter((day) => day.day >= baselineDay);
       const value = streak(motivationDays, today);
       const streakLine = node("p"); streakLine.textContent = t("analytics.streak", {

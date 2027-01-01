@@ -13,7 +13,7 @@ export interface Adjustment { category: Category | null; minutes: number | null;
 export type AdjustmentInput = Omit<Adjustment, "changed_ms">;
 export interface Segment { id: string; category: Category; started_ms: number; ended_ms: number | null; gap: boolean; minutes: Minute[]; movements: Movement[]; adjustment: Adjustment | null }
 export interface Session { id: string; started_ms: number; ended_ms: number | null; start_day: string; start_offset_min: number; metric_version: number; gap: boolean; segments: Segment[] }
-export interface Report { recording_enabled: boolean; metric_version: number; motivation_since_ms: number | null; motivation_visible: boolean; forecast_goal_words: number | null; sessions: Session[]; more_sessions: number; source_definition: string; coverage_definition: string }
+export interface Report { recording_enabled: boolean; metric_version: number; motivation_since_ms: number | null; motivation_since_day: string | null; motivation_visible: boolean; forecast_goal_words: number | null; sessions: Session[]; more_sessions: number; source_definition: string; coverage_definition: string }
 export interface CustomCategory { category: Category; retired: boolean }
 export interface Structure { parts: number; chapters: number; scenes: number; revision_states: Record<string, number>; revision_passes: number; tasks_open: number; tasks_done: number; comments_open: number; comments_resolved: number }
 export interface AnalyticsView { generation: number; session_id: string | null; report: Report; custom_categories: CustomCategory[]; selected_category: Category | null; structure: Structure; tracking_on: boolean }
@@ -42,6 +42,18 @@ function add(target: Totals, source: Source, added: number, deleted: number): vo
   target[source].deleted += deleted;
 }
 
+/** A restored book is a book of its own that carries the sessions it was made
+ * with. Each session counts once, as the report that holds the most of it has it. */
+function distinctSessions(reports: readonly Report[]): Session[] {
+  const held = new Map<string, { session: Session; events: number }>();
+  for (const report of reports) for (const session of report.sessions) {
+    const events = session.segments.reduce((total, segment) => total + segment.minutes.length + segment.movements.length, 0);
+    const other = held.get(session.id);
+    if (other === undefined || events > other.events) held.set(session.id, { session, events });
+  }
+  return [...held.values()].map((entry) => entry.session);
+}
+
 export function summarize(reports: readonly Report[], range: DateRange, categoryId: string | null, liveSessionId: string | null = null): Summary {
   const observed = emptyTotals();
   const adjusted = emptyTotals();
@@ -55,7 +67,7 @@ export function summarize(reports: readonly Report[], range: DateRange, category
   let undatedCorrections = 0;
   let coverageStart: string | null = null;
   const inRange = (day: string): boolean => (range.from === "" || day >= range.from) && (range.through === "" || day <= range.through);
-  for (const report of reports) for (const session of report.sessions) {
+  for (const session of distinctSessions(reports)) {
     const eligible = session.segments.some((segment) => {
       const category = segment.adjustment?.category ?? segment.category;
       return (categoryId === null || category.id === categoryId)
