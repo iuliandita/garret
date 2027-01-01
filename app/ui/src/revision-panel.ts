@@ -263,7 +263,7 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
       return !panel.hidden;
     },
     selectionChanged(): void {
-      if (panel.hidden || (deps.selected()?.id ?? null) === paintedId) return;
+      if (destroyed || panel.hidden || (deps.selected()?.id ?? null) === paintedId) return;
       // An answer about the row that was left must not be read as this one's.
       generation += 1;
       paint();
@@ -574,6 +574,9 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
       if (!destroyed) {
         for (const button of section.querySelectorAll<HTMLButtonElement>("button")) button.disabled = false;
         renderSelectors();
+        // A failed change has not been re-read, and the selection may have moved.
+        renderTasks();
+        showTarget();
       }
     }
   }

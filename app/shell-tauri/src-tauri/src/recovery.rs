@@ -173,13 +173,15 @@ fn recheck_floor(dir: &Path, now_ms: i64, just_written: &str, entries: &mut [Poi
         } else {
             dir.join(format!("{}.db", point.id))
         };
-        let refused = if state.is_ok() { restorable(&file).err() } else { None };
-        let Some(reason) = refused.clone().or(state.err()) else { return };
+        // A point missing only pictures is still offered, so its documents count.
+        let refused = if state.is_ok() || database { restorable(&file).err() } else { None };
+        if state.is_ok() && refused.is_none() { return }
         point.verified = false;
         point.verified_at = None;
         point.unrestorable = refused.is_some();
         point.database_verified = database && !point.unrestorable;
-        point.errors.push(reason);
+        point.errors.extend(refused);
+        point.errors.extend(state.err());
     }
 }
 
@@ -3439,10 +3441,14 @@ mod tests {
     #[test]
     fn points_restore_refuses_do_not_push_out_one_it_accepts() {
         // Written by this version, or by one that still called it verified.
-        for called_verified in [false, true] {
+        for (called_verified, picture_lost) in [(false, false), (true, false), (true, true)] {
             let root = tempfile::tempdir().unwrap();
             let source = root.path().join("book.db");
-            drop(crate::test_support::seeded_project(&source));
+            let store = crate::test_support::seeded_project(&source);
+            let member = store.cast_create("character", "Ada").unwrap();
+            store.cast_set_picture(&member.id, Some("face.png")).unwrap();
+            drop(store);
+            plant_original(&source, "face.png");
             let out = root.path().join("points");
             let good = take_point(&source, "book", "Book", &out, NOW - 3 * HOUR).unwrap();
             assert!(good.verified);
@@ -3459,6 +3465,9 @@ mod tests {
                 manifest.entries[0].unrestorable = false;
                 write_manifest(&out, &manifest).unwrap();
             }
+            if picture_lost {
+                std::fs::remove_file(generated_bundle(&out, &bad.id).join(crate::backup_bundle::PICTURES_NAME).join("face.png")).unwrap();
+            }
             take_point(&source, "book", "Book", &out, NOW).unwrap();
 
             let point = restorable_point_path(&out, &good.id, false).unwrap();
@@ -3466,7 +3475,8 @@ mod tests {
             // The refused copies are still thinned like any other point.
             let entries = read_point_manifest(&out).unwrap().unwrap().entries;
             assert_eq!(entries.len(), 3);
-            assert!(entries[..2].iter().all(|p| p.unrestorable && !p.verified));
+            assert!(entries[..2].iter().all(|p| p.unrestorable && !p.verified && !p.database_verified));
+            assert!(restorable_point_path(&out, &bad.id, true).is_none());
         }
     }
 

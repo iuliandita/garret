@@ -41,6 +41,9 @@ function row(over: Partial<CommentRow> = {}): CommentRow {
 }
 
 interface Rig {
+  /** Where each passage started that the panel stopped following. */
+  released: number[];
+  holdCreate?: Promise<void>;
   panel: CommentsPanel;
   container: HTMLElement;
   notices: string[];
@@ -67,6 +70,7 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
     notices: [],
     dones: [],
     created: [],
+    released: [],
     resolved: [],
     bodies: [],
     revealed: [],
@@ -83,6 +87,7 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
     activeDocId: () => "scene-0",
     list: async () => rig.rows,
     create: async (_itemId, body, from, to, quote) => {
+      await rig.holdCreate;
       rig.created.push({ body, from, to, quote });
       const made = row({ id: 99, body, anchor_from: from, anchor_to: to, quote });
       rig.rows = [...rig.rows, made];
@@ -99,7 +104,7 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
     anchorOf: (id) => rig.anchors.get(id),
     quoteAt: (from, to) => (from < to ? rig.quote : ""),
     selectionRange: () => rig.selection,
-    track: (from, to) => ({ current: () => ({ from, to }), reached: () => rig.reached ?? { from, to }, release: () => undefined }),
+    track: (from, to) => ({ current: () => ({ from, to }), reached: () => rig.reached ?? { from, to }, release: () => { rig.released.push(from); } }),
     adopt: (id, _sent, now) => { rig.anchors.set(id, { id, ...now, resolved: false }); },
     reveal: (from, to) => {
       rig.revealed.push({ from, to });
@@ -358,6 +363,25 @@ describe("adding a note", () => {
     click("#comments-add");
     await new Promise((r) => setTimeout(r, 0));
     expect(rig.anchors.get(99)).toEqual({ id: 99, from: 10, to: 10, resolved: false });
+  });
+
+  test("a second note started during a save does not let go of the first one's passage", async () => {
+    const rig = rigFor({ selection: { from: 1, to: 6 } });
+    let land = (): void => undefined;
+    rig.holdCreate = new Promise((resolve) => { land = resolve; });
+    await rig.panel.open("compose");
+    (el("comments-compose") as HTMLTextAreaElement).value = "who is alpha?";
+    click("#comments-add");
+    await new Promise((r) => setTimeout(r, 0));
+    rig.selection = { from: 6, to: 11 };
+    await rig.panel.open("compose");
+    expect(rig.released).toEqual([]);
+    land();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rig.anchors.get(99)).toMatchObject({ from: 1, to: 6 });
+    expect(rig.released).toEqual([1]);
+    rig.panel.destroy();
+    expect(rig.released).toEqual([1, 6]);
   });
 
   test("pressing add with no selection at all creates nothing and says so", async () => {

@@ -790,14 +790,26 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     return held !== undefined && sameDraft(held, shown) ? held : undefined;
   }
 
+  /** Saves on their way to the store, by member. Until one lands, what the
+   *  store holds is not known, so nothing typed can be called saved. */
+  const saving = new Map<string, number>();
+  function saveEnded(id: string): void {
+    const left = (saving.get(id) ?? 1) - 1;
+    if (left > 0) saving.set(id, left);
+    else saving.delete(id);
+  }
+
+  /** Forget a draft that says what the store says. */
+  function dropIfStored(id: string, stored: CastMemberRow | undefined): void {
+    const draft = drafts.get(id);
+    if (draft !== undefined && stored !== undefined && !saving.has(id) && sameDraft(draft, draftOf(stored))) drafts.delete(id);
+  }
+
   /** Hold what the form currently says, so selecting away does not discard it. */
   function stash(): void {
     if (editing === null) return;
-    const shown = readForm();
-    const stored = [...members, ...deletedMembers].find((m) => m.id === editing);
-    // Text the store already has is not a draft.
-    if (stored !== undefined && sameDraft(shown, draftOf(stored))) drafts.delete(editing);
-    else drafts.set(editing, shown);
+    drafts.set(editing, readForm());
+    dropIfStored(editing, [...members, ...deletedMembers].find((m) => m.id === editing));
   }
 
   function fieldRow(field: CastFieldRow): HTMLElement {
@@ -1064,8 +1076,10 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     void deps
       .create(chosen, wanted)
       .then(async (made) => {
-        if (destroyed || mine !== generation) return;
-        newName.value = "";
+        if (destroyed) return;
+        // Only what was added: another name may have been typed since.
+        if (newName.value.trim() === wanted) newName.value = "";
+        if (mine !== generation) return;
         // A SUCCESSFUL ADD HIDES THE ROW AGAIN -- the other
         // of the two acts that close it, Escape being the first. Harmless
         // when the row had no toggle to reopen it (the cast was empty): the
@@ -1095,10 +1109,18 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     const form = readForm();
     generation += 1;
     const mine = generation;
+    saving.set(id, (saving.get(id) ?? 0) + 1);
     void deps
       .save(id, form.kind, form.name, form.summary, form.fields, form.aliases)
       .then(async (saved) => {
-        if (destroyed || mine !== generation) return;
+        saveEnded(id);
+        if (destroyed) return;
+        if (mine !== generation) {
+          // The panel was closed or moved on. What was sent is still saved.
+          const held = drafts.get(id);
+          if (held !== undefined && sameDraft(held, form) && !saving.has(id)) drafts.delete(id);
+          return;
+        }
         // The draft is dropped only once the store has it. A draft that outlived
         // its save would show the writer their own stale typing over what the
         // store actually holds.
@@ -1141,7 +1163,10 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         }
       })
       .catch((err: unknown) => {
-        if (destroyed || mine !== generation) return;
+        saveEnded(id);
+        if (destroyed) return;
+        dropIfStored(id, members.find((m) => m.id === id));
+        if (mine !== generation) return;
         // LEFT OPEN, with the writing still in the form. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are told
         // the save did not land. `cast_set`'s three alias refusals get their
@@ -1350,7 +1375,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       // if the store turns out to hold nobody, and this line must run BEFORE
       // that repaint rather than after, or it would re-close a row the
       // writer had already opened themselves on a later, unrelated reload.
-      newRow.hidden = true;
+      // A name typed but not added shows, so it is not left behind unseen.
+      newRow.hidden = newName.value.trim() === "";
       setOpen(true);
       // THE PANEL TAKES FOCUS ITSELF, not `#cast-new-name`: the row above is
       // usually collapsed now, and focusing a hidden field moves focus
@@ -1386,7 +1412,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     },
     hasUnsaved(): boolean {
       stash();
-      return drafts.size > 0;
+      return drafts.size > 0 || newName.value.trim() !== "";
     },
     destroy(): void {
       if (destroyed) return;

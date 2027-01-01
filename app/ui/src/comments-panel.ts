@@ -258,11 +258,14 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
    *
    *  THE SCENE IS PART OF IT, and the range follows the prose: positions alone
    *  mean other words after an edit and another passage in another scene. */
-  let composeTarget: { itemId: string; range: TrackedRange } | null = null;
+  interface Target { itemId: string; range: TrackedRange } let composeTarget: Target | null = null;
   let submitting = false;
+  /** The passage of the note on its way to the store. It is followed until the
+   *  note has landed, also when the writer starts another one. */
+  let sending: Target | null = null;
 
-  function setTarget(next: typeof composeTarget): void {
-    composeTarget?.range.release();
+  function setTarget(next: Target | null): void {
+    if (composeTarget !== sending) composeTarget?.range.release();
     composeTarget = next;
   }
 
@@ -471,6 +474,16 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       deps.onNotice(NO_SELECTION);
       return;
     }
+    sending = target;
+    try {
+      await sendNew(target, typed, body);
+    } finally {
+      sending = null;
+      if (composeTarget !== target) target.range.release();
+    }
+  }
+
+  async function sendNew(target: Target, typed: string, body: string): Promise<void> {
     // DRAIN FIRST. The anchor is a pair of positions in the document the store
     // holds, and until the pending keystrokes are in it the two are different
     // documents.

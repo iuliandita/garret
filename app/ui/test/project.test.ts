@@ -564,14 +564,22 @@ describe("captured review integration", () => {
       const field = document.querySelector<HTMLTextAreaElement>("#planning-task-body")!;
       field.value = "Strengthen the ending"; field.dispatchEvent(new Event("input"));
       expect(mounted.reviewPending()).toBe(true);
+      const closed = (): boolean[] => ["state-panel", "cast-panel", "comments-panel"]
+        .map((id) => document.getElementById(id)!.hasAttribute("inert"));
       const staying = mounted.prepareToLeave();
+      expect(closed()).toEqual([true, true, true]);
       expect(document.querySelector("dialog.upgrade-prompt p")!.textContent).toContain("Revision plan");
       answer(0);
       expect(await staying).toBe(false);
       expect(field.value).toBe("Strengthen the ending");
+      expect(closed()).toEqual([false, false, false]);
+      const named = document.querySelector("#state-status")!.textContent;
+      mounted.navigator.selectById("scene-1");
+      expect(document.querySelector("#state-status")!.textContent).not.toBe(named);
       mounted.editor.typeChar("x"); expect(mounted.editor.serialize()).toContain("x");
       const leaving = mounted.prepareToLeave(); answer(1);
       expect(await leaving).toBe(true);
+      expect(closed()).toEqual([true, true, true]);
     } finally { mounted.destroy(); }
   });
 
