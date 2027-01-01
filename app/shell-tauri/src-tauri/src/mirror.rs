@@ -1015,7 +1015,9 @@ fn with_journal(dir: &std::path::Path, mut rows: Vec<MirrorEntry>) -> Result<Vec
         }
         let Ok(text) = io::read_text(dir, &line.path) else { continue };
         if read_file(&text).ok().and_then(|file| file.id).as_ref() != Some(&line.id) { continue; }
-        claimed.extend(unfinished_row(dir, line.id.clone(), line.path.clone(), line.hash.clone()).map(|row| (place, row)));
+        let Some(row) = unfinished_row(dir, line.id.clone(), line.path.clone(), line.hash.clone()) else { continue };
+        // Its size and time are the edit's: a scan has to compare the text.
+        claimed.insert(place, MirrorEntry { mtime_ms: i64::MIN, ..row });
     }
     // ALL OF THEM AT ONCE: two scenes that changed places each sit where the
     // other one was, and neither is an edit of the writer's.
