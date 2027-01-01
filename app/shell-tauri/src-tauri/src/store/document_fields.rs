@@ -20,6 +20,17 @@ impl Field {
         if end { self.positions[offset] } else { self.starts[offset] }
     }
 
+    /// `position` for ordered byte ranges, in one pass over the text.
+    pub(crate) fn places(&self, ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+        let (mut byte, mut offset) = (0, 0);
+        let mut unit = |at: usize| {
+            offset += self.text[byte..at].encode_utf16().count();
+            byte = at;
+            offset
+        };
+        ranges.iter().map(|&(from, to)| (self.starts[unit(from)], self.positions[unit(to)])).collect()
+    }
+
     fn prose(position: usize) -> Self {
         Self {
             instance_id: None,

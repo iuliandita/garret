@@ -36,6 +36,22 @@ function fakes(body = '{"type":"doc"}'): { rec: Recorded; deps: SessionDeps } {
 }
 
 describe("createSession", () => {
+  test("a draft opened while the next document loads keeps the writer where they are", async () => {
+    const { deps } = fakes();
+    let drafting = false;
+    const swapped: string[] = [];
+    const session = createSession({
+      ...deps,
+      draftOpen: () => drafting,
+      loadDoc: async () => { drafting = true; return { body: '{"type":"doc"}', rev: 1 }; },
+      isTimelineDoc: (id) => id === "timeline-1",
+      onTimelineDoc: (id) => swapped.push(id),
+    });
+    expect(await session.switchTo("timeline-1")).toMatchObject({ kind: "failed" });
+    expect(session.activeDocId()).toBe("scene-1");
+    expect(swapped).toEqual([]);
+  });
+
   test("noteChange marks the active document dirty with the serialized body", () => {
     const { rec, deps } = fakes('{"type":"doc","content":[]}');
     createSession(deps).noteChange();

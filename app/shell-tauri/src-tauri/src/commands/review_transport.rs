@@ -639,6 +639,7 @@ pub(crate) async fn review_return_preview(
             .review_scene_snapshot(&item_id)
             .map_err(|e| e.to_string())?;
         let plan = review_docx::inspect_return(&bytes, &snapshot)?;
+        project.store.review_return_fits(&plan).map_err(|e| e.to_string())?;
         let preview = returned_preview(&token, title(project, &item_id)?, &plan)?;
         access(&app, project, generation, owner_epoch)?;
         pending.install(&token, Operation::Return(plan))?;

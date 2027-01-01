@@ -5292,6 +5292,95 @@ describe("whole-book replacement save boundary", () => {
 });
 
 
+describe("find and replace act on what the writer sees", () => {
+  const found = (itemId: string) => ({
+    results: [{ item_id: itemId, title: "Hit", kind: "scene", snippet: "alpha", matches: 1, title_match: false, openable: true }],
+    total: 1, truncated: false, scanned: 1, skipped: 0,
+  });
+  const value = (id: string, text: string): void => { (document.getElementById(id) as HTMLInputElement).value = text; };
+  const press = (id: string): void => document.getElementById(id)!.click();
+
+  async function searched(extra: (cmd: string) => unknown): Promise<MountedProject> {
+    shell();
+    const h = host();
+    const mounted = await mountProject(deps({
+      invoke: async (cmd, args) => {
+        if (cmd === "project_find") return found("scene-1");
+        const answer = extra(cmd);
+        if (answer instanceof Error) throw answer;
+        return answer ?? h.invoke(cmd, args);
+      },
+    }));
+    await settle();
+    mounted.menuActions.openReplace();
+    value("find-query", "alpha"); value("find-replace", "beta");
+    return mounted;
+  }
+
+  test("a result whose scene will not open selects nothing in the scene left behind", async () => {
+    let refuse = false;
+    const mounted = await searched((cmd) => refuse && cmd === "doc_load" ? new Error("unreadable") : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      const reveal = jest.spyOn(mounted.editor, "revealMatch");
+      refuse = true;
+      // A match chosen earlier is still selected, one press from being replaced.
+      expect(mounted.editor.selectRange(1, 6)).toBe(true);
+      const before = mounted.editor.serialize();
+      document.querySelector<HTMLElement>("#find-results [role=option]")!.click();
+      mounted.menuActions.openReplace();
+      press("find-replace-one");
+      await settle(); await settle();
+      press("find-replace-one");
+      expect(mounted.editor.serialize()).toBe(before);
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      expect(reveal).not.toHaveBeenCalled();
+      // And the next Delete is about the scene still open, not the refused one.
+      expect(mounted.navigator.rows()[mounted.navigator.activeIndex()]?.id).toBe("scene-0");
+    } finally { mounted.destroy(); }
+  });
+
+  test("a result inside a collapsed chapter is shown and selected in the outline", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.navigator.selectById("chapter-0");
+      mounted.navigator.handleKey("ArrowLeft");
+      expect(mounted.navigator.rows().some((row) => row.id === "scene-1")).toBe(false);
+      press("find-run"); await settle(); await settle();
+      document.querySelector<HTMLElement>("#find-results [role=option]")!.click();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(mounted.navigator.rows()[mounted.navigator.activeIndex()]?.id).toBe("scene-1");
+    } finally { mounted.destroy(); }
+  });
+
+  test("replacing behind the read-through changes nothing and says why", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.menuActions.showOutlineTable(); await settle(); await settle();
+      press("find-replace-all"); press("find-replace-one");
+      expect(mounted.editor.serialize()).toBe(before);
+      expect(document.getElementById("find-controls")!.textContent).toContain("Open the scene first");
+    } finally { mounted.destroy(); }
+  });
+
+  test("all in book keeps undo when the open scene was not rewritten", async () => {
+    const mounted = await searched((cmd) => cmd === "project_replace"
+      ? { replaced: 0, spanning: 1, documents: 0, snapshot: { label: "Before" } } : undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.editor.typeChar("x");
+      const edited = mounted.editor.serialize();
+      press("find-replace-book"); press("find-replace-book"); await settle(); await settle();
+      // The store answers a reload with the text before the edit.
+      expect(mounted.editor.serialize()).toBe(edited);
+      mounted.menuActions.undo();
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+});
+
 test("outline work excludes departure and accepted departure excludes new outline work", async () => {
   shell(); const h = host(); let entered!: () => void; let release!: () => void;
   const started = new Promise<void>((resolve) => { entered = resolve; });
@@ -5315,4 +5404,310 @@ test("outline work excludes departure and accepted departure excludes new outlin
     expect(creations).toBe(2);
     expect(h.of("item_create").every((call) => call.args?.generation === 1)).toBe(true);
   } finally { release(); mounted.destroy(); }
+});
+
+describe("a slow scene, and what the writer does meanwhile", () => {
+  afterEach(() => { tearDownShell(); document.body.replaceChildren(); });
+  const one = <T extends HTMLElement = HTMLElement>(selector: string): T => {
+    const found = document.querySelector<T>(selector);
+    if (found === null) throw new Error(`nothing matches ${selector}`);
+    return found;
+  };
+  const trash: ProjectItem = { id: "trash", parent_id: null, type: "trash", title: "Trash", position: "9999", rev: 1, state: null, depth: 0 };
+  const chosen = (mounted: MountedProject) => mounted.navigator.rows()[mounted.navigator.activeIndex()]?.id;
+  const hit = (id: string) => ({ item_id: id, title: id, kind: "scene", snippet: "alpha", matches: 1, title_match: false, openable: true });
+
+  /** scene-1 answers only once `release` is called, or refuses. */
+  async function slow(refuse = false) {
+    shell();
+    const h = host({ items: [...walk(), { ...walk()[3]!, id: "scene-2", title: "Third", position: "0002" }, trash] });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "project_find") return { results: [hit("scene-1"), hit("scene-0"), hit("scene-2")], total: 3, truncated: false, scanned: 3, skipped: 0 };
+      if (cmd === "doc_load" && args?.itemId === "scene-1") { await held; if (refuse) throw new Error("unreadable"); }
+      return h.invoke(cmd, args);
+    } }));
+    await settle();
+    mounted.menuActions.openReplace();
+    one<HTMLTextAreaElement>("#find-query").value = "alpha";
+    one<HTMLTextAreaElement>("#find-replace").value = "beta";
+    one("#find-run").click();
+    await settle(); await settle();
+    const pick = async (id: string) => {
+      mounted.menuActions.openFind();
+      one(`#find-results [data-item-id="${id}"]`).click();
+      await settle();
+    };
+    return { h, mounted, release, pick };
+  }
+
+  for (const second of ["scene-0", "scene-2"]) {
+    test(`a second result (${second}) takes over from one still loading`, async () => {
+      const { h, mounted, release, pick } = await slow();
+      try {
+        await pick("scene-1");
+        await pick(second);
+        release();
+        await settle(); await settle();
+        expect(mounted.session!.activeDocId()).toBe(second);
+        expect(chosen(mounted)).toBe(second);
+        mounted.menuActions.openReplace();
+        one("#find-replace-one").click();
+        await mounted.session!.flushPending();
+        expect(h.flushed().map((entry) => entry.item_id)).toEqual([second]);
+      } finally { release(); mounted.destroy(); }
+    });
+  }
+
+  test("delete acts on the open scene while another is loading, and after it fails", async () => {
+    const { h, mounted, release, pick } = await slow(true);
+    try {
+      await pick("scene-1");
+      expect(chosen(mounted)).toBe("scene-0");
+      release();
+      await settle();
+      mounted.menuActions.selectedTrashed();
+      mounted.menuActions.removeOrRestore();
+      await settle();
+      expect(h.of("item_move")[0]?.args?.id).toBe("scene-0");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("focus and a selection made meanwhile stay the writer's", async () => {
+    const { mounted, release, pick } = await slow(true);
+    try {
+      await pick("scene-1");
+      mounted.editor.selectRange(2, 5);
+      mounted.menuActions.openReplace();
+      const field = document.activeElement?.id;
+      release();
+      await settle();
+      expect(mounted.editor.selection()).toEqual({ from: 2, to: 5 });
+      expect(document.activeElement?.id).toBe(field!);
+    } finally { release(); mounted.destroy(); }
+    tearDownShell(); document.body.replaceChildren();
+
+    const landing = await slow();
+    try {
+      await landing.pick("scene-1");
+      landing.mounted.menuActions.openReplace();
+      const field = document.activeElement?.id;
+      landing.release();
+      await settle();
+      expect(landing.mounted.session!.activeDocId()).toBe("scene-1");
+      expect(document.activeElement?.id).toBe(field!);
+    } finally { landing.release(); landing.mounted.destroy(); }
+  });
+
+  test("a scene Go to could not open is not the one Delete acts on", async () => {
+    const { h, mounted, release } = await slow(true);
+    try {
+      mounted.menuActions.openQuickOpen();
+      const field = one<HTMLInputElement>("#quick-open-query");
+      field.value = mounted.navigator.rows().find((row) => row.id === "scene-1")!.title;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      release();
+      await settle(); await settle();
+      expect(h.of("item_move")).toHaveLength(0);
+      mounted.menuActions.removeOrRestore();
+      await settle();
+      expect(h.of("item_move")[0]?.args?.id).toBe("scene-0");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("a result in the open scene is shown at once, not when the slow one answers", async () => {
+    const { mounted, release, pick } = await slow();
+    try {
+      await pick("scene-1");
+      await pick("scene-0");
+      mounted.editor.selectRange(2, 4);
+      release();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      expect(mounted.editor.selection()).toEqual({ from: 2, to: 4 });
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("a row picked again meanwhile stays picked", async () => {
+    const { mounted, release, pick } = await slow();
+    try {
+      await pick("scene-1");
+      one("#nav").focus();
+      for (const key of ["ArrowDown", "ArrowUp"]) document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      expect(chosen(mounted)).toBe("scene-0");
+      release();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(chosen(mounted)).toBe("scene-0");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  for (const refuse of [false, true]) {
+    test(`a match picked again survives the one it overtook (${refuse ? "refused" : "loaded"})`, async () => {
+      const { mounted, release, pick } = await slow(refuse);
+      try {
+        for (const id of ["scene-0", "scene-1", "scene-0"]) await pick(id);
+        const match = mounted.editor.selection();
+        expect(match.to).toBeGreaterThan(match.from);
+        release();
+        await settle(); await settle();
+        expect(mounted.editor.selection()).toEqual(match);
+      } finally { release(); mounted.destroy(); }
+    });
+  }
+
+  test("the third pick still waits for the first after one that needed no wait", async () => {
+    const { mounted, release, pick } = await slow();
+    try {
+      for (const id of ["scene-1", "scene-0", "scene-2"]) await pick(id);
+      release();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-2");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("walking on in the outline keeps the focus there", async () => {
+    for (const keys of [["ArrowDown"], ["ArrowDown", "ArrowUp"], []]) {
+      const { mounted, release } = await slow();
+      try {
+        const tree = one("#nav");
+        tree.focus();
+        const press = (key: string) => (document.activeElement ?? tree).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+        mounted.navigator.selectById("scene-1");
+        press("Enter");
+        const at = document.activeElement;
+        await settle();
+        keys.forEach(press);
+        release();
+        await settle(); await settle();
+        expect(mounted.session!.activeDocId()).toBe("scene-1");
+        expect(document.activeElement === at).toBe(keys.length > 0);
+      } finally { release(); mounted.destroy(); tearDownShell(); document.body.replaceChildren(); }
+    }
+  });
+
+  test("a Back that is refused can be pressed again", async () => {
+    shell();
+    const h = host();
+    let refuse = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_load" && refuse) throw new Error("unreadable");
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.navigator.selectById("scene-1"); mounted.navigator.activate(); await settle();
+      refuse = true;
+      mounted.menuActions.navBack(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      refuse = false;
+      mounted.menuActions.navBack(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      expect(mounted.menuActions.canNavForward()).toBe(true);
+    } finally { mounted.destroy(); }
+  });
+});
+
+describe("the edits a save reports", () => {
+  afterEach(() => { tearDownShell(); document.body.replaceChildren(); });
+  async function edited(stored: string, act: (mounted: MountedProject) => void | Promise<void>, fail?: () => boolean) {
+    shell();
+    const h = host({ bodies: { "scene-0": stored } });
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      const answer = h.invoke(cmd, args);
+      if (cmd === "doc_flush" && fail?.()) throw new Error("disk");
+      return answer;
+    } }));
+    try {
+      await settle();
+      await act(mounted);
+      await mounted.session!.flushPending();
+      return h.of("doc_flush").map((call) => (call.args?.edits as Record<string, unknown> | undefined)?.["scene-0"]);
+    } finally { mounted.destroy(); }
+  }
+
+  test("leave out what was undone", async () => {
+    expect(await edited(body("Rose left."), ({ editor }) => {
+      editor.restoreSelection(3, 3); editor.typeChar("x"); editor.undo();
+      editor.restoreSelection(11, 11); editor.typeChar("!");
+    })).toEqual([[[11, 11, 12]]]);
+    // A word written over and brought back was never away.
+    expect(await edited(body("Rose left."), ({ editor }) => {
+      editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
+      editor.restoreSelection(11, 11); editor.typeChar("!");
+    })).toEqual([[[11, 11, 12]]]);
+  });
+
+  test("keep a word that changed places with its twin, whatever was undone since", async () => {
+    // The text is the one the scene was opened with. The word has still moved.
+    const moved = [[1, 6, 1], [6, 6, 11]] as const;
+    const move = (editor: MountedProject["editor"]) => {
+      editor.selectRange(1, 6); editor.replaceMatch("Rose ", "");
+      editor.restoreSelection(6, 6); editor.typeChar("Rose ");
+    };
+    expect(await edited(body("Rose Rose came."), ({ editor }) => {
+      move(editor); editor.restoreSelection(15, 15); editor.typeChar("x"); editor.undo();
+    })).toEqual([moved]);
+    expect(await edited(body("Rose Rose came."), ({ editor }) => {
+      move(editor); editor.undo(); editor.redo();
+    })).toEqual([moved]);
+  });
+
+  test("leave out an undone change but not the paragraph the page added first", async () => {
+    const stored = JSON.parse(body("Rose left."));
+    stored.content.push({ type: "scene_break" });
+    expect(await edited(JSON.stringify(stored), ({ editor }) => {
+      editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
+    })).toEqual([[[13, 13, 15]]]);
+  });
+
+  test("leave out an undo that was redone, also of a step saved before", async () => {
+    expect(await edited(body("left."), async ({ editor, session }) => {
+      editor.restoreSelection(1, 1); editor.typeChar("Rose ");
+      await session!.flushPending();
+      editor.undo(); editor.redo();
+      editor.restoreSelection(11, 11); editor.typeChar("!");
+    })).toEqual([[[1, 1, 6]], [[11, 11, 12]]]);
+  });
+
+  test("leave out what was undone when the history had just dropped its oldest steps", async () => {
+    for (const steps of [119, 120, 121]) {
+      const sent = await edited(body("Rose left " + "a".repeat(20)), async ({ editor, session }) => {
+        for (let i = 0; i < steps; i++) { const at = i % 2 === 0 ? 12 : 20; editor.restoreSelection(at, at); editor.typeChar("b"); }
+        await session!.flushPending();
+        editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
+        editor.restoreSelection(7, 7); editor.typeChar("!");
+      });
+      expect(sent.at(-1)).toEqual([[7, 7, 8]]);
+    }
+  });
+
+  test("name the place again when what is undone was saved before", async () => {
+    expect(await edited(body("Rose left."), async ({ editor, session }) => {
+      editor.restoreSelection(3, 3); editor.typeChar("x");
+      await session!.flushPending();
+      editor.undo();
+    })).toEqual([[[3, 3, 4]], [[3, 4, 3]]]);
+  });
+
+  test("keep a word that was cut and put back elsewhere", async () => {
+    expect(await edited(body("Rose Rose came."), ({ editor }) => {
+      editor.selectRange(1, 6); editor.replaceMatch("Rose ", "");
+      editor.restoreSelection(6, 6); editor.typeChar("Rose ");
+    })).toEqual([[[1, 6, 1], [6, 6, 11]]]);
+  });
+
+  test("mention the paragraph the page adds after a closing scene break", async () => {
+    const stored = JSON.parse(body("Rose left."));
+    stored.content.push({ type: "scene_break" });
+    expect(await edited(JSON.stringify(stored), ({ editor }) => {
+      editor.restoreSelection(1, 1); editor.typeChar("X");
+    })).toEqual([[[13, 13, 15], [1, 1, 2]]]);
+  });
+
+  test("survive a replace of more than a thousand words", async () => {
+    const [sent] = await edited(body("Rose " + "a ".repeat(1001)), ({ editor }) => { editor.replaceAll("a", "b"); });
+    expect(sent).toHaveLength(1001);
+  });
 });

@@ -30,6 +30,9 @@ export interface SessionDeps {
    *  no command-name string to be tested. */
   loadDoc(itemId: string): Promise<{ body: string; rev: number }>;
   docId: string;
+  /** An endnote or figure the writer has open but not finished. It commits into
+   *  whatever document the editor then holds, so no switch may pass it. */
+  draftOpen?(): boolean;
   /** True for an item this session must hand to `onTimelineDoc` rather than
    *  `editor.replaceDoc`. Absent (or answering false for every id)
    *  reproduces the earlier behaviour exactly: every switch is a prose
@@ -59,7 +62,9 @@ export interface Session {
    *  so a debounce timer armed by the very last keystroke would be dropped. */
   flushPending(): Promise<void>;
   /** Open another document. See the ordering comment at the top of this file. */
-  switchTo(itemId: string): Promise<SwitchOutcome>;
+  /** `wanted` is asked once more before the swap: a document somebody has since
+   *  stopped asking for is loaded and dropped, and answers "busy". */
+  switchTo(itemId: string, wanted?: () => boolean): Promise<SwitchOutcome>;
 }
 
 export function createSession(deps: SessionDeps): Session {
@@ -75,7 +80,7 @@ export function createSession(deps: SessionDeps): Session {
       flusher.markDirty(docId, editor.serialize(), change);
     },
     flushPending: () => flusher.drain(),
-    async switchTo(itemId: string): Promise<SwitchOutcome> {
+    async switchTo(itemId: string, wanted: () => boolean = () => true): Promise<SwitchOutcome> {
       if (itemId === docId) return "same";
       // Dropped, not queued. A queue of one is a queue whose head is stale by
       // the time it runs, and a queue of many turns a keyboard repeat into a
@@ -111,6 +116,10 @@ export function createSession(deps: SessionDeps): Session {
         await flusher.drain();
         if (flusher.failed()) {
           return { kind: "failed", reason: t("session.late-save-refused") };
+        }
+        if (!wanted()) return "busy";
+        if (deps.draftOpen?.() === true) {
+          return { kind: "failed", reason: t("session.draft-open") };
         }
         if (deps.isTimelineDoc?.(docId) !== true) deps.beforeSwap?.(docId, editor.serialize());
         flusher.register(itemId, doc.rev);

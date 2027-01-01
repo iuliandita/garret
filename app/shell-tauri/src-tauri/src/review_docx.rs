@@ -349,10 +349,7 @@ pub(crate) fn manifest(snapshot: &SceneSnapshot) -> Result<Manifest, String> {
         return Err("too many pending hunks".into());
     }
     anchors.sort_by_key(|a| (a.from, a.to, a.hunk_id));
-    if anchors.windows(2).any(|a| {
-        a[0].to > a[1].from
-            || a[0].to == a[1].from && (a[0].from == a[0].to || a[1].from == a[1].to)
-    }) {
+    if anchors.windows(2).any(|a| review_document::ranges_collide((a[0].from, a[0].to), (a[1].from, a[1].to))) {
         return Err("overlapping review hunks cannot be exported".into());
     }
     let tag = format!(

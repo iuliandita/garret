@@ -51,11 +51,19 @@ pub fn replace_in_body(body: &str, query: &str, replacement: &str) -> Option<Bod
     let mut root = crate::store::document_fields::read(body)?;
     // Use the same prose runs and paragraph separators as field-aware find.
     let fields = crate::store::document_fields::fields(body)?;
-    let total = fields.iter().filter(|field| field.field == "prose")
-        .map(|field| find::count_matches(&find::fold_with_offsets(&field.text).0, query)).sum::<usize>();
+    let mut total = 0;
+    // Document positions of the matches find reports. A run of text may hold
+    // others, overlapping one that crosses its edge, and those are not matches.
+    let mut reported = std::collections::HashMap::new();
+    for field in fields.iter().filter(|field| field.field == "prose") {
+        let (folded, _) = find::fold_with_offsets(&field.text);
+        total += find::count_matches(&folded, query);
+        reported.extend(field.places(&matches_in(&field.text, query)));
+    }
 
     let mut tally = Tally::default();
-    rewrite_node(&mut root, query, replacement, &mut tally);
+    let mut position = 0;
+    rewrite_node(&mut root, &reported, replacement, &mut position, &mut tally);
 
     Some(BodyReplacement {
         // A match that already reads as the replacement changes nothing, and an
@@ -67,11 +75,8 @@ pub fn replace_in_body(body: &str, query: &str, replacement: &str) -> Option<Bod
             None
         },
         replaced: tally.changed,
-        // saturating: per-node counting can never EXCEED the projection's,
-        // since every in-node match is also a match of the concatenation, but
-        // the two count non-overlapping runs independently and a subtraction
-        // that could go negative is a subtraction that should say so quietly
-        // rather than panic in a write transaction.
+        // saturating: only reported matches are rewritten, so this cannot go
+        // negative, and a write transaction is no place to panic about it.
         spanning: total.saturating_sub(tally.matched),
     })
 }
@@ -84,7 +89,7 @@ pub fn replace_in_field(body: &str, instance_id: &str, field: &str, query: &str,
     let projected = crate::store::document_fields::fields(body)?;
     let target = projected.iter().find(|candidate| candidate.instance_id.as_deref() == Some(instance_id) && candidate.field == field)?;
     if query.is_empty() { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0 }); }
-    let (text, tally) = replace_in_text(&target.text, query, replacement);
+    let (text, tally) = splice(&target.text, &matches_in(&target.text, query), replacement);
     let replaced = tally.changed;
     if replaced == 0 { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0 }); }
     let key = match field { "note" => "body", "caption" => "caption", "alt" => "alt", _ => return None };
@@ -131,15 +136,35 @@ fn append(node: &serde_json::Value, out: &mut String) {
 
 fn rewrite_node(
     node: &mut serde_json::Value,
-    query: &str,
+    reported: &std::collections::HashMap<usize, usize>,
     replacement: &str,
+    position: &mut usize,
     tally: &mut Tally,
 ) {
     if node.get("type").and_then(|t| t.as_str()) == Some("text") {
         let Some(text) = node.get("text").and_then(|t| t.as_str()) else {
             return;
         };
-        let (next, n) = replace_in_text(text, query, replacement);
+        let (mut at, mut inside, mut open) = (*position, Vec::new(), None);
+        for (byte, ch) in text.char_indices() {
+            if let Some((start, end)) = open {
+                if at == end {
+                    inside.push((start, byte));
+                    open = None;
+                }
+            }
+            if open.is_none() {
+                open = reported.get(&at).map(|end| (byte, *end));
+            }
+            at += ch.len_utf16();
+        }
+        if let Some((start, end)) = open {
+            if at == end {
+                inside.push((start, text.len()));
+            }
+        }
+        *position = at;
+        let (next, n) = splice(text, &inside, replacement);
         tally.matched += n.matched;
         tally.changed += n.changed;
         if n.changed > 0 {
@@ -149,11 +174,21 @@ fn rewrite_node(
         }
         return;
     }
+    // The positions `document_fields::fields` counts: an atom is one, and a
+    // paragraph is its content between an opening and a closing one.
+    let paragraph = node.get("type").and_then(|t| t.as_str()) == Some("paragraph");
+    let root = node.get("type").and_then(|t| t.as_str()) == Some("doc");
+    if !root {
+        *position += 1;
+    }
     if let Some(children) = node.get_mut("content").and_then(|c| c.as_array_mut()) {
         for child in children.iter_mut() {
-            rewrite_node(child, query, replacement, tally);
+            rewrite_node(child, reported, replacement, position, tally);
         }
         normalize_children(children);
+    }
+    if paragraph {
+        *position += 1;
     }
 }
 
@@ -222,40 +257,44 @@ struct Tally {
     changed: usize,
 }
 
-/// One text node's own text, and how many occurrences were rewritten.
+/// Where `query` occurs in `text`, as byte ranges, left to right and never
+/// overlapping.
 ///
 /// FOLD-AWARE through `find::fold_with_offsets`, shared with the search rather
 /// than restated: a replace folding differently from the search would rewrite
 /// words the writer never saw highlighted.
-///
-/// Non-overlapping, left to right, and the output is built by APPENDING rather
-/// than by editing in place -- the recorded back-to-front rule exists because
-/// editing in place shifts every position after the edit. Building a new string
-/// forwards has no such hazard and needs no reversal.
-fn replace_in_text(text: &str, query: &str, replacement: &str) -> (String, Tally) {
+fn matches_in(text: &str, query: &str) -> Vec<(usize, usize)> {
     let (folded, map) = find::fold_with_offsets(text);
-    let mut out = String::with_capacity(text.len());
-    let mut cursor = 0usize;
-    let mut n = Tally::default();
-    let mut at = folded.find(query);
-    while let Some(found) = at {
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    for (found, _) in folded.match_indices(query) {
         let from = map[found];
         // The same range find highlights, a character that folds into several
         // included whole.
         let to = find::match_end(&map, found + query.len());
         // Two matches can end and begin inside one such character. Only the
         // first may have it.
-        if from >= cursor {
-            out.push_str(&text[cursor..from]);
-            out.push_str(replacement);
-            cursor = to;
-            n.matched += 1;
-            if &text[from..to] != replacement {
-                n.changed += 1;
-            }
+        if ranges.last().is_none_or(|(_, end)| from >= *end) {
+            ranges.push((from, to));
         }
-        let next = found + query.len();
-        at = folded[next..].find(query).map(|i| i + next);
+    }
+    ranges
+}
+
+/// `text` with every range replaced, and how many of them that changed.
+///
+/// The output is built by APPENDING rather than by editing in place, which
+/// would shift every position after the edit.
+fn splice(text: &str, ranges: &[(usize, usize)], replacement: &str) -> (String, Tally) {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    let mut n = Tally { matched: ranges.len(), changed: 0 };
+    for &(from, to) in ranges {
+        out.push_str(&text[cursor..from]);
+        out.push_str(replacement);
+        cursor = to;
+        if &text[from..to] != replacement {
+            n.changed += 1;
+        }
     }
     out.push_str(&text[cursor..]);
     (out, n)
@@ -314,6 +353,16 @@ mod tests {
         let out = replace_in_body(&body, "moon", "sun").unwrap();
         assert_eq!(out.replaced, 2);
         assert_eq!(text_of(&out.body.unwrap()), "sunlight and sunS");
+    }
+
+    #[test]
+    fn a_match_overlapping_one_across_a_mark_edge_is_not_rewritten() {
+        // Find reports "ana" once, from the italic run into the plain one. The
+        // plain run's own "ana" shares its letters and was never shown.
+        let body = doc(&[&[("ba", true), ("nana", false)], &[("ana \u{1F98A} ana", false)]]);
+        let out = replace_in_body(&body, "ana", "x").unwrap();
+        assert_eq!((out.replaced, out.spanning), (2, 1));
+        assert_eq!(text_of(&out.body.unwrap()), "banana x \u{1F98A} x");
     }
 
     #[test]

@@ -662,12 +662,12 @@ pub(crate) mod test_support {
             )
             .unwrap();
         store
-            .flush(&[FlushEntry {
+            .flush_edited(&[FlushEntry {
                 item_id: scene.id.clone(),
                 base_rev: accepted.doc_rev,
                 body: doc("aBcdxfgh"),
                 comments: None,
-            }])
+            }], &[], None, false, &std::collections::HashMap::from([(scene.id.clone(), vec![(5, 6, 6).into()])]))
             .unwrap();
         (store, scene.id)
     }

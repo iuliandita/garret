@@ -210,17 +210,15 @@ describe("choosing", () => {
     expect(rig.el<HTMLElement>("#quick-open-panel").hidden).toBe(true);
   });
 
-  test("choosing a SCENE moves the selection too, before it opens", () => {
-    // The selection is what Outline > Delete, a create and Alt+Arrow act on.
-    // Leaving it behind meant "go to that scene, then delete it" binned the
-    // scene the writer had left - measured by mreplace-cli, which binned the
-    // boot scene rather than the one it had jumped to.
+  test("choosing a SCENE leaves its row to the opener", () => {
+    // The selection is what Outline > Delete, a create and Alt+Arrow act on, so
+    // it may move only once the scene is open: selected here, a scene that then
+    // failed to open was the one Delete put in the bin.
     const rig = mount();
     rig.panel.open();
     rig.type("winter");
     rig.press("Enter");
-    expect(rig.selected).toEqual(["s1"]);
-    expect(rig.order).toEqual(["select:s1", "open:s1"]);
+    expect(rig.order).toEqual(["open:s1"]);
   });
 
   test("a part or a chapter is SELECTED, never opened", () => {
@@ -294,9 +292,7 @@ describe("the keyboard", () => {
     rig.press("ArrowDown");
     const second = rig.rows()[1]?.dataset.itemId;
     rig.press("Enter");
-    // Every chosen row is selected; a scene is opened as well. Both are about
-    // the SECOND row, which is the whole claim.
-    expect(new Set(rig.order)).toEqual(new Set([`select:${second!}`, `open:${second!}`]));
+    expect(rig.order).toEqual([`open:${second!}`]);
   });
 
   test("typing resets the highlight to the first row", () => {
@@ -408,9 +404,7 @@ describe("the bible in Go to", () => {
   test("a bible document is listed and OPENS, not merely selected", () => {
     // The panel reads the LIVE walk, which keeps the bible: a writer who cannot
     // reach their synopsis by keyboard has a section they can only scroll to.
-    // What must not happen is the 2026-08-19 defect -- selected without being
-    // opened -- which left every selection-driven command acting on the row the
-    // writer had left.
+    // What must not happen is a row selected without being opened.
     const rig = mount([
       { id: "s1", title: "Harbour Lights", type: "scene" },
       { id: "n1", title: "Harbour, the place", type: "note" },
@@ -419,7 +413,6 @@ describe("the bible in Go to", () => {
     rig.type("harbour,");
     rig.press("Enter");
     expect(rig.opened).toEqual(["n1"]);
-    expect(rig.selected).toEqual(["n1"]);
   });
 });
 

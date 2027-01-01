@@ -402,6 +402,18 @@ fn review_docx_independent_return_units_preserve_text_formatting_and_paragraphs(
             "{content}"
         );
     }
+    // Typed a minute after the deletion it replaces: still one change.
+    let later = ins.replace("12:00:00", "12:01:00");
+    let replaced = |ins: &str| returned_content(
+        &package.bytes,
+        &format!("<w:p><w:r><w:t>o</w:t></w:r>{del}{ins}<w:r><w:t>e</w:t></w:r></w:p>"),
+    );
+    let plan = inspect_return(&replaced(&later), &source).unwrap();
+    assert_eq!(plan.new_hunks.len(), 1);
+    assert_eq!((plan.new_hunks[0].hunk.from, plan.new_hunks[0].hunk.to), (2, 3));
+    // From someone else it is a second change at the same place, which the
+    // preview must refuse because applying would.
+    assert!(inspect_return(&replaced(&ins.replace("New reviewer", "Rae")), &source).is_err());
     let first = revision_xml("del", "Rae", "<w:r><w:delText>o</w:delText></w:r>");
     let second = revision_xml("del", "Rae", "<w:r><w:delText>n</w:delText></w:r>");
     let plan = inspect_return(

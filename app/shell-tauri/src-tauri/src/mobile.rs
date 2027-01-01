@@ -410,6 +410,7 @@ fn mobile_flush(
     generation: u64,
     entries: Vec<store::FlushEntry>,
     attribution: Option<Vec<store::source_words::FlushAttribution>>,
+    edits: Option<serde_json::Value>,
 ) -> Result<Vec<store::FlushAck>, String> {
     let session = host
         .session
@@ -427,12 +428,13 @@ fn mobile_flush(
     {
         return Err("scene is not in the open book".into());
     }
-    crate::mobile_core::flush(
+    crate::mobile_core::flush_edited(
         &open.store,
         session.generation,
         generation,
         &entries,
         attribution.as_deref().unwrap_or(&[]),
+        &store::flush_edits(edits),
     )
 }
 
