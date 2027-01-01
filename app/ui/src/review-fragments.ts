@@ -46,7 +46,7 @@ function uuid(value: unknown): string {
 }
 
 /** Validate before ProseMirror can discard properties. Assets resolve at the host. */
-function validateRaw(value: unknown): void {
+function validateRaw(value: unknown, maxTokens = MAX_TOKENS): void {
   const root = object(value, ["type", "content"]);
   if (root.type !== "doc" || !Array.isArray(root.content) || !root.content.length) {
     throw new Error("Review document needs blocks");
@@ -94,29 +94,31 @@ function validateRaw(value: unknown): void {
           }
           tokens++;
         }
-        if (tokens > MAX_TOKENS) throw new Error("Review document exceeds limit");
+        if (tokens > maxTokens) throw new Error("Review document exceeds limit");
       }
     }
-    if (tokens > MAX_TOKENS) throw new Error("Review document exceeds limit");
+    if (tokens > maxTokens) throw new Error("Review document exceeds limit");
   }
 }
 
-export function parseReviewBody(body: string, schema: Schema): PmNode {
+/** `maxTokens` bounds what a proposal may carry. A reader that only opens a
+ *  scene passes Infinity, or a scene it saved could not be opened again. */
+export function parseReviewBody(body: string, schema: Schema, maxTokens = MAX_TOKENS): PmNode {
   if (body.length > MAX_BYTES || encoder.encode(body).length > MAX_BYTES) throw new Error("Review document exceeds limit");
   const raw: unknown = JSON.parse(body);
-  validateRaw(raw);
+  validateRaw(raw, maxTokens);
   const doc = schema.nodeFromJSON(raw);
-  validate(doc);
+  validate(doc, maxTokens);
   return doc;
 }
 
-function validate(doc: PmNode): void {
+function validate(doc: PmNode, maxTokens = MAX_TOKENS): void {
   const schema = doc.type.schema;
   if (Object.keys(schema.nodes).some((name) => !["doc", "paragraph", "text", "endnote", "figure", "scene_break"].includes(name))
     || Object.keys(schema.marks).sort().join() !== "em,strong,underline") throw new Error("Unsupported review schema");
   doc.check();
   const raw: unknown = doc.toJSON();
-  validateRaw(raw);
+  validateRaw(raw, maxTokens);
   doc.descendants((node) => {
     if (["endnote", "figure", "scene_break"].includes(node.type.name) && (!node.isLeaf || node.nodeSize !== 1)) {
       throw new Error("Review atoms must have width one");
