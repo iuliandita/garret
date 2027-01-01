@@ -1,3 +1,4 @@
+import { chromeToggleChord } from "./chrome-toggles";
 import { isCompositionKey } from "./composition-key";
 // app/ui/src/chrome-fade.ts
 // Focus mode hides the chrome as soon as it turns on.
@@ -136,7 +137,9 @@ export function createChromeFade(deps: ChromeFadeDeps): ChromeFade {
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (isCompositionKey(event)) return;
-    if (event.key === "Escape") wake();
+    // The outline would open unseen: its shortcut leaves the keyboard in the
+    // pane.
+    if (event.key === "Escape" || chromeToggleChord(event) === "outline") wake();
   };
   const onFocusIn = (event: FocusEvent): void => {
     if (event.target instanceof Node && deps.pane.contains(event.target)) return;

@@ -6,6 +6,7 @@ import { join } from "node:path";
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
 import { localDate } from "../src/goals";
+import { reportSide } from "../src/side-layout";
 import { IDLE_REFRESH_MS, RAIL_AUTO_KEY } from "../src/preview-rail";
 import { mountProject, type MountDeps, type MountedProject } from "../src/project";
 import type { FlushEntry } from "../src/store/flush";
@@ -1190,6 +1191,28 @@ describe("captured review integration", () => {
       } finally { mounted.destroy(); clearBanners(); }
     });
   }
+
+  test("the menu leaves a manuscript alone that a panel covers", async () => {
+    shell(); const h = host(); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); typeAt(mounted, 1, "more "); const text = JSON.stringify(mounted.editor.serialize());
+      reportSide("inspector", 2000); mounted.menuActions.undo();
+      expect(JSON.stringify(mounted.editor.serialize())).toBe(text); expect(notice()).toContain("panel covers");
+      reportSide("inspector", null); mounted.menuActions.undo();
+      expect(JSON.stringify(mounted.editor.serialize())).not.toBe(text);
+    } finally { reportSide("inspector", null); mounted.destroy(); clearBanners(); }
+  });
+
+  test("the chrome does not fade under an outline lying over the page", async () => {
+    shell(); const backdrop = document.createElement("button"); backdrop.id = "outline-backdrop"; document.body.append(backdrop);
+    const mounted = await mountProject(deps({ invoke: host().invoke }));
+    const enter = async (): Promise<void> => { document.documentElement.setAttribute("data-focus", "paragraph"); await settle(); };
+    try {
+      await enter(); expect(document.body.classList.contains("chrome-hidden")).toBe(false);
+      document.documentElement.removeAttribute("data-focus"); await settle(); backdrop.hidden = true;
+      await enter(); expect(document.body.classList.contains("chrome-hidden")).toBe(true);
+    } finally { document.documentElement.removeAttribute("data-focus"); mounted.destroy(); backdrop.remove(); clearBanners(); }
+  });
 
   test("figures are not exported or shown while the text cannot be saved", async () => {
     shell(); const h = host({ reject: ["doc_flush"] }); const mounted = await mountProject(deps({ invoke: h.invoke }));

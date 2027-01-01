@@ -4411,6 +4411,7 @@ fn main() {
     // match immediately below.
     let startup_settings = projects::read_settings(&data_home);
     let startup_strings = startup_settings.locale.strings();
+    let launch_locale = privacy_host::LaunchLocale(startup_settings.locale.clone());
     let startup_privacy = privacy::Privacy::load(&data_home);
     let privacy_locked = startup_privacy.locked();
     #[cfg(target_os = "macos")]
@@ -4918,6 +4919,7 @@ fn main() {
                 opened.as_ref().map(|project| project.book_id.as_str()),
             );
             app.manage(startup_privacy);
+            app.manage(launch_locale);
             app.manage(privacy_host::Barrier(AtomicBool::new(privacy_locked)));
             app.manage(privacy_host::Epoch(AtomicU64::new(0)));
             app.manage(privacy_host::PageReady(AtomicBool::new(false)));

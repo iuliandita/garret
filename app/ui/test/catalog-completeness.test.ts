@@ -40,7 +40,7 @@ function hasTranslatableText(value: string): boolean {
  *  `help.test.ts` compares a catalog's claim against, so a German spelling
  *  here would be a claim about a chord nothing listens for. */
 const CHORD_TOKEN =
-  /^(Ctrl|Alt|Shift|Up|Down|Left|Right|Home|End|Enter|Escape|Delete|Space|Page|Menu|F\d{1,2}|[A-Z0-9])$/;
+  /^(Ctrl|Cmd|Alt|Shift|Up|Down|Left|Right|Home|End|Enter|Escape|Delete|Space|Page|Menu|F\d{1,2}|[A-Z0-9])$/;
 
 /** A value made only of chord tokens joined by "+", "/" or a space -- "Ctrl+Z",
  *  "Alt+Left / Alt+Right", "Page Up / Page Down". Structural, not a fixed

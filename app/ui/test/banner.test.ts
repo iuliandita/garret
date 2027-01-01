@@ -69,3 +69,18 @@ test("the banner publishes its height so the Library can start below it", () => 
     Element.prototype.getBoundingClientRect = real;
   }
 });
+
+test("the newest message is painted on top, but never over a failed save", () => {
+  const painted = (): string[] => [...document.querySelectorAll(".app-banner")].map((el) => el.id);
+  const ids = ["first", "second", "persist-error", "third"];
+  try {
+    banners.raise("first", "a", "problem");
+    banners.raise("second", "b", "info");
+    expect(painted()).toEqual(["first", "second"]);
+    banners.raise("persist-error", "c", "failure");
+    banners.raise("third", "d", "problem");
+    expect(painted()).toEqual(["first", "second", "third", "persist-error"]);
+    banners.raise("first", "e", "problem");
+    expect(painted()).toEqual(["second", "third", "first", "persist-error"]);
+  } finally { banners.destroy(ids); }
+});

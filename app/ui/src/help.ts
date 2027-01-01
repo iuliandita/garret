@@ -32,11 +32,11 @@ export const SHORTCUTS: readonly ShortcutGroup[] = [
   {
     title: t("help.group.writing"),
     rows: [
-      { keys: t("help.keys.undo"), description: t("help.undo") },
-      { keys: t("help.keys.redo"), description: t("help.redo") },
-      { keys: t("help.keys.italic"), description: t("help.italic") },
-      { keys: t("help.keys.bold"), description: t("help.bold") },
-      { keys: t("help.keys.underline"), description: t("help.underline") },
+      { keys: editingKeys("undo"), description: t("help.undo") },
+      { keys: editingKeys("redo"), description: t("help.redo") },
+      { keys: editingKeys("italic"), description: t("help.italic") },
+      { keys: editingKeys("bold"), description: t("help.bold") },
+      { keys: editingKeys("underline"), description: t("help.underline") },
       // The chord Word and Google Docs both bind, so a writer arriving from
       // either already has it. It is in Writing rather than in a group of its
       // own because it acts on the prose the caret is in.
@@ -144,6 +144,7 @@ export interface HelpPanel {
   destroy(): void;
 }
 
+import { editingKeys } from "./editing-keys";
 import { t } from "./i18n";
 import { privacyShortcutLabel } from "./privacy";
 import { createPanelShell } from "./panel-shell";

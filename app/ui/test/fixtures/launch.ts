@@ -12,6 +12,7 @@ const listeners = new Map<string, (event: { payload: number }) => unknown>();
 Object.assign(window, {
   __appProject: "/books/damaged.db",
   __appStart: "last",
+  __appSpelling: "off",
   __TAURI__: {
     core: { invoke: async (command: string) => {
       invoked.push(command);
@@ -35,9 +36,15 @@ await Bun.sleep(10);
 const failureScreen = document.getElementById("startup-failure") !== null;
 document.getElementById("empty-open-library")?.click();
 const library = document.getElementById("library");
+const spellcheck = [document.body.getAttribute("spellcheck")];
+for (const mode of ["on", "off"]) {
+  document.getElementById(`prefs-spelling-${mode}`)?.click();
+  spellcheck.push(document.body.getAttribute("spellcheck"));
+}
 await listeners.get("app://close-requested")?.({ payload: 0 });
 console.log(JSON.stringify({
   failureScreen,
+  spellcheck,
   named: document.body.textContent.includes("Could not open Damaged"),
   libraryOpen: library !== null && !library.hidden,
   closes: invoked.includes("confirm_close"),

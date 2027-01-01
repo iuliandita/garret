@@ -315,3 +315,19 @@ test("composition remains local and physical reverse Tab stays inside the warnin
     container.remove();
   }
 });
+
+test("staying gives the page back as the panels leave it now, not as they left it then", async () => {
+  const { reportSide } = await import("../src/side-layout");
+  const width = window.innerWidth; const container = document.createElement("div"); document.body.append(container);
+  const editor = document.createElement("main"); editor.id = "editor"; container.append(editor);
+  const panel = createClosePrompt({ container }); const stay = (): void => container.querySelector("button")!.click();
+  const resize = (to: number): void => { Object.assign(window, { innerWidth: to }); window.dispatchEvent(new Event("resize")); };
+  try {
+    resize(700); reportSide("inspector", 360); expect(editor.inert).toBe(true);
+    void panel.open(1); resize(1300); expect(editor.inert).toBe(true); stay(); expect(editor.inert).toBe(false);
+    void panel.open(1); resize(700); stay(); expect(editor.inert).toBe(true);
+    // The library keeps the page to itself, whatever the panels do.
+    const library = document.createElement("div"); library.id = "library"; container.append(library);
+    void panel.open(1); resize(1300); stay(); expect(editor.inert).toBe(true);
+  } finally { reportSide("inspector", null); panel.destroy(); container.remove(); resize(width); }
+});

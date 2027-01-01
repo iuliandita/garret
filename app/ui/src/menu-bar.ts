@@ -1,3 +1,4 @@
+import { editingKeys } from "./editing-keys";
 import type { ProjectPreset } from "./project-preset";
 // app/ui/src/menu-bar.ts
 // The application menu: one button, a list of four titles, one dropdown.
@@ -28,7 +29,7 @@ import type { ProjectPreset } from "./project-preset";
 import { chromeToggleChord } from "./chrome-toggles";
 import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
-import { privacyShortcutLabel, type PrivacyShortcut } from "./privacy";
+import { isPrivacyChord, privacyShortcutLabel, type PrivacyShortcut } from "./privacy";
 import { createIcon } from "./icons";
 import { createMenuPanel, type MenuItemSpec } from "./menu-panel";
 import type { MatterKind } from "./outline";
@@ -293,8 +294,8 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
       label: t("menu.edit"),
       key: t("menu.edit.key"),
       items: [
-        { id: "menu-undo", label: () => t("menu.undo"), shortcut: t("menu.shortcut.undo"), run: deps.undo },
-        { id: "menu-redo", label: () => t("menu.redo"), shortcut: t("menu.shortcut.redo"), run: deps.redo },
+        { id: "menu-undo", label: () => t("menu.undo"), shortcut: editingKeys("undo"), run: deps.undo },
+        { id: "menu-redo", label: () => t("menu.redo"), shortcut: editingKeys("redo"), run: deps.redo },
         { id: "menu-find", opensDialog: true, label: () => t("menu.find"), shortcut: t("menu.shortcut.find"), run: deps.openFind },
         // The SAME panel as Find, with the caret in the replace field. Two items
         // for one surface, distinguished by where the caret lands, exactly like
@@ -669,9 +670,7 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
   const onDocumentKey = (event: KeyboardEvent): void => {
     if (isCompositionKey(event)) return;
     const privacyShortcut = deps.privacyShortcut?.() ?? "ctrl_alt_l";
-    if (privacyShortcut !== "off" && event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey &&
-        !event.repeat && !event.isComposing && event.key.toLowerCase() === (privacyShortcut === "ctrl_alt_p" ? "p" : "l") &&
-        deps.canLockPrivacy?.()) {
+    if (isPrivacyChord(event, privacyShortcut) && deps.canLockPrivacy?.()) {
       event.preventDefault();
       close();
       deps.lockPrivacy?.();

@@ -1,4 +1,5 @@
 import { isApplicationLocked } from "./command-error";
+import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
 
 export type PrivacyShortcut = "ctrl_alt_l" | "ctrl_alt_p" | "off";
@@ -7,7 +8,16 @@ export function privacyShortcutLabel(shortcut: PrivacyShortcut): string {
   return shortcut === "off" ? "" : t(shortcut === "ctrl_alt_p" ? "privacy.shortcut.alternate" : "privacy.shortcut");
 }
 
+/** The configured lock key, which no question on screen may swallow. */
+export function isPrivacyChord(event: KeyboardEvent, shortcut: PrivacyShortcut): boolean {
+  return shortcut !== "off" && !isCompositionKey(event) && !event.repeat &&
+    event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey &&
+    event.key.toLowerCase() === (shortcut === "ctrl_alt_p" ? "p" : "l");
+}
+
 export interface PrivacyStatus {
+  /** False where the host has no lock to offer. */
+  available?: boolean;
   enabled: boolean;
   locked: boolean;
   recovery: boolean;

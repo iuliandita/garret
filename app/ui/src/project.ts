@@ -14,6 +14,7 @@ import { createBibleCreateControl } from "./bible-create-control";
 import { bibleParentFor } from "./bible-rows";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
+import { sideCoversWorkspace } from "./side-layout";
 import { createBanner, type Tone } from "./banner";
 import { HostCommandError } from "./command-error";
 import { refusedDocumentId } from "./document-format";
@@ -1027,7 +1028,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     pane: editorEl,
     // Nor a panel of the header with the keyboard in it: it would vanish along
     // with what is being typed there.
-    blocked: () => formatBubble?.shown() === true ||
+    // Nor the outline while it lies over the page.
+    blocked: () => formatBubble?.shown() === true || document.getElementById("outline-backdrop")?.hidden === false ||
       document.activeElement?.closest('#project-bar [role="dialog"], #footer [role="dialog"]') != null,
   });
 
@@ -1776,8 +1778,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  would change text nobody can see. */
   function proseShown(): boolean {
     if (timelineMount !== null) return false;
-    if ((outlineView?.mode() ?? "manuscript") === "manuscript") return true;
-    raiseNotice(t("outline-view.text-command"));
+    const covered = sideCoversWorkspace();
+    if (!covered && (outlineView?.mode() ?? "manuscript") === "manuscript") return true;
+    raiseNotice(t(covered ? "side-layout.text-command" : "outline-view.text-command"));
     return false;
   }
 

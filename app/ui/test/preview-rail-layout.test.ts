@@ -14,6 +14,8 @@ import {
   writeDevice,
 } from "../src/preview-rail-layout";
 
+import { decideSideLayout } from "../src/side-layout";
+
 describe("rail width bounds", () => {
   test.each([
     [100, 1400, 420],
@@ -34,6 +36,15 @@ describe("rail width bounds", () => {
     expect(maxWidth(1920)).toBe(960);
     expect(maxWidth(1001)).toBe(500);
     expect(maxWidth(600)).toBe(420);
+  });
+
+  test("the widest rail still leaves a page beside it, and so a divider to narrow it with", () => {
+    for (const window of [860, 870, 880, 900, 1400]) {
+      for (const key of ["ArrowLeft", "End"]) {
+        const sideWidth = keyWidth(key, 420, true, window)!;
+        expect([window, decideSideLayout({ windowWidth: window, sideWidth, navColumn: false, navKept: false })]).toEqual([window, "beside"]);
+      }
+    }
   });
 });
 
