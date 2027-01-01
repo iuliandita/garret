@@ -14,23 +14,19 @@
   "receipts": {
     "backup-recovery": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "7a07b58696f7a210adae130242b86a26949c4e8112e2907a50a5e5588b8c6df5"
+      "docs": {},
+      "migration": "",
+      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "source_sha256": "dc643f7fcf024a149f8120807dc7e5f754ded1eabc37a01cf8bb7357bf76af5b"
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "1f0eed2db9178ed4d8343e750396ce38e6b6512319a2dfa4f084366ac623c7e1"
+      "docs": {},
+      "migration": "",
+      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "source_sha256": "27f296da10fe8827a8fcb11227705bf14041cb30168c64e5db69253a19b2e224"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +40,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "2fd7ebb8793eb9c31416bdaab0ec470572dd11c0669198ead9813721cf98a791"
+      "docs": {},
+      "migration": "",
+      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "source_sha256": "e8fc105107c9ece963d1150fff216e06695f7c526e7da84b2df567a5c0d4697d"
     },
     "native-packaging": {
       "breaking": "none",
@@ -64,13 +58,11 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "a720aa55d8b9cd0322957b7579dc85f3bd5dea5e0cf0ecea487632c67654dcca"
+      "docs": {},
+      "migration": "",
+      "no_impact": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "note": "internal corrections: comments, notes, appearances, timeline, status and hints now behave as the docs already say",
+      "source_sha256": "7a30b6d47bdb15be3caddfd33fddd6dd7b7368866183101904952f03e88c8724"
     },
     "schema": {
       "breaking": "none",

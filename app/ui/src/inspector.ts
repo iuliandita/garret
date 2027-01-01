@@ -68,8 +68,9 @@ function opened(entry: Docked): void {
       continue;
     }
     // REFUSED: the one showing holds work a replacement would throw away.
-    // The newcomer goes, and the holder asks its own question.
-    entry.close();
+    // The newcomer goes, keeping what it holds itself, and the holder asks its
+    // own question.
+    if (!entry.replace()) entry.close();
     entry.open = false;
     other.close();
     sync(doc);

@@ -1367,6 +1367,13 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                 if p.byline && last.byline.is_none() && last.paragraphs.is_empty() {
                     if let Some(node) = &p.prose {
                         last.byline = Some(words_of(node));
+                        // A note an editor put on the name was written, not
+                        // generated.
+                        if let Some(notes) = notes_of(node) {
+                            last.paragraphs.push(notes);
+                            last.list_entries = None;
+                            last.marked_entries = None;
+                        }
                         continue;
                     }
                 }
@@ -1434,6 +1441,12 @@ fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses)
 
 fn words_of(paragraph: &serde_json::Value) -> String {
     paragraph["content"].as_array().into_iter().flatten().filter_map(|node| node["text"].as_str()).collect()
+}
+
+/// The paragraph's endnotes alone, as a paragraph.
+fn notes_of(paragraph: &serde_json::Value) -> Option<serde_json::Value> {
+    let notes: Vec<_> = paragraph["content"].as_array()?.iter().filter(|node| node["type"] == "endnote").collect();
+    (!notes.is_empty()).then(|| json!({"type": "paragraph", "content": notes}))
 }
 
 fn body_of(paragraphs: &[serde_json::Value]) -> Option<String> {
@@ -2217,6 +2230,26 @@ mod tests {
         assert_eq!(out.imported.derived_contents.as_deref(), Some("Contents"));
         assert_eq!(titles, vec!["One", "Two"]);
         assert_eq!(out.losses.lists, 0);
+    }
+
+    #[test]
+    fn a_note_on_an_author_line_is_kept() {
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:t>An irreplaceable clue.</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}"><w:style w:type="paragraph" w:styleId="StoryByline"><w:name w:val="story byline"/></w:style></w:styles>"#);
+        let document = doc(
+            r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Arrival</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="StoryByline"/></w:pPr><w:r><w:t>Ada</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>
+            <w:p><w:r><w:t>We landed.</w:t></w:r></w:p>"#,
+        );
+        let out = parse(&crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &document),
+            crate::epub::Entry::text("word/styles.xml", &styles),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]), "stem").unwrap();
+        assert_eq!(out.losses.bylines, 1);
+        assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "An irreplaceable clue.");
+        let text: String = out.imported.items.iter().filter_map(|item| item.body.as_deref()).collect();
+        assert!(text.contains("We landed.") && !text.contains("Ada"), "{text}");
     }
 
     /// The same shape with a note on it was written by somebody: the note has

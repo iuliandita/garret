@@ -1295,6 +1295,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     flusher.register(activeDocId, activeDocRev);
     session = createSession({
       draftOpen: () => editor.atomDraftPending(),
+      commentSaving: () => comments?.saving() ?? null,
       // Keep the outgoing timeline visible until replaceDoc accepts the
       // prose schema. It can throw before updating the editor, and session
       // restores the outgoing id on failure. replaceDoc fires no onChange.
@@ -2872,18 +2873,27 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // or trap Tab/menu navigation. Only mutations aimed at the writer need this
     // guard; read-only neighbors cannot edit through their own DOM.
     if (!(event.target instanceof Node) || !pmElement.contains(event.target) || !continuousChapter.crossBoundarySelection()) return;
+    // The editor would copy its own selection. Left alone, the browser copies
+    // the one on screen.
+    if (event.type === "copy") {
+      event.stopPropagation();
+      return;
+    }
     if (event instanceof KeyboardEvent) {
       const copy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c";
       // Option+D deletes forward on macOS, where the key itself reads as another
       // letter.
       const deletes = ["Backspace", "Delete", "Enter"].includes(event.key) || (onMac() && (event.key.toLowerCase() === "d" || event.keyCode === 68));
-      const navigation = event.key === "Tab" || (event.altKey && !deletes) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
+      // Ctrl+Alt+N puts an endnote where the editor's own selection is.
+      const inserts = event.ctrlKey && event.key.toLowerCase() === "n";
+      const navigation = event.key === "Tab" || (event.altKey && !deletes && !inserts) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
       if (copy || navigation) return;
     }
     event.preventDefault();
     event.stopPropagation();
   };
-  for (const type of ["beforeinput", "paste", "keydown", "cut", "drop"] as const) document.addEventListener(type, onContinuousInput, true);
+  const continuousInputs = ["beforeinput", "paste", "keydown", "copy", "cut", "drop"] as const;
+  for (const type of continuousInputs) document.addEventListener(type, onContinuousInput, true);
 
   // Statistics. Every figure is arithmetic over the host's per-document word
   // index.
@@ -3859,6 +3869,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (previewRail?.saving()) await previewRail.settled();
         if (synopsisPanel?.saving()) await synopsisPanel.settled();
         if (appearancesPanel?.saving()) await appearancesPanel.settled();
+        if (comments?.saving()) await comments.saving();
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(
           t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),
@@ -4168,7 +4179,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       sceneNotes?.destroy();
       sceneNotes = null;
       document.removeEventListener("keydown", onCommentChord);
-      for (const type of ["beforeinput", "paste", "keydown", "cut", "drop"] as const) document.removeEventListener(type, onContinuousInput, true);
+      for (const type of continuousInputs) document.removeEventListener(type, onContinuousInput, true);
       continuousChapter?.destroy();
       // Latches and unregisters its document-level outside-click listener, which
       // would otherwise outlive every element this mount owns and accumulate one

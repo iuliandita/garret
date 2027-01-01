@@ -1189,8 +1189,10 @@ export function createOutline(deps: OutlineDeps): Outline {
       return serialized(async () => {
         const row = walk.find((i) => i.id === id);
         await write();
+        // As the store keeps it.
+        const title = fields.title.trim();
         const steps: UndoStep[] = [];
-        if (row !== undefined && row.title !== fields.title) steps.push({ kind: "rename", id, title: row.title });
+        if (row !== undefined && row.title !== title) steps.push({ kind: "rename", id, title: row.title });
         const oldState = row?.state ?? null;
         if (row !== undefined && oldState !== fields.state) {
           steps.push({ kind: "state", id, title: row.title, state: oldState });
@@ -1198,8 +1200,8 @@ export function createOutline(deps: OutlineDeps): Outline {
         if (steps.length > 0) {
           undoStack.push({
             label: steps[0]!.kind === "rename"
-              ? t("outline.undo.label.rename", { title: fields.title })
-              : t("outline.undo.label.state", { title: fields.title }),
+              ? t("outline.undo.label.rename", { title })
+              : t("outline.undo.label.state", { title }),
             steps,
           });
         }

@@ -53,6 +53,16 @@ describe("session metrics", () => {
     expect([sessions("2026-09-24", "revision"), sessions("2026-09-25", "revision"), sessions("2026-09-24", "drafting")]).toEqual([0, 1, 1]);
   });
 
+  test("the activity a session began with keeps its day when the clock went back", () => {
+    const reading = report(); const session = reading.sessions[0]!; const first = session.segments[0]!;
+    session.started_ms = Date.UTC(2026, 8, 24, 23); session.start_day = "2026-09-24"; session.start_offset_min = 0;
+    Object.assign(first, { started_ms: session.started_ms, minutes: [], movements: [] });
+    // The host lists by time, so the later activity comes first.
+    session.segments.unshift({ ...first, id: "next", category: { id: "revision", name: "Revision" }, started_ms: Date.UTC(2026, 8, 23, 12) });
+    const sessions = (day: string, category: string): number => summarize([reading], { from: day, through: day }, category).sessions;
+    expect([sessions("2026-09-23", "revision"), sessions("2026-09-24", "revision"), sessions("2026-09-24", "drafting")]).toEqual([1, 0, 1]);
+  });
+
   test("an activity that saved nothing after the clocks changed starts on its own day", () => {
     const zone = process.env.TZ;
     try {

@@ -681,6 +681,30 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); }
   });
 
+  for (const leave of [false, true]) test(`${leave ? "leaving" : "another scene"} waits for a comment being saved and its moved place`, async () => {
+    shell(); const h = host(); const held = gate(); let made: Record<string, unknown> | undefined;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "comment_create") {
+        made = { ...comment(42, String(args?.body)), anchor_from: args?.anchorFrom, anchor_to: args?.anchorTo };
+        await held.wait; return made;
+      }
+      if (cmd === "comment_list") return made === undefined || args?.itemId !== "scene-0" ? [] : [made];
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); mounted.editor.selectRange(1, 6); mounted.menuActions.addComment(); await settle();
+      type("#comments-compose", "change this name"); one("#comments-add").click(); await settle();
+      mounted.editor.restoreSelection(1, 1); mounted.editor.typeChar("before ");
+      const gone = leave ? mounted.prepareToLeave() : openScene(mounted, "scene-1");
+      await settle();
+      held.open(); await settle(); await gone; await settle();
+      await mounted.session!.flushPending();
+      expect(mounted.session!.activeDocId()).toBe(leave ? "scene-0" : "scene-1");
+      const saved = h.flushed().filter((entry) => entry.item_id === "scene-0").at(-1);
+      expect(JSON.stringify(saved)).toContain('"from":8');
+    } finally { mounted.destroy(); }
+  });
+
   for (const covers of [true, false]) test(`a comment's place is not left behind the panel (covers ${covers})`, async () => {
     shell(); const h = host({ comments: { "scene-0": [comment(42, "note")] } });
     const mounted = await mountProject(deps({ invoke: h.invoke }));
@@ -2132,6 +2156,14 @@ describe("mountProject store path", () => {
       const cut = new Event("cut", { bubbles: true, cancelable: true });
       editor.dispatchEvent(cut);
       expect(cut.defaultPrevented).toBe(true);
+      // The browser copies what is selected; the editor knows only its own part.
+      const copied = jest.fn(); editor.addEventListener("copy", copied);
+      const copy = new Event("copy", { bubbles: true, cancelable: true });
+      editor.dispatchEvent(copy);
+      expect([copy.defaultPrevented, copied.mock.calls.length]).toEqual([false, 0]);
+      const note = new KeyboardEvent("keydown", { key: "n", ctrlKey: true, altKey: true, bubbles: true, cancelable: true });
+      editor.dispatchEvent(note);
+      expect([note.defaultPrevented, mounted.editor.atomDraftPending()]).toEqual([true, false]);
       const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
       editor.dispatchEvent(tab);
       expect(tab.defaultPrevented).toBe(false);
@@ -7525,7 +7557,7 @@ describe("mountProject: outline changes reach what is on screen", () => {
         const row = state.rows[1]!;
         if (args!.baseRev !== row.rev) throw new Error("revision mismatch");
         const next = { ...row, rev: row.rev + 1 };
-        if (cmd !== "item_set_state") next.title = args!.title as string;
+        if (cmd !== "item_set_state") next.title = String(args!.title).trim();
         if (cmd === "item_set_state") next.state = args!.state as string | null;
         if (cmd === "story_save") { next.state = args!.status as string | null; state.author = String(args!.author); }
         state.rows = state.rows.map((item) => (item === row ? next : item));
@@ -7572,6 +7604,17 @@ describe("mountProject: outline changes reach what is on screen", () => {
       expect(field("title").value).toBe("Mine");
       field("save").click(); await settle();
       expect([state.rows[1]!.title, state.author]).toEqual(["Mine", "Ada"]);
+    } finally { m.destroy(); }
+  });
+
+  test("a space after an unchanged story title is no step", async () => {
+    const { m, field, open } = await collection();
+    try {
+      await m.outline!.rename("chapter-0", "Two"); await m.outline!.undo();
+      await open();
+      field("title").value = "One ";
+      field("save").click(); await settle();
+      expect([m.outline!.canUndo(), m.outline!.canRedo()]).toEqual([false, true]);
     } finally { m.destroy(); }
   });
 
