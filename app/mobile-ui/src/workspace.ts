@@ -17,7 +17,7 @@ export interface MobileDocument {
   /** Notes in the scenes before this one, under the book's numbering. */
   note_offset: number;
 }
-export interface MobileContext { id: string; title: string; kind: "part" | "chapter" }
+export interface MobileContext { id: string; title: string; kind: "part" | "chapter" | "front" | "back" | "matter" }
 export interface MobileScene { id: string; title: string; depth: number; context?: readonly MobileContext[] }
 export interface MobileWorkspaceOptions {
   figurePreview?(itemId: string, instanceId: string, assetId: string): Promise<import("../../ui/src/document-reader").FigurePreview>;
@@ -192,6 +192,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     for (const [key, button] of markButtons) button.setAttribute("aria-pressed", String(marks[key as keyof typeof marks]));
   }
   editor = createEditor(get(".mobile-prose"), { kind: "pmjson", json: initial.json }, {
+    endsInText: true,
     figurePreview: opts.figurePreview ? (instanceId, assetId) => opts.figurePreview!(session?.activeDocId() ?? opts.initial.item_id, instanceId, assetId) : undefined,
     onAtomEditRefused: () => showError(m.atomsReadOnly),
     onClipboardRefused: () => showError(m.clipboardRefused),
@@ -236,6 +237,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     tools.append(button);
   }
   const sceneButtons = new Map<string, HTMLButtonElement>();
+  const contextTitle = (parent: MobileContext) => parent.title || (parent.kind === "part" ? m.untitledPart : parent.kind === "chapter" ? m.untitledChapter : m.untitled);
   function drawScenes() {
     sceneButtons.clear();
     get(".mobile-outline nav").replaceChildren();
@@ -248,7 +250,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
       const parent = context[index];
       const label = document.createElement("h3");
       label.className = "mobile-outline-context";
-      label.textContent = parent.title || (parent.kind === "part" ? m.untitledPart : m.untitledChapter);
+      label.textContent = contextTitle(parent);
       label.style.paddingInlineStart = `${16 + Math.min(index, 4) * 12}px`;
       get(".mobile-outline nav").append(label);
     }
@@ -257,7 +259,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     button.type = "button";
     button.textContent = scene.title || m.untitled;
     if (context.length) button.setAttribute("aria-label", [
-      ...context.map(parent => parent.title || (parent.kind === "part" ? m.untitledPart : m.untitledChapter)),
+      ...context.map(parent => contextTitle(parent)),
       scene.title || m.untitled,
     ].join(", "));
     button.style.paddingInlineStart = `${16 + Math.min(Math.max(scene.depth, 0), 4) * 12}px`;

@@ -37,6 +37,8 @@ pub(crate) const SCENE_BREAK_TEXT: &str = "* * *";
 /// reason.
 const CONTENTS_ENTRY_STYLE: &str = "ContentsEntry";
 pub(crate) const CONTENTS_ENTRY_STYLE_NAME: &str = "contents entry";
+const BYLINE_STYLE: &str = "StoryByline";
+pub(crate) const BYLINE_STYLE_NAME: &str = "story byline";
 
 pub(crate) fn render_planned(
     book: &Book,
@@ -199,7 +201,7 @@ fn styled_paragraph(style: &str, text: &str) -> String {
 }
 
 fn byline_paragraph(author: &str) -> String {
-    format!("<w:p><w:pPr><w:pStyle w:val=\"Normal\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", heading_text(author))
+    format!("<w:p><w:pPr><w:pStyle w:val=\"{BYLINE_STYLE}\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>", heading_text(author))
 }
 
 /// The `Heading{n}` style id for a store depth, `n` = the item's Markdown
@@ -235,7 +237,7 @@ const HEADING_STYLES: [(&str, &str, u32); 6] = [
 /// spell checker gets the book's language the way the EPUB's `xml:lang`
 /// does -- a document default a run can still override, which nothing in
 /// this renderer does, so it is the language every run inherits.
-fn styles_xml(lang: &str, collection: bool) -> String {
+fn styles_xml(lang: &str, book: &Book) -> String {
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
          <w:styles xmlns:w=\"{W_NS}\">\n\
@@ -257,7 +259,13 @@ fn styles_xml(lang: &str, collection: bool) -> String {
              </w:style>\n"
         ));
     }
-    if collection {
+    if book.author().is_some() || book.publication.is_some_and(|publication| !publication.bylines.is_empty()) {
+        out.push_str(&format!(
+            "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"{BYLINE_STYLE}\">\
+             <w:name w:val=\"{BYLINE_STYLE_NAME}\"/><w:basedOn w:val=\"Normal\"/></w:style>\n"
+        ));
+    }
+    if book.is_collection() {
         out.push_str(&format!(
             "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"{CONTENTS_ENTRY_STYLE}\">\
              <w:name w:val=\"{CONTENTS_ENTRY_STYLE_NAME}\"/><w:basedOn w:val=\"Normal\"/></w:style>\n"
@@ -333,7 +341,7 @@ fn document_xml(book: &Book, bodies: &HashMap<String, String>) -> String {
     let mut body = publication_preamble(book);
     for (run_index, run) in [book.front, book.chapters, book.back].into_iter().enumerate() {
         for (id, title, depth) in run {
-            if !book.suppresses_heading(run_index, title) {
+            if !book.suppresses_heading(run_index, title) || book.marks_opening(run_index, id) {
                 body.push_str(&styled_paragraph(&heading_style(*depth), &heading_text(title)));
             }
             if let Some(author) = book.byline(id) { body.push_str(&byline_paragraph(author)); }
@@ -369,7 +377,7 @@ fn render_plain(book: &Book, bodies: &HashMap<String, String>, lang: &str) -> Re
         Entry::text("[Content_Types].xml", &content_types_xml()),
         Entry::text("_rels/.rels", &package_rels_xml()),
         Entry::text("word/_rels/document.xml.rels", &document_rels_xml()),
-        Entry::text("word/styles.xml", &styles_xml(lang, book.is_collection())),
+        Entry::text("word/styles.xml", &styles_xml(lang, book)),
         Entry::text("word/document.xml", &document_xml(book, bodies)),
     ];
     Ok(Manuscript {

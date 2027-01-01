@@ -122,6 +122,18 @@ describe("anchors through a real transaction", () => {
     editor.destroy();
   });
 
+  test("a followed passage is lost to other words and comes back with its own", () => {
+    const { editor } = editorWith([]);
+    const range = editor.trackRange(7, 11);
+    editor.replaceAll("beta", "gamma");
+    expect(range.current()).toBeNull();
+    editor.undo();
+    expect(range.current()).toEqual({ from: 7, to: 11 });
+    editor.redo();
+    expect(range.current()).toBeNull();
+    editor.destroy();
+  });
+
   test("setting anchors is NOT an edit", () => {
     // It carries transaction meta and changes no document, so `docChanged` is
     // false and nothing marks the scene dirty. A note is not prose.

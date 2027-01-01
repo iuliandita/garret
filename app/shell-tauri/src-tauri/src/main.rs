@@ -1542,10 +1542,11 @@ fn import_path(
         if markdown::is_dialect(&source) {
             let parsed = import::read_package(&source, stem, path.parent().ok_or("missing Markdown package root")?)?;
             package = Some(parsed);
-            (&package.as_ref().unwrap().imported, docx_import::Losses::default())
+            let imported = &package.as_ref().unwrap().imported;
+            (imported, docx_import::Losses { bylines: imported.bylines, ..Default::default() })
         } else {
             imported = import::parse(&source, stem);
-            (&imported, docx_import::Losses::default())
+            (&imported, docx_import::Losses { bylines: imported.bylines, ..Default::default() })
         }
     };
     let rows: Vec<store::ImportRow<'_>> = parsed

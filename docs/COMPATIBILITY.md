@@ -671,11 +671,15 @@ omit story authors from exports. Older Android builds can refuse collections;
 update before transferring one to the phone.
 
 Whole-collection exports list stories and their explicit authors in contents,
-with each explicit author below the story heading. Collection front/back matter
+with each explicit author below the story heading. A collection whose only scene
+sits under an automatic title such as "Story 1" prints neither that title nor its
+author; give the story a title to print both. Collection front/back matter
 and covers appear once. Exporting one story uses its title and its author, or
 the book's pinned pen name when the story author is empty. It inherits book
 typography, but omits collection covers, front/back matter, and other stories.
 A one-scene story has no generated contents page or default scaffold headings.
+Markdown and Word exports mark author lines, so importing such a file leaves them
+out of the text and says so; files from older versions import them as text.
 EPUB stores its effective author as creator; all four formats print its byline.
 An explicit story author omits the book pin's other identity and publishing
 fields. Falling back to the book author retains that pin's export fields.

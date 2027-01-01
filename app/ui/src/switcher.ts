@@ -91,6 +91,7 @@ export interface ImportLosses {
   phonetic_guides: number;
   symbols: number;
   equations: number;
+  bylines: number;
   embedded: number;
   comments: number;
   links: number;
@@ -294,6 +295,7 @@ export function lossesNotice(losses: ImportLosses, derivedContents?: string | nu
     ["fields", "import.loss.fields"],
     ["lists", "import.loss.lists"],
     ["revisions", "import.loss.revisions"],
+    ["bylines", "import.loss.bylines"],
   ];
   for (const [field, key] of kinds) {
     const count = losses[field];

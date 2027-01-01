@@ -252,6 +252,21 @@ function follow(value: Noted, edit: DocumentEdit): Noted | null {
   return { anchors: returned === undefined ? moved : restoreNoted(moved, returned), history };
 }
 
+/** A passage nobody has saved a note on yet, followed by the same rule. */
+export interface FollowedPassage {
+  edited(tr: Transaction, old: EditorState, next: EditorState): void;
+  at(): { from: number; to: number };
+}
+
+export function followPassage(from: number, to: number): FollowedPassage {
+  let noted: Noted = { anchors: [{ id: 0, from, to, resolved: false }], history: NO_HISTORY };
+  return {
+    // One passage is never over the ceiling.
+    edited: (tr, old, next) => { noted = follow(noted, editOf(tr, old, next)) ?? noted; },
+    at: () => ({ from: noted.anchors[0]!.from, to: noted.anchors[0]!.to }),
+  };
+}
+
 /** Keep the versions in step with an edit, and name the one it returned to. */
 function followHistory(
   value: Noted,

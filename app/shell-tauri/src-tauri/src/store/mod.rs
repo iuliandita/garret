@@ -2687,6 +2687,16 @@ pub fn book_walk(items: Vec<Item>) -> BookWalk {
     out
 }
 
+/// The items in the order the book prints them, depths untouched: front matter,
+/// the chapters, back matter.
+pub fn reading_order(items: Vec<Item>) -> Vec<Item> {
+    let front = all_root_subtree_ids(&items, FRONT_MATTER_TYPE);
+    let back = all_root_subtree_ids(&items, BACK_MATTER_TYPE);
+    let mut items = items;
+    items.sort_by_key(|item| if front.contains(&item.id) { 0 } else if back.contains(&item.id) { 2 } else { 1 });
+    items
+}
+
 fn without(items: Vec<Item>, set: fn(&[Item]) -> std::collections::HashSet<String>) -> Vec<Item> {
     let excluded = set(&items);
     if excluded.is_empty() {

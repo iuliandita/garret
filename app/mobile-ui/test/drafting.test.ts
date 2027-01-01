@@ -68,6 +68,18 @@ test("a scene inside a front matter page can be moved within it", async () => {
   await finish(f);
 });
 
+test("a scene under a note keeps its place, and no other scene can go there", async () => {
+  const note = { id: "note", parent_id: null, type: "note", title: "Loose", rev: 1, depth: 0 };
+  for (const inside of [true, false]) {
+    const f = fixture({ structure: async () => [note, ...scenes.map(scene => ({ ...scene, parent_id: inside ? "note" : null, type: "scene", rev: 4 }))] });
+    const move = await open(f, f.m.move);
+    const [parent, after] = move.querySelectorAll("select");
+    expect([parent!.value, after!.value]).toEqual(inside ? ["note", ""] : ["", "note"]);
+    expect([...parent!.options].some(option => option.value === "note")).toBe(inside);
+    await finish(f);
+  }
+});
+
 test("mobile rename and move use the selected scene and fresh item revision, then reload the acknowledged outline", async () => {
   const calls: unknown[] = [];
   const f = fixture({

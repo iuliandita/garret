@@ -98,6 +98,8 @@ pub struct Losses {
     /// Tracked edit wrappers and property changes in `word/document.xml`.
     /// Imported prose reflects the current text, without review history.
     pub revisions: u64,
+    /// Author lines an export printed below a title.
+    pub bylines: u64,
 }
 
 /// What `parse` answers: the same shape `import::parse` produces, plus the
@@ -1141,6 +1143,8 @@ struct ParaClass {
     /// The paragraph's text when its style says it is a line of a generated
     /// contents page. None when it holds a note.
     contents_entry: Option<String>,
+    /// Whether the style says this is the author's line of an export.
+    byline: bool,
 }
 
 /// The style `docx::publication` gives an explicit scene break, by name: the
@@ -1194,7 +1198,7 @@ fn parse_p(joined: &[&[Node]], children: &[Node], styles: &StyleMap, losses: &mu
     // The break is a node only a document with owned notes can hold; the older
     // policy keeps the asterisks.
     if notes.is_some() && plain.as_deref().is_some_and(|text| is_scene_break(style_id.as_deref(), styles, text)) {
-        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, contents_entry: None };
+        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, contents_entry: None, byline: false };
     }
     match kind {
         Some(_) => ParaClass {
@@ -1206,6 +1210,7 @@ fn parse_p(joined: &[&[Node]], children: &[Node], styles: &StyleMap, losses: &mu
             prose: notes.and_then(|_| build_pm_paragraph(&merged.iter().filter(|run| run.note.is_some()).cloned().collect::<Vec<_>>())),
             list_text: None,
             contents_entry: None,
+            byline: false,
         },
         None => ParaClass {
             kind: None,
@@ -1215,6 +1220,7 @@ fn parse_p(joined: &[&[Node]], children: &[Node], styles: &StyleMap, losses: &mu
             // numbers are the writer's own, even when they match the headings.
             list_text: plain.clone().filter(|_| numbered == Some(true)),
             contents_entry: plain.filter(|_| has_style(style_id.as_deref(), styles, crate::docx::CONTENTS_ENTRY_STYLE_NAME)),
+            byline: has_style(style_id.as_deref(), styles, crate::docx::BYLINE_STYLE_NAME),
         },
     }
 }
@@ -1330,6 +1336,8 @@ struct DocxSection {
     list_entries: Option<Vec<String>>,
     /// The same for the marked lines of a collection's contents page.
     marked_entries: Option<Vec<String>>,
+    /// The author an export printed below the heading. It is not prose.
+    byline: Option<String>,
 }
 
 fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
@@ -1339,6 +1347,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
         paragraphs: Vec::new(),
         list_entries: Some(Vec::new()),
         marked_entries: Some(Vec::new()),
+        byline: None,
     }];
     for p in paras {
         match p.kind {
@@ -1349,9 +1358,18 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                 list_entries: p.prose.is_none().then(Vec::new),
                 marked_entries: p.prose.is_none().then(Vec::new),
                 paragraphs: p.prose.into_iter().collect(),
+                byline: None,
             }),
             None => {
                 let last = out.last_mut().expect("sections starts with the preamble");
+                // Only directly below the title: Word carries a style on to
+                // whatever is typed after it.
+                if p.byline && last.byline.is_none() && last.paragraphs.is_empty() {
+                    if let Some(node) = &p.prose {
+                        last.byline = Some(words_of(node));
+                        continue;
+                    }
+                }
                 if let Some(node) = p.prose {
                     last.paragraphs.push(node);
                     match (&mut last.list_entries, p.list_text) {
@@ -1387,7 +1405,7 @@ fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses)
     let collection = (1..sections.len().min(3)).find(|&at| {
         sections[at].marked_entries.as_deref().is_some_and(|entries| {
             import::lists_a_collection(entries, sections[at + 1..].iter().filter_map(|s| {
-                Some((s.heading_text.clone()?, s.paragraphs.first().map(words_of).unwrap_or_default()))
+                Some((s.heading_text.clone()?, s.byline.clone().or_else(|| s.paragraphs.first().map(words_of)).unwrap_or_default()))
             }))
         })
     });
@@ -1596,10 +1614,11 @@ fn parse_with_policy(bytes: &[u8], stem: &str, allow_new: bool) -> Result<DocxIm
 
     let mut sections = group_sections(paras);
     let derived_contents = drop_generated_contents(&mut sections, &mut losses);
+    losses.bylines = sections.iter().filter(|section| section.byline.is_some()).count() as u64;
     let (name, items) = build_items(sections, stem);
 
     Ok(DocxImported {
-        imported: import::Imported { name, items, derived_contents },
+        imported: import::Imported { name, items, derived_contents, bylines: losses.bylines },
         losses,
     })
 }

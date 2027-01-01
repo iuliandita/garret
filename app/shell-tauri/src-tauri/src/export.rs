@@ -416,6 +416,9 @@ const CONTENTS_LEVEL: usize = 2;
 /// writer's own list on the way back. Readers show nothing for a comment.
 pub(crate) const COLLECTION_CONTENTS_MARK: &str = "<!-- generated contents -->";
 
+/// The same for an author's line, which stands directly below it.
+pub(crate) const BYLINE_MARK: &str = "<!-- byline -->";
+
 /// One line of the generated table of contents.
 ///
 /// DATA, NOT A STRING, and that is 043's requirement rather than tidiness: an
@@ -505,6 +508,14 @@ impl<'a> Book<'a> {
         self.single_scene && run_index == 1 && title.trim().is_empty()
     }
 
+    /// Whether a page comes before a body that starts without a heading. A file
+    /// that only flows needs an empty heading there, or the body reads as more
+    /// of that page.
+    pub fn marks_opening(&self, run_index: usize, id: &str) -> bool {
+        !self.front.is_empty() && self.chapters.first()
+            .is_some_and(|(first, title, _)| first == id && self.suppresses_heading(run_index, title))
+    }
+
     /// The three runs in emission order. One place states it, so the contents
     /// and the body cannot disagree about what comes first.
     fn runs(&self) -> [&'a [(String, String, i64)]; 3] {
@@ -569,6 +580,10 @@ fn contents_block(entries: &[TocEntry]) -> String {
     out
 }
 
+fn byline_block(author: &str) -> String {
+    format!("{BYLINE_MARK}\n{}", escape(&author.replace(['\r', '\n'], " "), true))
+}
+
 /// The whole book. Each run of `Book` is the store's depth-first walk as
 /// `(id, title, depth)`; `bodies` maps item id -> stored body. Items with no
 /// body, and items whose body this build cannot read, contribute a heading only
@@ -600,7 +615,7 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
         &mut out,
         format!("# {}", heading_title(book.name)).trim_end(),
     );
-    if let Some(author) = book.author() { push_block(&mut out, &escape(author, true)); }
+    if let Some(author) = book.author() { push_block(&mut out, &byline_block(author)); }
     let contents = contents_of(book);
     // A book with no items at all gets NO contents section rather than an empty
     // one: a heading over nothing is a section the writer did not ask for and
@@ -620,7 +635,7 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
     }
     for (run_index, run) in book.runs().into_iter().enumerate() {
         for (id, title, depth) in run {
-            if !book.suppresses_heading(run_index, title) {
+            if !book.suppresses_heading(run_index, title) || book.marks_opening(run_index, id) {
                 push_block(
                     &mut out,
                     format!(
@@ -631,7 +646,7 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
                     .trim_end(),
                 );
             }
-            if let Some(author) = book.byline(id) { push_block(&mut out, &escape(author, true)); }
+            if let Some(author) = book.byline(id) { push_block(&mut out, &byline_block(author)); }
             let rendered = plan.and_then(|plan| plan.documents.get(id).map(|doc|
                 crate::markdown::document(id, doc, plan)));
             if let Some((prose, underlined)) = rendered.or_else(||

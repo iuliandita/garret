@@ -148,7 +148,7 @@ pub(super) fn render(
     let mut start = None;
     let custom = custom_marks(plan);
     for (index, (run, (id, title, depth))) in items.iter().enumerate() {
-        if !book.suppresses_heading(*run, title) {
+        if !book.suppresses_heading(*run, title) || book.marks_opening(*run, id) {
             body.push_str(&styled_paragraph(
                 &heading_style(*depth),
                 &heading_text(title),
@@ -220,7 +220,7 @@ pub(super) fn render(
         Entry::text("[Content_Types].xml", &types),
         Entry::text("_rels/.rels", &package_rels_xml()),
         Entry::text("word/_rels/document.xml.rels", &rels),
-        Entry::text("word/styles.xml", &styles_xml(lang, book.is_collection()).replace("</w:styles>", &scene_break_style())),
+        Entry::text("word/styles.xml", &styles_xml(lang, book).replace("</w:styles>", &scene_break_style())),
         Entry::text("word/document.xml", &document),
     ]);
     Ok(Manuscript {

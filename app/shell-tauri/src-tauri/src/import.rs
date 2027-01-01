@@ -44,6 +44,8 @@ pub struct ImportedItem {
 pub struct Imported {
     /// A leading contents section omitted because exports regenerate it.
     pub derived_contents: Option<String>,
+    /// Author lines exports print below a title, left out of the text.
+    pub bylines: u64,
     pub name: String,
     pub items: Vec<ImportedItem>,
 }
@@ -95,19 +97,30 @@ struct Section<'a> {
     /// `None` for the preamble, which has no heading of its own.
     heading: Option<(usize, &'a str)>,
     lines: Vec<&'a str>,
+    /// The author an export printed below the heading. It is not prose.
+    byline: Option<&'a str>,
 }
 
 fn sections(source: &str) -> Vec<Section<'_>> {
     let mut out: Vec<Section<'_>> = vec![Section {
         heading: None,
         lines: Vec::new(),
+        byline: None,
     }];
-    for line in source.lines() {
+    let mut lines = source.lines().peekable();
+    while let Some(line) = lines.next() {
         match heading(line) {
             Some(h) => out.push(Section {
                 heading: Some(h),
                 lines: Vec::new(),
+                byline: None,
             }),
+            None if line.trim() == crate::export::BYLINE_MARK => {
+                let author = lines.next_if(|next| !next.trim().is_empty() && heading(next).is_none());
+                if let Some(current) = out.last_mut() {
+                    current.byline = current.byline.or(author);
+                }
+            }
             None => {
                 // `sections` starts with the preamble, so there is always a last.
                 if let Some(current) = out.last_mut() {
@@ -562,7 +575,7 @@ fn drop_generated_contents(sections: &mut Vec<Section<'_>>) -> Option<String> {
     if entries == following
         || marked.is_some() && lists_a_collection(&entries, sections[at + 1..].iter().filter_map(|s| {
             let (_, raw) = s.heading?;
-            Some((title_text(raw), paragraphs(&s.lines).first().map(|first| title_text(first)).unwrap_or_default()))
+            Some((title_text(raw), s.byline.map(str::to_string).or_else(|| paragraphs(&s.lines).into_iter().next()).map(|first| title_text(&first)).unwrap_or_default()))
         }))
     {
         return sections.remove(at).heading.map(|(_, raw)| title_text(raw));
@@ -672,6 +685,7 @@ pub(crate) fn parse_with(source: &str, stem: &str, mut read: impl FnMut(&[String
 
     Ok(Imported {
         derived_contents,
+        bylines: sections.iter().filter(|section| section.byline.is_some()).count() as u64,
         name: name.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| stem.to_string()),
         items,
     })

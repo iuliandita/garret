@@ -34,6 +34,22 @@ test("the footer uses the singular word in both languages", async () => {
   }
 });
 
+test("there is a line to write on after a closing scene break", async () => {
+  const content = [{ type: "paragraph", content: [{ type: "text", text: "Dusk" }] }, { type: "scene_break" }];
+  const ending = (id: string) => ({ ...doc(id, ""), body: JSON.stringify({ type: "doc", content }) });
+  const f = fixture({ initial: ending("a"), loadDoc: async id => ending(id) });
+  for (const id of ["a", "b"]) {
+    if (id === "b") expect(await f.workspace.openScene(id)).toBe(true);
+    await f.workspace.drain();
+    expect(f.writes.flat().some(entry => entry.item_id === id)).toBe(false);
+    f.workspace.editor.restoreSelection(8, 8);
+    f.workspace.editor.typeChar("N");
+    await f.workspace.drain();
+    expect(JSON.parse(f.writes.at(-1)![0].body).content).toEqual([...content, { type: "paragraph", content: [{ type: "text", text: "N" }] }]);
+  }
+  await f.workspace.close(); f.mount.remove();
+});
+
 test("legacy empty text runs open on the phone and after switching scenes", async () => {
   const f = fixture({ initial: doc("a", ""), loadDoc: async id => doc(id, "") });
   try {
@@ -198,6 +214,9 @@ test("device-local positions survive a fresh read, remain book-specific and reje
   const scenes = [{ id: "a" }, { id: "b" }];
   expect(openingScene(scenes, readWritingPosition(storage, "ferry"))?.id).toBe("b");
   expect(openingScene(scenes, { ...position, sceneId: "deleted" })?.id).toBe("a");
+  const epigraph = { id: "front", context: [{ kind: "front" }] };
+  expect(openingScene([epigraph, ...scenes])?.id).toBe("a");
+  expect(openingScene([epigraph])?.id).toBe("front");
   const key = [...values.keys()][0];
   for (const invalid of ["broken json", "null", JSON.stringify({ ...position, from: -1 }), JSON.stringify({ ...position, to: 1 }), JSON.stringify({ ...position, scrollTop: "240" })]) {
     values.set(key, invalid);

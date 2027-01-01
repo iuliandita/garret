@@ -38,6 +38,7 @@ const ZERO_LOSSES: ImportLosses = {
   phonetic_guides: 0,
   symbols: 0,
   equations: 0,
+  bylines: 0,
   embedded: 0,
   comments: 0,
   links: 0,

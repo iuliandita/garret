@@ -26,6 +26,9 @@ export function writeWritingPosition(storage: Pick<Storage, "setItem">, bookId: 
   storage.setItem(keyFor(bookId), JSON.stringify(position));
 }
 
-export function openingScene<T extends { id: string }>(scenes: readonly T[], position?: WritingPosition): T | undefined {
-  return scenes.find(scene => scene.id === position?.sceneId) ?? scenes[0];
+export function openingScene<T extends { id: string; context?: readonly { kind: string }[] }>(scenes: readonly T[], position?: WritingPosition): T | undefined {
+  return scenes.find(scene => scene.id === position?.sceneId) 
+    // A new reader of the book starts at its first chapter, not the dedication.
+    ?? scenes.find(scene => !scene.context?.some(({ kind }) => kind === "front" || kind === "back"))
+    ?? scenes[0];
 }
