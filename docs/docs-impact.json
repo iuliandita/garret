@@ -15,72 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3e8bd0efad8d5bc9e4e99949674b21295af3e2da5200ec720f99871b73c7281e"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Stored books and formats are unchanged; books imported earlier stay as they are. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Word and Markdown imports keep text, notes and order they used to lose; the guide lists each rule and how to recover text from an earlier import.",
-      "source_sha256": "b4989a6d074a3abc53a842e62f05f75c931a702b66e32ef6b647b3001d46b6c8"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "8ff2d8f4d2e5f3fbef7a57b358c133e64bdf901ad74a9d26789b35aa31892bdd"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3e8bd0efad8d5bc9e4e99949674b21295af3e2da5200ec720f99871b73c7281e"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Stored books and formats are unchanged; books imported earlier stay as they are. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Word and Markdown imports keep text, notes and order they used to lose; the guide lists each rule and how to recover text from an earlier import.",
-      "source_sha256": "5b34b4af73ceb292fd9caae614cf79e77b74f84bdeb39d4ed03dcd171ec939d2"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "1f812fb33da6fe15dd03a3e6bde74787b2787a6dcbe88f53a1a70e61061f6aa8"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3e8bd0efad8d5bc9e4e99949674b21295af3e2da5200ec720f99871b73c7281e"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Stored books and formats are unchanged; books imported earlier stay as they are. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Word and Markdown imports keep text, notes and order they used to lose; the guide lists each rule and how to recover text from an earlier import.",
-      "source_sha256": "45e30090f5403e752f5216fa6e3f22db397a70a0adacd18a7efec629d13415df"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "ed5f5949003fa75d7ebb3faea0ce58777a8a074d2945fe80f35640517b8a20dd"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3e8bd0efad8d5bc9e4e99949674b21295af3e2da5200ec720f99871b73c7281e"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Stored books and formats are unchanged; books imported earlier stay as they are. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Word and Markdown imports keep text, notes and order they used to lose; the guide lists each rule and how to recover text from an earlier import.",
-      "source_sha256": "0503951dd030f409bda58dfd37e2b53e570f220f7d08908e3108a32c2b3b4496"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "d8a46eb26d8af0bf9414c5b66ba2fcaea5be36b0c6df8977d603653945c714d6"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3e8bd0efad8d5bc9e4e99949674b21295af3e2da5200ec720f99871b73c7281e"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Stored books and formats are unchanged; books imported earlier stay as they are. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Word and Markdown imports keep text, notes and order they used to lose; the guide lists each rule and how to recover text from an earlier import.",
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
       "source_sha256": "8aa818cc0ccf8f31d17ff26dce36cea909fa2fe5a729cb1caf49a60b872af2c1"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3e8bd0efad8d5bc9e4e99949674b21295af3e2da5200ec720f99871b73c7281e"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Stored books and formats are unchanged; books imported earlier stay as they are. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Word and Markdown imports keep text, notes and order they used to lose; the guide lists each rule and how to recover text from an earlier import.",
-      "source_sha256": "dbbbec8dd769dbd3da8a0f9da15215b5aeb6b730969eae3bb91c729fea6634ee"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "d8a9b972a36f91669fa0ef951e89555a8462fe762d9999a8b5c85e1c4340155c"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "3e8bd0efad8d5bc9e4e99949674b21295af3e2da5200ec720f99871b73c7281e"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Stored books and formats are unchanged; books imported earlier stay as they are. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Word and Markdown imports keep text, notes and order they used to lose; the guide lists each rule and how to recover text from an earlier import.",
-      "source_sha256": "7bd3882ee6e32c33a1f553eed7db60f97426eb1dbb33c954b3b578eccfc06a1f"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "792985586dffa03f8c476389db45b5216d397a992584271a753deb0dbff26c5b"
     }
   },
   "version": 1

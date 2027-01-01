@@ -490,6 +490,13 @@ the stored body until the next save. This requires no schema migration.
 Matches that already equal the replacement are not counted, and a scene where
 nothing changes keeps its comment positions.
 
+Before recovery cleanup deletes a verified point, it checks the newest verified one
+again. If that one was damaged since, it is listed as incomplete and the next intact
+point is kept instead. Verifying an encrypted archive also checks that this version
+can restore it, and says so when the archive is intact but holds a document that
+restore refuses. Restoring a named snapshot changes nothing when the stored text of
+any document in it is missing.
+
 If the computer's clock ran ahead and was corrected, recovery points and scene
 versions dated in the future stay listed, but they are the first to go when the
 retention limits are reached. New ones are kept and dated normally.
@@ -758,7 +765,8 @@ never upgrades a book and needs no upgrade consent or private rollback copy. Old
 and is not reclassified as typed progress. Daily targets use the desktop
 `daily_target` string encoding in application settings; they are device preferences
 and do not travel with a book. Text size is stored with Android appearance settings.
-Synopsis edits the desktop synopsis panel field with explicit Save; closing the dialog discards unsaved drafts.
+Synopsis edits the desktop synopsis panel field; Save, closing the dialog and leaving the app all store the text it shows.
+A comment whose passage is gone opens at the end of a scene that has become shorter, still marked as orphaned.
 Only scene mutations are exposed; parts and chapters remain read-only on mobile.
 Unsupported project presets remain refused before opening. Android relies on the
 system lock screen for device privacy; an application privacy lock is not provided.

@@ -47,6 +47,18 @@ test("legacy empty text runs open on the phone and after switching scenes", asyn
   }
 });
 
+test("a comment whose passage is gone does not stop a shorter scene from opening", async () => {
+  const comments = [{ id: 4, from: 32, to: 32, resolved: false }];
+  const f = fixture({ initial: { ...doc("a", "Hi"), comments }, loadDoc: async id => ({ ...doc(id, "Oh"), comments }) });
+  f.workspace.editor.typeChar("x");
+  expect(await f.workspace.openScene("b")).toBe(true);
+  const [saved] = f.writes[0][0].comments!;
+  expect(saved.from).toBe(saved.to);
+  await f.workspace.close(); f.mount.remove();
+  // A live range outside the scene is still damage.
+  expect(() => fixture({ initial: { ...doc("a", "Hi"), comments: [{ id: 4, from: 2, to: 32, resolved: false }] } })).toThrow();
+});
+
 test("switching saves the outgoing scene and its mapped notes before loading another", async () => {
   const initial = doc("a", "Before dawn");
   initial.comments = [{ id: 4, from: 2, to: 5, resolved: false }];

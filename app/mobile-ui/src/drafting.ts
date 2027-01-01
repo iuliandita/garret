@@ -194,12 +194,20 @@ export function createDraftingTools(opts: Options) {
     const input = node("textarea"); input.value = notes?.body ?? ""; input.rows = 8;
     const status = node("p"); status.setAttribute("role", "status");
     let kept = input.value;
+    // One write at a time, each taking the text as it is by then. A save sent
+    // to the background may still be running when the writer changes the text
+    // back, so leaving waits for it and then compares again.
+    let running: Promise<unknown> | undefined;
     const save = async () => {
+      while (running) await running.catch(() => undefined);
       const text = input.value;
-      await opts.host.saveNotes(id, text); kept = text;
+      if (text !== kept) {
+        running = opts.host.saveNotes(id, text).finally(() => { running = undefined; });
+        await running; kept = text;
+      }
       if (input.value === text) status.textContent = m.saved;
     };
-    unsaved = () => input.value === kept ? null : save;
+    unsaved = () => input.value === kept && !running ? null : save;
     content.append(node("p", m.synopsisHint), field(m.synopsisField, input), button(m.saveAction, () => run(save)), status);
     input.addEventListener("input", () => { status.textContent = m.unsaved; });
   });

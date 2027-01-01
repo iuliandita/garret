@@ -134,6 +134,33 @@ pub fn prune(now_ms: i64, points: &[Point], cap: usize) -> Vec<usize> {
     drop
 }
 
+/// Check again that the point `prune` protects is still good, because its flag
+/// only says it was when it was taken. One that is not loses the flag, and the
+/// next verified point takes its place as the floor. Skipped when nothing
+/// verified would be deleted, or when the floor is the point just written.
+fn recheck_floor(dir: &Path, now_ms: i64, just_written: &str, entries: &mut [Point]) {
+    while let Some(floor) = entries.iter().position(|p| p.verified) {
+        if entries[floor].id == just_written
+            || !prune(now_ms, entries, MAX_POINTS).iter().any(|i| entries[*i].verified)
+        {
+            return;
+        }
+        let point = &mut entries[floor];
+        let (state, database) = if point.bundle {
+            let path = crate::backup_bundle::path_for(dir, &point.id);
+            (crate::backup_bundle::verify(&path), crate::backup_bundle::verify_database_for_restore(&path).is_ok())
+        } else {
+            let read = crate::validation::validate(&dir.join(format!("{}.db", point.id)));
+            (if read.is_ok_and(|report| report.ok) { Ok(()) } else { Err("snapshot database failed validation".into()) }, false)
+        };
+        let Err(reason) = state else { return };
+        point.verified = false;
+        point.verified_at = None;
+        point.database_verified = database;
+        point.errors.push(reason);
+    }
+}
+
 /// The manifest envelope, `kind: "recovery"` form.
 ///
 /// ONE ENVELOPE WITH TWO FORMS, shared with the form that
@@ -745,6 +772,8 @@ fn take_point_inner(
 
     entries.push(point.clone());
     entries.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then_with(|| b.id.cmp(&a.id)));
+
+    recheck_floor(dir, now_ms, &point.id, &mut entries);
 
     // ONE call. The file deletion and the manifest filter must read the same
     // answer: a second call with the same arguments is not wrong today and is
@@ -3153,6 +3182,32 @@ mod tests {
             .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("point"))
             .count();
         assert_eq!(on_disk, 2);
+    }
+
+    #[test]
+    fn a_point_damaged_since_it_was_taken_does_not_cost_the_last_intact_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("my-book.db");
+        let store = crate::test_support::seeded_project(&src);
+        let member = store.cast_create("character", "Ada").unwrap();
+        store.cast_set_picture(&member.id, Some("face.png")).unwrap();
+        drop(store);
+        plant_original(&src, "face.png");
+        let out = dir.path().join("recovery");
+        let bucket = (NOW - 3 * HOUR).div_euclid(HOUR) * HOUR;
+        let intact = take_point(&src, "my-book", "My Book", &out, bucket + 1000).unwrap();
+        let damaged = take_point(&src, "my-book", "My Book", &out, bucket + 2000).unwrap();
+        assert!(intact.verified && damaged.verified);
+        std::fs::remove_file(generated_bundle(&out, &damaged.id)
+            .join(crate::backup_bundle::PICTURES_NAME).join("face.png")).unwrap();
+        // The book cannot make a complete point any more either.
+        std::fs::remove_file(crate::pictures::dir_for(&src).join("face.png")).unwrap();
+
+        let last = take_point(&src, "my-book", "My Book", &out, NOW).unwrap();
+        assert!(!last.verified);
+        crate::backup_bundle::verify(&generated_bundle(&out, &intact.id)).unwrap();
+        let kept = verified_points(&out);
+        assert_eq!(kept.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [intact.id.as_str()]);
     }
 
     #[test]

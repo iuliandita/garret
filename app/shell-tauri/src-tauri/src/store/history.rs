@@ -963,6 +963,17 @@ impl Store {
                 });
             }
             let covered = rows.len() as i64;
+            let listed: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM doc_version WHERE snapshot_id = ?1",
+                [snapshot_id],
+                |r| r.get(0),
+            )?;
+            if covered != listed {
+                return Err(StoreError::Corrupt(format!(
+                    "the text of {} of the {listed} documents in this snapshot is missing; nothing was restored",
+                    listed - covered
+                )));
+            }
             let mut changed = 0i64;
             let mut source_movements: Vec<DatedMovement> = Vec::new();
             for (item_id, was, current) in &rows {
@@ -1871,6 +1882,27 @@ mod tests {
             body("written after the snapshot")
         );
         assert_eq!(store.items().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_snapshot_with_a_missing_text_restores_nothing_and_says_so() {
+        let (_d, store, first, rev) = seeded("first then");
+        let second = store.item_create(None, "scene", "Second").unwrap();
+        write(&store, &second.id, "second then", second.doc_rev.unwrap());
+        let snap = store.snapshot_create("act one").unwrap();
+        write(&store, &first, "first now", rev);
+        let revision = store.load_doc(&second.id).unwrap().rev;
+        write(&store, &second.id, "second now", revision);
+        store.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        store.conn.execute(
+            "DELETE FROM blob WHERE key = (SELECT blob_key FROM doc_version WHERE snapshot_id = ?1 AND item_id = ?2)",
+            rusqlite::params![snap.id, second.id],
+        ).unwrap();
+
+        let error = store.snapshot_restore(snap.id).unwrap_err().to_string();
+        assert!(error.contains("1 of the 2 documents"), "{error}");
+        assert_eq!(store.load_doc(&first).unwrap().body, body("first now"));
+        assert_eq!(store.load_doc(&second.id).unwrap().body, body("second now"));
     }
 
     #[test]
