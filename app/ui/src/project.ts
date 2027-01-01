@@ -486,6 +486,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let undoInFlight = false;
   let inflightOpens = 0;
   let openRequest = 0;
+  let resultPicks = 0;
   let opening: Promise<void> = Promise.resolve();
   /** Where the focus was when the document now opening was asked for. */
   let openedFrom: Element | null = null;
@@ -1616,7 +1617,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   outlineView.selectById(navigator.rows()[navigator.activeIndex()]?.id ?? null);
   outlineViewTransitions = createOutlineViewTransitions({
     mode: () => outlineView?.mode() ?? "manuscript",
-    drain: () => flusher.drain(),
+    drain: async () => {
+      // An endnote or figure left open would be saved into a scene out of sight.
+      if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error("draft kept");
+      await flusher.drain();
+    },
     failed: () => flusher.failed() || persistError !== null || projectDestroyed,
     show: (mode) => { continuousChapter?.exit(); editorPane.hidden = true; outlineView?.show(mode); },
     returnToEditor: () => { outlineView?.hide(); editorPane.hidden = false; if (timelineMount !== null) timelineMount.focus(); else editor.focus(); },
@@ -1912,7 +1917,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // scene and nothing wider -- see replace.ts.
       // Nor is the scene on screen the one a result was just chosen in, until
       // that scene has opened.
-      draftOpen: () => timelineMount === null && editor.atomDraftPending(),
+      heldBecause: () => timelineMount !== null || editor.editable() ? null
+        : t(editor.atomDraftPending() ? "find.replaced.draft" : "find.replaced.held"),
       sceneVisible: () => inflightOpens === 0 && (outlineView?.mode() ?? "manuscript") === "manuscript",
       replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
@@ -1975,11 +1981,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       openItem: (itemId, query, locator) => {
         const asked = { scene: session?.activeDocId(), ...editor.selection() };
         const jump = jumpTo(itemId);
-        const request = openRequest;
+        const pick = ++resultPicks;
         void jump
           .then((opened) => {
             // A later pick answers for the selection now.
-            if (projectDestroyed || timelineMount !== null || request !== openRequest) return;
+            if (projectDestroyed || timelineMount !== null || pick !== resultPicks) return;
             // A refused or cancelled open leaves the previous scene in place.
             // An earlier match still selected there is not the one chosen, and
             // the next Replace would change it. A selection made since is the
@@ -2482,8 +2488,19 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       return;
     }
     event.preventDefault();
-    void comments?.open("compose");
+    composeComment();
   };
+  /** A timeline carries no comment (comment_create refuses the type
+   *  server-side), and a scene out of sight has no passage to point at. */
+  function composeComment(): void {
+    if (continuousChapter?.crossBoundarySelection()) return;
+    if (timelineMount !== null) {
+      raiseNotice(t("timeline.no-comments"));
+      return;
+    }
+    if (!proseShown()) return;
+    void comments?.open("compose");
+  }
   document.addEventListener("keydown", onCommentChord);
 
   const onContinuousInput = (event: Event): void => {
@@ -3476,20 +3493,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // failure in its own status line, and a rejection escaping a synchronous
       // menu handler would be unhandled.
       openComments: () => void comments?.open("list"),
-      // A timeline carries no comment (comment_create refuses the type
-      // server-side); the format bubble's own Comment cannot reach this
-      // state at all, since it shows only over a ProseMirror selection and
-      // that view is hidden while a timeline is open. The menu item is the
-      // one route left, so it is the one that raises the sentence.
-      addComment: () => {
-        if (continuousChapter?.crossBoundarySelection()) return;
-        if (timelineMount !== null) {
-          raiseNotice(t("timeline.no-comments"));
-          return;
-        }
-        if (!proseShown()) return;
-        void comments?.open("compose");
-      },
+      addComment: composeComment,
       addToDictionary: () => {
         if (timelineMount === null && !proseShown()) return;
         const word = timelineMount === null ? editor.wordAtCaret() : null;

@@ -88,8 +88,8 @@ export interface FindBarDeps {
   /** False while another view covers the open scene: replacing would change
    *  text the writer cannot see. */
   sceneVisible?: () => boolean;
-  /** Whether an endnote or figure is open for editing, which holds the scene. */
-  draftOpen?: () => boolean;
+  /** Why the open scene takes no edits right now, or null when it does. */
+  heldBecause?: () => string | null;
   /** Rewrite the term across the WHOLE manuscript, in the host, having first
    *  taken a named snapshot of every document.
    *
@@ -425,20 +425,17 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     return true;
   };
 
-  const refuseOffScreen = (): boolean => {
-    if (deps.draftOpen?.() === true) {
-      status.textContent = t("find.replaced.draft");
-      return true;
-    }
-    if (deps.sceneVisible?.() !== false) return false;
-    status.textContent = t("find.replaced.off-screen");
+  const refuseHeld = (): boolean => {
+    const why = deps.sceneVisible?.() === false ? t("find.replaced.off-screen") : deps.heldBecause?.() ?? null;
+    if (why === null) return false;
+    status.textContent = why;
     return true;
   };
 
   const onReplaceOne = (): void => {
     const query = liveQuery();
     if (deps.replaceMatch === undefined) return;
-    if (refuseWithoutQuery(query) || refuseOffScreen()) return;
+    if (refuseWithoutQuery(query) || refuseHeld()) return;
     const changed = deps.replaceMatch(query, replaceInput.value);
     // Deliberately NOT re-running the search. The writer is stepping through
     // occurrences one press at a time, and re-listing on every press would move
@@ -470,7 +467,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   const onReplaceAll = (): void => {
     const query = liveQuery();
     if (deps.replaceAll === undefined) return;
-    if (refuseWithoutQuery(query) || refuseOffScreen()) return;
+    if (refuseWithoutQuery(query) || refuseHeld()) return;
     const { replaced, spanning, unchanged = 0 } = deps.replaceAll(query, replaceInput.value);
     if (replaced === 0) {
       status.textContent =

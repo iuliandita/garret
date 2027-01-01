@@ -1095,6 +1095,7 @@ export const EN = {
   "find.result.label": "{title}, {kind}: {snippet}",
   "find.refuse.no-query": "Type what to look for in the field above, then Replace.",
   "find.replaced.draft": "Finish the open endnote or figure first. Nothing was replaced.",
+  "find.replaced.held": "The scene can't be changed right now. Nothing was replaced. Try again in a moment.",
   "find.replaced.off-screen": "Nothing replaced. Open the scene first, so you can see what changes.",
   "find.replaced.single": "Replaced one occurrence in this scene.",
   "find.replaced.none-left": "Nothing left to replace in this scene. A match across a paragraph break is left alone.",

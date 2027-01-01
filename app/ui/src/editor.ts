@@ -427,6 +427,9 @@ export interface Editor {
   /** Prevent document-changing transactions while a host-side replacement is
    *  being reconciled. DOM editability alone does not stop toolbar commands. */
   setEditable(editable: boolean): void;
+  /** Whether an edit would be taken now: not while the scene is held, nor while
+   *  an endnote or figure is open. */
+  editable(): boolean;
   /** The muted line an empty, editable document shows where the first words
    *  go, or null for none. A view attribute drawn by the stylesheet, never a
    *  node: it cannot reach the body, history, counts or exports. */
@@ -698,6 +701,7 @@ export function createEditor(
     });
   };
   let editable = true;
+  let pastingPlain = false;
   const tracked = new Set<{ from: number; to: number }>();
   let emptyHint: string | null = null;
   let authoring: DocumentAuthoring | undefined;
@@ -751,9 +755,16 @@ export function createEditor(
     handlePaste(_view, event, slice) {
       try {
         validateClipboardHtml(event.clipboardData?.getData("text/html") ?? "");
-        // Nothing here can be read: replacing the selection with it would only
-        // delete what the writer selected.
-        if (slice.size === 0) throw new Error("nothing to paste");
+        if (slice.size === 0) {
+          // The rich form holds nothing readable, and replacing the selection
+          // with it would only delete what the writer selected. The plain form
+          // may still hold the words.
+          const plain = event.clipboardData?.getData("text/plain") ?? "";
+          if (plain === "" || pastingPlain) throw new Error("nothing to paste");
+          pastingPlain = true;
+          try { view.pasteText(plain, event); } finally { pastingPlain = false; }
+          return true;
+        }
         const reminted = remintClipboard(slice);
         const tr = view.state.tr.replaceSelection(reminted).setMeta("uiEvent", "paste").scrollIntoView();
         // Pasted notes and breaks are additions. Pasting OVER one is not.
@@ -866,6 +877,7 @@ export function createEditor(
       editSources.reset();
       refreshNoteReferences(view, noteOffset, opts.authoring);
     },
+    editable: () => editable && !authoring?.pending(),
     setEditable(next: boolean): void {
       editable = next;
       view.setProps({ editable: () => editable && !authoring?.pending() });

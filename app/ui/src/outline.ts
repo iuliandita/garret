@@ -1375,7 +1375,8 @@ export function createOutline(deps: OutlineDeps): Outline {
         const title = before.find((i) => i.id === id)?.title ?? id;
         // Rows can be filed under one another in the bin without a question,
         // because nothing there is printed. Coming back, they would be.
-        if (parentId === null) {
+        // A bible restored to the top is the reference section itself.
+        if (parentId === null && type !== BIBLE_TYPE) {
           const inside = new Set([id]);
           for (const item of before) if (item.parent_id !== null && inside.has(item.parent_id)) inside.add(item.id);
           const count = before.filter((item) => inside.has(item.id) && PRIVATE_TYPES.has(item.type)).length;

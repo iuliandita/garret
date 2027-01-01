@@ -1187,6 +1187,19 @@ describe("createOutline: restore", () => {
     expect(r.calls.filter((c) => c.cmd === "item_move")).toHaveLength(answer ? 1 : 0);
   });
 
+  test("restoring the only bible asks nothing, as its notes stay out of the book", async () => {
+    const filed = (): ProjectItem[] => [
+      item("p1", null, 0, 1, "p1", "part"),
+      item(BIN, null, 0, 1, "Trash", "trash"),
+      item("bible", BIN, 1, 1, "Bible", BIBLE_TYPE),
+      item("n1", "bible", 2, 1, "Secret", "note"),
+    ];
+    let asked = 0;
+    const r = await seeded({ walks: [filed(), filed()], confirmSectionMove: async () => { asked += 1; return false; } });
+    expect(await r.outline.restore("bible")).toBe("applied");
+    expect(asked).toBe(0);
+  });
+
   test("with only the bin at root, afterId is null", async () => {
     const onlyBin = (): ProjectItem[] => [
       item(BIN, null, 0, 1, "Trash", "trash"),

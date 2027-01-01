@@ -72,12 +72,16 @@ export function createReferenceRail(deps: {
   };
   async function reload(): Promise<void> {
     const request = ++generation;
+    const refused = (): void => {
+      if (pin?.rev === null) revision.textContent = t("reference.save-refused");
+      deps.onNotice(t("reference.save-refused"));
+    };
     try { await deps.drain(); } catch {
-      if (request === generation && !destroyed) deps.onNotice(t("reference.save-refused"));
+      if (request === generation && !destroyed) refused();
       return;
     }
     if (request !== generation || destroyed) return;
-    if (deps.failed()) { deps.onNotice(t("reference.save-refused")); return; }
+    if (deps.failed()) { refused(); return; }
     await read();
   }
   async function read(): Promise<void> {
@@ -111,22 +115,18 @@ export function createReferenceRail(deps: {
         deps.onNotice(t(item.type === "timeline" ? "reference.timeline" : "reference.not-prose"));
         return;
       }
-      const request = ++generation;
-      try { await deps.drain(); } catch {
-        if (request === generation && !destroyed) deps.onNotice(t("reference.save-refused"));
-        return;
-      }
-      if (request !== generation || destroyed) return;
-      if (deps.failed()) { deps.onNotice(t("reference.save-refused")); return; }
       pin = { id: item.id, rev: null };
       sourceVersion = 0;
       title.textContent = item.title;
       body.replaceChildren();
       rail.hidden = false;
       doc.body.dataset.referenceOpen = "true";
-      // Now, not once the text is read: the writer may be typing again by then.
+      revision.textContent = t("reference.loading");
+      refresh.disabled = openSource.disabled = false;
+      // Now, not once the scene is saved and the text read: the writer may be
+      // typing again by then.
       title.focus();
-      await read();
+      await reload();
     },
     close() {
       const wasOpen = !rail.hidden;

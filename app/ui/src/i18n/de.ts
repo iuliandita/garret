@@ -1069,6 +1069,7 @@ export const DE = {
   "find.result.label": "{title}, {kind}: {snippet}",
   "find.refuse.no-query": "Tippen Sie oben ein, wonach gesucht werden soll, und dann Ersetzen.",
   "find.replaced.draft": "Schließen Sie zuerst die offene Endnote oder Abbildung ab. Es wurde nichts ersetzt.",
+  "find.replaced.held": "Die Szene kann gerade nicht geändert werden. Es wurde nichts ersetzt. Versuchen Sie es gleich noch einmal.",
   "find.replaced.off-screen": "Nichts ersetzt. Öffnen Sie zuerst die Szene, damit Sie die Änderungen sehen.",
   "find.replaced.single": "Ein Vorkommen in dieser Szene ersetzt.",
   "find.replaced.none-left": "In dieser Szene gibt es nichts mehr zu ersetzen. Ein Treffer über einen Absatzumbruch hinweg bleibt unangetastet.",

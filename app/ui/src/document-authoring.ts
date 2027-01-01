@@ -138,15 +138,15 @@ export function createDocumentAuthoring(view: EditorView, options: {
     view.dispatch(closeHistory(view.state.tr).setMeta("addToHistory", false));
     return true;
   }
-  /** Put a block at the caret, or after a selected one: an insertion never
-   *  replaces what it was made beside. Answers where the block ends. */
-  function insertBlock(tr: Transaction, block: PmNode): number {
-    const selected = tr.selection;
-    if (selected instanceof NodeSelection && selected.node.isBlock) {
-      tr.insert(selected.to, block);
-      return selected.to + block.nodeSize;
+  /** Put a block where the selection ended: an insertion never replaces what it
+   *  was made beside. Between blocks it goes in as it is, inside a paragraph it
+   *  splits the text. Answers where the block ends. */
+  function insertBlock(tr: Transaction, pos: number, block: PmNode): number {
+    if (!tr.doc.resolve(pos).parent.isTextblock) {
+      tr.insert(pos, block);
+      return pos + block.nodeSize;
     }
-    tr.replaceSelectionWith(block, false);
+    tr.setSelection(TextSelection.create(tr.doc, pos)).replaceSelectionWith(block, false);
     let end = -1;
     tr.doc.descendants((node, pos) => { if (node === block) end = pos + node.nodeSize; });
     return end;
@@ -176,9 +176,8 @@ export function createDocumentAuthoring(view: EditorView, options: {
     } else {
       if (captured.kind === "endnote") tr.insert(captured.pos, view.state.schema.nodes.endnote.create(attrs));
       else {
-        if (!(tr.selection instanceof NodeSelection)) tr.setSelection(TextSelection.near(tr.doc.resolve(captured.pos)));
         const figure = view.state.schema.nodes.figure.create(attrs);
-        const end = insertBlock(tr, figure);
+        const end = insertBlock(tr, captured.pos, figure);
         if (end < 0) { error.textContent = t("figure.failed"); return; }
         captured.pos = end - figure.nodeSize;
         caretAfter(tr, end);
@@ -207,7 +206,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
       const at = pos ?? view.state.selection.from;
       const node = pos !== undefined || view.state.selection instanceof NodeSelection ? view.state.doc.nodeAt(at) : null;
       const editing = node?.type.name === "figure";
-      const captured = { kind: "figure" as const, pos: at, id: editing ? node.attrs.id as string : crypto.randomUUID(),
+      const captured = { kind: "figure" as const, pos: editing ? at : view.state.selection.to, id: editing ? node.attrs.id as string : crypto.randomUUID(),
         assetId: editing ? node.attrs.asset_id as string : undefined, inserted: editing, doc: view.state.doc, before: view.state };
       target = captured;
       properties.hidden = false; label.hidden = field.hidden = hint.hidden = true;
@@ -273,10 +272,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
       // AFTER the selection, never instead of it: the command says "insert", and
       // a selected passage can hold endnotes nothing else would delete.
       const tr = view.state.tr;
-      const selected = tr.selection;
-      const mark = view.state.schema.nodes.scene_break.create();
-      if (!selected.empty && !(selected instanceof NodeSelection)) tr.setSelection(TextSelection.near(tr.doc.resolve(selected.to), -1));
-      const end = insertBlock(tr, mark);
+      const end = insertBlock(tr, tr.selection.to, view.state.schema.nodes.scene_break.create());
       if (end < 0) return;
       caretAfter(tr, end);
       isolated(tr);

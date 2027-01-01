@@ -5520,6 +5520,67 @@ describe("find and replace act on what the writer sees", () => {
     } finally { mounted.destroy(); }
   });
 
+  test("replace says when the scene is held by a book-wide replace", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const mounted = await searched((cmd) => cmd === "project_replace"
+      ? held.then(() => ({ replaced: 0, spanning: 0, documents: 0, snapshot: { label: "Before" } })) : undefined);
+    try {
+      mounted.editor.selectRange(1, 6);
+      const word = mounted.editor.textIn(1, 6);
+      press("find-replace-book"); press("find-replace-book"); await settle();
+      value("find-query", word);
+      const before = mounted.editor.serialize();
+      for (const id of ["find-replace-one", "find-replace-all"]) {
+        press(id);
+        expect(document.getElementById("find-status")!.textContent).toContain("can't be changed right now");
+      }
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { release(); await settle(); mounted.destroy(); }
+  });
+
+  test("discarding a draft to open a stale result leaves nothing selected to replace", async () => {
+    const mounted = await searched((cmd) => cmd === "doc_load" ? { body: body("omega omega"), rev: 7 } : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      const row = document.querySelector<HTMLElement>("#find-results [role=option]")!;
+      row.click(); await settle(); await settle();
+      mounted.editor.selectRange(1, 6);
+      mounted.menuActions.editEndnote();
+      row.click(); await settle();
+      [...document.querySelectorAll<HTMLButtonElement>("#endnote-editor button")].find((button) => button.textContent === "Discard")!.click();
+      await settle(); await settle();
+      expect(mounted.editor.atomDraftPending()).toBe(false);
+      expect(mounted.editor.selection()).toMatchObject({ from: 1, to: 1 });
+    } finally { mounted.destroy(); }
+  });
+
+  test("an open endnote is settled before an outline view covers the scene", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.menuActions.editEndnote();
+      const answer = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("#endnote-editor button")].find((button) => button.textContent === label)!.click();
+      mounted.menuActions.showReadThrough(); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).toBeNull();
+      answer("Discard"); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).not.toBeNull();
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  test("the comment shortcut is refused behind an outline view", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.editor.selectRange(1, 6);
+      mounted.menuActions.showReadThrough(); await settle(); await settle();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "m", code: "KeyM", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      expect(document.getElementById("open-error")!.textContent).toContain("Return to the editor first");
+      expect(document.querySelector<HTMLElement>("#comments-compose")?.closest("[hidden]") ?? null).not.toBeNull();
+    } finally { mounted.destroy(); }
+  });
+
   test("text commands leave the scene behind an outline view alone", async () => {
     const mounted = await searched(() => undefined);
     try {

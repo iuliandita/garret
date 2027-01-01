@@ -648,6 +648,7 @@ describe("source attribution and serialized writes", () => {
     const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
     f.register("scene-0", 1);
     f.markDirty("scene-0", "first");
+    t.advance(1000); // the pause has passed, and the first save is running
     let done = false;
     const drained = f.drain().then(() => { done = true; });
     for (const later of ["second", "third"]) {

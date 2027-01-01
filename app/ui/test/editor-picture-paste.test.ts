@@ -91,3 +91,17 @@ test.each([
     expect(refused).toBe(1);
   } finally { editor.destroy(); mount.remove(); }
 });
+
+test("the plain words are pasted when the rich form holds nothing readable", () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  let refused = 0;
+  const editor = createEditor(mount, { kind: "blocks", blocks: [{ type: "paragraph", text: "Keep this prose." }] }, { onClipboardRefused: () => refused++ });
+  try {
+    editor.selectRange(1, 5);
+    send(mount, "paste", transfer("actual words", "<html><body><!--StartFragment--><hr><!--EndFragment--></body></html>", ["text/html", "text/plain"]));
+    expect(editor.serialize()).toContain("actual words this prose.");
+    expect(refused).toBe(0);
+    editor.undo();
+    expect(editor.serialize()).toContain("Keep this prose.");
+  } finally { editor.destroy(); mount.remove(); }
+});
