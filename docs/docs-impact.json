@@ -15,22 +15,22 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
+        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
       },
       "migration": "no stored format changes",
       "no_impact": "",
-      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
-      "source_sha256": "e241f442ca599be6582b74aafed7296d571b5e6cf013f183444ec7bdabd2dd1b"
+      "note": "closing a book, paused scene pictures and recovery checks are described",
+      "source_sha256": "4be05cae8ea2d46555fc631a38a8e06411391a024c64659e73da085e50544194"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
+        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
       },
       "migration": "no stored format changes",
       "no_impact": "",
-      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
-      "source_sha256": "f1126d36b7edfd0d0c76b2299c73947e2d76a6f0c6355ff132aaac0bbbacb138"
+      "note": "closing a book, paused scene pictures and recovery checks are described",
+      "source_sha256": "7eb1bfa07c27a42bb9c5c713811886ae1212d8b5f9cb8a90ac436eb7f0ccdf8a"
     },
     "encryption": {
       "breaking": "none",
@@ -43,12 +43,12 @@
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
+        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
       },
       "migration": "no stored format changes",
       "no_impact": "",
-      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
-      "source_sha256": "db42e124d75bed57d6bfb11ac65400a26a990321f5748374c7ac89e8a8f72f81"
+      "note": "closing a book, paused scene pictures and recovery checks are described",
+      "source_sha256": "4b75b77e87c75bea7c2fe8aebeab6a523f9049996d29229b893a5135c15ad40f"
     },
     "native-packaging": {
       "breaking": "none",
@@ -61,21 +61,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
+        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
       },
       "migration": "no stored format changes",
       "no_impact": "",
-      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
-      "source_sha256": "4afd02904e380c0a5708c5752d9f419bf38cda409a9833d287a150bad7f0c67d"
+      "note": "closing a book, paused scene pictures and recovery checks are described",
+      "source_sha256": "9b621df122859e7a65edab3df224bbdf84030a1ee67a41eaf88c785b3cef601d"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "bfef6f3d89add51d1bc7b6bd36eac14875fe45f6080aed10160d40e6ac413496"
+        "docs/COMPATIBILITY.md": "cdcdb5be1dd353d6d1ed259540a5886603c82ee5877190199ea618afdd7d6c5e"
       },
       "migration": "no stored format changes",
       "no_impact": "",
-      "note": "quit, unsaved panel text, refused imports and damaged text runs are described",
+      "note": "closing a book, paused scene pictures and recovery checks are described",
       "source_sha256": "ffc19e71259f78883455ff12d25ec5a105ce76fea679b32dc80c69ace53568da"
     }
   },
