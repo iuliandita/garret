@@ -680,6 +680,14 @@ describe("track removal", () => {
     expect(after.branches[0]!.forkTrack).toBe("t2");
   });
 
+  test("a branch whose last track was deleted starts from the next one added", () => {
+    const t = baseTimeline({ branches: [{ id: "b1", name: "B", forkAt: 0, forkTrack: "t1", writing: false }] });
+    const empty = planTrackRemoval(t, "t1").steps.reduce(applyStep, t);
+    expect(branchTracks(empty, empty.branches[0]!)).toEqual([]);
+    const again = applyStep(empty, { kind: "add", entity: "track", value: { id: mintId(empty, "t"), name: "New", kind: "thread", colour: 1 } });
+    expect(branchTracks(again, again.branches[0]!)).toEqual(["t2"]);
+  });
+
   test("a new track never takes an id an event still names", () => {
     expect(mintId(baseTimeline({ tracks: [], events: [event({ tracks: ["t1"] })] }), "t")).toBe("t2");
   });

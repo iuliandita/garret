@@ -13,6 +13,7 @@ import { describe, expect, test, afterEach } from "bun:test";
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
 import { createAppearancesPanel, type AppearancesPanel } from "../src/appearances-panel";
+import { dockInspector } from "../src/inspector";
 import type { CastMemberRow } from "../src/cast-panel";
 
 const CAST: CastMemberRow[] = [
@@ -326,6 +327,67 @@ describe("saving", () => {
     expect(r.panel.isOpen()).toBe(true);
     expect(status().textContent).toContain("Chapter Two");
     expect(r.dones).toEqual([]);
+  });
+
+  test("unsaved ticks wait while another panel shows, and another row does not take them", async () => {
+    const r = rig();
+    r.stored.set("ch1", ["m-bo"]);
+    await r.panel.open("ch1", "Chapter One");
+    expect(r.panel.hasUnsaved()).toBe(false);
+    boxFor("m-ada").checked = true;
+    const other = document.createElement("div");
+    other.hidden = true;
+    document.body.append(other);
+    const undock = dockInspector(other, { close: () => { other.hidden = true; } });
+    other.hidden = false;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([r.panel.isOpen(), other.hidden, r.panel.hasUnsaved()]).toEqual([false, false, true]);
+
+    await r.panel.open("ch2", "Chapter Two");
+    expect(r.panel.isOpen()).toBe(true);
+    expect(status().textContent).toContain("Chapter One");
+    expect(boxFor("m-ada").checked).toBe(true);
+    expect(r.notices.at(-1)).toContain("Chapter One");
+
+    save().click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.writes).toEqual([{ itemId: "ch1", memberIds: ["m-ada", "m-bo"] }]);
+    expect(r.panel.hasUnsaved()).toBe(false);
+    await r.panel.open("ch2", "Chapter Two");
+    expect(status().textContent).toContain("Chapter Two");
+    undock();
+    other.remove();
+  });
+
+  test("unchanged ticks give way to another panel", async () => {
+    const r = rig();
+    await r.panel.open("ch1", "Chapter One");
+    const other = document.createElement("div");
+    other.hidden = true;
+    document.body.append(other);
+    const undock = dockInspector(other, { close: () => { other.hidden = true; } });
+    other.hidden = false;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([r.panel.isOpen(), boxes().length]).toEqual([false, 0]);
+    undock();
+    other.remove();
+  });
+
+  test("a save that fails after the writer went to another row is still reported", async () => {
+    const r = rig();
+    r.fail.write = true;
+    await r.panel.open("ch1", "Chapter One");
+    boxFor("m-ada").checked = true;
+    r.holdWrite = { release: () => undefined };
+    save().click();
+    await Promise.resolve();
+    expect(r.panel.saving()).toBe(true);
+    await r.panel.open("ch2", "Chapter Two");
+    r.holdWrite?.release();
+    await r.panel.settled();
+    expect(r.notices).toHaveLength(1);
+    expect(status().textContent).toContain("Chapter Two");
   });
 
   test("a failed save leaves the panel open with the boxes as they were", async () => {

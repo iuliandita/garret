@@ -70,12 +70,19 @@ function distinctSessions(reports: readonly Report[]): Session[] {
   return [...held.values()].map((entry) => entry.session);
 }
 
+/** The clock for a moment that saved nothing. This computer's own zone knows when
+ * the clocks changed, and counts where it agrees with how the session began. */
+function laterOffset(session: Session, at: number): number {
+  const here = (ms: number): number => -new Date(ms).getTimezoneOffset();
+  return here(session.started_ms) === session.start_offset_min ? here(at) : session.start_offset_min;
+}
+
 /** The local day a segment began on, by the clock its first save was made under:
  * the writer may have travelled, or the clocks changed, since the session began. */
 function segmentDay(session: Session, segment: Segment): string {
   // The first one begins with its session, whose day is on record.
   if (segment === session.segments[0]) return session.start_day;
-  const offset = (segment.minutes[0] ?? segment.movements[0])?.offset_min ?? session.start_offset_min;
+  const offset = (segment.minutes[0] ?? segment.movements[0])?.offset_min ?? laterOffset(session, segment.started_ms);
   const at = new Date(segment.started_ms + offset * 60_000);
   return Number.isNaN(at.getTime()) ? "" : at.toISOString().slice(0, 10);
 }

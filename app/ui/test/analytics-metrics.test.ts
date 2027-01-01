@@ -53,6 +53,24 @@ describe("session metrics", () => {
     expect([sessions("2026-09-24", "revision"), sessions("2026-09-25", "revision"), sessions("2026-09-24", "drafting")]).toEqual([0, 1, 1]);
   });
 
+  test("an activity that saved nothing after the clocks changed starts on its own day", () => {
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = "Europe/Berlin";
+      const reading = report(); const session = reading.sessions[0]!; const first = session.segments[0]!;
+      Object.assign(session, { started_ms: Date.UTC(2026, 2, 29), start_day: "2026-03-29", start_offset_min: 60 });
+      Object.assign(first, { started_ms: session.started_ms, minutes: [], movements: [] });
+      session.segments.push({ ...first, id: "next", category: { id: "revision", name: "Revision" }, started_ms: Date.UTC(2026, 2, 29, 22, 30) });
+      const sessions = (day: string): number => summarize([reading], { from: day, through: day }, "revision").sessions;
+      expect([sessions("2026-03-29"), sessions("2026-03-30")]).toEqual([0, 1]);
+      // Begun in another zone: that one's clock is all there is to go by.
+      session.start_offset_min = 0;
+      expect([sessions("2026-03-29"), sessions("2026-03-30")]).toEqual([1, 0]);
+    } finally {
+      if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+    }
+  });
+
   test("an activity begun after the clocks changed starts on its own day", () => {
     const reading = report(); const session = reading.sessions[0]!; const first = session.segments[0]!;
     const began = Date.UTC(2026, 2, 29, 22, 30); const offset_min = 120;

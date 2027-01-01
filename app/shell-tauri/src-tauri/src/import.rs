@@ -115,16 +115,20 @@ fn sections(source: &str) -> Vec<Section<'_>> {
                 lines: Vec::new(),
                 byline: None,
             }),
-            None if line.trim() == crate::export::BYLINE_MARK => {
-                let author = lines.next_if(|next| !next.trim().is_empty() && heading(next).is_none());
-                if let Some(current) = out.last_mut() {
-                    current.byline = current.byline.or(author);
-                }
-            }
             None => {
                 // `sections` starts with the preamble, so there is always a last.
-                if let Some(current) = out.last_mut() {
+                let Some(current) = out.last_mut() else { continue };
+                if line.trim() != crate::export::BYLINE_MARK {
                     current.lines.push(line);
+                    continue;
+                }
+                // An export puts the mark right below a heading. Anywhere else
+                // somebody moved it, and what follows is their text.
+                if current.heading.is_some()
+                    && current.byline.is_none()
+                    && current.lines.iter().all(|line| line.trim().is_empty())
+                {
+                    current.byline = lines.next_if(|next| !next.trim().is_empty() && heading(next).is_none());
                 }
             }
         }
@@ -909,6 +913,26 @@ mod tests {
         );
         let titles: Vec<&str> = out.items.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, vec!["Salt *and* Ember"]);
+    }
+
+    #[test]
+    fn only_an_author_line_right_below_a_heading_leaves_the_prose() {
+        let prose = |source: &str| {
+            let out = parse(source, "ash");
+            let text: Vec<String> = out.items.iter().filter_map(|i| i.body.as_ref()).map(|body| body.to_string()).collect();
+            (out.bylines, text.join(" "))
+        };
+        let (count, text) = prose("# One\n\n<!-- byline -->\nAda Lane\n\nIt rained.\n");
+        assert_eq!(count, 1);
+        assert!(text.contains("It rained.") && !text.contains("Ada Lane"), "{text}");
+        for source in [
+            "# One\n\nIt rained.\n\n<!-- byline -->\nShe left.\n",
+            "# One\n\n<!-- byline -->\nAda Lane\n\n<!-- byline -->\nShe left.\n",
+            "<!-- byline -->\nShe left.\n\n# One\n\nIt rained.\n",
+        ] {
+            let (_, text) = prose(source);
+            assert!(text.contains("She left.") && !text.contains("byline"), "{source}: {text}");
+        }
     }
 
     #[test]

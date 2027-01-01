@@ -60,6 +60,12 @@ export interface AppearancesPanel {
   open(itemId: string, title: string): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Ticks the book does not hold yet, also while another panel is showing. */
+  hasUnsaved(): boolean;
+  /** Back to the ticks `hasUnsaved` is about. */
+  reopen(): void;
+  saving(): boolean;
+  settled(): Promise<void>;
   /** The outline was read again: the row may have been renamed. */
   itemsChanged(titleOf: (itemId: string) => string): void;
   destroy(): void;
@@ -115,6 +121,10 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
   let generation = 0;
   /** One save at a time: two on their way at once could land in the other order. */
   let writing: Promise<void> | null = null;
+  /** What the book holds for this row, in the order the boxes are painted. */
+  let kept = "";
+  /** What the save on its way will make of that. */
+  let sent: string | null = null;
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
@@ -125,6 +135,7 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     // a panel the writer has already dismissed.
     generation += 1;
     editing = null;
+    kept = "";
     setOpen(false);
     list.replaceChildren();
     status.textContent = "";
@@ -137,6 +148,13 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     return [...list.querySelectorAll<HTMLInputElement>("input[type='checkbox']")]
       .filter((box) => box.checked)
       .map((box) => box.value);
+  }
+
+  const hasUnsaved = (): boolean => editing !== null && ticked().join() !== kept;
+
+  function reopen(): void {
+    setOpen(true);
+    panel.focus();
   }
 
   /** Paint one checkbox per cast member, grouped by kind.
@@ -214,6 +232,7 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
       }
       list.append(group);
     }
+    kept = ticked().join();
   }
 
   function commit(): void {
@@ -226,10 +245,12 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     const chosen = ticked();
     generation += 1;
     const mine = generation;
+    sent = chosen.join();
     const send = (): Promise<void> => deps.write(row.id, chosen);
     const run = (writing === null ? send() : writing.then(send))
       .then(() => {
         if (destroyed || mine !== generation) return;
+        kept = chosen.join();
         // Ticked while it was being saved: still there for the next Save.
         if (ticked().join() === chosen.join()) close();
         deps.onDone(
@@ -239,13 +260,14 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
         );
       })
       .catch((err: unknown) => {
-        if (destroyed || mine !== generation) return;
+        // Also for a row the writer has left: nothing else would tell them.
+        if (destroyed) return;
         // LEFT OPEN, with the boxes as the writer left them. Closing would take
         // their unsaved choice off the screen at the moment they are told the
         // save did not land.
         deps.onNotice(t("appears.error.write", { error: String(err) }));
       })
-      .finally(() => { if (writing === run) writing = null; });
+      .finally(() => { if (writing === run) { writing = null; sent = null; } });
     writing = run;
   }
 
@@ -260,11 +282,23 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     titleId: "appears-heading",
     close,
     returnFocus: deps.onDismiss,
-    inspector: true,
+    // Another panel took its place: the ticks wait for the writer to come back.
+    inspector: {
+      replace(): boolean {
+        if (hasUnsaved()) setOpen(false);
+        else close();
+        return true;
+      },
+    },
   });
 
   return {
     async open(itemId: string, title: string): Promise<void> {
+      if (editing !== null && ticked().join() !== (sent ?? kept)) {
+        reopen();
+        if (editing.id !== itemId) deps.onNotice(t("appears.unsaved", { title: editing.title }));
+        return;
+      }
       // CAPTURED SYNCHRONOUSLY, before either read is even started. See the
       // header: the navigator's selection is live behind this panel.
       editing = { id: itemId, title };
@@ -315,6 +349,12 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    hasUnsaved,
+    reopen,
+    saving: () => writing !== null,
+    async settled(): Promise<void> {
+      await writing;
     },
     itemsChanged(titleOf): void {
       if (editing === null) return;

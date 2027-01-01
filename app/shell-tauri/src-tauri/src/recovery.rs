@@ -1327,6 +1327,33 @@ pub fn read_status(dir: &Path) -> Option<Status> {
     serde_json::from_slice(&std::fs::read(status_path(dir)).ok()?).ok()
 }
 
+/// The recorded status, brought up to date with the points on disk.
+///
+/// A point is listed before its attempt is recorded. Stopped in between, the
+/// file still tells of an older failure while a newer verified point exists.
+/// Newer than both recorded times: after a clock correction a later failure
+/// can carry an earlier time than the point before it.
+fn current_status(dir: &Path, entries: &[Point]) -> Option<Status> {
+    let status = read_status(dir)?;
+    let newest = entries.iter().filter(|p| p.verified).filter_map(|p| p.verified_at).max();
+    match newest {
+        Some(at) if !status.last_attempt_ok
+            && at > status.last_attempt_ms
+            && status.last_verified_ms.is_none_or(|known| at > known) => Some(Status {
+                last_attempt_ms: at,
+                last_attempt_ok: true,
+                last_error: None,
+                last_verified_ms: Some(at),
+                consecutive_failures: 0,
+            }),
+        _ => Some(status),
+    }
+}
+
+fn listed_points(dir: &Path) -> Vec<Point> {
+    read_point_manifest(dir).ok().flatten().map(|m| m.entries).unwrap_or_default()
+}
+
 fn write_status(dir: &Path, s: &Status) -> Result<(), String> {
     let dest = status_path(dir);
     let tmp = dir.join(".status.json.tmp");
@@ -1375,6 +1402,10 @@ pub struct Report {
     /// what happened.
     pub newest_verified_ms: Option<i64>,
     pub verified_points: u64,
+    /// The newest point whose manuscript can be restored without some of its
+    /// original files. Never counted as verified.
+    #[serde(default)]
+    pub newest_partial_ms: Option<i64>,
 }
 
 /// Describe `dir` without taking anything, opening anything, or writing
@@ -1385,21 +1416,18 @@ pub struct Report {
 /// unreadable describing file must not turn a status surface into an error
 /// screen.
 pub fn describe_dir(dir: &Path, slug: &str) -> Report {
-    let entries = read_point_manifest(dir)
-        .ok()
-        .flatten()
-        .map(|m| m.entries)
-        .unwrap_or_default();
+    let entries = listed_points(dir);
     let verified: Vec<&Point> = entries.iter().filter(|p| p.verified).collect();
     Report {
         slug: Some(slug.to_string()),
-        status: read_status(dir),
+        status: current_status(dir, &entries),
         // `max`, not `first`: the manifest is written newest-first and every
         // writer of it sorts, but a report that depended on that ordering would
         // start lying the day a hand-edited or partially-restored manifest
         // arrives out of order.
         newest_verified_ms: verified.iter().map(|p| p.at_ms).max(),
         verified_points: verified.len() as u64,
+        newest_partial_ms: entries.iter().filter(|p| !p.verified && p.database_verified).map(|p| p.at_ms).max(),
     }
 }
 
@@ -1458,11 +1486,7 @@ pub fn verified_points(dir: &Path) -> Vec<Point> {
 /// Points with a sound database, including those that need explicit recovery
 /// with picture gaps. The status count still uses fully verified points only.
 pub fn restorable_points(dir: &Path) -> Vec<Point> {
-    let mut points: Vec<Point> = read_point_manifest(dir)
-        .ok()
-        .flatten()
-        .map(|m| m.entries)
-        .unwrap_or_default()
+    let mut points: Vec<Point> = listed_points(dir)
         .into_iter()
         .filter(|p| p.verified || p.database_verified)
         .collect();
@@ -1633,6 +1657,8 @@ pub fn attempt_in_dir(
     // record the failure either; the error is returned rather than swallowed.
     crate::private_fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 
+    // Before `take` too, which lists its own point.
+    let previous = current_status(dir, &listed_points(dir));
     let outcome = take(path, slug, name, &dir, now_ms).and_then(|point| {
         if point.verified {
             Ok(point)
@@ -1646,7 +1672,7 @@ pub fn attempt_in_dir(
     if let Err(e) = &outcome {
         eprintln!("recovery: {} was not backed up: {e}", path.display());
     }
-    let status = next_status(read_status(&dir), now_ms, outcome.clone());
+    let status = next_status(previous, now_ms, outcome.clone());
     if let Err(e) = write_status(&dir, &status) {
         eprintln!("recovery: cannot record the attempt: {e}");
     }
@@ -2149,6 +2175,8 @@ mod tests {
             assert!(generated_bundle(&out, &point.id).is_dir());
         }
 
+        let report = describe_dir(&out, "book");
+        assert_eq!((report.newest_verified_ms, report.newest_partial_ms), (Some(NOW - 4 * DAY), Some(NOW - DAY)));
         let bundle = restorable_point_path(&out, &incomplete[2].id, true).unwrap();
         assert!(restorable_point_path(&out, &incomplete[2].id, false).is_none());
         let library = root.path().join("library");
@@ -4098,6 +4126,35 @@ mod tests {
             Some(NOW - 2 * HOUR),
             "the report read the verified time out of the status file instead of the manifest"
         );
+    }
+
+    #[test]
+    fn a_point_whose_attempt_was_never_recorded_ends_the_failure_before_it() {
+        // Stopped between listing the point and writing the status.
+        let failed = |at: i64, known: Option<i64>| Status {
+            last_attempt_ms: at,
+            last_attempt_ok: false,
+            last_error: Some("disk full".into()),
+            last_verified_ms: known,
+            consecutive_failures: 3,
+        };
+        let stamped = Point { verified_at: Some(NOW), ..pt(NOW, true) };
+        let dir = tempfile::tempdir().unwrap();
+        manifest_of(dir.path(), vec![stamped.clone()]);
+        write_status(dir.path(), &failed(NOW - HOUR, None)).unwrap();
+        let s = describe_dir(dir.path(), "my-book").status.unwrap();
+        assert_eq!((s.last_attempt_ms, s.last_attempt_ok, s.last_verified_ms, s.consecutive_failures), (NOW, true, Some(NOW), 0));
+        // The next failure is the first one after that point.
+        attempt_in_dir(Path::new("book.db"), "Book", "my-book", dir.path(), NOW + HOUR, |_, _, _, _, _| Err("disk full".into())).unwrap_err();
+        let s = read_status(dir.path()).unwrap();
+        assert_eq!((s.consecutive_failures, s.last_verified_ms), (1, Some(NOW)));
+        // A failure after the clock was set back is not older than the point.
+        write_status(dir.path(), &failed(NOW - HOUR, Some(NOW))).unwrap();
+        assert!(!describe_dir(dir.path(), "my-book").status.unwrap().last_attempt_ok);
+        // A point that did not verify ends nothing.
+        manifest_of(dir.path(), vec![Point { verified: false, database_verified: true, ..stamped }]);
+        write_status(dir.path(), &failed(NOW - HOUR, None)).unwrap();
+        assert!(!describe_dir(dir.path(), "my-book").status.unwrap().last_attempt_ok);
     }
 
     #[test]

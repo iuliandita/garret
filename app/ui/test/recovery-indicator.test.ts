@@ -491,6 +491,19 @@ describe("the sentence on the screen that explains a failed open", () => {
     ).toBe("There is no same-device recovery point for this book.");
   });
 
+  test("a point with the manuscript but not every original is named as that", () => {
+    const partial = report({ newest_verified_ms: null, verified_points: 0, newest_partial_ms: NOW - 5 * MINUTE });
+    const said = startupRecoverySentence(partial, NOW);
+    expect(said).toContain("5 minutes ago");
+    expect(said).toContain("--allow-picture-gaps");
+    expect(said).toContain("lost with the computer");
+    const view = describeRecovery(partial, NOW);
+    expect(view.text).toContain("some original files missing");
+    expect([view.state, view.label.includes("holds the manuscript")]).toEqual(["attempt-failed", true]);
+    // A whole point is the better news.
+    expect(startupRecoverySentence(report({ newest_partial_ms: NOW }), NOW)).not.toContain("--allow-picture-gaps");
+  });
+
   test("a newest point that FAILED verification gets the same plain negative", () => {
     // `newest_verified_ms` is null exactly then: the manifest holds the point
     // and it is not verified. Saying anything else is the removed sentence's

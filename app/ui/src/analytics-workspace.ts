@@ -5,6 +5,7 @@ import type { LibraryBook, LibraryOverview } from "./library";
 import { chosenCopy, duplicateCopies, groupLabel, groupsOf, type LibraryScope } from "./library-summary";
 import type { BookStats } from "./library-summary";
 import { localDate } from "./goals";
+import { isBlank, wholeNumber } from "./whole-number";
 import {
   SOURCES, emptyTotals, forecast, selectLibraryBooks, streak, summarize,
   type AdjustmentInput, type AnalyticsView, type Category, type CustomCategory, type Report, type Segment, type Totals,
@@ -121,9 +122,9 @@ function numeric(value: number | null, id: string): HTMLInputElement {
 }
 
 function readNumber(input: HTMLInputElement, max = 9_007_199_254_740_991): number | null {
-  if (input.value.trim() === "") return null;
-  const value = Number(input.value);
-  if (!Number.isSafeInteger(value) || value < 0 || value > max) throw new Error(t("analytics.error.number"));
+  if (isBlank(input)) return null;
+  const value = wholeNumber(input);
+  if (value === null || value < 0 || value > max) throw new Error(t("analytics.error.number"));
   return value;
 }
 
@@ -429,7 +430,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       metrics.append(unreadable);
     }
     for (const [key, count] of [["analytics.gaps.sessions", summary.gaps],
-      ["analytics.gaps.corrections", summary.undatedCorrections], ["analytics.gaps.omitted", summary.omittedCorrections], ["analytics.gaps.more", moreSessions]] as const) {
+      ["analytics.gaps.corrections", summary.undatedCorrections], ["analytics.gaps.omitted", summary.omittedCorrections], [scope === "book" ? "analytics.gaps.more" : "analytics.gaps.more.library", moreSessions]] as const) {
       if (count === 0) continue;
       const gap = node("p", "analytics-muted");
       gap.textContent = plural(key, count, { count: formatNumber(count) });
@@ -556,7 +557,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     }
     content.append(history);
     const actions = node("section", "analytics-controls");
-    actions.append(button("analytics.export", "analytics-export", () => {
+    actions.append(button(scope === "book" ? "analytics.export" : "analytics.export.open-book", "analytics-export", () => {
       if (destroyed || root.hidden || view === null) return;
       const epoch = request;
       const boundary = currentArgs();

@@ -42,10 +42,12 @@ import {
   calendarDate,
   collapse,
   MAX_PX_PER_UNIT,
+  MIN_PX_PER_UNIT,
   commitTrackName,
   cull,
   EVENT_MAX_WIDTH_PX,
   fitView,
+  forkTrackOf,
   inverseOf,
   laneAssignment,
   mintId,
@@ -78,6 +80,7 @@ const CULL_MARGIN_SCREENS = 1;
 const ZOOM_FACTOR = 1.15;
 const MAX_ZOOM_SAMPLES = 200;
 const MIN_TICK_GAP_PX = 80;
+const MIN_YEAR_BAND_PX = 60;
 /** A calendar tick reads "Kellstide 36", about twice a bare number's width;
  *  at 80px the sample's labels overlapped at every zoom (captures showed). */
 const CALENDAR_TICK_GAP_PX = 130;
@@ -327,6 +330,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   const cardDeps: TimelineCardDeps = {
     container: document.body,
     cast: deps.cast,
+    trackName: (track) => trackDisplayName(track).text,
     items: deps.items,
     sceneTitle: (sceneId) => deps.items().find((i) => i.id === sceneId)?.title,
     calendar: () => timeline?.scale.calendar ?? null,
@@ -794,11 +798,16 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     const firstCycle = Math.floor(visibleFrom / totalDays) - 1;
     const lastCycle = Math.floor(visibleTo / totalDays) + 1;
 
-    for (let c = firstCycle; c <= lastCycle; c++) {
+    // Far out, one band stands for a round number of years and is named after
+    // the first: a band for each would be thousands of slivers.
+    const stride = level === "year" ? niceTickStep(totalDays * view.pxPerUnit, MIN_YEAR_BAND_PX) : 1;
+    const first = Math.floor((calendar.epochYear + firstCycle) / stride) * stride - calendar.epochYear;
+    // `last` ends the walk where one more cycle no longer changes the number.
+    for (let c = first, last = NaN; c !== last && c <= lastCycle; last = c, c += stride) {
       const cycleStart = c * totalDays;
       if (level === "year") {
         const year = calendar.epochYear + c;
-        paintBand(cycleStart, cycleStart + totalDays, calendar.yearLabel.replace("{n}", String(year)));
+        paintBand(cycleStart, cycleStart + totalDays * stride, calendar.yearLabel.replace("{n}", String(year)));
         continue;
       }
       if (level === "month") {
@@ -1078,12 +1087,12 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
       const header = document.createElement("div");
       header.className = "timeline-branch-header";
-      const forkTrack = timeline.tracks.find((tr) => tr.id === b.forkTrack);
+      const forkTrack = forkTrackOf(timeline, b);
       const label = document.createElement("span");
       label.textContent = t("timeline.branch.header", {
         name: b.name,
         at: formatNumber(b.forkAt),
-        track: forkTrack?.name ?? "",
+        track: forkTrack === undefined ? "" : trackDisplayName(forkTrack).text,
       });
       header.append(label);
 
@@ -1500,7 +1509,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function zoom(factor: number, pointerPx: number): void {
-    view = zoomAround(view, factor, pointerPx);
+    if (timeline === null) return;
+    const fitted = fitView(timeline.events, widthPx(), EVENT_MAX_WIDTH_PX).pxPerUnit;
+    view = zoomAround(view, factor, pointerPx, Math.min(MIN_PX_PER_UNIT, fitted));
     scheduleRepaint(true);
   }
 

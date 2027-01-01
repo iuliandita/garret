@@ -205,6 +205,20 @@ test("open goals follow the day, keep a number being typed and never undo a save
   expect(calls).toHaveLength(count);
 });
 
+test("phone goals drop yesterday's count when the new day cannot be read, and ask again", async () => {
+  let day = "2026-10-17"; let fail = false; let asked = 0;
+  const f = fixture({ goals: async () => { asked++; if (fail) throw new Error("busy"); return { available: true, collecting: true, target: "500", today: day === "2026-10-17" ? 321 : 0 }; } },
+    "en", "light", undefined, undefined, () => day);
+  const dialog = await open(f, f.m.goals); const input = dialog.querySelector("input")!;
+  const seen = async () => { document.dispatchEvent(new Event("visibilitychange")); await task(); };
+  expect(dialog.textContent).toContain("321 / 500");
+  input.value = "900"; fail = true; day = "2026-10-18"; await seen();
+  expect(dialog.textContent).not.toContain("321"); expect(dialog.textContent).toContain(f.m.goalUnavailable);
+  expect(input.value).toBe("900");
+  fail = false; await seen();
+  expect(asked).toBe(3); expect(dialog.textContent).toContain("0 / 500"); expect(input.value).toBe("900"); await finish(f);
+});
+
 test("mobile synopsis shares the desktop field and preserves failed-save drafts without changing prose", async () => {
   for (const locale of ["en", "de"] as const) {
     let fail = true; const saved: unknown[] = [];

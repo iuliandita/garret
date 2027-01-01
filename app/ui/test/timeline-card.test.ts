@@ -46,6 +46,7 @@ describe("createTimelineCard", () => {
     const deps: TimelineCardDeps = {
       container,
       cast: () => offered,
+      trackName: (track) => track.name,
       canSave: () => canSave,
       items: () => [
         { id: "ch-1", title: "Chapter", type: "chapter" },
@@ -196,6 +197,7 @@ describe("createTimelineCard", () => {
     const localCard = createTimelineCard({
       container: localContainer,
       cast: () => [],
+      trackName: (track) => track.name,
       items: () => items,
       sceneTitle: () => undefined,
       calendar: () => null,

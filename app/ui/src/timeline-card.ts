@@ -27,6 +27,8 @@ export interface TimelineCardDeps {
   /** `<body>`, or a test's stand-in. */
   container: HTMLElement;
   cast(): readonly CastMemberRow[];
+  /** What the track is called now: a cast track follows its member's name. */
+  trackName(track: TimelineTrack): string;
   /** Openable items, for the scene picker's substring match. */
   items(): readonly QuickOpenItem[];
   /** The scene's title, or undefined for a binned or missing id -- the same
@@ -126,8 +128,9 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
     if (ev.tracks.length > 0) {
       const trackNames = ev.tracks
-        .map((id) => currentTracks.find((tr) => tr.id === id)?.name)
-        .filter((n): n is string => n !== undefined);
+        .map((id) => currentTracks.find((tr) => tr.id === id))
+        .filter((tr): tr is TimelineTrack => tr !== undefined)
+        .map(deps.trackName);
       const tracksLine = document.createElement("p");
       tracksLine.textContent = t("timeline.card.tracks", { tracks: trackNames.join(", ") });
       panel.append(tracksLine);
@@ -274,7 +277,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       box.dataset.trackId = tr.id;
       box.checked = ev.tracks.includes(tr.id);
       trackBoxes.push(box);
-      label.append(box, document.createTextNode(tr.name));
+      label.append(box, document.createTextNode(deps.trackName(tr)));
       trackFieldset.append(label);
     }
     const trackError = document.createElement("p");

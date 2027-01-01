@@ -886,7 +886,10 @@ pub fn copy_assets_with_gaps(bundle: &Path, dest_db: &Path) -> Result<Vec<String
     if inventory.version == VERSION {
         let dest_research = research::dir_for(dest_db);
         if !real_directory(&dest_research) { return Err("restored research destination is not a directory".into()); }
-        let sizes = research_expectations(&db_path(bundle))?;
+        let sizes = match research_expectations(&db_path(bundle)) {
+            Ok(sizes) => sizes,
+            Err(error) => { gaps.push(error); BTreeMap::new() },
+        };
         let readable = real_directory(&bundle.join(RESEARCH_NAME));
         if !readable { gaps.push("research directory missing or unsafe".into()); }
         for name in &inventory.research_expected {
@@ -1206,6 +1209,30 @@ mod tests {
         let gaps = copy_assets_with_gaps(&bundle, &restored).unwrap();
         assert!(gaps.iter().any(|gap| gap.contains("research original unavailable")));
         assert!(!research::path_for(&restored, &resource.sha256).unwrap().exists());
+    }
+
+    #[test]
+    fn a_damaged_research_record_does_not_hold_back_the_manuscript() {
+        let (root, source, _) = project();
+        let external = root.path().join("notes.txt");
+        fs::write(&external, b"field notes").unwrap();
+        let store = Store::open(&source).unwrap();
+        research::import_copy(&source, &external, |name, bytes, hash|
+            store.research_resource_add("Notes", name, "text/plain", bytes, hash, "", "")
+        ).unwrap();
+        drop(store);
+        rusqlite::Connection::open(&source).unwrap()
+            .execute("UPDATE research_resource SET title = x'ff'", []).unwrap();
+        let bundle = root.path().join("damaged.point");
+        let written = write(&source, &Store::open_readonly(&source).unwrap(), &bundle).unwrap();
+        assert!(written.database_verified && !written.verified, "{:?}", written.errors);
+        let (restored, gaps) = crate::projects::restore_point_with_picture_gaps(
+            &bundle, &root.path().join("library"), "damaged", 1_700_000_000_000,
+        ).unwrap();
+        assert!(!gaps.is_empty());
+        let restored = Path::new(&restored.path);
+        assert_eq!(Store::open_readonly(restored).unwrap().cast_list().unwrap().len(), 1);
+        assert!(pictures::dir_for(restored).join("face.png").is_file());
     }
 
     #[test]
