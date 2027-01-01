@@ -3337,8 +3337,13 @@ body.nav-narrow #prefs-panel {
   resize: vertical;
 }
 
-#identity-save {
+#identity-save,
+#identity-cancel {
   margin-top: 10px;
+}
+
+#identity-cancel {
+  margin-left: 8px;
 }
 
 #identity-pin-preview {
