@@ -453,6 +453,79 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("holding Delete removes nothing more", () => {
+    const at = (id: string, day: number): Record<string, unknown> =>
+      ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m, dirty } = mount(baseBody({ events: [at("v1", 0), at("v2", 50), at("v3", 100)] }));
+    container.querySelector<HTMLButtonElement>(".tl-event")!.focus();
+    const press = (repeat: boolean): void =>
+      void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, repeat }));
+    press(false);
+    for (let i = 0; i < 5; i++) press(true);
+    expect(dirty).toEqual([]);
+    press(false);
+    for (let i = 0; i < 5; i++) press(true);
+    expect(JSON.parse(dirty.at(-1)!).events).toHaveLength(2);
+    expect(container.querySelector(".tl-event[data-armed]")).toBeNull();
+    m.destroy();
+  });
+
+  test("clicking another event saves the edited one and opens the other as it is now", () => {
+    const at = (id: string, day: number): Record<string, unknown> =>
+      ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m, dirty } = mount(baseBody({ events: [at("v1", 0), at("v2", 100)] }));
+    const button = (id: string): HTMLButtonElement => container.querySelector(`.tl-event[data-event-id=${id}]`)!;
+    const card = document.getElementById("timeline-card")!;
+    const edit = (): void => [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    button("v1").click();
+    edit();
+    card.querySelector("textarea")!.value = "typed";
+    button("v2").click();
+    expect(JSON.parse(dirty.at(-1)!).events[0].note).toBe("typed");
+    expect(card.querySelector("h2")!.textContent).toBe("v2");
+    edit();
+    card.querySelector("textarea")!.value = "second";
+    button("v2").click();
+    expect(card.textContent).toContain("second");
+    m.destroy();
+  });
+
+  test("nothing else changes under a form that cannot be saved", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".tl-event")!.click();
+    const card = document.getElementById("timeline-card")!;
+    [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    card.querySelector("textarea")!.value = "typed";
+    const box = card.querySelector<HTMLInputElement>("[data-track-id]")!;
+    box.checked = false;
+    const addTrack = [...container.querySelectorAll("button")].find((b) => b.textContent === "+ Event")!;
+    addTrack.click();
+    expect(dirty).toEqual([]);
+    expect(card.querySelector("textarea")!.value).toBe("typed");
+    box.checked = true;
+    expect(m.commit()).toBe(true);
+    expect(JSON.parse(dirty.at(-1)!).events[0].note).toBe("typed");
+    m.destroy();
+  });
+
+  test("an open form closes when the timeline is locked", () => {
+    const { mount: m } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".tl-event")!.click();
+    const card = document.getElementById("timeline-card")!;
+    expect(card.hidden).toBe(false);
+    m.setEditable(false);
+    expect(card.hidden).toBe(true);
+    m.destroy();
+  });
+
+  test("a stored day past the safe range still paints", () => {
+    const { mount: m } = mount(baseBody({ events: [
+      { id: "v1", title: "far", at: 1e18, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" },
+    ] }));
+    expect(container.querySelectorAll(".tl-event")).toHaveLength(1);
+    m.destroy();
+  });
+
   test("deleting the last event returns focus to the programmatically focusable lanes", () => {
     const { mount: m } = mount(baseBody());
     container.querySelector<HTMLButtonElement>(".tl-event")!.focus();
@@ -1196,6 +1269,26 @@ describe("mountTimeline", () => {
       const undoneEv = undone.events.find((e: { id: string }) => e.id === "v1");
       expect(undoneEv.at).toBe(10);
       expect(undoneEv.tracks).toEqual(["t1", "t2"]);
+      m.destroy();
+    });
+
+    test("a drag moves the event as its open form has it", () => {
+      const body = JSON.parse(dragBody());
+      body.events[0].until = 12;
+      const { mount: m, dirty } = mount(JSON.stringify(body));
+      const btn = container.querySelector<HTMLButtonElement>(".tl-event")!;
+      btn.click();
+      const card = document.getElementById("timeline-card")!;
+      [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+      const until = [...card.querySelectorAll<HTMLInputElement>("input")].find((input) => input.value === "12")!;
+      until.value = "20";
+      stubCapture(btn);
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 300, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+      const ev = JSON.parse(dirty.at(-1)!).events[0];
+      expect(ev.at).not.toBe(10);
+      expect(ev.until - ev.at).toBe(10);
       m.destroy();
     });
 

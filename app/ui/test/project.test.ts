@@ -1,5 +1,5 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { afterEach, describe, expect, jest, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -4189,6 +4189,61 @@ describe("mountProject: a timeline opens in the editor pane", () => {
     events: [],
   });
 
+  test("an edited event is saved before the page moves on, and leaving asks about one that cannot be", async () => {
+    shell();
+    const h = host({ items: withTimeline(), versions: [{ id: 3, created_at: 0, words: 0, snapshot_label: null, snapshot_id: null }],
+      bodies: { "scene-0": body("Arrival."), "timeline-0": JSON.stringify({
+      ...JSON.parse(TIMELINE_BODY),
+      events: [{ id: "v1", title: "Arrival", at: 1, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" }],
+    }) } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    await settle(); await settle();
+    const go = async (id: string): Promise<void> => {
+      document.querySelector<HTMLElement>(`[data-item-id="${id}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await settle(); await settle();
+    };
+    const note = (text: string): void => {
+      document.querySelector<HTMLButtonElement>(".tl-event")!.click();
+      [...document.querySelectorAll<HTMLButtonElement>("#timeline-card button")].find((b) => b.textContent === "Edit")!.click();
+      document.querySelector<HTMLTextAreaElement>("#timeline-card textarea")!.value = text;
+    };
+    try {
+      await go("timeline-0");
+      note("before leaving");
+      expect(mounted.reviewPending()).toBe(true);
+      expect(await mounted.prepareToLeave()).toBe(true);
+      await mounted.flusher!.drain();
+      expect(h.flushed().at(-1)?.body).toContain("before leaving");
+      mounted.cancelLeave();
+
+      note("no track");
+      document.querySelector<HTMLInputElement>("#timeline-card [data-track-id]")!.checked = false;
+      await go("scene-0");
+      expect(mounted.session?.activeDocId()).toBe("timeline-0");
+      const staying = mounted.prepareToLeave();
+      expect(document.querySelector("dialog.upgrade-prompt p")!.textContent).toContain("Timeline");
+      document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[0]!.click();
+      expect(await staying).toBe(false);
+      expect(document.querySelector<HTMLTextAreaElement>("#timeline-card textarea")!.value).toBe("no track");
+
+      // A restored version would put another event under the form.
+      mounted.menuActions.openHistory();
+      await settle(); await settle();
+      document.querySelector<HTMLButtonElement>(".history-restore")!.click();
+      await settle(); await settle();
+      expect(h.of("doc_restore")).toHaveLength(0);
+      expect(document.querySelector<HTMLTextAreaElement>("#timeline-card textarea")!.value).toBe("no track");
+
+      // On the way to another page the timeline takes nothing more.
+      document.querySelector<HTMLInputElement>("#timeline-card [data-track-id]")!.checked = true;
+      const going = go("scene-0");
+      expect(document.getElementById("timeline-lanes")!.inert).toBe(true);
+      await going;
+      expect(mounted.session?.activeDocId()).toBe("scene-0");
+      expect(h.flushed().some((entry) => entry.body.includes("no track"))).toBe(true);
+    } finally { mounted.destroy(); }
+  });
+
   test("clicking the timeline switches to it, hides the prose view, and mounts the lanes", async () => {
     shell();
     const h = host({
@@ -5734,5 +5789,296 @@ describe("the edits a save reports", () => {
   test("survive a replace of more than a thousand words", async () => {
     const [sent] = await edited(body("Rose " + "a ".repeat(1001)), ({ editor }) => { editor.replaceAll("a", "b"); });
     expect(sent).toHaveLength(1001);
+  });
+});
+
+describe("mountProject: outline changes reach what is on screen", () => {
+  const trash = { id: "trash", parent_id: null, type: "trash", title: "Trash", position: "9999", rev: 1, state: null, depth: 0 };
+  const binned = (): ProjectItem[] => [...walk().filter((row) => row.id !== "scene-0"), trash,
+    { ...walk()[2]!, parent_id: "trash", depth: 1 }];
+  const press = (key: string, over: KeyboardEventInit = {}): void => {
+    document.querySelector("#nav")!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...over }));
+  };
+  const answer = (index: number): void =>
+    document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[index]!.click();
+  const passage = { id: "l1", source: { kind: "item", id: "scene-0" }, target: { kind: "cast", id: "c1" },
+    source_caption: "Arrival", target_caption: "Sam", source_available: true, target_available: true, label: "Quote",
+    note: "", citation: "", anchor: { item_id: "scene-0", doc_rev: 7, from: 1, to: 4, quote: "alp" }, anchor_stale: false };
+  const withKnowledge = (h: Host, links: () => unknown[] = () => []) => async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === "knowledge_links") return links();
+    if (cmd === "research_list" || cmd === "craft_watchlist_get") return [];
+    return h.invoke(cmd, args);
+  };
+  const openPassage = (): void => document.querySelector<HTMLButtonElement>("#craft-links button")!.click();
+
+  beforeEach(shell);
+  afterEach(() => { tearDownShell(); document.body.replaceChildren(); });
+
+  test("a moved scene's notes are numbered again", async () => {
+    const [part, chapter, first, second] = walk();
+    const h = host({ walks: [walk(), [part!, chapter!, second!, first!]] });
+    const asked: unknown[] = [];
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "endnote_context") asked.push(args?.itemId);
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      await settle();
+      const before = asked.length;
+      m.navigator.selectById("scene-0");
+      press("ArrowDown", { altKey: true });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(asked.slice(before)).toEqual(["scene-0"]);
+    } finally { m.destroy(); }
+  });
+
+  test("restoring the open scene brings its notes button back", async () => {
+    const note = { id: 7, item_id: "scene-0", body: "comment", anchor_from: 1, anchor_to: 4, quote: "alp",
+      orphaned: false, resolved: false, created_at: 0, updated_at: 0 };
+    const h = host({ walks: [[...walk(), trash], binned(), [...walk(), trash]], comments: { "scene-0": [note] } });
+    const m = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle();
+      const hidden = (): boolean => document.querySelector<HTMLButtonElement>("#scene-notes")!.hidden === true;
+      expect(hidden()).toBe(false);
+      await m.outline!.remove("scene-0"); await settle();
+      expect(hidden()).toBe(true);
+      await m.outline!.restore("scene-0"); await settle();
+      expect(hidden()).toBe(false);
+    } finally { m.destroy(); }
+  });
+
+  test("an open Knowledge panel follows a deleted scene and refuses its passage", async () => {
+    const h = host({ walks: [[...walk(), trash], binned()] });
+    const m = await mountProject(deps({ invoke: withKnowledge(h, () => [h.of("item_move").length > 0
+      ? { ...passage, source_available: false } : passage]) }));
+    try {
+      m.navigator.selectById("scene-1"); m.navigator.activate(); await settle();
+      m.menuActions.openKnowledge(); await settle();
+      const before = document.querySelector("#craft-links")!.textContent;
+      await m.outline!.remove("scene-0"); await settle();
+      expect(document.querySelector("#craft-links")!.textContent).not.toBe(before);
+      openPassage(); await settle();
+      expect(m.session!.activeDocId()).toBe("scene-1");
+    } finally { m.destroy(); }
+  });
+
+  test("a passage is not selected in a scene opened meanwhile", async () => {
+    const h = host();
+    let release = (): void => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    let reads = 0;
+    let counting = false;
+    const inner = withKnowledge(h, () => [passage]);
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (counting && cmd === "doc_load" && args?.itemId === "scene-0" && ++reads === 2) await wait;
+      return inner(cmd, args);
+    } }));
+    try {
+      m.menuActions.openKnowledge(); await settle();
+      counting = true;
+      openPassage(); await settle();
+      expect(reads).toBe(2);
+      m.navigator.selectById("scene-1"); m.navigator.activate(); await settle();
+      const before = m.editor.selection();
+      release(); await settle();
+      expect(m.session!.activeDocId()).toBe("scene-1");
+      expect(m.editor.selection()).toEqual(before);
+    } finally { release(); m.destroy(); }
+  });
+
+  test("a passage deleted while it is being opened stays closed", async () => {
+    const h = host({ walks: [[...walk(), trash], binned()] });
+    let release = (): void => {};
+    let wait: Promise<void> | null = null;
+    const inner = withKnowledge(h, () => [passage]);
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_load" && args?.itemId === "scene-0" && wait !== null) await wait;
+      return inner(cmd, args);
+    } }));
+    try {
+      m.navigator.selectById("scene-1"); m.navigator.activate(); await settle();
+      m.menuActions.openKnowledge(); await settle();
+      wait = new Promise<void>((resolve) => { release = resolve; });
+      openPassage(); await settle();
+      await m.outline!.remove("scene-0"); await settle();
+      release(); await settle();
+      expect(m.session!.activeDocId()).toBe("scene-1");
+    } finally { release(); m.destroy(); }
+  });
+
+  test("a watch term saved after Knowledge was closed is no longer unsaved", async () => {
+    const h = host();
+    let release = (): void => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    let terms: unknown[] = [];
+    const inner = withKnowledge(h);
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get") return terms;
+      if (cmd === "craft_watchlist_set") { await wait; terms = args!.terms as unknown[]; return null; }
+      return inner(cmd, args);
+    } }));
+    try {
+      m.menuActions.openCraftReports(); await settle();
+      const input = document.querySelector<HTMLInputElement>("#craft-watch-text")!;
+      input.value = "harbor";
+      [...document.querySelectorAll<HTMLButtonElement>("#craft-reports button")].find((b) => b.textContent === "Add to watchlist")!.click();
+      await settle();
+      document.querySelector("#craft-panel")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      m.menuActions.openCraftReports(); await settle();
+      release(); await settle();
+      expect(document.querySelector("#craft-watchlist")!.textContent).toContain("harbor");
+      expect(m.reviewPending()).toBe(false);
+    } finally { release(); m.destroy(); }
+  });
+
+  test("leaving waits for book design changes still being saved", async () => {
+    const h = host();
+    let design = { font: "Crimson Text", page: { width_um: 1, height_um: 2, name: "a" }, glyph: "x",
+      margins: { top_um: 1, bottom_um: 1, inner_um: 1, outer_um: 1 } } as Record<string, unknown>;
+    const first = design;
+    let release = (): void => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "book_design_get") return { design, fonts: ["EB Garamond", "Alegreya"], page_sizes: [first.page], presets: [] };
+      if (cmd === "book_design_set") { await wait; design = { ...design, font: args!.font }; return design; }
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      m.menuActions.openBookDesign(); await settle();
+      for (const font of ["EB Garamond", "Alegreya"]) {
+        document.querySelector<HTMLButtonElement>(`[data-design-kind="font"][data-design-value="${font}"]`)!.click();
+      }
+      expect(m.reviewPending()).toBe(true);
+      let left: boolean | null = null;
+      void m.prepareToLeave().then((answered) => { left = answered; });
+      await settle();
+      expect(left).toBeNull();
+      release(); await settle();
+      expect(left as boolean | null).toBe(true);
+      expect(design.font).toBe("Alegreya");
+    } finally { release(); m.destroy(); }
+  });
+
+  test("leaving asks about a source or link typed in Knowledge, and not once it was added", async () => {
+    const h = host();
+    const inner = withKnowledge(h);
+    const m = await mountProject(deps({ invoke: async (cmd, args) =>
+      cmd === "knowledge_link_create" || cmd === "research_import_pick" ? {} : inner(cmd, args) }));
+    try {
+      m.menuActions.openKnowledge(); await settle();
+      const fields = [...document.querySelectorAll<HTMLTextAreaElement>("#craft-knowledge textarea")];
+      expect(fields).toHaveLength(4);
+      for (const field of fields) {
+        field.value = "original text";
+        expect(m.reviewPending()).toBe(true);
+        field.value = "";
+        expect(m.reviewPending()).toBe(false);
+      }
+      fields[0]!.value = fields[2]!.value = "original text";
+      const staying = m.prepareToLeave(); await settle();
+      expect(document.querySelector("dialog.upgrade-prompt p")!.textContent).toContain("Knowledge");
+      answer(0);
+      expect(await staying).toBe(false);
+      for (const id of ["craft-import-file", "craft-add-link"]) document.getElementById(id)!.click();
+      await settle();
+      expect(m.reviewPending()).toBe(false);
+      fields[2]!.value = "another";
+      expect(m.reviewPending()).toBe(true);
+    } finally { m.destroy(); }
+  });
+
+  /** A collection whose first chapter's fields the host keeps. */
+  async function collection() {
+    const h = host({ preset: "collection" });
+    const state = { rows: walk(), author: "A", failRead: false };
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "project_items") { if (state.failRead) throw new Error("no answer"); return state.rows; }
+      if (cmd === "story_get") return { ...state.rows[1]!, author: state.author };
+      if (cmd === "story_save" || cmd === "item_rename" || cmd === "item_set_state") {
+        const row = state.rows[1]!;
+        if (args!.baseRev !== row.rev) throw new Error("revision mismatch");
+        const next = { ...row, rev: row.rev + 1 };
+        if (cmd !== "item_set_state") next.title = args!.title as string;
+        if (cmd === "item_set_state") next.state = args!.state as string | null;
+        if (cmd === "story_save") { next.state = args!.status as string | null; state.author = String(args!.author); }
+        state.rows = state.rows.map((item) => (item === row ? next : item));
+        return next.rev;
+      }
+      return h.invoke(cmd, args);
+    } }));
+    const field = <E extends HTMLElement = HTMLInputElement>(id: string): E => document.querySelector<E>(`#story-${id}`)!;
+    return { m, state, field, open: async (): Promise<void> => {
+      m.navigator.selectById("chapter-0");
+      press("F10", { shiftKey: true }); await settle();
+      document.querySelector<HTMLButtonElement>("#nav-context-story")!.click(); await settle();
+    } };
+  }
+
+  test("a title saved in the story fields is a step of its own", async () => {
+    const { m, state, field, open } = await collection();
+    try {
+      await m.outline!.rename("chapter-0", "Two");
+      await open();
+      field("title").value = "Three";
+      field<HTMLSelectElement>("status").value = "done";
+      field("save").click(); await settle();
+      const now = (): unknown[] => [state.rows[1]!.title, state.rows[1]!.state];
+      expect(now()).toEqual(["Three", "done"]);
+      await m.outline!.undo();
+      expect(now()).toEqual(["Two", null]);
+      await m.outline!.redo();
+      expect(now()).toEqual(["Three", "done"]);
+      await m.outline!.undo(); await m.outline!.undo();
+      expect(now()).toEqual(["One", null]);
+      // A newer title leaves nothing older to redo.
+      await open();
+      field("title").value = "Four";
+      field("save").click(); await settle();
+      expect(m.outline!.canRedo()).toBe(false);
+    } finally { m.destroy(); }
+  });
+
+  test("undo after a save whose outline could not be read again steps back from that save", async () => {
+    const { m, state, field, open } = await collection();
+    try {
+      await m.outline!.rename("chapter-0", "Two");
+      await open();
+      field("title").value = "Three";
+      state.failRead = true;
+      field("save").click(); await settle();
+      state.failRead = false;
+      await m.outline!.undo();
+      expect(state.rows[1]!.title).toBe("Two");
+      await m.outline!.undo();
+      expect(state.rows[1]!.title).toBe("One");
+    } finally { m.destroy(); }
+  });
+
+  test("opening the story fields again keeps what was typed", async () => {
+    const { m, field, open } = await collection();
+    try {
+      await open();
+      field("author").value = "Jane Campbell";
+      await open();
+      expect(field("author").value).toBe("Jane Campbell");
+      expect(m.reviewPending()).toBe(true);
+    } finally { m.destroy(); }
+  });
+
+  test("leaving asks about a byline typed in the story fields", async () => {
+    const { m, state, field, open } = await collection();
+    try {
+      await open();
+      expect(m.reviewPending()).toBe(false);
+      field("author").value = "Jane Campbell";
+      const staying = m.prepareToLeave(); await settle();
+      answer(0);
+      expect(await staying).toBe(false);
+      expect(field("author").value).toBe("Jane Campbell");
+      field("save").click(); await settle();
+      expect(state.author).toBe("Jane Campbell");
+      expect(m.reviewPending()).toBe(false);
+    } finally { m.destroy(); }
   });
 });

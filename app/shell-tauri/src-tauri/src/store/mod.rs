@@ -2481,6 +2481,21 @@ fn root_subtree_ids(items: &[Item], item_type: &str) -> std::collections::HashSe
     out
 }
 
+/// `root_subtree_ids` for every depth-0 root of the type.
+fn all_root_subtree_ids(items: &[Item], item_type: &str) -> std::collections::HashSet<String> {
+    let mut inside = false;
+    let mut out = std::collections::HashSet::new();
+    for item in items {
+        if item.depth == 0 {
+            inside = item.item_type == item_type;
+        }
+        if inside {
+            out.insert(item.id.clone());
+        }
+    }
+    out
+}
+
 /// The ids of everything in the bible, the bible root included.
 pub fn bible_ids(items: &[Item]) -> std::collections::HashSet<String> {
     root_subtree_ids(items, BIBLE_TYPE)
@@ -2539,8 +2554,7 @@ pub fn manuscript_items(items: Vec<Item>) -> Vec<Item> {
 /// introduces, for no reason a reader of the file could recover.
 ///
 /// A `front` or `back` row that is not a depth-0 root is an ordinary row of the
-/// book, exactly as a nested `bible` row is: `root_subtree_ids` states that rule
-/// once and this reuses it rather than keying on the type alone.
+/// book, exactly as a nested `bible` row is.
 pub struct BookWalk {
     pub front: Vec<Item>,
     pub chapters: Vec<Item>,
@@ -2549,8 +2563,10 @@ pub struct BookWalk {
 
 pub fn book_walk(items: Vec<Item>) -> BookWalk {
     let excluded = excluded_from_book(&items);
-    let front_ids = root_subtree_ids(&items, FRONT_MATTER_TYPE);
-    let back_ids = root_subtree_ids(&items, BACK_MATTER_TYPE);
+    // EVERY top-level section, not the first: a deleted one that comes back
+    // beside a newer one still holds pages of the front or back of the book.
+    let front_ids = all_root_subtree_ids(&items, FRONT_MATTER_TYPE);
+    let back_ids = all_root_subtree_ids(&items, BACK_MATTER_TYPE);
     let mut out = BookWalk {
         front: Vec::new(),
         chapters: Vec::new(),
@@ -2569,9 +2585,9 @@ pub fn book_walk(items: Vec<Item>) -> BookWalk {
         };
         match section {
             // THE ROOT ITSELF IS THE MARKER and never a heading, and DEPTH
-            // ALONE identifies it: `root_subtree_ids` collects a depth-0 root
-            // plus the contiguous run strictly beneath it, so the only depth-0
-            // row in either set is that root. The first draft also compared the
+            // ALONE identifies it: `all_root_subtree_ids` collects depth-0 roots
+            // plus the contiguous run strictly beneath each, so the only depth-0
+            // rows in either set are those roots. The first draft also compared the
             // TYPE, and the mutation pass found that nothing could reach the
             // refusal -- deleted on the `import_name_ok` precedent, because a
             // reader credits a guard for a refusal it never performs.
@@ -2937,9 +2953,28 @@ mod tests {
         assert!(book.front.iter().all(|i| i.depth == 0));
     }
 
-    /// A `front` row a writer moved inside a scene is a row, not a section --
-    /// `root_subtree_ids`' rule, and the reason `book_walk` reuses it rather
-    /// than keying on the type alone.
+    /// A deleted section restored beside a newer one: both hold pages of the
+    /// front or back of the book, whichever comes first.
+    #[test]
+    fn book_walk_keeps_every_top_level_section_out_of_the_chapters() {
+        let walk = vec![
+            row("ch", "chapter", 0),
+            row("front", FRONT_MATTER_TYPE, 0),
+            row("dedication", MATTER_TYPE, 1),
+            row("back", BACK_MATTER_TYPE, 0),
+            row("front-2", FRONT_MATTER_TYPE, 0),
+            row("foreword", MATTER_TYPE, 1),
+            row("back-2", BACK_MATTER_TYPE, 0),
+            row("thanks", MATTER_TYPE, 1),
+        ];
+        let book = book_walk(walk);
+        let ids = |v: &Vec<Item>| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&book.front), ["dedication", "foreword"]);
+        assert_eq!(ids(&book.chapters), ["ch"]);
+        assert_eq!(ids(&book.back), ["thanks"]);
+    }
+
+    /// A `front` row a writer moved inside a scene is a row, not a section.
     #[test]
     fn a_matter_root_that_is_not_a_root_is_an_ordinary_row_of_the_book() {
         let walk = vec![

@@ -390,6 +390,50 @@ impl Store {
         }
     }
 
+    /// A word or minute correction replaces what its segment observed, so it
+    /// would also hide everything still to come in a segment that is running.
+    /// That segment ends here and the session goes on in a new one.
+    pub fn analytics_adjust_in_session(
+        &self,
+        runtime: Option<&Runtime>,
+        segment_id: &str,
+        input: AdjustmentInput,
+    ) -> Result<Option<Runtime>> {
+        let replaces = input.minutes.is_some() || input.source_totals.is_some();
+        let running = match runtime {
+            Some(runtime) if replaces && runtime.segment_id == segment_id => self
+                .conn
+                .query_row(
+                    "SELECT category_id,category_name FROM analytics_segment
+                     WHERE id=?1 AND session_id=?2 AND ended_ms IS NULL",
+                    params![runtime.segment_id, runtime.session_id],
+                    |row| Ok(Category { id: row.get(0)?, name: row.get(1)? }),
+                )
+                .optional()?
+                .map(|category| (runtime, category)),
+            _ => None,
+        };
+        let Some((runtime, category)) = running else {
+            self.analytics_adjust(segment_id, input)?;
+            return Ok(None);
+        };
+        let stamp = stamp_at(&self.conn, now_ms())?;
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = self
+            .analytics_adjust(segment_id, input)
+            .and_then(|()| self.analytics_change_category_inner(runtime, &category, stamp));
+        match result {
+            Ok(next) => {
+                super::commit(&self.conn)?;
+                Ok(Some(next))
+            }
+            Err(error) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(error)
+            }
+        }
+    }
+
     fn analytics_change_category_inner(
         &self,
         runtime: &Runtime,
@@ -435,7 +479,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::store::{
-        source_words::{FlushAttribution, SourceMovement, WordSource},
+        source_words::{FlushAttribution, SourceCount, SourceMovement, SourceTotals, WordSource},
         FlushEntry,
     };
 
@@ -506,6 +550,72 @@ mod tests {
         assert!(report
             .coverage_definition
             .contains("elapsed book-open spans"));
+    }
+
+    #[test]
+    fn words_typed_after_a_correction_still_count() {
+        let (_dir, store, item) = setup();
+        let runtime = store.analytics_enable(&drafting(), None).unwrap();
+        let save = |text: &str, count, rev, runtime: &Runtime| {
+            store
+                .flush_with_sources_and_session(
+                    &[entry(&item, text, rev)],
+                    &typed(&item, count),
+                    Some(runtime),
+                    true,
+                )
+                .unwrap();
+        };
+        save("one two", 2, 1, &runtime);
+        let correction = |source_totals, category| AdjustmentInput {
+            category,
+            minutes: None,
+            source_totals,
+            excluded: false,
+            reason: None,
+        };
+        // A category covers the whole segment, so it leaves it running.
+        assert!(store
+            .analytics_adjust_in_session(
+                Some(&runtime),
+                &runtime.segment_id,
+                correction(None, Some(drafting())),
+            )
+            .unwrap()
+            .is_none());
+        let totals = SourceTotals {
+            typing: SourceCount { added: 1, deleted: 0 },
+            ..Default::default()
+        };
+        let next = store
+            .analytics_adjust_in_session(
+                Some(&runtime),
+                &runtime.segment_id,
+                correction(Some(totals.clone()), None),
+            )
+            .unwrap()
+            .unwrap();
+        save("one two three four five", 3, 2, &next);
+
+        let report = store.analytics_report(None).unwrap();
+        assert_eq!(report.sessions.len(), 1);
+        let segments = &report.sessions[0].segments;
+        assert_eq!(segments.len(), 2);
+        let corrected = segments.iter().find(|s| s.id == runtime.segment_id).unwrap();
+        assert!(corrected.ended_ms.is_some());
+        let running = segments.iter().find(|s| s.id == next.segment_id).unwrap();
+        assert_eq!(running.category, drafting());
+        assert_eq!(running.movements.iter().map(|m| m.added).sum::<u64>(), 3);
+
+        // Correcting the finished part again leaves the running one alone.
+        assert!(store
+            .analytics_adjust_in_session(
+                Some(&next),
+                &runtime.segment_id,
+                correction(Some(totals), None),
+            )
+            .unwrap()
+            .is_none());
     }
 
     #[test]

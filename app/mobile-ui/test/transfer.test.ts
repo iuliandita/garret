@@ -38,7 +38,7 @@ test("import previews escape titles and publish only after the localized keep-bo
     press(mount, m.keepBoth); await settled();
     expect(calls).toEqual(["mobile_transfer_confirm", "mobile_transfer_status"]);
     expect(mount.querySelector('[role="status"]')!.textContent).toBe(m.importDone);
-    press(mount, m.close); await done;
+    press(mount, m.close); expect(await done).toBe("new-copy");
     expect(calls.at(-1)).toBe("mobile_transfer_finish"); mount.remove();
   }
 });

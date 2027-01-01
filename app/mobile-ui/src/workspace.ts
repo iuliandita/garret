@@ -59,7 +59,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     try {
       const json = readableBody(doc.body);
       if (!json) throw new Error(m.unsupported);
-      const parsed = parseReviewBody(JSON.stringify(json), schema);
+      const parsed = parseReviewBody(JSON.stringify(json), schema, Infinity);
       const ids = new Set<number>();
       if (doc.comments.length > MAX_MAPPED_COMMENTS) throw new Error(m.unsupported);
       const end = parsed.content.size;
@@ -411,6 +411,10 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     if (recovery?.open) recovery.close();
     else if (drafting?.back()) return;
     else if (outline.open) outline.close();
-    else books.click();
+    else {
+      const note = root.querySelector<HTMLButtonElement>('.document-endnote-reader button[aria-expanded="true"]');
+      if (note) { note.click(); note.focus(); }
+      else books.click();
+    }
   } };
 }

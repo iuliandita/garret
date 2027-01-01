@@ -93,6 +93,7 @@ export const EN = {
   "collection.title-required": "Enter a story title.",
   "collection.author": "Author (optional)",
   "collection.status": "Status",
+  "collection.unsaved": "Save or close the details of \"{title}\" first.",
   "collection.save": "Save story",
   "collection.export": "Save and export this story",
   "collection.inheritance": "An empty author uses the book's pen name for single-story export. Collection covers and front/back matter are left out. Changes are saved before exporting.",
