@@ -183,12 +183,19 @@ fn stage_lock(parent: &Path) -> Result<File, String> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         // Do not follow reparse points or permit deletion while holding this inode.
-        options.custom_flags(0x0020_0000).share_mode(0x0000_0003);
+        options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT).share_mode(0x0000_0003);
     }
     let file = options.open(&path).map_err(|_| "encrypted archive lock unavailable")?;
     let opened = file.metadata().map_err(|_| "encrypted archive lock unavailable")?;
     let after = fs::symlink_metadata(&path).map_err(|_| "encrypted archive lock changed")?;
-    if !opened.is_file() || !after.is_file() || after.file_type().is_symlink() {
+    let reparse = crate::private_fs::is_reparse_point;
+    if !opened.is_file()
+        || !after.is_file()
+        || after.file_type().is_symlink()
+        || reparse(&opened)
+        || reparse(&after)
+        || before.as_ref().is_some_and(reparse)
+    {
         return Err("encrypted archive lock is unsafe".into());
     }
     #[cfg(unix)]
@@ -197,16 +204,6 @@ fn stage_lock(parent: &Path) -> Result<File, String> {
         let same = |meta: &fs::Metadata| meta.dev() == opened.dev() && meta.ino() == opened.ino();
         if !same(&after) || before.as_ref().is_some_and(|meta| !same(meta)) {
             return Err("encrypted archive lock changed".into());
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if opened.file_attributes() & 0x0000_0400 != 0
-            || after.file_attributes() & 0x0000_0400 != 0
-            || before.as_ref().is_some_and(|meta| meta.file_attributes() & 0x0000_0400 != 0)
-        {
-            return Err("encrypted archive lock is unsafe".into());
         }
     }
     file.try_lock().map_err(|_| "another encrypted archive job is active")?;
@@ -236,11 +233,8 @@ fn checked_stage_directory(path: &Path, private: bool) -> Result<(), String> {
             return Err("private staging directory permissions are too broad".into());
         }
     }
-    #[cfg(windows)] {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x0000_0400 != 0 {
-            return Err("private staging directory is a reparse point".into());
-        }
+    if crate::private_fs::is_reparse_point(&meta) {
+        return Err("private staging directory is a reparse point".into());
     }
     Ok(())
 }

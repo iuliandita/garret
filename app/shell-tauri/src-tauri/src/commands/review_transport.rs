@@ -575,7 +575,7 @@ fn read_package(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000);
+        options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT);
     }
     let file = options.open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
