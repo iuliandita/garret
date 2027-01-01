@@ -313,6 +313,40 @@ describe("a passage that is dragged or replaced", () => {
     r.end();
   });
 
+  /** Backspace from the end of a passage to its start. */
+  function erase(editor: Editor, from: number, to: number): void {
+    editor.restoreSelection(to, to);
+    for (let left = to; left > from; left--) editor.erasePrev();
+  }
+
+  test("undo returns each note to its own copy of a repeated word", () => {
+    const r = mounted([[1, 1, 4]]);
+    r.editor.replaceDoc({ kind: "blocks", blocks: [{ type: "paragraph", text: "cat and cat" }] });
+    r.editor.setCommentAnchors([{ id: 1, from: 1, to: 4, resolved: false }]);
+    erase(r.editor, 1, 4);
+    erase(r.editor, 6, 9);
+    r.editor.undo();
+    expect(r.editor.textIn(1, 9)).toBe(" and cat");
+    expect(r.on()).toBe("");
+    r.editor.undo();
+    expect(r.editor.commentAnchors()[0]).toMatchObject({ from: 1, to: 4 });
+    r.end();
+  });
+
+  test("one undo of letters typed and deleted together brings the whole passage back", () => {
+    const r = mounted([[1, 7, 11]]);
+    r.editor.restoreSelection(11, 11);
+    r.editor.typeChar("s");
+    erase(r.editor, 7, 12);
+    expect(r.on()).toBe("");
+    r.editor.undo();
+    expect(r.editor.textIn(1, 17)).toBe("alpha beta gamma");
+    expect(r.editor.commentAnchors()[0]).toMatchObject({ from: 7, to: 11 });
+    r.editor.redo();
+    expect(r.on()).toBe("");
+    r.end();
+  });
+
   test("a change inside the passage keeps the note", () => {
     const r = mounted([[1, 1, 11]]);
     r.editor.replaceAll("beta", "omega");
