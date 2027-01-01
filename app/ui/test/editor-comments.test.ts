@@ -15,7 +15,7 @@ import { EditorView } from "prosemirror-view";
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
 import { createEditor, schema, type DocInput, type Editor } from "../src/editor";
-import { commentsKey, commentsPlugin, MAX_MAPPED_COMMENTS } from "../src/comments";
+import { commentsKey, commentsPlugin, isOrphaned, MAX_MAPPED_COMMENTS } from "../src/comments";
 
 /** "alpha beta gamma" as one paragraph. Positions: the paragraph opens at 0, so
  *  its text runs 1..17 and "beta" is 7..11. */
@@ -364,7 +364,7 @@ describe("a passage that is dragged or replaced", () => {
       r.apply(r.state().tr.insertText("new ", 1).setMeta("addToHistory", false));
       undo(r.state(), r.apply);
       expect(r.state().doc.textContent).toBe("new alpha beta gamma");
-      expect(r.at().from).toBe(r.at().to);
+      expect(isOrphaned(r.at())).toBe(true);
     });
 
     test("the same words put elsewhere are new text unless they were dropped there", () => {
@@ -372,7 +372,7 @@ describe("a passage that is dragged or replaced", () => {
         const r = stateWith("alpha beta gamma", 7, 11);
         const tr = r.state().tr.delete(7, 11).insertText("beta", 1);
         r.apply(dropped ? tr.setMeta("uiEvent", "drop") : tr);
-        expect(r.at().from < r.at().to).toBe(dropped);
+        expect(isOrphaned(r.at())).toBe(!dropped);
       }
     });
   });
