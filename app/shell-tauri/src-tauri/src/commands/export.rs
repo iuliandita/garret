@@ -378,7 +378,11 @@ fn render_scope_with(
     }
     let mut contents_title = strings.t(CONTENTS_KEY);
     let mut name = name.to_string();
+    let named = !name.trim().is_empty();
     let mut xml_characters_removed = clean_xml_inputs(format, &mut name, &mut contents_title, &mut walked, &mut export_pin);
+    if named && name.trim().is_empty() {
+        return Err("the title has no characters this file format can hold; rename it before exporting".into());
+    }
     let Walked { front, chapters, back, bodies, openings, single_scene, publication, unreadable } = walked;
     if matches!(format, crate::export::Format::Epub | crate::export::Format::Docx) {
         if let Some(pin) = pin.as_mut() {
@@ -655,6 +659,12 @@ fn publication_media(
         .filter_map(|(id, _, _)| bodies.get(id)).any(|body| crate::figure_salvage::has_new_nodes(body));
     let plan = if has_new {
         let mut scopes = publication_scopes(store)?;
+        // A heading the book does not print is no name for its notes either.
+        for scope in &mut scopes.rows {
+            if book.chapters.iter().any(|(id, title, _)| Some(id) == scope.owner.as_ref() && title.trim().is_empty()) {
+                scope.label.clear();
+            }
+        }
         if matches!(format, crate::export::Format::Epub | crate::export::Format::Docx) {
             for scope in &mut scopes.rows { strip_xml_text(&mut scope.label); }
         }
@@ -1743,6 +1753,46 @@ mod tests {
             }
             assert_eq!(results[0], results[1], "{} clean output changed", format.id());
         }
+    }
+
+    #[test]
+    fn a_title_no_xml_file_can_hold_is_refused() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        crate::store::Store::open(&db).unwrap().item_create(None, "scene", "Opening").unwrap();
+        let export = |name: &str, format: crate::export::Format| super::export_as(&db, name, &dir.path().join(format!("out.{}", format.id())),
+            format, &crate::identity::Vault::default(), crate::strings::Strings::english());
+        for format in [crate::export::Format::Epub, crate::export::Format::Docx] {
+            assert!(export("\u{1}", format).unwrap_err().contains("rename it"));
+            export("a\u{1}", format).unwrap();
+        }
+        export("\u{1}", crate::export::Format::Markdown).unwrap();
+    }
+
+    #[test]
+    fn notes_do_not_name_a_chapter_the_book_does_not() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        let store = crate::store::Store::open(&db).unwrap();
+        let chapter = store.item_create(None, "chapter", "Chapter 1").unwrap();
+        let scene = store.item_create(Some(&chapter.id), "scene", "Scene 1").unwrap();
+        let body = serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"words"},
+            {"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000001","fmt":"text","body":"A note"}}]}]}).to_string();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute("UPDATE doc SET body=?1 WHERE item_id=?2", rusqlite::params![body, scene.id]).unwrap();
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('notes.numbering', 'chapter')", []).unwrap();
+        let notes = |to: &str| {
+            let dest = dir.path().join(to);
+            super::export_as(&db, "Book", &dest, crate::export::Format::Epub, &crate::identity::Vault::default(), crate::strings::Strings::english()).unwrap();
+            let all: String = crate::epub::read_zip(&std::fs::read(dest).unwrap()).unwrap().iter()
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned()).collect();
+            assert!(all.contains("A note"));
+            all.contains("Notes: ")
+        };
+        assert!(!notes("default.epub"));
+        let chapter = store.items().unwrap().into_iter().find(|item| item.id == chapter.id).unwrap();
+        store.item_rename(&chapter.id, "The Storm", chapter.rev).unwrap();
+        assert!(notes("named.epub"));
     }
 
     #[test]

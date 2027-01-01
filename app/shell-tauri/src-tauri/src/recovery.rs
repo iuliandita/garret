@@ -175,6 +175,16 @@ fn restorable(database: &Path) -> Result<(), String> {
         .map_err(|e| format!("the copy is intact, but it cannot be restored: {e}"))
 }
 
+/// Take the word "verified" back from a copy restore would refuse, and say why.
+fn refuse_unrestorable(path: &Path, written: &mut crate::backup_bundle::Written) -> bool {
+    if !written.database_verified { return false; }
+    let Err(refused) = restorable(&crate::backup_bundle::db_path(path)) else { return false };
+    written.errors.push(refused);
+    written.verified = false;
+    written.database_verified = false;
+    true
+}
+
 /// Check again that the point `prune` protects is still good, because its flag
 /// only says it was when it was taken. One that is not loses the flag, and the
 /// next verified point takes its place as the floor. Skipped when nothing
@@ -963,12 +973,8 @@ fn take_point_inner(
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
     let mut written = crate::backup_bundle::write(source, &reader, &path)?;
-    let refused = if written.database_verified {
-        restorable(&crate::backup_bundle::db_path(&path)).err()
-    } else { None };
-    let unrestorable = refused.is_some();
-    written.errors.extend(refused);
-    let verified = written.verified && !unrestorable;
+    let unrestorable = refuse_unrestorable(&path, &mut written);
+    let verified = written.verified;
 
     let point = Point {
         id,
@@ -976,7 +982,7 @@ fn take_point_inner(
         bytes: written.bytes,
         hash: written.hash,
         verified,
-        database_verified: written.database_verified && !unrestorable,
+        database_verified: written.database_verified,
         unrestorable,
         verified_at: if verified { Some(now_ms) } else { None },
         bundle: true,
@@ -1109,7 +1115,8 @@ fn take_archive_inner(
         settle(dir, KIND_ARCHIVE, (slug, name), book_id.as_deref(), now_ms)?;
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
-    let written = crate::backup_bundle::write(source, &reader, &path)?;
+    let mut written = crate::backup_bundle::write(source, &reader, &path)?;
+    let unrestorable = refuse_unrestorable(&path, &mut written);
     let verified = written.verified;
 
     let entry = Point {
@@ -1119,7 +1126,7 @@ fn take_archive_inner(
         hash: written.hash,
         verified,
         database_verified: written.database_verified,
-        unrestorable: false,
+        unrestorable,
         verified_at: if verified { Some(now_ms) } else { None },
         bundle: true,
         errors: written.errors,
@@ -3805,6 +3812,22 @@ mod tests {
             !drop.contains(&2),
             "retention deleted the last verified recovery point: {drop:?}"
         );
+    }
+
+    #[test]
+    fn an_archive_restore_would_refuse_is_kept_and_not_called_verified() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        let timeline = crate::test_support::seeded_project(&source)
+            .item_create(None, crate::store::TIMELINE_TYPE, "Timeline").unwrap();
+        rusqlite::Connection::open(&source).unwrap()
+            .execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&timeline.id]).unwrap();
+        let out = root.path().join("archives");
+        let error = take_archive(&source, "book", "Book", &out, NOW).unwrap_err();
+        assert!(error.contains("cannot be restored"), "{error}");
+        assert!(verified_archives(&out).is_empty());
+        let entry = &read_point_manifest(&out).unwrap().unwrap().entries[0];
+        assert!(entry.unrestorable && !entry.verified && !entry.database_verified, "{entry:?}");
     }
 
     #[test]

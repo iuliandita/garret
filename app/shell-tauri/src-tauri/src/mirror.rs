@@ -468,7 +468,10 @@ fn pass_inner(
     // What the last pass left, by id. `rev` AND `path`, because either can move
     // without the other: an edit changes the rev, a reorder changes the path.
     let previous: Vec<MirrorEntry> = if paused.is_empty() {
-        read_manifest(dir)?.map(|manifest| manifest.entries).unwrap_or_default()
+        match read_manifest(dir)? {
+            Some(manifest) => manifest.entries,
+            None => with_journal(dir, Vec::new()),
+        }
     } else {
         strict_entries(dir)?
     };
@@ -642,6 +645,8 @@ fn pass_inner(
 
         let full = dir.join(target);
         writing = Some((item.id.clone(), target.clone()));
+        journal(dir, &item.id, target, &content_hash)
+            .map_err(|e| format!("{}: {e}", dir.join(JOURNAL_NAME).display()))?;
         io::write(dir, target, content.as_bytes()).map_err(|e| format!("{}: {e}", full.display()))?;
         writing = None;
         written += 1;
@@ -771,7 +776,8 @@ fn on_disk(dir: &std::path::Path, path: &str) -> std::io::Result<OnDisk> {
 /// two Unicode spellings of one letter as equal, as macOS does.
 fn fold(path: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
-    path.nfc().collect::<String>().to_lowercase().nfc().collect()
+    // By way of upper case, where both forms of a Greek sigma are one letter.
+    path.nfc().flat_map(char::to_uppercase).flat_map(char::to_lowercase).nfc().collect()
 }
 
 /// Remove a file only while it still holds what the application wrote.
@@ -854,6 +860,69 @@ fn targets(
         .collect()
 }
 
+/// A file the application wrote whose pass never finished. No revision may
+/// match it, so the next pass compares its text.
+fn unfinished_row(dir: &std::path::Path, id: String, path: String, hash: String) -> Option<MirrorEntry> {
+    let meta = io::metadata(dir, &path).ok()?;
+    Some(MirrorEntry {
+        id,
+        path,
+        rev: -1,
+        doc_rev: -1,
+        bytes: meta.len(),
+        hash,
+        mtime_ms: metadata_mtime_ms(&meta).unwrap_or(i64::MIN),
+        words: 0,
+        copy_hash: None,
+        accepted_hash: None,
+    })
+}
+
+/// What the running pass has written and its manifest does not say yet. Without
+/// it, a pass the system stopped leaves the application's own files looking
+/// like edits made outside. Not synced: after a power cut the worst is that.
+const JOURNAL_NAME: &str = ".readable-mirror-written";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Written {
+    id: String,
+    path: String,
+    hash: String,
+}
+
+/// Said before the file is written, because nothing can be said after a crash.
+fn journal(dir: &std::path::Path, id: &str, path: &str, hash: &str) -> std::io::Result<()> {
+    let row = Written { id: id.into(), path: path.into(), hash: hash.into() };
+    // The line before may have been cut short.
+    io::append(dir, JOURNAL_NAME, format!("\n{}", serde_json::to_string(&row)?).as_bytes())
+}
+
+/// `rows`, corrected by the files an interrupted pass did write.
+fn with_journal(dir: &std::path::Path, mut rows: Vec<MirrorEntry>) -> Vec<MirrorEntry> {
+    let Ok(text) = io::read_text(dir, JOURNAL_NAME) else { return rows };
+    let mut said: std::collections::BTreeMap<String, Vec<Written>> = Default::default();
+    for line in text.lines() {
+        let Ok(row) = serde_json::from_str::<Written>(line) else { continue };
+        said.entry(fold(&row.path)).or_default().push(row);
+    }
+    for (place, written) in said {
+        let Some(path) = written.last().map(|row| row.path.clone()) else { continue };
+        let Ok(OnDisk::Hash(found)) = on_disk(dir, &path) else { continue };
+        // Anything else there is somebody's edit, or was never replaced.
+        let Some(row) = written.into_iter().rev().find(|row| row.hash == found) else { continue };
+        if rows.iter().any(|old| fold(&old.path) == place && old.hash == found) { continue; }
+        let Some(mut new) = unfinished_row(dir, row.id, path, found) else { continue };
+        rows.retain(|old| {
+            let here = fold(&old.path) == place;
+            if here && old.id == new.id { new.copy_hash = old.copy_hash.clone(); }
+            // A scene that moved has its old file until the pass takes it away.
+            !here && (old.id != new.id || !matches!(on_disk(dir, &old.path), Ok(OnDisk::Missing)))
+        });
+        rows.push(new);
+    }
+    rows
+}
+
 /// The rows that still describe the folder after a pass stopped part way.
 fn rows_after_failure(
     dir: &std::path::Path,
@@ -862,21 +931,10 @@ fn rows_after_failure(
     writing: Option<(String, String)>,
 ) -> Vec<MirrorEntry> {
     if let Some((id, path)) = writing {
-        // Possibly cut short. It was checked before the write began, so what is
-        // there now is the application's, and no revision may match it.
-        if let (Ok(OnDisk::Hash(hash)), Ok(meta)) = (on_disk(dir, &path), io::metadata(dir, &path)) {
-            rows.push(MirrorEntry {
-                id,
-                path,
-                rev: -1,
-                doc_rev: -1,
-                bytes: meta.len(),
-                hash,
-                mtime_ms: metadata_mtime_ms(&meta).unwrap_or(i64::MIN),
-                words: 0,
-                copy_hash: None,
-                accepted_hash: None,
-            });
+        // It was checked before the write began, so what is there now is the
+        // application's.
+        if let Ok(OnDisk::Hash(hash)) = on_disk(dir, &path) {
+            rows.extend(unfinished_row(dir, id, path, hash));
         }
     }
     let ids: std::collections::HashSet<String> = rows.iter().map(|row| row.id.clone()).collect();
@@ -1393,6 +1451,8 @@ fn unmatched(
             || rel == crate::recovery::MANIFEST_TMP_NAME
             || rel == PAUSE_STATE_NAME
             || crate::mirror_identity::is_reserved(rel)
+            || rel == JOURNAL_NAME
+            || rel == io::WRITE_TEMP
             || is_pause_temp(rel)
             || crate::mirror_wordlist::is_reserved(rel)
             || is_figure_asset(rel)
@@ -1870,7 +1930,8 @@ pub fn change_set(
 
         // TITLE OUTRANKS PROSE. Accepting the prose from a file whose heading
         // also changed would silently discard the rename.
-        if file.title != item.title {
+        // Compared as the file holds it: a heading has no space at its ends.
+        if !read_file(&file_body(item, None)).is_ok_and(|own| own.title == file.title) {
             let mut row = blank(id.clone(), entry.path.clone(), TITLE, title);
             row.file_title = Some(file.title);
             rows.push(row);
@@ -2290,17 +2351,21 @@ pub(crate) fn read_manifest(dir: &std::path::Path) -> Result<Option<crate::recov
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("readable-folder manifest: {error}")),
     };
-    let manifest: crate::recovery::Manifest<MirrorEntry> = serde_json::from_slice(&bytes)
+    let mut manifest: crate::recovery::Manifest<MirrorEntry> = serde_json::from_slice(&bytes)
         .map_err(|error| format!("readable-folder manifest: {error}"))?;
     if manifest.manifest_version != 1 || manifest.kind != crate::recovery::KIND_MIRROR {
         return Err("unrecognized readable-folder manifest".into());
     }
+    manifest.entries = with_journal(dir, manifest.entries);
     Ok(Some(manifest))
 }
 
 fn write_manifest(dir: &std::path::Path, manifest: &crate::recovery::Manifest<MirrorEntry>) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(manifest).map_err(|error| error.to_string())?;
-    io::atomic(dir, crate::recovery::MANIFEST_NAME, crate::recovery::MANIFEST_TMP_NAME, &bytes)
+    // A crash can leave the last one behind, and its name is this application's.
+    io::discard(dir, crate::recovery::MANIFEST_TMP_NAME)
+        .and_then(|()| io::atomic(dir, crate::recovery::MANIFEST_NAME, crate::recovery::MANIFEST_TMP_NAME, &bytes))
+        .and_then(|()| io::discard(dir, JOURNAL_NAME))
         .map_err(|error| format!("readable-folder manifest: {error}"))
 }
 
@@ -5204,6 +5269,115 @@ mod tests {
         assert_ne!(updated.hash, entry.hash);
         assert_ne!(after, before);
         assert!(after.contains("copied prose has diverged"));
+    }
+
+    /// The book's own next text, as the pass would write it.
+    fn next_file(m: &Mirrored, id: &str) -> String {
+        let store = crate::store::Store::open_readonly(&m.src).unwrap();
+        let item = store.items().unwrap().into_iter().find(|item| item.id == id).unwrap();
+        file_body(&item, store.documents().unwrap().get(id).map(String::as_str))
+    }
+
+    #[test]
+    fn a_pass_stopped_after_a_write_leaves_no_edit_of_the_writers() {
+        // Moved as well, or only rewritten, before the pass that was stopped.
+        for moved in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let m = mirrored(tmp.path());
+            let entry = prose_entry(&m);
+            replace_body_without_revision(&m.src, &entry.id, "the words of the stopped pass");
+            let text = next_file(&m, &entry.id);
+            let path = if moved { entry.path.replace(".md", "-again.md") } else { entry.path.clone() };
+            journal(&m.out, &entry.id, &path, &format!("{:016x}", hash64(text.as_bytes()))).unwrap();
+            io::append(&m.out, JOURNAL_NAME, b"\n{\"id\":\"cut").unwrap();
+            // Said, and stopped before the write: the old file is still the old file.
+            assert_eq!(read_manifest(&m.out).unwrap().unwrap().entries.iter().find(|row| row.id == entry.id).unwrap().hash, entry.hash);
+            io::write(&m.out, &path, text.as_bytes()).unwrap();
+            std::fs::write(m.out.join(io::WRITE_TEMP), "half").unwrap();
+            std::fs::write(m.out.join(crate::recovery::MANIFEST_TMP_NAME), "{").unwrap();
+            replace_body_without_revision(&m.src, &entry.id, "what was typed after it");
+
+            let found = detect_with_paused(&m.out, &HashSet::new());
+            assert!(found.changed.is_empty() && found.deleted_outside.is_empty() && found.unmatched.is_empty(), "{found:?}");
+            let report = pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new()).unwrap();
+            assert!(!report.paused && report.newly_paused.is_empty(), "{report:?}");
+            assert!(std::fs::read_to_string(m.out.join(&entry.path)).unwrap().contains("what was typed after it"));
+            let files: Vec<String> = io::walk(&m.out).unwrap().into_iter().map(|(path, _)| path).collect();
+            assert!(!files.iter().any(|path| path.contains("again") || path.contains("outside") || path.ends_with(".tmp") || path == JOURNAL_NAME), "{files:?}");
+        }
+    }
+
+    #[test]
+    fn a_first_pass_that_was_stopped_is_taken_up_by_the_next() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        std::fs::remove_file(m.out.join(crate::recovery::MANIFEST_NAME)).unwrap();
+        journal(&m.out, &entry.id, &entry.path, &entry.hash).unwrap();
+        replace_body_without_revision(&m.src, &entry.id, "what was typed after it");
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new()).unwrap();
+        assert!(!io::walk(&m.out).unwrap().iter().any(|(path, _)| path.contains("outside")));
+    }
+
+    #[test]
+    fn an_edit_over_a_file_a_stopped_pass_wrote_is_still_the_writers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        journal(&m.out, &entry.id, &entry.path, "0123456789abcdef").unwrap();
+        rewrite_prose(&m, &entry, "the writer's own words");
+        assert_eq!(detect_with_paused(&m.out, &HashSet::new()).changed, [entry.id.clone()]);
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new()).unwrap();
+        assert!(std::fs::read_to_string(m.out.join(&entry.path)).unwrap().contains("the writer's own words"));
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_the_old_file_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mirror");
+        io::create(&root).unwrap();
+        io::write(&root, "a/one.md", b"old words").unwrap();
+        std::fs::create_dir(root.join(io::WRITE_TEMP)).unwrap();
+        assert!(io::write(&root, "a/one.md", b"new").is_err());
+        assert_eq!(io::read_text(&root, "a/one.md").unwrap(), "old words");
+        std::fs::remove_dir(root.join(io::WRITE_TEMP)).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("a/one.md"), root.join("link.md")).unwrap();
+            assert!(io::write(&root, "link.md", b"new").is_err());
+            assert!(root.join("link.md").is_symlink());
+        }
+        io::write(&root, "a/one.md", b"new").unwrap();
+        assert_eq!(io::read_text(&root, "a/one.md").unwrap(), "new");
+        assert!(!root.join(io::WRITE_TEMP).exists());
+    }
+
+    #[test]
+    fn names_one_file_answers_to_are_one_name() {
+        assert_eq!(fold("0000-\u{3bf}\u{3c2}.md"), fold("0000-\u{39f}\u{3a3}.md"));
+        assert_eq!(fold("0000-\u{3bf}\u{3c2}.md"), fold("0000-\u{3bf}\u{3c3}.md"));
+        assert_ne!(fold("0000-a.md"), fold("0000-b.md"));
+    }
+
+    #[test]
+    fn spaces_around_a_title_are_not_a_rename_outside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("my-book.db");
+        let store = book(&src);
+        let scene = store.items().unwrap().into_iter().find(|item| item.title == "Letter Storm").unwrap();
+        store.item_rename(&scene.id, " Night ", scene.rev).unwrap();
+        drop(store);
+        let out = tmp.path().join("mirror").join("my-book");
+        let entries = pass(&src, "my-book", "My Book", &out, NOW, &HashSet::new()).unwrap().entries;
+        age_manifest(&out);
+        let m = Mirrored { src, out, entries };
+        let entry = m.entries.iter().find(|entry| entry.id == scene.id).unwrap().clone();
+        rewrite_prose(&m, &entry, "changed outside");
+        let rows = changes_now(&m);
+        assert!(rows.len() == 1 && rows[0].state == PROSE && rows[0].can_accept, "{rows:?}");
+        let path = m.out.join(&entry.path);
+        std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace("Night", "Day")).unwrap();
+        assert_eq!(changes_now(&m)[0].state, TITLE);
     }
 
     #[test]

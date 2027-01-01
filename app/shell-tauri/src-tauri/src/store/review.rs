@@ -718,7 +718,7 @@ impl Store {
                     )?;
                     body = next;
                 }
-                self.insert_version(&item_id, &old_body, now, None)?;
+                self.keep_version(&item_id, &old_body, now)?;
                 self.conn.execute(
                     "UPDATE doc SET body = ?2, rev = rev + 1, updated_at = ?3 WHERE item_id = ?1",
                     params![item_id, body, now],
@@ -960,7 +960,7 @@ impl Store {
                 ));
             }
             if !accepted.is_empty() {
-                self.insert_version(&plan.expected.item_id, &old_body, now, None)?;
+                self.keep_version(&plan.expected.item_id, &old_body, now)?;
                 self.conn.execute(
                     "UPDATE doc SET body = ?2, rev = rev + 1, updated_at = ?3 WHERE item_id = ?1",
                     params![plan.expected.item_id, body, now],
