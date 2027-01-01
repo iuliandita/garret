@@ -131,9 +131,16 @@ export function matchesInText(
   text: string,
   names: readonly CastNamePair[],
 ): readonly { from: number; to: number; memberId: string }[] {
+  return matchUsable(text, usableNames(names));
+}
+
+/** The names worth looking for, by the character each one starts with, so a
+ *  character no name starts with costs one lookup however long the cast is. */
+type UsableNames = ReadonlyMap<string, readonly CastNamePair[]>;
+
+function usableNames(names: readonly CastNamePair[]): UsableNames {
   const usable = names
     .filter((n) => n.text.length >= MIN_CAST_NAME_LENGTH)
-    .slice()
     // LONGEST FIRST, and for two names of the SAME length -- two different
     // cast members who happen to share a name, or an alias identical to
     // another member's own name -- `localeCompare` rather than whatever
@@ -149,11 +156,22 @@ export function matchesInText(
         a.text.localeCompare(b.text) ||
         a.memberId.localeCompare(b.memberId),
     );
-  if (usable.length === 0) return [];
+  const byStart = new Map<string, CastNamePair[]>();
+  for (const name of usable) {
+    const start = name.text[0]!;
+    const sharing = byStart.get(start);
+    if (sharing === undefined) byStart.set(start, [name]);
+    else sharing.push(name);
+  }
+  return byStart;
+}
+
+function matchUsable(text: string, usable: UsableNames): { from: number; to: number; memberId: string }[] {
   const out: { from: number; to: number; memberId: string }[] = [];
+  if (usable.size === 0) return out;
   let i = 0;
   while (i < text.length) {
-    const hit = usable.find((n) => wholeWordAt(text, i, n.text));
+    const hit = usable.get(text[i]!)?.find((n) => wholeWordAt(text, i, n.text));
     if (hit === undefined) {
       i += 1;
       continue;
@@ -167,10 +185,11 @@ export function matchesInText(
 /** Match separate prose runs in manuscript coordinates. */
 export function matchesInDoc(doc: PmNode, names: readonly CastNamePair[]): readonly CastMarkRange[] {
   if (names.length === 0) return [];
+  const usable = usableNames(names);
   const out: CastMarkRange[] = [];
   for (const field of documentFields(doc)) {
     if (field.field !== "prose") continue;
-    for (const m of matchesInText(field.text, names)) {
+    for (const m of matchUsable(field.text, usable)) {
       out.push({ from: field.from + m.from, to: field.from + m.to, memberId: m.memberId });
     }
   }

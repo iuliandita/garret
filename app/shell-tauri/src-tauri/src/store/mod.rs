@@ -1592,8 +1592,8 @@ impl Store {
         let rows = stmt.query_map([TIMELINE_TYPE], |r| r.get::<_, String>(0))?;
         let mut out = Units::default();
         for row in rows {
-            if let Some(text) = document_lines(&row?) {
-                out.add(count_lines(&text).units);
+            if let Some(counted) = count_document(&row?) {
+                out.add(counted.units);
             }
         }
         Ok(out)
@@ -1930,6 +1930,10 @@ pub(crate) fn document_lines(body: &str) -> Option<String> {
 }
 
 fn document_joined(body: &str, separator: char) -> Option<String> {
+    Some(root_joined(&document_root(body)?, separator))
+}
+
+fn document_root(body: &str) -> Option<serde_json::Value> {
     let root: serde_json::Value = serde_json::from_str(body).ok()?;
     // A document, not merely an object. `is_object()` alone admitted `{"foo":1}`
     // as a readable zero-word document, so it never reached `skipped` -- the one
@@ -1939,9 +1943,21 @@ fn document_joined(body: &str, separator: char) -> Option<String> {
     if root.get("type").and_then(|t| t.as_str()) != Some(ROOT_TYPE) {
         return None;
     }
+    Some(root)
+}
+
+fn root_joined(root: &serde_json::Value, separator: char) -> String {
     let mut out = String::new();
-    append_node(&root, &mut out, separator);
-    Some(out)
+    append_node(root, &mut out, separator);
+    out
+}
+
+/// The endnotes a document holds, which is how far it moves the numbers after it.
+fn endnotes(root: &serde_json::Value) -> usize {
+    fn children(node: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
+        node["content"].as_array().into_iter().flatten()
+    }
+    children(root).flat_map(children).filter(|node| node["type"] == "endnote").count()
 }
 
 /// The root node type of a ProseMirror document, and the only one this build
@@ -2009,22 +2025,26 @@ impl Units {
     }
 }
 
-/// One readable document's three figures, counted from one projection of its
-/// body (`document_lines`) so the three cannot describe different texts.
+/// One readable document's figures, counted from one reading of its body (the
+/// prose ones from `document_lines`' projection) so they cannot describe different texts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Counted {
     words: u64,
     units: Units,
+    notes: usize,
 }
 
-fn count_lines(text: &str) -> Counted {
-    Counted {
+fn count_document(body: &str) -> Option<Counted> {
+    let root = document_root(body)?;
+    let text = &root_joined(&root, '\n');
+    Some(Counted {
+        notes: endnotes(&root),
         words: words::count_words(text),
         units: Units {
             sentences: words::count_sentences(text),
             paragraphs: words::count_paragraphs(text),
         },
-    }
+    })
 }
 
 /// Every stored document's word count, plus the running total over them.
@@ -2204,7 +2224,7 @@ impl WordIndex {
     /// second flush of a document, and flushing one document repeatedly is the
     /// normal case while someone types into it.
     pub fn record(&mut self, item_id: &str, body: &str) {
-        let counted = document_lines(body).map(|text| count_lines(&text));
+        let counted = count_document(body);
         match self.per_doc.insert(item_id.to_string(), counted) {
             Some(Some(previous)) => {
                 self.words -= previous.words;
@@ -2229,6 +2249,16 @@ impl WordIndex {
     pub fn apply_flush(&mut self, entries: &[FlushEntry]) {
         for e in entries {
             self.record(&e.item_id, &e.body);
+        }
+    }
+
+    /// The endnotes in one document: none for an item that has no prose, an
+    /// error for a body that cannot be counted.
+    pub fn endnotes_in(&self, item_id: &str) -> std::result::Result<usize, String> {
+        match self.per_doc.get(item_id) {
+            Some(Some(counted)) => Ok(counted.notes),
+            Some(None) => Err("unsupported document in note numbering".into()),
+            None => Ok(0),
         }
     }
 
@@ -6093,6 +6123,20 @@ mod tests {
         let store = Store::open(&dir.path().join("project.db")).unwrap();
         seed_for_the_index(&store);
         assert_eq!(store.word_index().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_index_answers_endnotes_as_each_body_lands() {
+        let note = r#"{"type":"endnote","attrs":{"id":"n","fmt":"text","body":"An \"endnote\""}}"#;
+        let body = |notes: &str| format!(r#"{{"type":"doc","content":[{{"type":"scene_break"}},{{"type":"paragraph","content":[{notes}]}}]}}"#);
+        let mut index = WordIndex::default();
+        index.record("i0", &body(&format!("{note},{{\"type\":\"text\",\"text\":\"endnote\"}},{note}")));
+        assert_eq!(index.endnotes_in("i0"), Ok(2));
+        index.record("i0", &body(note));
+        assert_eq!(index.endnotes_in("i0"), Ok(1));
+        assert_eq!(index.endnotes_in("a chapter"), Ok(0));
+        index.record("i0", "{not json");
+        assert!(index.endnotes_in("i0").is_err());
     }
 
     #[test]

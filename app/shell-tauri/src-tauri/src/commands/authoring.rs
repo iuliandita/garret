@@ -4,7 +4,9 @@ use tauri::State;
 #[derive(serde::Serialize)]
 pub(crate) struct NoteContext { offset: usize }
 
-fn context(store: &store::Store, item_id: &str) -> Result<NoteContext, String> {
+/// Asked at every scene switch with the store held, so the notes of the earlier
+/// scenes come from the open book's own counts rather than from their text.
+fn context(store: &store::Store, words: &store::WordIndex, item_id: &str) -> Result<NoteContext, String> {
     let walk = store::book_walk(store.items().map_err(|error| error.to_string())?);
     let collection = store.project_preset().map_err(|error| error.to_string())? == "collection";
     let mode = store.get_meta("notes.numbering").map_err(|error| error.to_string())?;
@@ -14,21 +16,7 @@ fn context(store: &store::Store, item_id: &str) -> Result<NoteContext, String> {
     for item in walk.front.iter().chain(&walk.chapters).chain(&walk.back) {
         if item.id == item_id { break; }
         if scopes.by_item.get(&item.id) != Some(scope) { continue; }
-        let doc = match store.load_doc(&item.id) {
-            Ok(doc) => doc,
-            Err(store::StoreError::NotFound { .. }) => continue,
-            Err(error) => return Err(error.to_string()),
-        };
-        {
-            let value = store::document_fields::read(&doc.body).ok_or("unsupported document in note numbering")?;
-            if let Some(blocks) = value["content"].as_array() {
-                for block in blocks {
-                    if let Some(children) = block["content"].as_array() {
-                        offset += children.iter().filter(|node| node["type"] == "endnote").count();
-                    }
-                }
-            }
-        }
+        offset += words.endnotes_in(&item.id)?;
     }
     Ok(NoteContext { offset })
 }
@@ -38,7 +26,7 @@ pub(crate) fn endnote_context(state: State<'_, StoreState>, generation: u64, ite
     let guard = locked(&state);
     let project = open_project(&guard)?;
     if project.generation != generation { return Err("note numbering belongs to another book".into()); }
-    context(&project.store, &item_id)
+    context(&project.store, &project.words, &item_id)
 }
 
 #[command_boundary::command]
@@ -66,14 +54,14 @@ mod tests {
             {"type":"endnote","attrs":{"id":uuid::Uuid::now_v7().to_string(),"fmt":"text","body":"Retained note"}}
         ]}]}).to_string();
         store.flush(&[store::FlushEntry { item_id: first.id.clone(), base_rev: 1, body, comments: None }]).unwrap();
-        assert_eq!(context(&store, &second.id).unwrap().offset, 1);
-        assert_eq!(context(&store, &third.id).unwrap().offset, 1);
+        assert_eq!(context(&store, &store.word_index().unwrap(), &second.id).unwrap().offset, 1);
+        assert_eq!(context(&store, &store.word_index().unwrap(), &third.id).unwrap().offset, 1);
         store.set_meta("notes.numbering", "chapter").unwrap();
-        assert_eq!(context(&store, &second.id).unwrap().offset, 1);
-        assert_eq!(context(&store, &third.id).unwrap().offset, 0);
+        assert_eq!(context(&store, &store.word_index().unwrap(), &second.id).unwrap().offset, 1);
+        assert_eq!(context(&store, &store.word_index().unwrap(), &third.id).unwrap().offset, 0);
         store.set_meta("notes.numbering", "story").unwrap();
-        assert_eq!(context(&store, &third.id).unwrap().offset, 1);
+        assert_eq!(context(&store, &store.word_index().unwrap(), &third.id).unwrap().offset, 1);
         store.set_meta("notes.numbering", "unknown").unwrap();
-        assert!(context(&store, &second.id).is_err());
+        assert!(context(&store, &store.word_index().unwrap(), &second.id).is_err());
     }
 }

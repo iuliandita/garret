@@ -233,7 +233,11 @@ export function createMirrorIndicator(deps: MirrorIndicatorDeps): MirrorIndicato
 
   container.append(element);
 
+  // The host answers these off its main thread, so an older answer can arrive
+  // after a newer one.
+  let asked = 0;
   const refresh = async (): Promise<void> => {
+    const mine = ++asked;
     let report: MirrorReport;
     try {
       report = await deps.status();
@@ -243,6 +247,7 @@ export function createMirrorIndicator(deps: MirrorIndicatorDeps): MirrorIndicato
       // here would report a missing mirror because a call failed.
       return;
     }
+    if (destroyed || mine !== asked) return;
     set(describe(report, clock()));
   };
 

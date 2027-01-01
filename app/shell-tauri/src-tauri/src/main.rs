@@ -2330,7 +2330,9 @@ const FIND_MAX_LIMIT: usize = find::DEFAULT_LIMIT;
 /// `None` with no error, which this codebase has already recorded as a silent
 /// and destructive failure mode for `parentId`. A typo in either of these is a
 /// loud deserialization error instead.
-#[command_boundary::command]
+///
+/// `async` keeps the scan off the main thread, which is the window's own.
+#[command_boundary::command(async)]
 fn project_find(
     state: State<'_, StoreState>,
     query: String,
@@ -2595,7 +2597,10 @@ fn project_archive_now(
 /// Where the readable manuscript is, whether it is on, and how much is there.
 ///
 /// Resolved exactly as `archive_status` is, and like it NEVER AN ERROR.
-#[command_boundary::command]
+///
+/// `async` keeps it off the main thread: it waits for a pass in flight, and
+/// checking the folder's record renders the whole book.
+#[command_boundary::command(async)]
 fn mirror_status(
     state: State<'_, StoreState>,
     data_home: State<'_, DataHome>,
@@ -2619,7 +2624,9 @@ fn mirror_status(
     let context = mirror_context(&state, &paused);
     let dir = projects::mirror_dir(&data_home.0, root.0.as_deref(), &key);
     let enabled = settings.mirrored_book_ids.contains(&id);
-    let digest = context.as_ref().filter(|context| enabled && context.book_id == id)
+    let updating = mirror_pending(&dirty);
+    // A folder that is behind has no record to check yet.
+    let digest = context.as_ref().filter(|context| enabled && !updating && context.book_id == id)
         .and_then(|context| mirror_identity::capture(
             &context.path, &context.book_id, &context.name, &dir, &data_home.0,
         ).ok().map(|captured| captured.digest));
@@ -2628,7 +2635,7 @@ fn mirror_status(
         enabled,
         &last_outcome(&outcome),
         &context.as_ref().map(|context| paused_ids(&context.paused)).unwrap_or_default(),
-        mirror_pending(&dirty),
+        updating,
         digest,
     )
 }

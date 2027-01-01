@@ -1001,7 +1001,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     scheduleRepaint(true);
   }
 
-  function render(): void {
+  function render(withEvents = true): void {
     if (timeline === null) return;
     view.widthPx = widthPx();
     empty.hidden = timeline.tracks.length > 0;
@@ -1024,7 +1024,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     for (const tip of dotTooltips) tip.destroy();
     dotTooltips = [];
 
-    const la = laneAssignment(timeline);
+    const la = laneAssignment(withEvents ? timeline : { ...timeline, events: [] });
 
     timeline.tracks.forEach((tr, laneIndex) => {
       const display = trackDisplayName(tr);
@@ -1863,8 +1863,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   root.addEventListener("keydown", onKeyDown);
 
   if (timeline !== null) {
-    // Mount the lanes before measuring their available event width.
-    render();
+    // Mount the lanes before measuring their available event width. Empty: the
+    // events would all be thrown away once the width is known.
+    render(false);
     view = fitView(timeline.events, widthPx(), EVENT_MAX_WIDTH_PX);
     render();
   }
