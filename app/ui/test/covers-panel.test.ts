@@ -501,6 +501,22 @@ describe("the covers panel", () => {
     expect(block("back").querySelector("img")).toBeNull();
   });
 
+  test("a late answer from before another change does not undo it on screen", async () => {
+    const present = { view: { state: "present" as const, data_uri: THUMB } };
+    const r = rig(view({}, present));
+    let go = (): void => {};
+    r.holdPick = new Promise<void>((resolve) => { go = resolve; });
+    r.picked = view(present, present);
+    await r.panel.open();
+    Object.defineProperty(r, "answer", { get: () => view(present, {}), set: () => undefined });
+    control("front", "pick")!.click();
+    control("back", "clear")!.click();
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(block("front").querySelector("img")).not.toBeNull();
+    expect(block("back").querySelector("img")).toBeNull();
+  });
+
   test.each(["full", "pick"])("a removal still shows when %s is pressed on the other cover", async (action) => {
     const present = { view: { state: "present" as const, data_uri: THUMB } };
     const r = rig(view(present, present));
