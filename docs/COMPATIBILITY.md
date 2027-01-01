@@ -293,8 +293,7 @@ the rights and imprint lines an export writes. Existing ids are not changed.
 
 Prepared DOCX publication uses the shared plan for native endnotes, scoped
 numbering, inline pictures, captions, alternative text, and scene breaks. Legacy
-DOCX bytes remain unchanged. Existing schema-18 books can publish these nodes;
-new-node conversion and authoring remain disabled. Scoped publications include section restart settings and native
+DOCX bytes remain unchanged. Scoped publications include section restart settings and native
 custom note marks so readers that ignore those settings still display the plan's
 numbers. Those custom labels are fixed at export; after editing notes, export
 again to derive their numbering. LibreOffice opens native notes with these
@@ -312,8 +311,9 @@ remains external. The CLI JSON loss object adds `note_formatting`,
 `missing_note_bodies`, and `note_drawings`; human-readable notices name each loss.
 
 Restoring a backup or transferring a book preserves legacy document bodies and
-history, including empty text runs. The copy is refused if a stored document or
-version contains the new node types, and the refusal names its item ID. History
+history, including empty text runs. Endnotes, scene breaks and figures in a
+schema-18 book are kept. A schema-17 copy that contains them is refused, and the
+refusal names the item ID. History
 restores normalize empty runs before validating the body being written. Unchanged
 snapshot rows and documents untouched by replace-all are left alone.
 
@@ -327,15 +327,12 @@ recorded separately; a change on develop is not a published download.
 
 New and changed prose bodies are validated before saving or restoring a
 batch. Unsupported nodes, marks, and attributes are refused without changing
-the book. New-node authoring remains disabled. Schema-17 books retain the
-strict write refusal; existing schema-18 books use the preservation policy above.
+the book. Schema-17 books refuse endnotes, scene breaks and figures; existing schema-18 books use the preservation policy above.
 This adds no migration or upgrade. Existing supported
 documents remain compatible. Keep closed-book backups using the steps below;
 rollback uses the previous application and a complete backup copy.
 
-Figure-original retention is prepared without enabling figure authoring or a
-schema upgrade. The proposed registry migration runs only in isolated tests.
-Shared backup checks include every registered original, even when abandoned or
+Schema 18 registers every figure original. Shared backup checks include every registered original, even when abandoned or
 referenced only by the bin or automatic history, and compare its SHA-256 against
 the copied database. Missing mappings, unreadable references, missing files, and
 hash mismatches make a copy incomplete. Cast and cover deletion cannot remove
@@ -348,8 +345,8 @@ Legacy bodies retain the existing readable Markdown fallback, including unknown
 marks. Read-only database integrity checks accept retained unknown text marks
 and empty runs without rewriting the bodies. Atom shapes and note formats remain
 strict; figure mapping and original completeness are checked separately against
-the copied database. Production writes and database restoration still enforce
-the disabled new-node policy. A damaged original is copied with a
+the copied database. Writes to a schema-17 book and restores of a schema-17 copy
+still refuse the new node types. A damaged original is copied with a
 `corrupt_figure_original` loss and its recorded hash kept for diagnosis. An unreadable registry row or directory records
 a loss without stopping the remaining recovery. A `-wal` or `-journal` file that
 cannot be read records an `unreadable_log` loss, because the newest writing can be
@@ -365,8 +362,7 @@ beside the Markdown and records `unknown_content`. The salvage manifest adds
 `figure_assets_recovered` and `figure_originals_recovered` counts, plus `figures`
 for the relative registry filename, or null when no registry was recovered.
 
-Consumers are prepared for endnotes, figures, and scene breaks using isolated
-fixtures. Search keeps prose, note bodies, captions, and alternative text in
+Search keeps prose, note bodies, captions, and alternative text in
 separate fields. Adjacent prose paragraphs retain their searchable space;
 atoms and attribute fields stop a match. Replacement refuses matches spanning
 paragraph breaks and never edits attributes. Word counts
@@ -376,17 +372,14 @@ Review proposals retain complete atoms and refuse affected review Word handoffs.
 Clipboard copies remint instance IDs and reject duplicate IDs; figure pastes and
 copied atom drops are refused until original transfer is available. Phone recovery
 copies retain note text, captions, alternative text, and figure placeholders, and
-state that formatting, structure, and originals are omitted. These reader changes
-keep the schema-17 creation target and the schema-aware preservation policy
-described above.
+state that formatting, structure, and originals are omitted.
 
 On desktop, a copied passage pastes with its endnotes, scene breaks and blank
 paragraphs; each pasted endnote is a separate copy. Pasting over an existing
 endnote, figure or scene break is still refused. Inserting a scene break places it
 after the selected text and deletes nothing.
 
-EPUB export prepares scoped endnotes, figures, and scene breaks through isolated
-fixtures. Notes use book, typed chapter, or collection-story numbering; selected
+EPUB export includes endnotes, figures, and scene breaks. Notes use book, typed chapter, or collection-story numbering; selected
 stories include only their own notes and verified originals. Figure media uses
 relative hashed names and declared MIME types. Endnotes include reference links,
 backlinks, and contents entries; a page-width preference is a reflowable break
@@ -396,21 +389,20 @@ alternative text. Direct publication-plan inputs still refuse XML-forbidden
 characters; EPUB/DOCX export copies clean them before building that plan. Bodies without new nodes keep the existing tolerant EPUB renderer, including
 empty bodies, missing content, inline breaks, and paragraph attributes. Unknown
 note-numbering metadata does not block legacy exports or preflight. Existing
-sample and classic Markdown, Word, and EPUB exports retain their byte hashes. This does not enable
-new-node authoring, Markdown conversion, or new-format readable-folder output,
-and adds no production migration. Existing schema-18 atoms can be saved unchanged. Keep the closed-book backups described below;
+sample and classic Markdown, Word, and EPUB exports retain their byte hashes. Keep the closed-book backups described below;
 rollback uses the previous build and complete copy. Reader popup behavior and
 native reading-system qualification remain unverified.
 
-Markdown publication fixtures reuse the scoped publication plan for footnote
+Markdown publication reuses the scoped publication plan for footnote
 references and definitions, relative hashed PNG/JPEG assets, captions, scene
 breaks, and bounded figure placement metadata. Literal footnote syntax remains
 escaped prose. The matching package reader remints instance and asset IDs and
 resolves originals only below the selected Markdown file's parent directory;
 the selected parent is canonicalized once, so a symlinked user folder works,
 while absolute paths, traversal, URLs, and symbolic links below it are refused. The desktop and
-CLI refuse marked new-format conversion before creating a book while authoring
-is disabled, including marked files with a leading UTF-8 BOM or CRLF line endings.
+CLI import marked files with their endnotes, scene breaks and figures, including
+files with a leading UTF-8 BOM or CRLF line endings. A marked file with content
+they do not know is refused before a book is created.
 Ordinary Markdown keeps its line-ending behavior, and a leading BOM is dropped on
 import. Word output retains its existing byte hashes. Markdown output changes only
 where emphasis begins or ends with a space, which now sits outside the markers, and
@@ -426,15 +418,11 @@ A failure after staging keeps the stage and reports its location and any partial
 published assets folder; preserve both until the
 outcome is known. It never overwrites an existing package to resolve a collision.
 
-Readable-folder output refuses the entire pass before writing any files when
-any stored document contains endnotes, figures or scene breaks. The background
-caller records one persistent failing-folder status; it does not emit repeated
-notices or save-failure banners. An explicit enable attempt reports its refusal
-once. Subsequent scheduled attempts may retry and log the same failure, leaving
-the folder stale and the book untouched. Turn the folder off until authoring
-activation provides this output. Production emits no `document_format: 18`
-front matter. Matching-schema output with relative hashed assets exists only
-in isolated tests. The existing inbound reader retains unknown keys and refuses
+Readable folders work with endnotes, figures and scene breaks in schema-18 books.
+Scenes that contain them carry `document_format: 18` front matter and relative
+hashed assets, and are written one way: edit them in garret, not in the folder.
+A pass that fails leaves the book untouched and the folder's status says so until
+a later pass succeeds; it does not raise save-failure banners. The inbound reader retains unknown keys and refuses
 every document-format marker; stored atoms also prevent acceptance after marker
 removal. Ordinary books keep their existing bidirectional, pause, conflict-copy
 and undo behavior. Removing a marker and importing as ordinary Markdown is a

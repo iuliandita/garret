@@ -149,16 +149,23 @@ export function streak(days: readonly Daily[], today?: string): { current: numbe
   let longest = 0;
   let run = 0;
   let previous: string | null = null;
+  // Days recorded while the clock was ahead count for the longest run, and do
+  // not end the current one.
+  let latest: string | undefined;
+  let current = 0;
   for (const day of active) {
     const previousDay = previous === null ? null : new Date(`${previous}T00:00:00Z`).getTime();
     run = previousDay !== null && new Date(`${day}T00:00:00Z`).getTime() - previousDay === 86_400_000 ? run + 1 : 1;
     longest = Math.max(longest, run);
     previous = day;
+    if (today === undefined || day <= today) {
+      latest = day;
+      current = run;
+    }
   }
-  const latest = active.at(-1);
   const todayMs = today === undefined ? null : new Date(`${today}T00:00:00Z`).getTime();
   const latestMs = latest === undefined ? null : new Date(`${latest}T00:00:00Z`).getTime();
-  return { current: latestMs === null || (todayMs !== null && todayMs - latestMs > 86_400_000) ? 0 : run, longest };
+  return { current: latestMs === null || (todayMs !== null && todayMs - latestMs > 86_400_000) ? 0 : current, longest };
 }
 
 export function forecast(days: readonly Daily[], goalRemaining: number, today: string): number | null {

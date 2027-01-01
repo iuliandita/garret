@@ -23,6 +23,8 @@ import {
   startupRecoverySentence,
   type RecoveryReport,
 } from "../src/recovery-indicator";
+import { createArchiveIndicator } from "../src/archive-indicator";
+import { createMirrorIndicator, type MirrorReport } from "../src/mirror-indicator";
 import { EN } from "../src/i18n/en";
 
 const NOW = 1_000_000_000_000;
@@ -626,4 +628,40 @@ describe("the three protections never blur into one sentence", () => {
       }
     }
   });
+});
+
+describe("ages that follow the clock", () => {
+  test("a point dated ahead of the clock says its own time, not just now", () => {
+    expect(formatWhen(NOW + 30_000, NOW)).toBe(EN["recovery.when.now"]);
+    const ahead = [5, 65].map((minutes) => formatWhen(NOW + minutes * MINUTE, NOW));
+    expect(ahead[0]).toMatch(/\d:\d\d/);
+    expect(ahead[0]).not.toBe(ahead[1]);
+  });
+
+  const cases: Array<[string, (host: HTMLElement, now: () => number) => { refresh(): Promise<void>; repaint(): void; destroy(): void }]> = [
+    ["recovery", (host, now) => createRecoveryIndicator({ container: host, now,
+      status: async () => report({ newest_verified_ms: NOW, verified_points: 1 }) })],
+    ["archive", (host, now) => createArchiveIndicator({ container: host, now,
+      status: async () => ({ slug: "one", dir: "/a", newest_verified_ms: NOW, archives: 1 }) })],
+    ["folder", (host, now) => createMirrorIndicator({ container: host, now,
+      status: async () => ({ enabled: true, dir: "/m", files: 1, generated_at: NOW, last_ok: true, last_error: null,
+        last_run_ms: NOW, paused: 1, updating: false, finding: null, identity_check: "clear" }) satisfies MirrorReport })],
+  ];
+  for (const [name, make] of cases) {
+    test(`the ${name} age is worked out again without asking the host`, async () => {
+      let now = NOW;
+      const host = document.createElement("span");
+      const indicator = make(host, () => now);
+      const opening = host.textContent;
+      indicator.repaint();
+      expect(host.textContent).toBe(opening);
+      await indicator.refresh();
+      const before = host.textContent;
+      now += 3 * 60 * MINUTE;
+      indicator.repaint();
+      expect(host.textContent).not.toBe(before);
+      expect(host.textContent).toContain("3 hours");
+      indicator.destroy();
+    });
+  }
 });

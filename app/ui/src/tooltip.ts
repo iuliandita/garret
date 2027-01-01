@@ -110,6 +110,12 @@ export function createTooltip(spec: TooltipSpec): Tooltip {
   const focus = (): void => { focused = true; show(); };
   const blur = (): void => { focused = false; if (!hovered) hide(); };
   const onKeyDown = (event: KeyboardEvent): void => {
+    // A repaint can take a shown tip off the page without a leave or a blur.
+    // It must not answer for the next key.
+    if (!anchor.isConnected) {
+      hide();
+      return;
+    }
     if (isCompositionKey(event)) return;
     if (event.key === "Escape" && !tip.hidden) {
       hide();

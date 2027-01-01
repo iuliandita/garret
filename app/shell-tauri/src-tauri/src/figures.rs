@@ -152,6 +152,7 @@ fn verified_original(path: &Path, asset: &FigureAsset) -> Result<Vec<u8>, String
 /// Original hash to the hash of its published copy, so a preview reads each
 /// figure once to find its images instead of once per image. Both sides name
 /// bytes, so an entry is never stale; `archive_image` still verifies the file.
+/// Another book's entries go when this one needs the room.
 static PUBLISHED_HASHES: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
@@ -172,6 +173,10 @@ pub(crate) fn archive_asset(records: &[FigureAsset], db: &Path, key: &str) -> Re
                 .and_then(|bytes| crate::publication_plan::image_metadata::sanitize(&bytes));
             let Ok(bytes) = copy else { continue };
             published.insert(record.sha256.clone(), crate::hex::encode(Sha256::digest(&bytes)));
+            if published.len() > records.len() {
+                let registered: std::collections::BTreeSet<_> = records.iter().map(|record| &record.sha256).collect();
+                published.retain(|sha, _| registered.contains(sha));
+            }
         }
         if published.get(&record.sha256).is_some_and(|hash| hash == sha) { return Ok(record.clone()); }
     }

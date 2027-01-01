@@ -34,16 +34,19 @@ export interface WritingTime {
 }
 
 export function createWritingTime(deps: WritingTimeDeps): WritingTime {
-  let last: number | null = null;
+  let last: string | null = null;
   return {
     touch(): void {
       if (deps.tracking() === "off") return;
-      const now = deps.minute();
+      // The day too: a time zone change can turn it inside one minute, and the
+      // new day's first edit still counts.
+      const today = localDate(new Date());
+      const now = [today, deps.minute()].join(":");
       if (now === last) return;
       last = now;
       // Swallowed: the count is informational, and a notice on a keystroke
       // path over a bookkeeping row would cost more than the row is worth.
-      deps.note(localDate(new Date())).catch(() => undefined);
+      deps.note(today).catch(() => undefined);
     },
   };
 }

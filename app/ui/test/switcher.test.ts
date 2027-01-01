@@ -3175,3 +3175,42 @@ test("note import notices count plain-text formatting, missing bodies and drawin
   expect(notice).toContain("1 missing note body (empty reference retained)");
   expect(notice).toContain("drawings in 3 notes");
 });
+
+test("another book's recovery points, archives and folder state are gone before its own are read", async () => {
+  let path = "/p/one.mss";
+  let wait: Promise<void> = Promise.resolve();
+  const rig = mount({
+    currentPath: () => path,
+    listRecoveryPoints: async () => { await wait; return POINTS; },
+    listArchives: async () => { await wait; return ARCHIVES; },
+    mirrorStatus: async () => { await wait; return MIRROR_ON; },
+  });
+  const rows = (): number => rig.container.querySelectorAll("[data-point-id], [data-archive-file]").length;
+  const toggle = (): string | null => el(rig.container, "project-mirror-toggle").textContent;
+  await open(rig);
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+  expect(toggle()).toBe("Turn the readable folder off");
+
+  let answer = (): void => undefined;
+  wait = new Promise((done) => { answer = done; });
+  // The same book again keeps its rows while they are read anew.
+  await open(rig);
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+  path = "/p/two.mss";
+  await open(rig);
+  expect(rows()).toBe(0);
+  expect(toggle()).toBe("Turn the readable folder on");
+  expect((el(rig.container, "mirror-check") as HTMLButtonElement).disabled).toBe(true);
+  expect(el(rig.container, "project-mirror-state").textContent).toContain("Checking");
+  answer();
+  await settle();
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+
+  // A switch that lands while the panel is open.
+  path = "/p/three.mss";
+  rig.switcher.setBookOpen(true);
+  expect(rows()).toBe(0);
+  await settle();
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+  teardown(rig);
+});

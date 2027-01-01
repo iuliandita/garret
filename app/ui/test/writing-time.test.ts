@@ -71,3 +71,26 @@ describe("writing time", () => {
     expect(timeTrackingFrom(7)).toBe("on");
   });
 });
+
+test("the first edit of a new day counts when a time zone change turns it inside one minute", () => {
+  const zone = process.env.TZ;
+  const noted: string[] = [];
+  const time = createWritingTime({
+    tracking: () => "on",
+    note: (today) => { noted.push(today); return Promise.resolve(1); },
+    minute: () => 7,
+  });
+  try {
+    // 26 hours apart, so the two never share a date.
+    process.env.TZ = "Pacific/Kiritimati";
+    time.touch();
+    time.touch();
+    process.env.TZ = "Etc/GMT+12";
+    time.touch();
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+  expect(noted.length).toBe(2);
+  expect(noted[0]).not.toBe(noted[1]);
+});
