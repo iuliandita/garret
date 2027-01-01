@@ -1268,25 +1268,26 @@ describe("captured review integration", () => {
     test(`a jump to another scene gives way to ${act} chosen while it loads`, async () => {
       shell(); const h = host({ bodies: { "scene-0": body("one one last last"), "scene-1": body("two two") },
         walks: [[...walk(), { ...walk()[3]!, id: "scene-2", title: "Return", position: "0002" }]] });
-      const held = gate(); let loads = 0;
+      const held = gate(); const second = gate(); let loads = 0; let found: HTMLElement[] = [];
       const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
         if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
         const answer = await h.invoke(cmd, args);
         // The first load checks the revision, the second is the one shown.
         if (cmd === "doc_load" && loads > 0 && args!.itemId === "scene-1" && --loads === 0) await held.wait;
+        if (cmd === "doc_load" && act === "a finding in the open scene" && args!.itemId === "scene-0" && found.length > 0) await second.wait;
         return answer;
       } }));
       try {
         mounted.menuActions.openCraftReports(); await settle(); await settle();
         const scope = one<HTMLSelectElement>("#craft-reports select"); scope.value = "book";
         pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 60)); await settle();
-        const found = [...document.querySelectorAll<HTMLElement>(".craft-finding")];
+        found = [...document.querySelectorAll<HTMLElement>(".craft-finding")];
         const there = found.find((row) => row.textContent!.includes("two"))!;
         loads = 2; there.click(); await settle(); await settle(); expect(loads).toBe(0);
         if (act === "a caret") mounted.editor.restoreSelection(7, 7);
         if (act === "a finding in the open scene") { found[1]!.click(); await settle(); await settle(); }
         if (act === "another scene") { mounted.navigator.selectById("scene-2"); mounted.navigator.activate(); await settle(); }
-        held.open(); await settle(); await settle(); await settle();
+        held.open(); await settle(); await settle(); second.open(); await settle(); await settle();
         expect(mounted.session!.activeDocId()).toBe(act === "nothing" ? "scene-1" : act === "another scene" ? "scene-2" : "scene-0");
         const { from, to } = mounted.editor.selection();
         if (act === "nothing") expect(mounted.editor.textIn(from, to)).toContain("two");
@@ -1296,6 +1297,24 @@ describe("captured review integration", () => {
       } finally { mounted.destroy(); clearBanners(); }
     });
   }
+  test("a jump that has to read the outline again gives way to a caret placed meanwhile", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") }, walks: [walk(), walk()] }); const held = gate(); let wait = false; let fail = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      if (cmd === "project_items" && fail) { fail = false; throw new Error("busy"); }
+      if (cmd === "project_items" && wait) await held.wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.navigator.selectById("scene-1"); fail = true; mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+      wait = true; document.querySelector<HTMLElement>(".craft-finding")!.click(); await settle(); await settle();
+      mounted.editor.restoreSelection(18, 18);
+      held.open(); await settle(); await settle(); await settle();
+      const { from, to } = mounted.editor.selection(); expect({ from, to }).toEqual({ from: 18, to: 18 });
+    } finally { mounted.destroy(); clearBanners(); }
+  });
   for (const act of ["typing in a panel", "choosing a part"] as const) {
     test(`a slow new scene does not interrupt ${act}`, async () => {
       shell(); const h = host({ walks: [walk(), withNew()] }); const held = gate();
