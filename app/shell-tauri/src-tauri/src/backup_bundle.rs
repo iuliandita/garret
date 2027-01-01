@@ -640,6 +640,11 @@ pub(crate) fn folder_of(path: &Path) -> Option<&Path> {
     path.parent().map(|parent| if parent.as_os_str().is_empty() { Path::new(".") } else { parent })
 }
 
+/// What `write` reported of a point it published: its size and database hash.
+pub(crate) fn measured(bundle: &Path) -> Result<(u64, String), String> {
+    Ok((payload_bytes(bundle)?, hash_db(&db_path(bundle))?))
+}
+
 pub fn write(source: &Path, reader: &Store, final_path: &Path) -> Result<Written, String> {
     let parent = folder_of(final_path).ok_or("bundle has no parent")?;
     let mut needed = fs::metadata(source).map_err(|e| e.to_string())?.len()

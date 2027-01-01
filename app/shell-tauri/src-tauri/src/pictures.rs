@@ -682,9 +682,17 @@ impl PictureDir {
         }
     }
 
+    /// The bytes are on disk before this returns: the book is about to name
+    /// this file in a row that is.
     pub(crate) fn write_new(&self, name: &str, data: &[u8]) -> std::io::Result<()> {
+        self.write_with(name, data, |file| file.sync_all())
+    }
+
+    fn write_with(
+        &self, name: &str, data: &[u8], finish: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         let mut file = self.create_new(name)?;
-        let result = file.write_all(data);
+        let result = file.write_all(data).and_then(|()| finish(&file));
         drop(file);
         if result.is_err() {
             let _ = self.unlink(name);
@@ -694,7 +702,8 @@ impl PictureDir {
 
     fn write_cache(&self, name: &str, data: &[u8]) -> std::io::Result<()> {
         let temp = format!(".{name}.{}.tmp", uuid::Uuid::now_v7());
-        self.write_new(&temp, data)?;
+        // Made again from the original when it is missing or damaged.
+        self.write_with(&temp, data, |_| Ok(()))?;
         #[cfg(unix)]
         let result = rustix::fs::renameat(&self.handle, temp.as_str(), &self.handle, name).map_err(Into::into);
         #[cfg(not(unix))]
@@ -772,6 +781,12 @@ pub fn attach(dir: &Path, source: &Path) -> Result<String, PictureError> {
         directory.write_new(&name, &data)
             .map_err(|e| PictureError::Io(format!("{name}: {e}")))?;
     }
+    // Best effort: a file system that cannot sync a folder must not refuse it.
+    for folder in [Some(dir), crate::backup_bundle::folder_of(dir)].into_iter().flatten() {
+        if let Err(e) = crate::backup_bundle::sync_directory(folder) {
+            eprintln!("pictures: {}: {e}", folder.display());
+        }
+    }
     // Publish the original first; a missing cache can always be regenerated.
     let made_from = directory.open_regular(&name).ok().and_then(|original| stamp(&original));
     let cached = encode_stamped(&thumb, made_from.as_deref())
@@ -828,7 +843,14 @@ fn link_existing_original(
             return Ok(false);
         }
         if matches!(directory.read(name), Ok(read) if read == data) {
-            return Ok(true);
+            // The attachment that wrote these bytes may not have synced them yet.
+            return match directory.open_regular(name).and_then(|file| file.sync_all()) {
+                Ok(()) => Ok(true),
+                Err(e) => {
+                    let _ = directory.unlink(name);
+                    Err(PictureError::Io(format!("{name}: {e}")))
+                }
+            };
         }
         directory
             .unlink(name)

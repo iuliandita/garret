@@ -214,6 +214,25 @@ fn same_document(current: &str, restored: &str) -> bool {
     }
 }
 
+/// Text a save replaced, and when it was last written.
+#[derive(Debug)]
+pub struct ReplacedText {
+    item_id: String,
+    body: String,
+    at: i64,
+}
+
+/// A document nobody has put anything in. One that cannot be read is not that.
+fn nothing_written(body: &str) -> bool {
+    fn holds_something(node: &serde_json::Value) -> bool {
+        matches!(node["type"].as_str(), Some("figure" | "endnote" | "scene_break"))
+            || node["content"].as_array().is_some_and(|nodes| nodes.iter().any(holds_something))
+    }
+    body == super::EMPTY_TIMELINE_BODY
+        || (super::document_text(body).is_some_and(|text| text.trim().is_empty())
+            && serde_json::from_str(body).is_ok_and(|document| !holds_something(&document)))
+}
+
 fn normalized_restore_body(body: &str, validate: impl FnOnce(&str) -> Result<()>) -> Result<String> {
     let body = crate::replace::normalize_legacy_text(body);
     validate(&body)?;
@@ -319,6 +338,84 @@ impl Store {
         Ok(doomed.len())
     }
 
+    /// The stored text a save is about to replace and no version may hold:
+    /// text that arrived with the document, as an import's does, and text left
+    /// inside the throttle when the writer stopped. `record_versions` keeps
+    /// only what a save wrote, so neither would ever become a version.
+    ///
+    /// Read before the save, and written by `keep_replaced` only after it: a
+    /// refused save must leave the file exactly as it was.
+    pub fn unkept_text(&self, entries: &[super::FlushEntry]) -> Result<Vec<ReplacedText>> {
+        self.unkept_text_at(entries, now_ms())
+    }
+
+    fn unkept_text_at(&self, entries: &[super::FlushEntry], now: i64) -> Result<Vec<ReplacedText>> {
+        let mut due = Vec::new();
+        for e in entries {
+            let newest = self.newest_version(&e.item_id, now)?;
+            let written: Option<i64> = self
+                .conn
+                .query_row("SELECT updated_at FROM doc WHERE item_id = ?1", [&e.item_id], |r| r.get(0))
+                .optional()?;
+            let Some(written) = written else { continue };
+            let resting = |at: i64| now - at >= AUTO_INTERVAL_MS;
+            if newest.as_ref().is_some_and(|(at, _)| !resting(*at) || !resting(written)) {
+                continue;
+            }
+            let body: String = self
+                .conn
+                .query_row("SELECT body FROM doc WHERE item_id = ?1", [&e.item_id], |r| r.get(0))?;
+            let kept = match &newest {
+                Some((_, key)) => *key == format!("{:016x}", hash64(body.as_bytes())),
+                None => nothing_written(&body),
+            };
+            if !kept && body != e.body {
+                due.push(ReplacedText { item_id: e.item_id.clone(), body, at: written.min(now) });
+            }
+        }
+        Ok(due)
+    }
+
+    /// In its own transaction after the save, like `record_versions`, and for
+    /// its reason: a failure here costs a version and never the save. Called
+    /// after it too, or the text kept here would put off the version it is due.
+    pub fn keep_replaced(&self, texts: &[ReplacedText]) -> Result<()> {
+        self.keep_replaced_at(texts, now_ms())
+    }
+
+    fn keep_replaced_at(&self, texts: &[ReplacedText], now: i64) -> Result<()> {
+        if texts.is_empty() {
+            return Ok(());
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        for ReplacedText { item_id, body, at } in texts {
+            if let Err(err) = self
+                .insert_version(item_id, body, *at, None)
+                .and_then(|_| self.prune_versions(item_id, now))
+            {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                return Err(err);
+            }
+        }
+        commit(&self.conn)
+    }
+
+    /// When the newest version was made, and the key of its text. One dated
+    /// after `now` was made while the clock was ahead. Waiting for it to pass
+    /// would stop the history.
+    fn newest_version(&self, item_id: &str, now: i64) -> Result<Option<(i64, String)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT created_at, blob_key FROM doc_version
+                  WHERE item_id = ?1 AND created_at <= ?2
+                  ORDER BY created_at DESC, id DESC LIMIT 1",
+                rusqlite::params![item_id, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
     /// Record automatic versions for the documents a flush just wrote.
     ///
     /// CALLED AFTER `flush` HAS COMMITTED, in its own transaction, and that
@@ -343,19 +440,7 @@ impl Store {
     pub fn record_versions_at(&self, entries: &[super::FlushEntry], now: i64) -> Result<usize> {
         let mut due: Vec<&super::FlushEntry> = Vec::new();
         for e in entries {
-            let newest: Option<(i64, String)> = self
-                .conn
-                .query_row(
-                    // A version dated after `now` was made while the clock was
-                    // ahead. Waiting for it to pass would stop the history.
-                    "SELECT created_at, blob_key FROM doc_version
-                      WHERE item_id = ?1 AND created_at <= ?2
-                      ORDER BY created_at DESC, id DESC LIMIT 1",
-                    rusqlite::params![&e.item_id, now],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            match newest {
+            match self.newest_version(&e.item_id, now)? {
                 // No history at all: write one now, so a document always has a
                 // floor to fall back to rather than five minutes of nothing.
                 None => due.push(e),
@@ -1125,6 +1210,79 @@ mod tests {
         }).unwrap();
         assert_eq!(back.body, original);
         assert!(store.doc_versions(&id).unwrap().iter().any(|version| store.version_body(version.id).unwrap() == body("replacement")));
+    }
+
+    // ---- the text a save is about to replace ----
+
+    fn keep(store: &Store, entries: &[FlushEntry], now: i64) -> usize {
+        let texts = store.unkept_text_at(entries, now).unwrap();
+        store.keep_replaced_at(&texts, now).unwrap();
+        texts.len()
+    }
+
+    fn bodies(store: &Store, id: &str) -> Vec<String> {
+        store.doc_versions(id).unwrap().iter().map(|v| store.version_body(v.id).unwrap()).collect()
+    }
+
+    #[test]
+    fn text_that_arrived_with_a_scene_is_kept_before_the_first_save_replaces_it() {
+        let dir = tempdir().unwrap();
+        let store = Store::open(&dir.path().join("p.db")).unwrap();
+        let figure = r#"{"type":"doc","content":[{"type":"figure","attrs":{}}]}"#;
+        let endnote = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"\u0065ndnote","attrs":{"content":"kept"}}]}]}"#;
+        let empty = r#"{"content":[{"type":"paragraph"}],"type":"doc"}"#;
+        for (arrived, kept) in [(body("imported words"), true), (figure.to_string(), true), (endnote.to_string(), true),
+            ("not a document".to_string(), true), (empty.to_string(), false),
+            (super::super::EMPTY_TIMELINE_BODY.to_string(), false)] {
+            let id = store.item_create(None, "scene", "One").unwrap().id;
+            store.conn.execute("UPDATE doc SET body = ?2, updated_at = 5000 WHERE item_id = ?1",
+                rusqlite::params![id, arrived]).unwrap();
+            let save = |text: &str| [FlushEntry { item_id: id.clone(), body: body(text), base_rev: 1, comments: None }];
+            // The same text again replaces nothing.
+            let same = [FlushEntry { body: arrived.clone(), ..save("").into_iter().next().unwrap() }];
+            assert_eq!(keep(&store, &same, 6000), 0);
+            assert_eq!(keep(&store, &save(""), 6000), usize::from(kept), "{arrived}");
+            assert_eq!(bodies(&store, &id), if kept { vec![arrived.clone()] } else { vec![] });
+            if kept { assert_eq!(store.doc_versions(&id).unwrap()[0].created_at, 5000); }
+            assert_eq!(keep(&store, &save(""), 6000), 0, "kept once");
+        }
+    }
+
+    #[test]
+    fn text_left_inside_the_throttle_is_kept_when_writing_resumes() {
+        let (_dir, store, id, _) = seeded("first");
+        let save = |text: &str| [FlushEntry { item_id: id.clone(), body: body(text), base_rev: 1, comments: None }];
+        store.record_versions_at(&save("first"), 1_000).unwrap();
+        let stored = |text: &str, at: i64| store.conn.execute(
+            "UPDATE doc SET body = ?2, updated_at = ?3 WHERE item_id = ?1", rusqlite::params![id, body(text), at]).unwrap();
+        stored("first and more", 61_000);
+        // Still being written, or not yet due: the next version will hold it.
+        assert_eq!(keep(&store, &save("gone"), 61_000 + AUTO_INTERVAL_MS - 1), 0);
+        assert_eq!(keep(&store, &save("gone"), 61_000 + AUTO_INTERVAL_MS), 1);
+        assert_eq!(bodies(&store, &id), [body("first and more"), body("first")]);
+        // Already the newest version, so there is nothing to add.
+        assert_eq!(keep(&store, &save("gone"), DAY), 0);
+    }
+
+    #[test]
+    fn kept_text_is_thinned_like_any_version() {
+        let (_dir, store, id, _) = seeded("first");
+        for i in 0..MAX_AUTO_VERSIONS as i64 + 10 {
+            let at = 100 * DAY + i * 1000;
+            store.keep_replaced_at(&[ReplacedText { item_id: id.clone(), body: body(&i.to_string()), at }], at).unwrap();
+        }
+        assert_eq!(store.doc_versions(&id).unwrap().len(), MAX_AUTO_VERSIONS);
+    }
+
+    #[test]
+    fn recently_kept_text_is_not_kept_again_however_old_the_document_says_it_is() {
+        let (_dir, store, id, _) = seeded("first");
+        let save = [FlushEntry { item_id: id.clone(), body: body("x"), base_rev: 1, comments: None }];
+        store.record_versions_at(&save, DAY).unwrap();
+        store.conn.execute("UPDATE doc SET updated_at = 0 WHERE item_id = ?1", [&id]).unwrap();
+        assert_eq!(keep(&store, &save, DAY + 1), 0);
+        let other = [FlushEntry { body: body("y"), ..save[0].clone() }];
+        assert_eq!(keep(&store, &other, DAY + 1), 0);
     }
 
     // ---- thin: the retention policy, over timestamps alone ----
