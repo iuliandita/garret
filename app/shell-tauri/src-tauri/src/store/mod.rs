@@ -1758,6 +1758,18 @@ impl Store {
         session: Option<&analytics::Runtime>,
         tracking_on: bool,
     ) -> Result<Vec<FlushAck>> {
+        self.flush_edited(entries, attribution, session, tracking_on, &FlushEdits::new())
+    }
+
+    /// A save with the editor's own account of what changed, by document.
+    pub fn flush_edited(
+        &self,
+        entries: &[FlushEntry],
+        attribution: &[source_words::FlushAttribution],
+        session: Option<&analytics::Runtime>,
+        tracking_on: bool,
+        edits: &FlushEdits,
+    ) -> Result<Vec<FlushAck>> {
         let format = self.format_context()?;
         for entry in entries {
             self.validate_body_write_in(&entry.item_id, &entry.body, &format)?;
@@ -1820,7 +1832,7 @@ impl Store {
                     self.apply_comment_anchors(&e.item_id, anchors)?;
                 }
                 if let Some(old) = &old_body {
-                    self.review_map_flush(&e.item_id, old, &e.body, now)?;
+                    self.review_map_flush(&e.item_id, old, &e.body, edits.get(&e.item_id).map(Vec::as_slice), now)?;
                 }
                 if eligible {
                     let movement = source_words::directional(
@@ -2269,6 +2281,16 @@ pub struct FlushEntry {
     /// the last positions known to be right are the ones that stay.
     #[serde(default)]
     pub comments: Option<Vec<comments::CommentAnchor>>,
+}
+
+/// What the editor did to each saved document, in order. A document it has no
+/// full account of is absent.
+pub type FlushEdits = std::collections::HashMap<String, Vec<crate::review_document::Edit>>;
+
+/// The edits a page sent, or none: proposals then fall back to comparing the
+/// texts, and a save is never refused over them.
+pub fn flush_edits(sent: Option<serde_json::Value>) -> FlushEdits {
+    sent.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default()
 }
 
 #[derive(Debug, Serialize)]

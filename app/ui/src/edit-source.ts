@@ -8,9 +8,49 @@ import type { EditorState, Transaction } from "prosemirror-state";
 
 export type WordSource = "typing" | "pasted" | "imported" | "restored" | "unattributed";
 
+/** `from..oldEnd` of the document before became `from..newEnd`. */
+export type TextEdit = readonly [from: number, oldEnd: number, newEnd: number];
+
 export interface EditSourceChange {
   source: WordSource;
   beforeWords?: number;
+  /** What changed, in order. Absent when the caller cannot say. */
+  edits?: readonly TextEdit[];
+}
+
+/** The edits `transactions` made, each in the document the one before it left. */
+export function editsOf(transactions: readonly Transaction[]): TextEdit[] {
+  const edits: TextEdit[] = [];
+  for (const tr of transactions) tr.steps.forEach((step, index) => {
+    let moved = false;
+    // Ranges of one map count old positions together; earlier ones have
+    // already moved the text by the time the next is applied.
+    tr.mapping.maps[index]?.forEach((oldStart, oldEnd, newStart, newEnd) => {
+      moved = true;
+      edits.push([newStart, newStart + oldEnd - oldStart, newEnd]);
+    });
+    if (moved) return;
+    // Formatting and attributes change a place without moving anything.
+    const { from, to, pos } = step as unknown as { from?: number; to?: number; pos?: number };
+    if (from !== undefined && to !== undefined) edits.push([from, to, to]);
+    else if (pos !== undefined) edits.push([pos, pos + 1, pos + 1]);
+  });
+  return edits;
+}
+
+/** Add one edit to a list. Typing on from the last one extends it. */
+export function addEdit(edits: TextEdit[], next: TextEdit): void {
+  const last = edits.at(-1);
+  if (last === undefined || next[0] > last[2] || next[1] < last[0]) {
+    edits.push(next);
+    return;
+  }
+  const [from, oldEnd, newEnd] = last;
+  edits[edits.length - 1] = [
+    Math.min(from, next[0]),
+    oldEnd + Math.max(0, next[1] - newEnd),
+    Math.max(newEnd, next[1]) - next[1] + next[2],
+  ];
 }
 
 function directSource(tr: Transaction): WordSource {

@@ -20,7 +20,7 @@ import { type CommentAnchor, commentsKey, commentsPlugin } from "./comments";
 import { type CastNamePair, CAST_MARK_CLASS, castMarksKey, castMarksPlugin } from "./cast-marks";
 import { isOneWord, wordAround, type WordRange } from "./word-at";
 import { numericSpellingPlugin, spellRedrawKey, spellRedrawPlugin } from "./spell-redraw";
-import { EditSourceTracker, type EditSourceChange } from "./edit-source";
+import { editsOf, EditSourceTracker, type EditSourceChange } from "./edit-source";
 import { t } from "./i18n";
 import { validDocument, validDocumentShape } from "./document-format";
 import { clipboardPlaintext, positionalText, proseText, type PlaintextLabels } from "./document-projections";
@@ -762,7 +762,7 @@ export function createEditor(
         return;
       }
       if (tr.docChanged) editSources.prepare(tr);
-      const next = before.apply(tr);
+      const { state: next, transactions } = before.applyTransaction(tr);
       // A transaction filter refused the edit: nothing to record or report.
       if (tr.docChanged && next === before) return;
       view.updateState(next);
@@ -773,7 +773,7 @@ export function createEditor(
       if (tr.docChanged) refreshNoteReferences(view, noteOffset, opts.authoring);
       if (tr.docChanged) {
         const change = editSources.record(tr, before, view.state, () => countWordsIn(before.doc));
-        opts.onChange?.(change);
+        opts.onChange?.({ ...change, edits: editsOf(transactions) });
       }
       // AFTER onChange, so a listener that reads the document sees the same
       // state this one does, and outside the docChanged guard because that is

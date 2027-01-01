@@ -7,7 +7,7 @@
 // Timers and the clock are injected so this is testable without a GUI, without
 // a host, and without waiting in real time.
 import { percentiles } from "../measure/stats";
-import type { EditSourceChange, WordSource } from "../edit-source";
+import { addEdit, type EditSourceChange, type TextEdit, type WordSource } from "../edit-source";
 
 export const DEBOUNCE_MS = 1000;
 
@@ -43,6 +43,11 @@ export interface FlushAttribution {
   changes: SourceMovement[];
 }
 
+/** What the editor did to each document since its last save, in order. The host
+ *  follows a pending proposal through these: from the two texts alone it cannot
+ *  tell which of two identical words was removed. */
+export type FlushEdits = Record<string, TextEdit[]>;
+
 export interface FlushStats {
   count: number;
   entries: number;
@@ -65,7 +70,7 @@ export interface FlushStats {
 export type SaveState = "saved" | "pending" | "failed";
 
 export interface FlushSchedulerOptions {
-  invoke: (entries: FlushEntry[], attribution?: FlushAttribution[]) => Promise<FlushAck[]>;
+  invoke: (entries: FlushEntry[], attribution?: FlushAttribution[], edits?: FlushEdits) => Promise<FlushAck[]>;
   /** Where one document's comments currently are, read AT FLUSH TIME rather
    *  than at markDirty time. Two reasons, and both matter:
    *
@@ -165,6 +170,19 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
   interface DirtyDocument {
     body: string;
     ledger?: SourceLedger;
+    /** Everything done to the text since the last save, or null once any of it
+     *  is unknown. */
+    edits: TextEdit[] | null;
+  }
+
+  /** Past this many separate places the host compares the texts instead. */
+  const MAX_EDITS = 1000;
+
+  function recordEdits(document: DirtyDocument, edits: readonly TextEdit[] | undefined): void {
+    if (!document.edits) return;
+    if (!edits) { document.edits = null; return; }
+    for (const edit of edits) addEdit(document.edits, edit);
+    if (document.edits.length > MAX_EDITS) document.edits = null;
   }
 
   const MAX_SOURCE_SEGMENTS = 256;
@@ -354,8 +372,10 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
         const claimed = claimAttribution(itemId, document);
         return claimed ? [claimed] : [];
       });
+      const edits = Object.fromEntries([...captured].flatMap(([itemId, document]) =>
+        document.edits?.length ? [[itemId, [...document.edits]]] : []));
       startedAt = now();
-      return invoke(entries, attribution.length > 0 ? attribution : undefined);
+      return invoke(entries, attribution.length > 0 ? attribution : undefined, Object.keys(edits).length > 0 ? edits : undefined);
     };
     inFlight = send()
       .then((acks) => {
@@ -414,15 +434,17 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       // describe.
       if (stopped) return;
       if (failedFlag) {
-        const document = dirty.get(itemId) ?? { body };
+        const document = dirty.get(itemId) ?? { body, edits: [] };
         document.body = body;
+        recordEdits(document, change?.edits);
         recordChange(itemId, document, change);
         stampDay(document);
         dirty.set(itemId, document);
         return;
       }
-      const document = dirty.get(itemId) ?? { body };
+      const document = dirty.get(itemId) ?? { body, edits: [] };
       document.body = body;
+      recordEdits(document, change?.edits);
       recordChange(itemId, document, change);
       stampDay(document);
       dirty.set(itemId, document);

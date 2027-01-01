@@ -203,11 +203,15 @@ pub fn thin(now: i64, created: &[i64]) -> Vec<usize> {
     thin_with_cap(now, created, MAX_AUTO_VERSIONS)
 }
 
-/// Whether two bodies hold the same document, whatever empty runs an older
-/// build left in the first.
+/// Whether two bodies hold the same document, however each is written down.
 fn same_document(current: &str, restored: &str) -> bool {
-    let read = |body: &str| serde_json::from_str::<serde_json::Value>(body).ok();
-    read(&crate::replace::normalize_legacy_text(current)).is_some_and(|now| Some(now) == read(restored))
+    let current = crate::replace::normalize_legacy_text(current);
+    match crate::review_document::edit_between(&current, restored) {
+        Ok(edit) => edit.is_none(),
+        // Not prose a proposal could be made on, or too large to compare so.
+        Err(_) => serde_json::from_str::<serde_json::Value>(&current).ok()
+            .is_some_and(|now| serde_json::from_str(restored).ok() == Some(now)),
+    }
 }
 
 fn normalized_restore_body(body: &str, validate: impl FnOnce(&str) -> Result<()>) -> Result<String> {
@@ -1017,8 +1021,10 @@ impl Store {
                 // Every changed document, for `doc_restore`'s reason. Only the
                 // changed ones: a document already equal to the snapshot was
                 // not rewritten, so its notes still describe its prose.
-                self.orphan_comment_anchors(item_id, now)?;
-                self.review_conflict_all(item_id, now)?;
+                if !same_document(current, &was) {
+                    self.orphan_comment_anchors(item_id, now)?;
+                    self.review_conflict_all(item_id, now)?;
+                }
                 changed += 1;
             }
             source_words::record(&self.conn, &source_movements)?;
@@ -1741,7 +1747,16 @@ mod tests {
 
         let restored = store.doc_restore(&id, version, rev).unwrap();
 
-        assert_eq!((restored.rev, restored.body), (rev, before));
+        assert_eq!((restored.rev, restored.body), (rev, before.clone()));
+        let note = &store.comments(&id).unwrap()[0];
+        assert_eq!((note.anchor_from, note.anchor_to), (4, 10));
+
+        // Written down differently, it is still the same text.
+        let respelled = before.replace(r#""type":"text","#, r#""type":"text","marks":[],"#);
+        assert_ne!(respelled, before);
+        store.conn.execute("UPDATE doc SET body = ?2 WHERE item_id = ?1", rusqlite::params![id, respelled]).unwrap();
+        let restored = store.doc_restore(&id, version, rev).unwrap();
+        assert_eq!((restored.rev, restored.body), (rev + 1, before));
         let note = &store.comments(&id).unwrap()[0];
         assert_eq!((note.anchor_from, note.anchor_to), (4, 10));
     }

@@ -539,7 +539,7 @@ pub(super) fn inspect_return(bytes: &[u8], snapshot: &SceneSnapshot) -> Result<R
         for anchor in &expected.anchors {
             if !decisions.iter().any(|d|matches!(d,OldDecision::Accept(id)|OldDecision::Reject(id) if *id==anchor.hunk_id)) {
                 let (a,b)=rejected.anchors[&anchor.name];
-                if from<=b && to>=a{return Err("new revision intersects an undecided proposal".into());}
+                let pair=if (from,to)<(a,b){((from,to),(a,b))}else{((a,b),(from,to))};if review_document::ranges_collide(pair.0,pair.1){return Err("new revision intersects an undecided proposal".into());}
             }
         }
         new_hunks.push(AuthoredHunk {

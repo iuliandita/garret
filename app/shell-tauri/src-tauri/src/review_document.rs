@@ -197,23 +197,75 @@ pub(crate) fn ranges_collide(a: (usize, usize), b: (usize, usize)) -> bool {
     a.1 > b.0 || (a.1 == b.0 && (a.0 == a.1 || b.0 == b.1))
 }
 
-/// One edit, as its last possible place and how far left it fits just as well.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Edit {
+/// One edit: `from..old_end` of the text before it became `from..new_end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(from = "(usize, usize, usize)")]
+pub struct Edit {
     pub from: usize,
     pub old_end: usize,
     pub new_end: usize,
-    /// Beside repeated text the two bodies cannot say which copy was edited:
-    /// the same change reads true anywhere from `from - slide` to `from`.
+    /// How far left the edit fits just as well. Only an edit worked out from
+    /// two bodies has one: beside repeated text they cannot say which copy
+    /// changed. An edit the editor reports happened where it says.
     pub slide: usize,
 }
 
-impl Edit {
-    /// True when `range` sits among the places the edit fits: one of them
-    /// moves or removes it, and the last leaves it where it was.
-    pub(crate) fn leaves_in_doubt(&self, range: (usize, usize)) -> bool {
-        self.slide > 0 && self.from - self.slide <= range.0 && range.1 <= self.from
+impl From<(usize, usize, usize)> for Edit {
+    fn from((from, old_end, new_end): (usize, usize, usize)) -> Self {
+        Self { from, old_end, new_end, slide: 0 }
     }
+}
+
+impl Edit {
+    /// Where `range` sits after this edit, or None when the edit touched it or
+    /// may have.
+    pub(crate) fn carry(&self, range: (usize, usize)) -> Option<(usize, usize)> {
+        let (from, to) = range;
+        if to < self.from || (to == self.from && from < to) {
+            if self.doubtful(range) {
+                return None;
+            }
+            Some(range)
+        } else if from > self.old_end || (from == self.old_end && from < to) {
+            let moved = |at: usize| (at - self.old_end).checked_add(self.new_end);
+            moved(from).zip(moved(to))
+        } else {
+            None
+        }
+    }
+
+    /// Whether `range`, left of the edit, could be text the edit moved or cut
+    /// into had it happened at an earlier place. One repeated character is a
+    /// letter doubled beside the range, which leaves it reading the same.
+    fn doubtful(&self, (from, to): (usize, usize)) -> bool {
+        let first = self.from - self.slide;
+        self.slide > 0 && (first <= from || (self.slide > 1 && first < to))
+    }
+}
+
+/// The editor's own account of a save, if it agrees with the two bodies.
+/// `between` is what comparing them found.
+pub(crate) fn account_agrees(edits: &[Edit], between: &Edit) -> bool {
+    let mut whole: Option<Edit> = None;
+    for edit in edits {
+        if edit.from > edit.old_end || edit.from > edit.new_end || edit.old_end > MAX_BODY_BYTES || edit.new_end > MAX_BODY_BYTES {
+            return false;
+        }
+        whole = Some(match whole {
+            None => *edit,
+            Some(all) => Edit {
+                from: all.from.min(edit.from),
+                old_end: all.old_end + edit.old_end.saturating_sub(all.new_end),
+                new_end: all.new_end.max(edit.old_end) - edit.old_end + edit.new_end,
+                slide: 0,
+            },
+        });
+    }
+    whole.is_some_and(|all| {
+        all.from <= between.from
+            && all.old_end >= between.old_end - between.slide
+            && all.new_end + between.old_end == between.new_end + all.old_end
+    })
 }
 
 pub(crate) fn edit_between(old: &str, new: &str) -> Result<Option<Edit>, String> {

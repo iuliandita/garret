@@ -5324,10 +5324,19 @@ describe("find and replace act on what the writer sees", () => {
       press("find-run"); await settle(); await settle();
       const reveal = jest.spyOn(mounted.editor, "revealMatch");
       refuse = true;
+      // A match chosen earlier is still selected, one press from being replaced.
+      expect(mounted.editor.selectRange(1, 6)).toBe(true);
+      const before = mounted.editor.serialize();
       document.querySelector<HTMLElement>("#find-results [role=option]")!.click();
+      mounted.menuActions.openReplace();
+      press("find-replace-one");
       await settle(); await settle();
+      press("find-replace-one");
+      expect(mounted.editor.serialize()).toBe(before);
       expect(mounted.session!.activeDocId()).toBe("scene-0");
       expect(reveal).not.toHaveBeenCalled();
+      // And the next Delete is about the scene still open, not the refused one.
+      expect(mounted.navigator.rows()[mounted.navigator.activeIndex()]?.id).toBe("scene-0");
     } finally { mounted.destroy(); }
   });
 

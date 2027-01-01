@@ -122,7 +122,8 @@ Batch saves and retained-document validation share one schema/registry read.
 Cast and cover pictures are regular files in a real adjacent
 `<stem>.pictures` directory. The app refuses symlinked or non-regular originals
 and thumbnail entries, and a symlinked pictures directory; a missing thumbnail
-is regenerated, and so is one older than its original, so a damaged original is reported. Hard-linked originals that the app shared between equal
+is regenerated, and so is one made before its original last changed. It names the size and date of that
+original, so a damaged one is reported. Hard-linked originals that the app shared between equal
 attachments stay readable. Existing books need no changes and no database
 migration runs. Salvage records unreadable cast pictures and covers as losses and keeps the
 other readable content. Keep the closed database, adjacent originals and
@@ -512,8 +513,10 @@ counted, and so is any text overlapping it. The open scene keeps its undo histor
 when it was not rewritten.
 
 Restoring a version with the same text as the scene keeps comment positions and
-pending proposals. A saved edit beside repeated text marks a proposal as
-conflicting when its own text may be the copy that was removed. In a returned
+pending proposals. Each save says which places the editor changed, so a pending
+proposal follows its own text and conflicts when that text was edited or removed.
+A save without that account marks a proposal as conflicting when identical text
+beside the edit leaves its place in doubt. In a returned
 review, a deletion followed directly by the same author's insertion is one
 replacement, whatever their times; separate changes that meet at an insertion
 are refused in the preview.

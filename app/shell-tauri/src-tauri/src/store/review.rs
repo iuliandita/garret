@@ -282,10 +282,7 @@ impl Store {
             for pair in ordered.windows(2) {
                 let previous = pair[0].1;
                 let next = pair[1].1;
-                if previous.to > next.from
-                    || (previous.to == next.from
-                        && (previous.from == previous.to || next.from == next.to))
-                {
+                if review_document::ranges_collide((previous.from, previous.to), (next.from, next.to)) {
                     return Err(invalid("overlapping review hunks"));
                 }
             }
@@ -715,7 +712,7 @@ impl Store {
                     self.review_map_pending_known(
                         &item_id,
                         &next,
-                        decided_edit(hunk),
+                        &[decided_edit(hunk)],
                         now,
                         &skip,
                     )?;
@@ -923,7 +920,7 @@ impl Store {
                 self.review_map_pending_known(
                     &plan.expected.item_id,
                     &next,
-                    decided_edit(hunk),
+                    &[decided_edit(hunk)],
                     now,
                     &skip,
                 )?;
@@ -1218,6 +1215,7 @@ impl Store {
         item_id: &str,
         old: &str,
         new: &str,
+        reported: Option<&[Edit]>,
         now: i64,
     ) -> Result<()> {
         if self.review_pending_count(item_id)? == 0 {
@@ -1227,21 +1225,26 @@ impl Store {
             Ok(value) => value,
             Err(_) => return self.review_conflict_all(item_id, now),
         };
-        if let Some(edit) = edit {
-            self.review_map_pending_known(item_id, new, edit, now, &HashSet::new())?;
+        let Some(edit) = edit else { return Ok(()) };
+        if let Some(edits) = reported.filter(|edits| review_document::account_agrees(edits, &edit)) {
+            return self.review_map_pending_known(item_id, new, edits, now, &HashSet::new());
         }
-        Ok(())
+        // Without an account from the editor, several changes read as one
+        // replacement, and the text kept beside it may be another copy.
+        if edit.old_end - edit.from > 1 && edit.new_end - edit.from > 1 {
+            return self.review_conflict_all(item_id, now);
+        }
+        self.review_map_pending_known(item_id, new, &[edit], now, &HashSet::new())
     }
 
     fn review_map_pending_known(
         &self,
         item_id: &str,
         new_body: &str,
-        edit: Edit,
+        edits: &[Edit],
         now: i64,
         skip: &HashSet<i64>,
     ) -> Result<()> {
-        let Edit { from, old_end, new_end, .. } = edit;
         let mut stmt = self.conn.prepare(
             "SELECT h.id, h.group_id, h.mapped_from, h.mapped_to, h.before_json, h.after_json
                FROM review_hunk h JOIN review_group g ON g.id = h.group_id
@@ -1263,28 +1266,14 @@ impl Store {
         let parsed =
             review_document::parse_review_body(new_body).map_err(StoreError::InvalidReview)?;
         let mut changed_groups = HashSet::new();
-        let delta = new_end as i64 - old_end as i64;
         for (id, group_id, mapped_from, mapped_to, before, after) in rows {
             if skip.contains(&id) {
                 continue;
             }
             let mut hunk = decoded_hunk(mapped_from, mapped_to, &before, &after)?;
-            let mapped = if edit.leaves_in_doubt((hunk.from, hunk.to)) {
-                // Identical text may now sit where the proposal's own text was.
-                None
-            } else if hunk.to < from || (hunk.to == from && hunk.from < hunk.to) {
-                Some((hunk.from, hunk.to))
-            } else if hunk.from > old_end || (hunk.from == old_end && hunk.from < hunk.to) {
-                let a = i64::try_from(hunk.from)
-                    .ok()
-                    .and_then(|v| usize::try_from(v + delta).ok());
-                let b = i64::try_from(hunk.to)
-                    .ok()
-                    .and_then(|v| usize::try_from(v + delta).ok());
-                a.zip(b)
-            } else {
-                None
-            };
+            let mapped = edits
+                .iter()
+                .try_fold((hunk.from, hunk.to), |range, edit| edit.carry(range));
             let valid = mapped.and_then(|(a, b)| {
                 hunk.from = a;
                 hunk.to = b;
@@ -1309,6 +1298,29 @@ impl Store {
             }
         }
         self.review_bump_groups(&changed_groups)
+    }
+}
+
+impl Store {
+    /// Whether applying `plan` would stay within a document's limits, so the
+    /// preview can refuse what the apply would.
+    pub(crate) fn review_return_fits(&self, plan: &ReviewPlan) -> Result<()> {
+        let count = |sql: &str| -> Result<i64> {
+            Ok(self.conn.query_row(sql, [&plan.expected.item_id], |row| row.get(0))?)
+        };
+        let groups = count("SELECT COUNT(*) FROM review_group WHERE item_id = ?1")?;
+        let pending = count(
+            "SELECT COUNT(*) FROM review_hunk h JOIN review_group g ON g.id = h.group_id
+              WHERE g.item_id = ?1 AND h.state = 'pending'",
+        )?;
+        let new = plan.new_hunks.len() as i64;
+        if new > 0
+            && (groups + new > MAX_GROUPS_PER_DOCUMENT
+                || pending - plan.decisions.len() as i64 + new > MAX_PENDING_PER_DOCUMENT)
+        {
+            return Err(invalid("review limit reached for document"));
+        }
+        Ok(())
     }
 }
 
@@ -1415,6 +1427,49 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap()
+    }
+
+    #[test]
+    fn the_editors_own_account_decides_what_a_proposal_followed() {
+        let two = "Rose left. Rose stayed.";
+        for (before, after, edits, from, word, state) in [
+            // First sentence cut and the ending changed within one save.
+            (two, "Rose stayed!", vec![(1, 12, 1), (12, 13, 13)], 1, "Rose", "conflicted"),
+            (two, "Rose stayed!", vec![(1, 12, 1), (12, 13, 13)], 12, "Rose", "pending"),
+            ("I saw Rose leave and Rose return.", "I saw Rose return.", vec![(7, 22, 7)], 3, "saw Rose", "conflicted"),
+            // The bodies alone would call this one doubtful.
+            (two, "Rose left. Rose left. Rose stayed.", vec![(12, 12, 23)], 1, "Rose", "pending"),
+            // An account that does not fit the saved text is not believed.
+            (two, "Rose stayed!", vec![(23, 24, 24)], 1, "Rose", "conflicted"),
+            (two, "Rose stayed!", vec![], 1, "Rose", "conflicted"),
+            ("I saw Rose leave and Rose return.", "I saw Rose return.", vec![], 3, "saw Rose", "conflicted"),
+        ] {
+            let (_dir, store, id, rev, alice) = setup(before);
+            let group = store
+                .review_group_create(&id, rev, alice, &[replace(from, word, "Lily")])
+                .unwrap();
+            let entry = FlushEntry { item_id: id.clone(), body: doc(after), base_rev: rev, comments: None };
+            let edits = std::collections::HashMap::from([(id.clone(), edits.into_iter().map(Edit::from).collect())]);
+            store.flush_edited(&[entry], &[], None, false, &edits).unwrap();
+            let hunk = &store.review_group(group.id).unwrap().hunks[0];
+            assert_eq!(hunk.state, state, "{before} -> {after} at {from}");
+        }
+    }
+
+    #[test]
+    fn preview_knows_when_a_document_has_no_room_for_more_proposals() {
+        let (_dir, store, id, rev, alice) = setup("one");
+        let group = store.review_group_create(&id, rev, alice, &[replace(2, "n", "N")]).unwrap();
+        let mut plan = return_plan(&store, &id);
+        plan.new_hunks.push(AuthoredHunk { author_name: "Word Writer".into(), hunk: replace(4, "", " two") });
+        store.review_return_fits(&plan).unwrap();
+        store.conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 499)
+             INSERT INTO review_group (item_id, author_id, author_name, rev, created_at)
+             SELECT item_id, author_id, author_name, 1, created_at FROM review_group, n WHERE id = ?1",
+            [group.id],
+        ).unwrap();
+        assert!(store.review_return_fits(&plan).unwrap_err().to_string().contains("limit"));
     }
 
     #[test]

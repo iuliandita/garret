@@ -3,7 +3,7 @@ import { createEditor, schema, countWordsIn, readableBody, plaintextLabels, type
 import { flushAnchorsFor, MAX_MAPPED_COMMENTS, type CommentAnchor } from "../../ui/src/comments";
 import { parseReviewBody } from "../../ui/src/review-fragments";
 import { createSession, type Session } from "../../ui/src/session";
-import { createFlushScheduler, type FlushEntry, type FlushAck, type FlushAttribution } from "../../ui/src/store/flush";
+import { createFlushScheduler, type FlushEntry, type FlushAck, type FlushAttribution, type FlushEdits } from "../../ui/src/store/flush";
 import { plaintext } from "../../ui/src/document-projections";
 import { mobileMessages } from "./messages";
 import { refusedDocumentId } from "../../ui/src/document-format";
@@ -30,7 +30,7 @@ export interface MobileWorkspaceOptions {
   // The native adapter captures the project generation. Never read a later
   // global project identity when a delayed save reaches this boundary.
   loadDoc(itemId: string): Promise<MobileDocument>;
-  flush(entries: FlushEntry[], attribution?: FlushAttribution[]): Promise<FlushAck[]>;
+  flush(entries: FlushEntry[], attribution?: FlushAttribution[], edits?: FlushEdits): Promise<FlushAck[]>;
   createScene?(title: string, currentSceneId: string): Promise<{ scenes: MobileScene[]; item_id: string }>;
   drafting?: MobileDrafting;
   textSize?: number;
@@ -169,7 +169,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     }
   };
   const flusher = createFlushScheduler({
-    invoke: (entries, attribution) => opts.flush(entries, attribution),
+    invoke: (entries, attribution, edits) => opts.flush(entries, attribution, edits),
     commentsOf: id => flushAnchorsFor(session.activeDocId(), id, editor.commentsCapped(), editor.commentAnchors()),
     wordCountOf: body => countWordsIn(schema.nodeFromJSON(JSON.parse(body))),
     localDay: opts.localDay,

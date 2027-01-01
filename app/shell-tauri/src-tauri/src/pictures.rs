@@ -56,6 +56,9 @@ pub const PICTURES_SUFFIX: &str = ".pictures";
 /// place that decides it and no second column free to disagree.
 pub const THUMB_SUFFIX: &str = ".thumb.png";
 
+/// The PNG keyword a thumbnail names its original under.
+const STAMP: &str = "garret-original";
+
 /// The longest side of a thumbnail, in pixels.
 pub const THUMB_MAX: u32 = 256;
 
@@ -501,11 +504,19 @@ fn box_scale(src: &Rgb, max: u32) -> Rgb {
 /// The thumbnail's bytes: PNG, whatever the original was, so the render path
 /// has one encoder and one MIME type.
 fn encode_png(img: &Rgb) -> Result<Vec<u8>, PictureError> {
+    encode_stamped(img, None)
+}
+
+fn encode_stamped(img: &Rgb, made_from: Option<&str>) -> Result<Vec<u8>, PictureError> {
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, img.width, img.height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
+        if let Some(stamp) = made_from {
+            encoder.add_text_chunk(STAMP.to_string(), stamp.to_string())
+                .map_err(|e| PictureError::Decode(e.to_string()))?;
+        }
         let mut writer = encoder
             .write_header()
             .map_err(|e| PictureError::Decode(e.to_string()))?;
@@ -743,7 +754,7 @@ pub fn attach(dir: &Path, source: &Path) -> Result<String, PictureError> {
     let format = sniff(&data).ok_or(PictureError::UnknownFormat)?;
     // DECODED BEFORE ANYTHING IS WRITTEN. A file this build cannot render must
     // not become a picture the panel then reports as unreadable forever.
-    let thumb = encode_png(&upright(box_scale(&decode(&data, format)?, THUMB_MAX), turn(&data, format))?)?;
+    let thumb = upright(box_scale(&decode(&data, format)?, THUMB_MAX), turn(&data, format))?;
 
     let name = format!("{}.{}", uuid::Uuid::now_v7(), format.extension());
     // The thumbnail's own name is derived, so `is_stored_name` has just accepted
@@ -762,7 +773,10 @@ pub fn attach(dir: &Path, source: &Path) -> Result<String, PictureError> {
             .map_err(|e| PictureError::Io(format!("{name}: {e}")))?;
     }
     // Publish the original first; a missing cache can always be regenerated.
-    if let Err(e) = directory.write_cache(&thumb_at, &thumb) {
+    let made_from = directory.open_regular(&name).ok().and_then(|original| stamp(&original));
+    let cached = encode_stamped(&thumb, made_from.as_deref())
+        .and_then(|thumb| directory.write_cache(&thumb_at, &thumb).map_err(|e| PictureError::Io(e.to_string())));
+    if let Err(e) = cached {
         eprintln!("pictures: could not cache {thumb_at}: {e}");
     }
     Ok(name)
@@ -824,25 +838,21 @@ fn link_existing_original(
     Ok(false)
 }
 
-/// Whether a thumbnail is at least as new as the original it was made from.
-/// A filesystem that keeps no times leaves the cache trusted.
-fn made_after(thumb: &std::fs::File, original: &std::fs::File) -> bool {
-    let changed = |file: &std::fs::File| file.metadata().ok()?.modified().ok();
-    let (Some(made), Some(of)) = (changed(thumb), changed(original)) else { return true };
-    // A file copied over the original can bring an old date with it. The inode
-    // still records when its content or name last changed.
-    #[cfg(unix)]
-    let of = {
-        use std::os::unix::fs::MetadataExt;
-        original.metadata().ok()
-            .and_then(|meta| {
-                let seconds = std::time::Duration::from_secs(u64::try_from(meta.ctime()).ok()?);
-                let nanos = std::time::Duration::from_nanos(u64::try_from(meta.ctime_nsec()).ok()?);
-                std::time::UNIX_EPOCH.checked_add(seconds)?.checked_add(nanos)
-            })
-            .map_or(of, |inode| of.max(inode))
-    };
-    made >= of
+/// Which original a thumbnail was made from, as its size and last change.
+fn stamp(original: &std::fs::File) -> Option<String> {
+    let meta = original.metadata().ok()?;
+    let changed = meta.modified().ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    Some(format!("{}-{changed}", meta.len()))
+}
+
+/// The stamp a cached thumbnail carries. One made before there were stamps has
+/// none, and is made again.
+fn stamp_of(thumb: &[u8]) -> Option<String> {
+    let reader = png::Decoder::new(std::io::Cursor::new(thumb)).read_info().ok()?;
+    let chunk = reader.info().uncompressed_latin1_text.iter().find(|chunk| chunk.keyword == STAMP)?;
+    Some(chunk.text.clone())
 }
 
 /// What to show for a member's picture: one of four states, and a thumbnail
@@ -882,17 +892,15 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
         Ok(file) => file,
         Err(error) => return tagged(read_state(error)),
     };
-    let cached = directory.open_regular(&thumb_at).and_then(|file| {
-        let fresh = made_after(&file, &original);
-        read_picture(file).map(|data| (data, fresh))
-    });
-    match cached {
-        Ok((cached, true)) => return PictureView {
+    // Not by comparing dates: a clock that was wrong, or a file copied with its
+    // old date, would let a thumbnail vouch for a picture it was not made from.
+    let made_from = stamp(&original);
+    match directory.read(&thumb_at) {
+        Ok(cached) if made_from.is_some() && stamp_of(&cached) == made_from => return PictureView {
             state: VIEW_PRESENT.to_string(),
             data_uri: Some(format!("data:{};base64,{}", Format::Png.mime(), base64(&cached))),
         },
-        // The original changed since, so this is a picture of something else.
-        Ok((_, false)) => {},
+        Ok(_) => {},
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
         Err(_) => return tagged(VIEW_UNREADABLE),
     }
@@ -900,7 +908,7 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
     // read, the same sniff, the same decode and the same encoder at a different
     // bound, and two copies of that sequence are two places a format can be
     // added to. It consumes the already checked original handle.
-    let thumb = match render_original(original, THUMB_MAX) {
+    let thumb = match render_original(original, THUMB_MAX, made_from.as_deref()) {
         Ok(bytes) => bytes,
         Err(state) => return tagged(state),
     };
@@ -1002,7 +1010,7 @@ pub fn dimensions(dir: &Path, stored: &str) -> Option<(u32, u32)> {
 /// broken states it is in.
 ///
 /// The file has already passed the directory and regular-file checks.
-fn render_original(file: std::fs::File, max: u32) -> Result<Vec<u8>, &'static str> {
+fn render_original(file: std::fs::File, max: u32, made_from: Option<&str>) -> Result<Vec<u8>, &'static str> {
     let data = read_picture(file).map_err(read_state)?;
     let Some(format) = sniff(&data) else {
         return Err(VIEW_UNREADABLE);
@@ -1011,7 +1019,7 @@ fn render_original(file: std::fs::File, max: u32) -> Result<Vec<u8>, &'static st
         return Err(VIEW_UNREADABLE);
     };
     upright(box_scale(&decoded, max), turn(&data, format))
-        .and_then(|image| encode_png(&image))
+        .and_then(|image| encode_stamped(&image, made_from))
         .map_err(|_| VIEW_UNREADABLE)
 }
 
@@ -1097,7 +1105,7 @@ pub fn full(dir: &Path, stored: Option<&str>) -> PictureView {
         return tagged(VIEW_UNREADABLE);
     }
     let rendered = PictureDir::open(dir).and_then(|directory| directory.open_regular(name))
-        .map_err(read_state).and_then(|file| render_original(file, FULL_MAX));
+        .map_err(read_state).and_then(|file| render_original(file, FULL_MAX, None));
     match rendered {
         Ok(bytes) => PictureView {
             state: VIEW_PRESENT.to_string(),
@@ -1758,17 +1766,20 @@ mod tests {
         let stored = attach(&dir, &write(root.path(), "photo.png", PNG)).unwrap();
         let before = view(&dir, Some(&stored)).data_uri.unwrap();
 
-        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
-        let change = |data: &[u8]| {
-            std::fs::write(dir.join(&stored), data).unwrap();
-            std::fs::OpenOptions::new().write(true).open(dir.join(&stored)).unwrap().set_modified(later).unwrap();
-        };
-        change(WIDE);
+        // A thumbnail dated well past its original vouches for nothing.
+        let thumb = dir.join(thumb_name(&stored).unwrap());
+        let ahead = || std::fs::OpenOptions::new().write(true).open(&thumb).unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(100)).unwrap();
+        ahead();
+        assert_eq!(view(&dir, Some(&stored)).data_uri.unwrap(), before);
+
+        std::fs::write(dir.join(&stored), WIDE).unwrap();
         let after = view(&dir, Some(&stored));
         assert_eq!(after.state, VIEW_PRESENT);
         assert_ne!(after.data_uri.unwrap(), before);
 
-        change(b"not a picture");
+        ahead();
+        std::fs::write(dir.join(&stored), b"not a picture").unwrap();
         assert_eq!(view(&dir, Some(&stored)).state, VIEW_UNREADABLE);
     }
 
@@ -2069,8 +2080,9 @@ mod tests {
         std::fs::write(&picked, &turned).unwrap();
         let stored = attach(dir.path(), &picked).unwrap();
         let expected = figure_preview(&turned, 6).unwrap();
-        assert_eq!(std::fs::read(dir.path().join(thumb_name(&stored).unwrap())).unwrap(), expected);
-        assert_eq!(render_original(std::fs::File::open(&picked).unwrap(), THUMB_MAX).unwrap(), expected);
+        let cached = std::fs::read(dir.path().join(thumb_name(&stored).unwrap())).unwrap();
+        assert_eq!(decode_png(&cached).unwrap(), decode_png(&expected).unwrap());
+        assert_eq!(render_original(std::fs::File::open(&picked).unwrap(), THUMB_MAX, None).unwrap(), expected);
         let bytes = figure_preview(WIDE, 6).unwrap();
         let decoded = decode(&bytes, Format::Png).unwrap();
         assert!(decoded.width.max(decoded.height) <= THUMB_MAX);

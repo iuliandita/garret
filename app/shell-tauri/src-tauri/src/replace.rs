@@ -58,9 +58,7 @@ pub fn replace_in_body(body: &str, query: &str, replacement: &str) -> Option<Bod
     for field in fields.iter().filter(|field| field.field == "prose") {
         let (folded, _) = find::fold_with_offsets(&field.text);
         total += find::count_matches(&folded, query);
-        for (from, to) in matches_in(&field.text, query) {
-            reported.insert(field.position(from, false), field.position(to, true));
-        }
+        reported.extend(field.places(&matches_in(&field.text, query)));
     }
 
     let mut tally = Tally::default();

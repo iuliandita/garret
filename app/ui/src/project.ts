@@ -1007,8 +1007,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // when the page's ordering is wrong: two projects seeded from the same
     // generator share item ids, so a stale flush would otherwise land on a
     // real row in the wrong manuscript with no error anywhere.
-    invoke: async (entries, sources) => {
-      const acks = (await invoke("doc_flush", { entries, sources, generation: deps.generation })) as {
+    invoke: async (entries, sources, edits) => {
+      const acks = (await invoke("doc_flush", { entries, sources, edits, generation: deps.generation })) as {
         item_id: string;
         rev: number;
       }[];
@@ -1137,7 +1137,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           canEdit: () => !historyOperationInFlight && !historyReconcileFailed && !projectDestroyed && !projectLeaving &&
             !sourceCommandInFlight && !undoInFlight && !reviewDecisionInFlight && !reviewOpenInFlight && !reviewTransportInFlight,
           openScene: (sceneId) => {
-            void openDocument?.(sceneId).catch((err: unknown) => {
+            void jumpTo(sceneId).catch((err: unknown) => {
               raiseNotice(t("project.error.open-document", { error: String(err) }));
             });
           },
@@ -1200,7 +1200,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           return anchor !== undefined && (anchor.from !== row.anchor_from || anchor.to !== row.anchor_to);
         });
         if (moved && persistMode === "write") {
-          session.noteChange({ source: "typing", beforeWords: editor.wordCount() });
+          session.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
         }
       } catch (err: unknown) {
         if (!projectDestroyed) raiseNotice(t("comments.error.read", { error: String(err) }));
@@ -1472,6 +1472,27 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     else navigator.selectById(id);
   }
 
+  /** Open a document from outside the tree. The row it selects goes back to the
+   *  open document when the jump is refused, cancelled or overtaken, so the next
+   *  Delete acts on what the writer is looking at. A row the writer picked in
+   *  the meantime is theirs and stays. */
+  let jumpedTo: string | null = null;
+  async function jumpTo(id: string): Promise<void> {
+    showInOutline(id);
+    jumpedTo = id;
+    try {
+      await openDocument?.(id);
+    } finally {
+      const open = session?.activeDocId();
+      const selected = navigator.rows()[navigator.activeIndex()]?.id;
+      if (!projectDestroyed && open !== undefined && selected === jumpedTo && selected !== open &&
+        isOpenableType(typeOf(id) ?? "")) {
+        showInOutline(open);
+        jumpedTo = open;
+      }
+    }
+  }
+
   function showManuscript(): void {
     continuousChapter?.exit();
     outlineViewTransitions?.returnToEditor();
@@ -1483,7 +1504,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     readSynopses: async (ids) => invoke === undefined ? [] : await invoke("synopsis_batch", { ids }) as { item_id: string; body: string }[],
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
     onSelect: (id) => navigator.revealAndSelectById?.(id),
-    onOpen: (id) => { navigator.revealAndSelectById?.(id); showManuscript(); void openDocument?.(id); },
+    onOpen: (id) => { showManuscript(); void jumpTo(id); },
     onMove: (id, direction, count) => moveItem?.(id, direction, count),
     onUndo: () => undoItem?.(),
     onRedo: () => redoItem?.(),
@@ -1509,7 +1530,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     heading: sceneHeading, editor: pmElement, items: latestItems,
     activeId: () => session?.activeDocId() ?? "",
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-    activate: async (id) => { showInOutline(id); await openDocument?.(id); },
+    activate: jumpTo,
     onReturn: showManuscript,
     onError: (error) => raiseNotice(t("continuous.error", { error: String(error) })),
   });
@@ -1790,7 +1811,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // it lands in the undo history that is already there and the flush
       // scheduler persists it by the same path as typing. The scope is the open
       // scene and nothing wider -- see replace.ts.
-      sceneVisible: () => (outlineView?.mode() ?? "manuscript") === "manuscript",
+      // Nor is the scene on screen the one a result was just chosen in, until
+      // that scene has opened.
+      sceneVisible: () => inflightOpens === 0 && (outlineView?.mode() ?? "manuscript") === "manuscript",
       replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
         ? editor.replaceAll(query, replacement)
@@ -1850,12 +1873,17 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // order in session.switchTo, the undo scope, the word-count refresh --
       // stays true and is not restated here.
       openItem: (itemId, query, locator) => {
-        showInOutline(itemId);
-        void openDocument?.(itemId)
+        void jumpTo(itemId)
           .then(() => {
-            // A refused or cancelled open leaves the previous scene in place,
-            // and the words searched for are not about that one.
-            if (projectDestroyed || session?.activeDocId() !== itemId || timelineMount !== null) return;
+            if (projectDestroyed || timelineMount !== null) return;
+            // A refused or cancelled open leaves the previous scene in place.
+            // An earlier match still selected there is not the one chosen, and
+            // the next Replace would change it.
+            if (session?.activeDocId() !== itemId) {
+              const { from } = editor.selection();
+              editor.restoreSelection(from, from);
+              return;
+            }
             // AFTER the open resolves, so the document being searched is the
             // one now in the editor. A reveal fired alongside the open would
             // race it and, on the losing side, select a word in the scene the
@@ -1900,7 +1928,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // the page filters itself.
       items: () => liveItemsIn(outline?.items() ?? latestItems),
       openItem: (itemId) => {
-        void openDocument?.(itemId).catch((err: unknown) => {
+        void jumpTo(itemId).catch((err: unknown) => {
           raiseNotice(t("project.error.open-document", { error: String(err) }));
         });
       },
@@ -1957,8 +1985,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // selection-driven command - Delete, a create, Alt+Arrow - acts on the row
     // the keyboard is on, so a jump that moved the open document and not the
     // selection would leave them pointing at the scene the writer left.
-    showInOutline(target);
-    void openDocument?.(target).catch((err: unknown) => {
+    void jumpTo(target).catch((err: unknown) => {
       raiseNotice(t("project.error.open-document", { error: String(err) }));
     });
   }
@@ -3013,7 +3040,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       drain: () => flusher.drain(),
       failed: () => flusher.failed() || persistError !== null || projectDestroyed,
       load: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-      openSource: (id) => { showManuscript(); navigator.revealAndSelectById?.(id); void openDocument?.(id); },
+      openSource: (id) => { showManuscript(); void jumpTo(id); },
       onDismiss: () => {
         if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
         else if (timelineMount !== null) timelineMount.focus();
