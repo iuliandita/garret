@@ -503,6 +503,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let outlinePicks = 0;
   /** Opens the writer asked for, not the one that follows a create. */
   let writerOpens = 0;
+  /** Places asked for from outside the tree, counted before any wait. */
+  let jumps = 0;
   /** The Back or Forward now loading. The trail moves when it lands. */
   let historyStep: { id: string; direction: "back" | "forward" } | null = null;
   /** A saved-word pause, resume or reset is settling saves and updating the
@@ -737,13 +739,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Notes whose read was given up because the page was held are read again
    *  once it is free. Nothing else may come along to ask. */
   let rereadTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The text a new note moved in while the page was held, by its epoch. Its
+   *  place is saved once nothing can be replacing that text. */
+  let movedNote: number | null = null;
+  const saveMovedNote = (): void => {
+    if (movedNote === null) return;
+    const owed = movedNote === proseEpoch && session?.activeDocId() === proseId;
+    movedNote = null;
+    if (owed) session?.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
+  };
   const rereadWhenFree = (): void => {
     if (rereadTimer !== null) return;
     rereadTimer = setTimeout(() => {
       rereadTimer = null;
       if (projectDestroyed) return;
-      if (pageHeld()) rereadWhenFree();
-      else if (session?.activeDocId() === proseId && editor.commentsUnread() !== null) void loadComments(proseId, true);
+      if (pageHeld()) { rereadWhenFree(); return; }
+      saveMovedNote();
+      if (session?.activeDocId() === proseId && editor.commentsUnread() !== null) void loadComments(proseId, true);
     }, REREAD_MS);
   };
   // A fixed body control, deliberately outside the fading chrome. It receives
@@ -1458,6 +1470,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (isOpenableType(typeOf(itemId) ?? "")) outlineViewTransitions?.cancel();
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return;
       if (undoInFlight || sourceCommandInFlight || historyOperationInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || projectLeaving) return;
+      saveMovedNote();
       if (timelineMount?.commit() === false) return;
       if (outlineView?.mode() !== "manuscript" && isOpenableType(latestItems.find((item) => item.id === itemId)?.type ?? "")) {
         showManuscript();
@@ -1735,10 +1748,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  Alt+Arrow always act on what the writer is looking at. A row the writer
    *  picked in the meantime is theirs and stays. */
   async function jumpTo(id: string): Promise<boolean> {
+    const turn = ++jumps;
     const asked = outlinePicks + writerOpens;
     const from = document.activeElement;
     // Picking something else while the outline was read again is the newer wish.
-    if (outline?.behind() === true && (!await caughtUp() || asked !== outlinePicks + writerOpens)) return false;
+    if (outline?.behind() === true && (!await caughtUp() || turn !== jumps || asked !== outlinePicks + writerOpens)) return false;
     if (!stillLive(id)) return false;
     if (!isOpenableType(typeOf(id) ?? "")) {
       showInOutline(id);
@@ -2606,13 +2620,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // While the page is held its text may be about to be replaced: nothing
       // is saved or read, and `blocked` says so.
       drain: async () => {
-        if (pageHeld()) return;
+        // Behind a timeline the editor holds another document's notes.
+        const free = (): boolean => !pageHeld() && theSession.activeDocId() === proseId;
+        if (!free()) return;
         await theFlusher.drain();
-        if (editor.commentsUnread() === null) return;
+        if (editor.commentsUnread() === null || !free()) return;
         await loadComments(theSession.activeDocId(), true);
-        await theFlusher.drain();
+        if (free()) await theFlusher.drain();
       },
-      blocked: () => pageHeld() ? t("comments.error.busy") : theFlusher.failed() || persistError !== null ? t("comments.error.unsaved")
+      blocked: () => pageHeld() ? t("comments.error.busy") : theSession.activeDocId() !== proseId ? t("comments.target-gone") : theFlusher.failed() || persistError !== null ? t("comments.error.unsaved")
         : editor.commentsUnread() !== null ? t("comments.error.unread") : null,
       activeDocId: () => theSession.activeDocId(),
       // Read again when the text was replaced meanwhile: the answer may be from
@@ -2646,13 +2662,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       selectionRange: () => editor.selection(),
       track: (from, to) => editor.trackRange(from, to),
       adopt: (id, sent, now) => {
-        // The list read after this brings the note in.
-        if (pageHeld()) return;
         supersedeCommentRead();
         editor.setCommentAnchors([...editor.commentAnchors(), { id, ...now, resolved: false }]);
         // The store has the note where it was sent. Positions travel with the
         // scene, so a note that has moved since makes the scene owe a save.
         if (sent.from !== now.from || sent.to !== now.to) {
+          // A restore would refuse, or be refused by, a save made now. Leaving
+          // replaces nothing, and is the last chance to save it.
+          if (pageHeld() && !projectLeaving) {
+            movedNote = proseEpoch;
+            rereadWhenFree();
+            return;
+          }
           theSession.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
         }
       },
@@ -2849,10 +2870,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // A panel naming an item opens it through openDocument, which refuses while
   // an unsaved atom draft is unconfirmed or another operation holds the page.
   const openFromPanel = (itemId: string, from: Element | null = document.activeElement): void => {
+    const turn = ++jumps;
     if (outline?.behind() === true) {
       const asked = outlinePicks + writerOpens;
       void caughtUp().then((known) => {
-        if (known && !projectDestroyed && asked === outlinePicks + writerOpens) openFromPanel(itemId, from);
+        if (known && !projectDestroyed && turn === jumps && asked === outlinePicks + writerOpens) openFromPanel(itemId, from);
       });
       return;
     }
@@ -3669,11 +3691,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
       timelineMount?.commit();
+      saveMovedNote();
       projectLeaving = true;
       editor.setEditable(false);
       setPanelsInert(true);
       try {
         if (designPanel?.saving()) await designPanel.settled();
+        if (synopsisPanel?.saving()) await synopsisPanel.settled();
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(
           t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),

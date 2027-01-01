@@ -171,6 +171,25 @@ describe("typing that was not saved", () => {
     expect([mode(), field().value]).toEqual(["edit", "old"]);
   });
 
+  for (const again of [false, true]) {
+    test(`an earlier save does not end a newer draft of the same text${again ? " whose own save fails" : ""}`, async () => {
+      const r = rig(); holdWrite(r); Object.defineProperty(r.fail, "write", { get: () => r.writes.length > 2 });
+      await r.panel.open("i1", "One");
+      field().value = "before"; save().click(); field().value = "after"; save().click(); field().value = "before";
+      if (again) save().click();
+      r.panel.close(); r.releaseWrite!(); await r.panel.settled();
+      expect([r.writes.length, r.stored.get("i1"), r.panel.unsavedItem()]).toEqual([again ? 3 : 2, "after", "i1"]);
+      await r.panel.open("i1", "One"); expect(field().value).toBe("before");
+    });
+  }
+
+  test("a save still waiting when the book closes is not sent", async () => {
+    const r = rig(); holdWrite(r);
+    await r.panel.open("i1", "One"); field().value = "one"; save().click(); field().value = "two"; save().click();
+    r.panel.destroy(); r.releaseWrite!(); await r.panel.settled();
+    expect(r.writes.map((write) => write.body)).toEqual(["one"]);
+  });
+
   for (const failed of [false, true]) {
     test(`a save that ${failed ? "fails" : "lands"} after the panel closed ${failed ? "keeps" : "ends"} the draft`, async () => {
       const r = rig(); holdWrite(r); r.fail.write = failed;

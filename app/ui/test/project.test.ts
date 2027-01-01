@@ -944,6 +944,54 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
+  test("a comment whose save a restore overtakes leaves the restored text alone", async () => {
+    shell(); const r = noted(); const save = gate(); const restore = gate(); let hold = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_flush" && hold) { hold = false; const done = await r.invoke(cmd, args); await save.wait; return done; }
+      if (cmd === "doc_restore") {
+        const now = r.docs["scene-0"] = { body: body("restored"), rev: r.docs["scene-0"]!.rev + 1 }; await restore.wait; return { ...now };
+      }
+      if (cmd === "doc_version_body") return body("restored");
+      return r.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); mounted.editor.selectRange(1, 6); mounted.menuActions.addComment(); await settle(); type("#comments-compose", "second");
+      mounted.menuActions.openHistory(); await settle(); await settle(); const button = one(".history-restore");
+      typeAt(mounted, 1, "Z"); hold = true; one("#comments-add").click(); await settle(); button.click(); await settle();
+      r.ctl.fail = false; save.open(); await settle(); await settle(); restore.open(); await settle(); await settle(); await settle();
+      typeAt(mounted, 1, "N"); await mounted.session!.flushPending();
+      expect([r.ctl.conflicts, r.docs["scene-0"]!.body]).toEqual([0, body("Nrestored")]);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  for (const held of ["a leave the writer takes back", "a snapshot"] as const) {
+    test(`a comment added during ${held} keeps the place its words moved to`, async () => {
+      shell(); const r = noted(); r.ctl.fail = false; const create = gate(); const snapshot = gate();
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+        if (cmd === "comment_create") { const made = await r.invoke(cmd, args); await create.wait; return made; }
+        if (cmd === "snapshot_create") { await snapshot.wait; return { id: 1 }; }
+        return r.invoke(cmd, args);
+      } }));
+      try {
+        await settle(); mounted.editor.selectRange(7, 11); mounted.menuActions.addComment(); await settle();
+        type("#comments-compose", "second"); one("#comments-add").click(); await settle();
+        typeAt(mounted, 1, "ZZ"); await mounted.session!.flushPending();
+        if (held === "a snapshot") {
+          mounted.menuActions.openHistory(); await settle(); await settle(); one("#snapshot-take").click(); await settle(); await settle();
+          expect(mounted.reviewPending()).toBe(true);
+          create.open(); await settle(); await settle(); snapshot.open(); await settle(); await settle();
+          await new Promise((done) => setTimeout(done, 350));
+        } else {
+          mounted.menuActions.openSynopsis(); await settle(); type("#synopsis-field", "draft");
+          const staying = mounted.prepareToLeave(); await settle(); create.open(); await settle(); await settle();
+          document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[0]!.click(); expect(await staying).toBe(false);
+        }
+        await mounted.session!.flushPending(); await settle();
+        expect([r.places(), r.ctl.conflicts]).toEqual([[[3, 8], [9, 13]], 0]);
+      } finally { mounted.destroy(); clearBanners(); }
+    });
+  }
+
   test("the comments panel does not put back places from before a restore", async () => {
     shell(); const r = noted(); r.ctl.fail = false; const older = gate(); const newer = gate();
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
@@ -1011,6 +1059,46 @@ describe("captured review integration", () => {
       await openScene(mounted, "timeline-0"); r.ctl.fail = false; mounted.menuActions.openComments(); await settle();
       await openScene(mounted, "scene-0"); await mounted.session!.flushPending(); await settle();
       expect(r.places()).toEqual([[3, 8]]);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("a comment draft sent over a timeline leaves the scene behind it alone", async () => {
+    shell(); const r = noted(bible); const mounted = await mountProject(deps({ invoke: r.invoke }));
+    try {
+      await settle(); mounted.editor.selectRange(1, 6); mounted.menuActions.addComment(); await settle(); type("#comments-compose", "second");
+      typeAt(mounted, 1, "ZZ"); await mounted.session!.flushPending(); await settle();
+      await openScene(mounted, "timeline-0"); r.ctl.fail = false; one("#comments-add").click(); await settle(); await settle();
+      expect(notice()).toContain("no longer in the open scene");
+      await openScene(mounted, "scene-0"); await mounted.session!.flushPending(); await settle();
+      expect(r.places()).toEqual([[3, 8]]);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("leaving waits for a synopsis save and does not call it unsaved", async () => {
+    shell(); const h = host(); const held = gate(); const sent: unknown[] = [];
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "synopsis_set") { await held.wait; sent.push(args); return null; }
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.menuActions.openSynopsis(); await settle(); type("#synopsis-field", "one"); one("#synopsis-save").click();
+      type("#synopsis-field", "two"); one("#synopsis-save").click();
+      const leaving = mounted.prepareToLeave(); await settle(); held.open();
+      expect(await leaving).toBe(true); expect(sent).toHaveLength(2);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("the later of two places asked for during a slow outline read opens", async () => {
+    shell(); const h = host({ walks: [withNew(), withNew()] }); const held = gate(); let wait = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "project_items" && wait) await held.wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.navigator.selectById("part-0"); wait = true; mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      await quickOpen(mounted, "Departure"); await quickOpen(mounted, "New");
+      held.open(); await settle(); await settle(); await settle();
+      expect([mounted.session!.activeDocId(), selected(mounted)]).toEqual(["scene-2", "scene-2"]);
     } finally { mounted.destroy(); clearBanners(); }
   });
 

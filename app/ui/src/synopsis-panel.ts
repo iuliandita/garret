@@ -67,6 +67,9 @@ export interface SynopsisPanel {
   isOpen(): boolean;
   /** A row with typing the store has not taken, or null. */
   unsavedItem(): string | null;
+  saving(): boolean;
+  /** Resolves once no save is on its way, however each one ended. */
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -312,16 +315,17 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     const mine = generation;
     const before = (stored ?? "").trim();
     const prior = saving.get(row.id);
-    const write = prior === undefined
-      ? deps.write(row.id, body)
-      : prior.then(() => deps.write(row.id, body), () => deps.write(row.id, body));
+    // One still waiting when the book closes must not reach the next book.
+    const send = (): Promise<unknown> => destroyed ? Promise.reject(new Error("closed")) : deps.write(row.id, body);
+    const write = prior === undefined ? send() : prior.then(send, send);
     saving.set(row.id, write);
-    const over = (): void => { if (saving.get(row.id) === write) saving.delete(row.id); };
+    // Only the newest save of a row may end its draft: one still waiting can
+    // put other text in the store.
+    const over = (): boolean => saving.get(row.id) === write && saving.delete(row.id);
     void write
       .then(() => {
-        over();
         acked.set(row.id, trimmed);
-        if (drafts.get(row.id) === body) drafts.delete(row.id);
+        if (over() && drafts.get(row.id) === body) drafts.delete(row.id);
         if (destroyed) return;
         if (mine !== generation) {
           // Closed and opened again on the same row: what it shows is saved now.
@@ -370,10 +374,9 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         editButton.focus();
       })
       .catch((err: unknown) => {
-        over();
         // Typed back to what is still stored, which an earlier save may have
         // changed since this one was asked for.
-        if (drafts.get(row.id)?.trim() === (acked.get(row.id) ?? before)) drafts.delete(row.id);
+        if (over() && drafts.get(row.id)?.trim() === (acked.get(row.id) ?? before)) drafts.delete(row.id);
         if (destroyed || mine !== generation) return;
         // LEFT OPEN, with the text still in the field. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are
@@ -528,6 +531,10 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
       return !panel.hidden;
     },
     unsavedItem: () => editing !== null && unsaved() ? editing.id : drafts.keys().next().value ?? null,
+    saving: () => saving.size > 0,
+    async settled(): Promise<void> {
+      while (saving.size > 0) await Promise.allSettled(saving.values());
+    },
     destroy(): void {
       if (destroyed) return;
       destroyed = true;
