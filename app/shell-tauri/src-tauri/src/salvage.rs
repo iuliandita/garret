@@ -3426,32 +3426,52 @@ fn schema_evidence(conn: &rusqlite::Connection) -> i64 {
     .unwrap_or(0)
 }
 
-/// A timeline is stored as its own kind of document and never as prose. The page
-/// owns the details of its shape; this asks for the parts it cannot open without.
-/// A version this build does not know is kept and is not damage.
+/// A timeline is stored as its own kind of document and never as prose. These are
+/// the rules `parseTimeline` opens one by, so what passes here opens: a field that
+/// may be null still has to be there. A newer version is kept and is not damage.
 fn reads_as_timeline(body: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+    use serde_json::Value;
+    let Ok(value) = serde_json::from_str::<Value>(body) else {
         return false;
     };
-    if value["kind"] != store::TIMELINE_TYPE {
+    // JSON has one kind of number: 3 and 3.0 are both whole.
+    let whole = |v: &Value| v.as_f64().is_some_and(|n| n.fract() == 0.0);
+    let every = |v: &Value, ok: &dyn Fn(&Value) -> bool| v.as_array().is_some_and(|rows| rows.iter().all(ok));
+    let text = |v: &Value, fields: &[&str]| fields.iter().all(|field| v[*field].is_string());
+    let count = |v: &Value, fields: &[&str]| fields.iter().all(|field| whole(&v[*field]));
+    let or_null = |v: &Value, field: &str, ok: &dyn Fn(&Value) -> bool| v.get(field).is_some_and(|v| v.is_null() || ok(v));
+    if value["kind"] != store::TIMELINE_TYPE || !whole(&value["version"]) {
         return false;
     }
-    let objects = |list: &serde_json::Value, text: &[&str]| {
-        list.as_array().is_some_and(|rows| {
-            rows.iter().all(|row| text.iter().all(|field| row[*field].is_string()))
+    let version = value["version"].as_f64().unwrap_or_default();
+    if version != 1.0 {
+        return version > 1.0;
+    }
+    let scale = &value["scale"];
+    text(scale, &["unit", "zero"])
+        && or_null(scale, "calendar", &|v| {
+            text(v, &["yearLabel"])
+                && count(v, &["epochYear"])
+                && every(&v["months"], &|month| text(month, &["name", "season"]) && count(month, &["days"]))
         })
-    };
-    match value["version"].as_i64() {
-        Some(1) => {
-            value["scale"]["unit"].is_string()
-                && value["scale"]["zero"].is_string()
-                && value["scale"]["eras"].is_array()
-                && objects(&value["tracks"], &["id", "name"])
-                && objects(&value["branches"], &["id", "name"])
-                && objects(&value["events"], &["id", "title"])
-        }
-        version => version > Some(1),
-    }
+        && every(&scale["eras"], &|era| text(era, &["id", "name"]) && count(era, &["from", "to", "tint"]))
+        && every(&value["tracks"], &|track| {
+            text(track, &["id", "name"])
+                && count(track, &["colour"])
+                && (track["kind"] == "thread" || (track["kind"] == "cast" && text(track, &["memberId"])))
+        })
+        && every(&value["branches"], &|branch| {
+            text(branch, &["id", "name", "forkTrack"]) && count(branch, &["forkAt"]) && branch["writing"].is_boolean()
+        })
+        && every(&value["events"], &|event| {
+            text(event, &["id", "title", "note"])
+                && count(event, &["at"])
+                && or_null(event, "until", &whole)
+                && or_null(event, "branch", &Value::is_string)
+                && or_null(event, "scene", &Value::is_string)
+                && every(&event["tracks"], &Value::is_string)
+                && every(&event["cast"], &Value::is_string)
+        })
 }
 
 /// Every version whose blob is not stored: one `Loss` each.
@@ -3642,6 +3662,37 @@ pub(crate) mod tests {
     /// pragma is per connection and OFF by default in SQLite itself, so any
     /// other tool that ever touched this file could have left exactly these
     /// rows, which is the whole reason salvage checks rather than trusts.
+    #[test]
+    fn a_timeline_reads_by_the_rules_the_page_opens_one_with() {
+        let good = r#"{"kind":"timeline","version":1,"scale":{"unit":"day","zero":"Start",
+            "calendar":{"months":[{"name":"Thaw","days":30,"season":"spring"}],"yearLabel":"Year","epochYear":1},
+            "eras":[{"id":"e1","name":"Before","from":-5,"to":0,"tint":1}]},
+            "tracks":[{"id":"t1","name":"Main","kind":"thread","colour":1},{"id":"t2","name":"Ilse","kind":"cast","colour":2,"memberId":"m"}],
+            "branches":[{"id":"b1","name":"If","forkAt":2,"forkTrack":"t1","writing":false}],
+            "events":[{"id":"v1","title":"Storm","at":3.0,"until":null,"tracks":["t1"],"branch":null,"scene":null,"cast":["m"],"note":""}]}"#;
+        assert!(reads_as_timeline(good));
+        assert!(reads_as_timeline(r#"{"kind":"timeline","version":2}"#));
+        for (from, to) in [
+            ("\"version\":1", "\"version\":0"),
+            ("\"days\":30", "\"days\":1.5"),
+            ("\"epochYear\":1", "\"epochYear\":null"),
+            ("\"calendar\"", "\"lost\""),
+            ("\"tint\":1", "\"tint\":\"1\""),
+            (",\"memberId\":\"m\"", ""),
+            ("\"kind\":\"thread\"", "\"kind\":\"other\""),
+            ("\"writing\":false", "\"writing\":0"),
+            ("\"until\":null,", ""),
+            ("\"branch\":null", "\"branch\":4"),
+            ("\"scene\":null,", ""),
+            ("\"cast\":[\"m\"]", "\"cast\":[1]"),
+            (",\"note\":\"\"", ""),
+        ] {
+            let bad = good.replacen(from, to, 1);
+            assert_ne!(bad, good, "{from}");
+            assert!(!reads_as_timeline(&bad), "{from} as {to}");
+        }
+    }
+
     fn damage(db: &Path, sql: &str) {
         let conn = rusqlite::Connection::open(db).unwrap();
         conn.pragma_update(None, "foreign_keys", "OFF").unwrap();
