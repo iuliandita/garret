@@ -1,5 +1,6 @@
 import { closeHistory } from "prosemirror-history";
 import { NodeSelection, TextSelection, type Transaction, type EditorState } from "prosemirror-state";
+import type { Node as PmNode } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 import { MAX_ATTRIBUTE_BYTES, validDocumentShape } from "./document-format";
 import { createPanelShell } from "./panel-shell";
@@ -137,6 +138,25 @@ export function createDocumentAuthoring(view: EditorView, options: {
     view.dispatch(closeHistory(view.state.tr).setMeta("addToHistory", false));
     return true;
   }
+  /** Put a block where the selection ended: an insertion never replaces what it
+   *  was made beside. Between blocks it goes in as it is, inside a paragraph it
+   *  splits the text. Answers where the block ends. */
+  function insertBlock(tr: Transaction, pos: number, block: PmNode): number {
+    if (!tr.doc.resolve(pos).parent.isTextblock) {
+      tr.insert(pos, block);
+      return pos + block.nodeSize;
+    }
+    tr.setSelection(TextSelection.create(tr.doc, pos)).replaceSelectionWith(block, false);
+    let end = -1;
+    tr.doc.descendants((node, pos) => { if (node === block) end = pos + node.nodeSize; });
+    return end;
+  }
+  /** The caret goes on past the block, into a paragraph made for it when the
+   *  block is the last one. */
+  function caretAfter(tr: Transaction, end: number): void {
+    appendTrailingTextblock(tr);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(end), 1));
+  }
   async function commit(): Promise<void> {
     const captured = target;
     if (!captured || busy || !options.canEdit() || (captured.kind === "figure" && !details)) return;
@@ -156,16 +176,11 @@ export function createDocumentAuthoring(view: EditorView, options: {
     } else {
       if (captured.kind === "endnote") tr.insert(captured.pos, view.state.schema.nodes.endnote.create(attrs));
       else {
-        tr.setSelection(TextSelection.near(tr.doc.resolve(captured.pos)));
-        tr.replaceSelectionWith(view.state.schema.nodes.figure.create(attrs));
-        let inserted = -1;
-        tr.doc.descendants((node, pos) => { if (node.type.name === "figure" && node.attrs.id === captured.id) inserted = pos; });
-        if (inserted < 0) { error.textContent = t("figure.failed"); return; }
-        captured.pos = inserted;
-        // The caret goes on past the figure, into a paragraph made for it when
-        // the figure is the last block.
-        appendTrailingTextblock(tr);
-        tr.setSelection(TextSelection.near(tr.doc.resolve(inserted + tr.doc.nodeAt(inserted)!.nodeSize), 1));
+        const figure = view.state.schema.nodes.figure.create(attrs);
+        const end = insertBlock(tr, captured.pos, figure);
+        if (end < 0) { error.textContent = t("figure.failed"); return; }
+        captured.pos = end - figure.nodeSize;
+        caretAfter(tr, end);
       }
     }
     if (tr.docChanged && !isolated(tr)) { showSaveError(); return; }
@@ -191,7 +206,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
       const at = pos ?? view.state.selection.from;
       const node = pos !== undefined || view.state.selection instanceof NodeSelection ? view.state.doc.nodeAt(at) : null;
       const editing = node?.type.name === "figure";
-      const captured = { kind: "figure" as const, pos: at, id: editing ? node.attrs.id as string : crypto.randomUUID(),
+      const captured = { kind: "figure" as const, pos: editing ? at : view.state.selection.to, id: editing ? node.attrs.id as string : crypto.randomUUID(),
         assetId: editing ? node.attrs.asset_id as string : undefined, inserted: editing, doc: view.state.doc, before: view.state };
       target = captured;
       properties.hidden = false; label.hidden = field.hidden = hint.hidden = true;
@@ -257,19 +272,9 @@ export function createDocumentAuthoring(view: EditorView, options: {
       // AFTER the selection, never instead of it: the command says "insert", and
       // a selected passage can hold endnotes nothing else would delete.
       const tr = view.state.tr;
-      const selected = tr.selection;
-      const mark = view.state.schema.nodes.scene_break.create();
-      let end: number;
-      if (selected instanceof NodeSelection && selected.node.isBlock) {
-        tr.insert(selected.to, mark);
-        end = selected.to + 1;
-      } else {
-        if (!selected.empty) tr.setSelection(TextSelection.near(tr.doc.resolve(selected.to), -1));
-        tr.replaceSelectionWith(mark);
-        end = tr.selection.to;
-      }
-      if (end >= tr.doc.content.size) tr.insert(end, view.state.schema.nodes.paragraph.create());
-      tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(end + 1, tr.doc.content.size))));
+      const end = insertBlock(tr, tr.selection.to, view.state.schema.nodes.scene_break.create());
+      if (end < 0) return;
+      caretAfter(tr, end);
       isolated(tr);
       view.focus();
     },

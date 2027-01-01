@@ -199,6 +199,8 @@ export interface OutlineView {
   mode(): OutlineViewMode;
   setItems(items: readonly ProjectItem[]): void;
   setCounts(counts: ReadonlyMap<string, number>): void;
+  /** Saved text changed outside the editor: read-through shows it again. */
+  sourceChanged(): void;
   selectById(id: string | null): void;
   /** Select an item and put the keyboard on it, or on the heading of a view
    *  that does not show it. */
@@ -739,8 +741,30 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     try { if (grip.hasPointerCapture(pointerId)) grip.releasePointerCapture(pointerId); } catch { /* already released with the element */ }
   }
 
-  function paintReading(): void {
+  let readingRows: { id: string; revision: HTMLElement; content: HTMLElement }[] = [];
+  let rereadQueued = false;
+
+  /** Fill the page's documents where they stand, so a reread moves neither the
+   *  reader's place nor the focus. */
+  function readRows(): void {
     const generation = ++readGeneration;
+    for (const { id, revision, content } of readingRows) {
+      void deps.readDocument!(id).then((loaded) => {
+        if (generation !== readGeneration || element.hidden) return;
+        const fragment = savedProse(loaded.body, content.ownerDocument);
+        revision.textContent = t("reference.revision", { revision: formatNumber(loaded.rev) });
+        if (fragment === null) content.textContent = t("reference.unsupported");
+        else content.replaceChildren(fragment);
+      }).catch(() => {
+        if (generation === readGeneration && !element.hidden) {
+          revision.textContent = t("reading.unavailable");
+          content.textContent = t("reading.unavailable");
+        }
+      });
+    }
+  }
+
+  function paintReading(): void {
     const focusAction = element.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action : undefined;
     const focusItemId = element.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.itemId : undefined;
     const projection = readingPage(items, page);
@@ -763,6 +787,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     }
     const surface = document.createElement("div");
     surface.className = "reading-documents";
+    readingRows = [];
     for (const row of projection.rows) {
       const article = document.createElement("article");
       article.className = "reading-document";
@@ -779,21 +804,13 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       article.append(label, revision, open, content);
       surface.append(article);
       if (deps.readDocument === undefined) { revision.textContent = t("reading.unavailable"); content.textContent = t("reading.unavailable"); continue; }
-      void deps.readDocument(row.item.id).then((loaded) => {
-        if (generation !== readGeneration || element.hidden) return;
-        const fragment = savedProse(loaded.body, content.ownerDocument);
-        revision.textContent = t("reference.revision", { revision: formatNumber(loaded.rev) });
-        if (fragment === null) content.textContent = t("reference.unsupported");
-        else content.replaceChildren(fragment);
-      }).catch(() => {
-        if (generation === readGeneration && !element.hidden) {
-          revision.textContent = t("reading.unavailable");
-          content.textContent = t("reading.unavailable");
-        }
-      });
+      readingRows.push({ id: row.item.id, revision, content });
     }
     if (projection.total === 0) surface.textContent = t("outline-view.empty");
+    readRows();
+    const onHeading = element.contains(document.activeElement) && document.activeElement?.tagName === "H1";
     element.replaceChildren(heading, scope, nav, surface);
+    if (onHeading) { heading.tabIndex = -1; heading.focus(); }
     if (focusAction !== undefined) {
       const same = [...element.querySelectorAll<HTMLButtonElement>("button[data-action]")]
         .find((control) => control.dataset.action === focusAction && control.dataset.itemId === focusItemId && !control.disabled);
@@ -819,6 +836,14 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     mode: () => currentMode,
     setItems(next) { items = next; synopsisCache.clear(); synopsisFailures.clear(); if (currentMode !== "reading") { const index = manuscriptItemsIn(items).findIndex((item) => item.id === selectedId); if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1; } paint(); },
     setCounts(next) { counts = next; if (currentMode !== "reading") paint(); },
+    sourceChanged() {
+      // Several documents taken at once are one reread.
+      if (rereadQueued) return;
+      rereadQueued = true;
+      const shown = readGeneration;
+      // A page painted since then was read after the change.
+      queueMicrotask(() => { rereadQueued = false; if (currentMode === "reading" && shown === readGeneration) readRows(); });
+    },
     selectById,
     focusItem(id) {
       selectById(id);

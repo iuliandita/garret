@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
+import { IDLE_REFRESH_MS } from "../src/preview-rail";
 import { mountProject, type MountDeps, type MountedProject } from "../src/project";
 import type { FlushEntry } from "../src/store/flush";
 import type { ProjectItem } from "../src/store/source";
@@ -1081,6 +1082,47 @@ describe("mountProject store path", () => {
       await settle();
       expect(sessionFigures()).toEqual(["1", "0"]);
     } finally { mounted.destroy(); }
+  });
+
+  async function slowCounts(): Promise<{ mounted: MountedProject; replies: ((counts: Record<string, number>) => void)[] }> {
+    shell();
+    const h = host({ bodies: { "scene-0": body("a b c") } });
+    const replies: ((counts: Record<string, number>) => void)[] = [];
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "project_word_counts") return new Promise((resolve) => { replies.push(resolve); });
+      if (cmd === "project_replace") return { replaced: 1, spanning: 0, documents: 1, snapshot: { label: "Before" } };
+      return h.invoke(cmd, args);
+    } }));
+    expect(replies).toHaveLength(1);
+    return { mounted, replies };
+  }
+
+  test("a book count asked for before a save does not change the session", async () => {
+    const { mounted, replies } = await slowCounts();
+    try {
+      mounted.editor.typeChar("new ");
+      await mounted.session!.flushPending();
+      mounted.navigator.selectById("scene-1"); mounted.navigator.activate();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      replies[0]!({ "scene-0": 3 }); await settle();
+      mounted.menuActions.openStatistics(); await settle(); await settle();
+      expect(sessionFigures()).toEqual(["1", "0"]);
+    } finally { mounted.destroy(); }
+  });
+
+  test("an older book count does not replace a newer one in the outline", async () => {
+    const { mounted, replies } = await slowCounts();
+    const painted = jest.spyOn(mounted.navigator, "setCounts");
+    try {
+      for (const id of ["find-query", "find-replace"]) (document.getElementById(id) as HTMLInputElement).value = "word";
+      const all = document.getElementById("find-replace-book")!;
+      all.click(); all.click(); await settle(); await settle();
+      expect(replies).toHaveLength(2);
+      replies[1]!({ "scene-0": 4 }); await settle();
+      replies[0]!({ "scene-0": 3 }); await settle();
+      expect(painted.mock.calls.map(([counts]) => counts.get("scene-0"))).toEqual([4]);
+    } finally { painted.mockRestore(); mounted.destroy(); }
   });
 
   test("the book total and daily goal come back after an unlock", async () => {
@@ -5446,6 +5488,196 @@ describe("find and replace act on what the writer sees", () => {
       expect(mounted.editor.serialize()).toBe(before);
       expect(document.getElementById("find-controls")!.textContent).toContain("Open the scene first");
     } finally { mounted.destroy(); }
+  });
+
+  test("a result no longer in its scene leaves nothing selected to replace", async () => {
+    const mounted = await searched((cmd) => cmd === "doc_load" ? { body: body("omega omega"), rev: 7 } : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      const row = document.querySelector<HTMLElement>("#find-results [role=option]")!;
+      row.click(); await settle(); await settle();
+      value("find-query", "omega");
+      mounted.editor.selectRange(1, 6);
+      const before = mounted.editor.serialize();
+      row.click(); await settle(); await settle();
+      expect(mounted.editor.selection()).toMatchObject({ from: 1, to: 1 });
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  test("replace says an open endnote is in the way", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.menuActions.editEndnote();
+      (document.getElementById("endnote-body") as HTMLTextAreaElement).value = "a note";
+      document.getElementById("endnote-body")!.dispatchEvent(new Event("input", { bubbles: true }));
+      for (const id of ["find-replace-one", "find-replace-all"]) {
+        press(id);
+        expect(document.getElementById("find-status")!.textContent).toContain("Finish the open endnote or figure first");
+      }
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  test("replace says when the scene is held by a book-wide replace", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const mounted = await searched((cmd) => cmd === "project_replace"
+      ? held.then(() => ({ replaced: 0, spanning: 0, documents: 0, snapshot: { label: "Before" } })) : undefined);
+    try {
+      mounted.editor.selectRange(1, 6);
+      const word = mounted.editor.textIn(1, 6);
+      press("find-replace-book"); press("find-replace-book"); await settle();
+      value("find-query", word);
+      const before = mounted.editor.serialize();
+      for (const id of ["find-replace-one", "find-replace-all"]) {
+        press(id);
+        expect(document.getElementById("find-status")!.textContent).toContain("can't be changed right now");
+      }
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { release(); await settle(); mounted.destroy(); }
+  });
+
+  test("discarding a draft to open a stale result leaves nothing selected to replace", async () => {
+    const mounted = await searched((cmd) => cmd === "doc_load" ? { body: body("omega omega"), rev: 7 } : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      const row = document.querySelector<HTMLElement>("#find-results [role=option]")!;
+      row.click(); await settle(); await settle();
+      mounted.editor.selectRange(1, 6);
+      mounted.menuActions.editEndnote();
+      row.click(); await settle();
+      [...document.querySelectorAll<HTMLButtonElement>("#endnote-editor button")].find((button) => button.textContent === "Discard")!.click();
+      await settle(); await settle();
+      expect(mounted.editor.atomDraftPending()).toBe(false);
+      expect(mounted.editor.selection()).toMatchObject({ from: 1, to: 1 });
+    } finally { mounted.destroy(); }
+  });
+
+  test("an open endnote is settled before an outline view covers the scene", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.menuActions.editEndnote();
+      const answer = (label: string) => [...document.querySelectorAll<HTMLButtonElement>("#endnote-editor button")].find((button) => button.textContent === label)!.click();
+      mounted.menuActions.showReadThrough(); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).toBeNull();
+      answer("Discard"); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).not.toBeNull();
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  const draftButton = (label: string): void =>
+    [...document.querySelectorAll<HTMLButtonElement>("#endnote-editor button")].find((button) => button.textContent === label)!.click();
+
+  test("saving a draft to open a result that will not load leaves nothing selected to replace", async () => {
+    let refuse = false;
+    const mounted = await searched((cmd) => refuse && cmd === "doc_load" ? new Error("unreadable") : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      refuse = true;
+      mounted.editor.selectRange(1, 6);
+      mounted.menuActions.editEndnote();
+      document.querySelector<HTMLElement>("#find-results [role=option]")!.click(); await settle();
+      draftButton("Save"); await settle(); await settle();
+      expect(mounted.editor.atomDraftPending()).toBe(false);
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      const { from, to } = mounted.editor.selection();
+      expect(to).toBe(from);
+    } finally { mounted.destroy(); }
+  });
+
+  test("an endnote opened while the save runs is settled before the view covers it", async () => {
+    let hold = true; let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const mounted = await searched((cmd) => cmd === "doc_flush" && hold ? held.then(() => [{ item_id: "scene-0", rev: 8 }]) : undefined);
+    try {
+      mounted.editor.typeChar("x");
+      mounted.menuActions.showReadThrough(); await settle();
+      mounted.menuActions.editEndnote();
+      hold = false; release(); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).toBeNull();
+      draftButton("Discard"); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).not.toBeNull();
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("a scene picked after an outline view was asked for is the one shown", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.menuActions.editEndnote();
+      mounted.menuActions.showReadThrough(); await settle();
+      mounted.navigator.selectById("scene-1"); mounted.navigator.activate(); await settle();
+      draftButton("Discard"); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(document.querySelector(".reading-document")).toBeNull();
+      expect(document.getElementById("editor")!.hidden).toBe(false);
+    } finally { mounted.destroy(); }
+  });
+
+  test("the comment shortcut is refused behind an outline view", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.editor.selectRange(1, 6);
+      mounted.menuActions.showReadThrough(); await settle(); await settle();
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "m", code: "KeyM", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      expect(document.getElementById("open-error")!.textContent).toContain("Return to the editor first");
+      expect(document.querySelector<HTMLElement>("#comments-compose")?.closest("[hidden]") ?? null).not.toBeNull();
+    } finally { mounted.destroy(); }
+  });
+
+  test("text commands leave the scene behind an outline view alone", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.editor.typeChar("x");
+      const before = mounted.editor.serialize();
+      mounted.menuActions.showOutlineTable(); await settle(); await settle();
+      for (const command of ["undo", "redo", "insertSceneBreak", "editEndnote", "editFigure", "deleteSelectedAtom", "addComment", "addToDictionary"] as const) {
+        document.getElementById("open-error")!.textContent = "";
+        mounted.menuActions[command](); await settle();
+        expect([command, document.getElementById("open-error")!.textContent]).toEqual([command, expect.stringContaining("Return to the editor first")]);
+      }
+      expect(mounted.editor.serialize()).toBe(before);
+      expect(mounted.editor.atomDraftPending()).toBe(false);
+      mounted.menuActions.showManuscript(); await settle();
+      mounted.menuActions.undo();
+      expect(mounted.editor.serialize()).not.toBe(before);
+    } finally { mounted.destroy(); }
+  });
+
+  test("the read-through follows a book-wide replace", async () => {
+    let replaced = false;
+    const mounted = await searched((cmd) => {
+      if (cmd === "project_replace") { replaced = true; return { replaced: 1, spanning: 0, documents: 1, snapshot: { label: "Before" } }; }
+      return cmd === "doc_load" && replaced ? { body: body("beta"), rev: 8 } : undefined;
+    });
+    try {
+      mounted.menuActions.showReadThrough(); await settle(); await settle();
+      const shown = () => [...document.querySelectorAll(".reading-document")].map((node) => node.textContent).join(" ");
+      expect(shown()).not.toBe(""); expect(shown()).not.toContain("beta");
+      press("find-replace-book"); press("find-replace-book"); await settle(); await settle(); await settle();
+      expect(shown()).toContain("beta");
+    } finally { mounted.destroy(); }
+  });
+
+  test("an automatic preview refreshes after a book-wide replace", async () => {
+    const mounted = await searched((cmd) => {
+      if (cmd === "project_replace") return { replaced: 1, spanning: 0, documents: 1, snapshot: { label: "Before" } };
+      if (cmd === "epub_preview") return { documents: [], css: "", cover_data_uri: null, figure_keys: [], items: 1, words: 1 };
+      return undefined;
+    });
+    const timers = jest.spyOn(globalThis, "setTimeout");
+    try {
+      mounted.menuActions.openEpubPreview(); await settle(); await settle();
+      press("preview-auto-toggle");
+      const armed = () => timers.mock.calls.filter(([, ms]) => ms === IDLE_REFRESH_MS).length;
+      expect(armed()).toBe(0);
+      press("find-replace-book"); press("find-replace-book"); await settle(); await settle();
+      expect(armed()).toBeGreaterThan(0);
+    } finally { timers.mockRestore(); mounted.destroy(); }
   });
 
   test("all in book keeps undo when the open scene was not rewritten", async () => {

@@ -152,6 +152,9 @@ export interface PreviewRail {
   /** The save scheduler's transitions, for the optional refresh after a pause.
    *  Transitions only: this must never be wired to a keystroke. */
   saveStateChanged(state: SaveState): void;
+  /** Saved text changed without the editor saving it, as a book-wide replace
+   *  or a restore does. */
+  sourceChanged(): void;
   destroy(): void;
 }
 
@@ -1210,6 +1213,11 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
       saveIdle = false;
       cancelIdle();
       if (state === "pending") stale = true;
+    },
+    sourceChanged(): void {
+      if (destroyed || rail.hidden) return;
+      stale = true;
+      if (saveIdle && autoOn) armIdle();
     },
     format(): PreviewFormat | null {
       return rail.hidden ? null : showing;

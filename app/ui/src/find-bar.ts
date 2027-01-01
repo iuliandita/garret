@@ -88,6 +88,8 @@ export interface FindBarDeps {
   /** False while another view covers the open scene: replacing would change
    *  text the writer cannot see. */
   sceneVisible?: () => boolean;
+  /** Why the open scene takes no edits right now, or null when it does. */
+  heldBecause?: () => string | null;
   /** Rewrite the term across the WHOLE manuscript, in the host, having first
    *  taken a named snapshot of every document.
    *
@@ -423,16 +425,17 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     return true;
   };
 
-  const refuseOffScreen = (): boolean => {
-    if (deps.sceneVisible?.() !== false) return false;
-    status.textContent = t("find.replaced.off-screen");
+  const refuseHeld = (): boolean => {
+    const why = deps.sceneVisible?.() === false ? t("find.replaced.off-screen") : deps.heldBecause?.() ?? null;
+    if (why === null) return false;
+    status.textContent = why;
     return true;
   };
 
   const onReplaceOne = (): void => {
     const query = liveQuery();
     if (deps.replaceMatch === undefined) return;
-    if (refuseWithoutQuery(query) || refuseOffScreen()) return;
+    if (refuseWithoutQuery(query) || refuseHeld()) return;
     const changed = deps.replaceMatch(query, replaceInput.value);
     // Deliberately NOT re-running the search. The writer is stepping through
     // occurrences one press at a time, and re-listing on every press would move
@@ -464,7 +467,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   const onReplaceAll = (): void => {
     const query = liveQuery();
     if (deps.replaceAll === undefined) return;
-    if (refuseWithoutQuery(query) || refuseOffScreen()) return;
+    if (refuseWithoutQuery(query) || refuseHeld()) return;
     const { replaced, spanning, unchanged = 0 } = deps.replaceAll(query, replaceInput.value);
     if (replaced === 0) {
       status.textContent =
@@ -614,10 +617,16 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     row.scrollIntoView({ block: "nearest" });
   }
 
-  function setHighlight(row: HTMLElement): void {
+  function clearHighlight(): void {
     for (const other of results.querySelectorAll('[aria-selected="true"]')) {
       other.setAttribute("aria-selected", "false");
     }
+    highlighted = null;
+    input.removeAttribute("aria-activedescendant");
+  }
+
+  function setHighlight(row: HTMLElement): void {
+    clearHighlight();
     row.setAttribute("aria-selected", "true");
     highlighted = row.id;
     // Focus stays in the query field - the writer is still typing - so the
@@ -713,6 +722,8 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   // Any change to what would be replaced, or to what it would become, retires a
   // confirmation that was about something else.
   input.addEventListener("input", disarmBook);
+  // Enter on another word searches for it; the row belonged to the last one.
+  input.addEventListener("input", clearHighlight);
   replaceInput.addEventListener("input", disarmBook);
   input.addEventListener("keydown", onInputKeyDown);
   results.addEventListener("click", onResultsClick);

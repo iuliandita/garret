@@ -296,6 +296,33 @@ describe("outline view", () => {
     expect(mode).toBe("manuscript");
   });
 
+  test("changed text is reread once, in place, without moving the focus", async () => {
+    const editor = document.createElement("main"); document.body.append(editor);
+    const items = [item("s0"), item("s1")];
+    let words = "before"; const reads: string[] = [];
+    const view = createOutlineView({ editor, items, readSynopses: async () => [], readDocument: async (id) => { reads.push(id); return { body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: words }] }] }), rev: 1 }; }, onSelect: () => undefined, onOpen: () => undefined, onMove: () => undefined, onUndo: () => undefined, onRedo: () => undefined, onReturn: () => undefined, onError: () => undefined });
+    view.show("reading"); await tick();
+    const heading = view.element.querySelector("h1"); const first = view.element.querySelector(".reading-document");
+    expect(document.activeElement === heading).toBe(true);
+    reads.length = 0; words = "after";
+    view.sourceChanged(); view.sourceChanged();
+    await tick();
+    expect(reads).toEqual(["s0", "s1"]);
+    expect([...view.element.querySelectorAll(".saved-prose")].map((node) => node.textContent)).toEqual(["after", "after"]);
+    expect(view.element.querySelector(".reading-document") === first).toBe(true);
+    expect(document.activeElement === heading).toBe(true);
+    // A page painted before the reread runs has already read the new text.
+    reads.length = 0;
+    view.sourceChanged(); view.setItems([item("s0"), item("s1"), item("s2")]);
+    await tick();
+    expect(reads).toEqual(["s0", "s1", "s2"]);
+    expect(document.activeElement === view.element.querySelector("h1")).toBe(true);
+    reads.length = 0;
+    view.sourceChanged(); view.destroy(); await tick();
+    expect(reads).toEqual([]);
+    editor.remove();
+  });
+
   test("read-through loads at most 20 prose documents in canonical order and opens the selected source", async () => {
     const editor = document.createElement("main"); document.body.append(editor);
     const items = [item("bin", "trash"), { ...item("gone", "scene", 1), parent_id: "bin" }, item("bible", "bible"), { ...item("note", "note", 1), parent_id: "bible" }, item("chapter", "chapter"), ...Array.from({ length: 25 }, (_, i) => ({ ...item(`s${i}`, "scene", 1), parent_id: "chapter" }))];

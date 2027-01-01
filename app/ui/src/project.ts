@@ -486,6 +486,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let undoInFlight = false;
   let inflightOpens = 0;
   let openRequest = 0;
+  let resultPicks = 0;
   let opening: Promise<void> = Promise.resolve();
   /** Where the focus was when the document now opening was asked for. */
   let openedFrom: Element | null = null;
@@ -550,6 +551,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  the count refresh below. */
   const sessionWords: SessionWords = createSessionWords();
 
+  /** The host rewrote saved text, in one document or anywhere: everything that
+   *  shows saved text is out of date. Typing does not come through here. */
+  function savedTextChanged(itemId?: string): void {
+    if (itemId === undefined) {
+      referenceRail?.invalidateAll();
+      craftPanel?.invalidateAll();
+    } else {
+      referenceRail?.sourceChanged(itemId);
+      craftPanel?.sourceChanged(itemId);
+    }
+    continuousChapter?.sourceChanged(itemId);
+    outlineView?.sourceChanged();
+    previewRail?.sourceChanged();
+  }
+
   /** Read the per-document counts, roll them up the tree, and hand them to the
    *  navigator.
    *
@@ -558,14 +574,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  application interrupting them about its own bookkeeping. The rows simply
    *  keep the figures they had, which is the honest rendering of "no newer
    *  answer". */
+  let countsRead = 0;
   async function refreshCounts(): Promise<void> {
     if (invoke === undefined || countsDestroyed) return;
     try {
+      const mine = ++countsRead;
+      const asked = sessionWords.mark();
       const perDoc = (await invoke("project_word_counts")) as DocumentCounts;
-      if (countsDestroyed) return;
+      if (countsDestroyed || mine !== countsRead) return;
       // THE OPEN DOCUMENT IS SKIPPED. Its saves have already been observed, and
-      // this answer may be older than the last of them.
-      sessionWords.observeAll(perDoc, session?.activeDocId() ?? null);
+      // this answer may be older than the last of them. So may it be for a
+      // scene saved and left since it was asked for.
+      sessionWords.observeAll(perDoc, session?.activeDocId() ?? null, asked);
       // The LIVE walk, for the same reason quick open reads it: a scene created
       // a moment ago exists there and nowhere else.
       outlineCounts = rollUpCounts(outline?.items() ?? latestItems, perDoc);
@@ -1312,6 +1332,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       onFailure: (message) => raiseNotice(t("project.error.open-document", { error: message })),
     });
     openDocument = async (itemId: string): Promise<void> => {
+      // An outline view still waiting to open would cover this scene.
+      if (isOpenableType(typeOf(itemId) ?? "")) outlineViewTransitions?.cancel();
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return;
       if (undoInFlight || sourceCommandInFlight || historyOperationInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || projectLeaving) return;
       if (timelineMount?.commit() === false) return;
@@ -1563,6 +1585,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     return true;
   }
 
+  /** Whether the open scene's text is what the writer is looking at. The editor
+   *  stays alive behind the outline views, and a command acting on it there
+   *  would change text nobody can see. */
+  function proseShown(): boolean {
+    if (timelineMount !== null) return false;
+    if ((outlineView?.mode() ?? "manuscript") === "manuscript") return true;
+    raiseNotice(t("outline-view.text-command"));
+    return false;
+  }
+
   function showManuscript(): void {
     continuousChapter?.exit();
     outlineViewTransitions?.returnToEditor();
@@ -1587,7 +1619,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   outlineView.selectById(navigator.rows()[navigator.activeIndex()]?.id ?? null);
   outlineViewTransitions = createOutlineViewTransitions({
     mode: () => outlineView?.mode() ?? "manuscript",
-    drain: () => flusher.drain(),
+    drain: async () => {
+      // An endnote or figure left open would be saved into a scene out of sight.
+      // One may also be opened while the save runs.
+      do {
+        if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error("draft kept");
+        await flusher.drain();
+      } while (editor.atomDraftPending());
+    },
     failed: () => flusher.failed() || persistError !== null || projectDestroyed,
     show: (mode) => { continuousChapter?.exit(); editorPane.hidden = true; outlineView?.show(mode); },
     returnToEditor: () => { outlineView?.hide(); editorPane.hidden = false; if (timelineMount !== null) timelineMount.focus(); else editor.focus(); },
@@ -1883,6 +1922,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // scene and nothing wider -- see replace.ts.
       // Nor is the scene on screen the one a result was just chosen in, until
       // that scene has opened.
+      heldBecause: () => timelineMount !== null || editor.editable() ? null
+        : t(editor.atomDraftPending() ? "find.replaced.draft" : "find.replaced.held"),
       sceneVisible: () => inflightOpens === 0 && (outlineView?.mode() ?? "manuscript") === "manuscript",
       replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
@@ -1910,7 +1951,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             documents: number;
             snapshot: { label: string };
           };
-          if (report.documents > 0) { referenceRail?.invalidateAll(); craftPanel?.invalidateAll(); continuousChapter?.sourceChanged(); }
+          if (report.documents > 0) savedTextChanged();
           try {
             // Only for a scene that was rewritten: reloading one that was not
             // would cost the writer its undo history.
@@ -1943,20 +1984,29 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // order in session.switchTo, the undo scope, the word-count refresh --
       // stays true and is not restated here.
       openItem: (itemId, query, locator) => {
-        const asked = { scene: session?.activeDocId(), ...editor.selection() };
-        const jump = jumpTo(itemId);
-        const request = openRequest;
+        const pick = ++resultPicks;
+        // Settling an open endnote or figure moves the selection, so what was
+        // selected is only known once that is done.
+        const settled = editor.atomDraftPending() ? editor.confirmAtomDraft() : null;
+        let asked = { scene: session?.activeDocId(), ...editor.selection() };
+        const jump = settled === null ? jumpTo(itemId) : settled.then((left) => {
+          asked = { scene: session?.activeDocId(), ...editor.selection() };
+          return left && pick === resultPicks && !projectDestroyed ? jumpTo(itemId) : false;
+        });
         void jump
           .then((opened) => {
             // A later pick answers for the selection now.
-            if (projectDestroyed || timelineMount !== null || request !== openRequest) return;
+            if (projectDestroyed || timelineMount !== null || pick !== resultPicks) return;
             // A refused or cancelled open leaves the previous scene in place.
             // An earlier match still selected there is not the one chosen, and
             // the next Replace would change it. A selection made since is the
             // writer's own.
-            if (!opened) {
+            const letGo = (): void => {
               const { from, to } = editor.selection();
               if (session?.activeDocId() === asked.scene && from === asked.from && to === asked.to) editor.restoreSelection(from, from);
+            };
+            if (!opened) {
+              letGo();
               return;
             }
             // AFTER the open resolves, so the document being searched is the
@@ -1964,10 +2014,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             // race it and, on the losing side, select a word in the scene the
             // writer was leaving.
             //
-            // The return value is deliberately dropped. A miss is not something
-            // to tell the writer about: they asked to go to a scene and they
-            // are in that scene, with the caret where it was.
-            editor.revealMatch(query, locator);
+            // A miss is not something to tell the writer about: they asked to
+            // go to a scene and they are in that scene. But what was selected
+            // there is not the match they chose either.
+            if (!editor.revealMatch(query, locator)) letGo();
           })
           .catch((err: unknown) => {
             raiseNotice(t("project.error.open-document", { error: String(err) }));
@@ -2177,7 +2227,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // anchors of every accepted body, and this reload is how the writer is told
     // which of their notes the acceptance orphaned.
     onAccepted: async (outcome) => {
-      for (const changed of outcome.report.documents) { referenceRail?.sourceChanged(changed.item_id); craftPanel?.sourceChanged(changed.item_id); continuousChapter?.sourceChanged(changed.item_id); }
+      for (const changed of outcome.report.documents) savedTextChanged(changed.item_id);
       if (outcome.report.documents.some((changed) => changed.item_id === session?.activeDocId())) {
         try {
           await reloadOpenDocument(true);
@@ -2229,9 +2279,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           acceptedRev: handle.acceptedRev,
         })) as { rev: number; body: string };
         if (projectDestroyed) return;
-        referenceRail?.sourceChanged(handle.itemId);
-        craftPanel?.sourceChanged(handle.itemId);
-        continuousChapter?.sourceChanged(handle.itemId);
+        savedTextChanged(handle.itemId);
         flusher.register(handle.itemId, restored.rev);
         if (activeTarget && session.activeDocId() === handle.itemId) {
           if (typeOf(handle.itemId) === TIMELINE_TYPE) {
@@ -2319,7 +2367,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           documents: number;
           covered: number;
         };
-        if (restored.documents > 0) { referenceRail?.invalidateAll(); craftPanel?.invalidateAll(); continuousChapter?.sourceChanged(); }
+        if (restored.documents > 0) savedTextChanged();
         return restored;
       },
       // THROUGH THE EDITOR AND THE SCHEDULER TOGETHER. `replaceDoc` uses
@@ -2347,9 +2395,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             editor.setCastNames(namesForCast(castMembers));
             wordCount?.refreshSceneNow();
           }
-          referenceRail?.sourceChanged(itemId);
-          craftPanel?.sourceChanged(itemId);
-          continuousChapter?.sourceChanged(itemId);
+          savedTextChanged(itemId);
           void wordCount?.refreshProject();
           void refreshCounts();
         } catch (error) {
@@ -2463,8 +2509,19 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       return;
     }
     event.preventDefault();
-    void comments?.open("compose");
+    composeComment();
   };
+  /** A timeline carries no comment (comment_create refuses the type
+   *  server-side), and a scene out of sight has no passage to point at. */
+  function composeComment(): void {
+    if (continuousChapter?.crossBoundarySelection()) return;
+    if (timelineMount !== null) {
+      raiseNotice(t("timeline.no-comments"));
+      return;
+    }
+    if (!proseShown()) return;
+    void comments?.open("compose");
+  }
   document.addEventListener("keydown", onCommentChord);
 
   const onContinuousInput = (event: Event): void => {
@@ -2764,9 +2821,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           // before yielding so an edit cannot be saved against the old pair.
           if (activeTarget && session?.activeDocId() === itemId) editor.replaceDoc({ kind: "pmjson", json });
           flusher.register(itemId, result.doc_rev);
-          referenceRail?.sourceChanged(itemId);
-          craftPanel?.sourceChanged(itemId);
-          continuousChapter?.sourceChanged(itemId);
+          savedTextChanged(itemId);
           if (activeTarget && session?.activeDocId() === itemId) {
             await loadComments(itemId);
             editor.setCastNames(namesForCast(castMembers));
@@ -2803,9 +2858,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             if (json === null) throw new Error(t("review.invalid-result"));
             if (activeTarget && session?.activeDocId() === itemId) editor.replaceDoc({ kind: "pmjson", json });
             flusher.register(itemId, result.doc_rev);
-            referenceRail?.sourceChanged(itemId);
-            craftPanel?.sourceChanged(itemId);
-            continuousChapter?.sourceChanged(itemId);
+            savedTextChanged(itemId);
             if (activeTarget && session?.activeDocId() === itemId) {
               await loadComments(itemId);
               editor.setCastNames(namesForCast(castMembers));
@@ -3434,10 +3487,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // reimplementing it. The menu is a second SURFACE, not a second
     // implementation.
     menuActions: {
-      editFigure: () => { if (!timelineMount) editor.editFigure(); },
-      editEndnote: () => { if (!timelineMount) editor.editEndnote(); },
-      insertSceneBreak: () => { if (!timelineMount) editor.insertSceneBreak(); },
-      deleteSelectedAtom: () => { if (!timelineMount) editor.deleteSelectedAtom(); },
+      editFigure: () => { if (proseShown()) editor.editFigure(); },
+      editEndnote: () => { if (proseShown()) editor.editEndnote(); },
+      insertSceneBreak: () => { if (proseShown()) editor.insertSceneBreak(); },
+      deleteSelectedAtom: () => { if (proseShown()) editor.deleteSelectedAtom(); },
       setEndnoteNumbering: mode => {
         void invoke("endnote_numbering_set", { generation: deps.generation, numbering: mode }).then(refreshNoteContext)
           .catch(() => raiseNotice(t("authoring.numbering-failed")));
@@ -3461,20 +3514,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // failure in its own status line, and a rejection escaping a synchronous
       // menu handler would be unhandled.
       openComments: () => void comments?.open("list"),
-      // A timeline carries no comment (comment_create refuses the type
-      // server-side); the format bubble's own Comment cannot reach this
-      // state at all, since it shows only over a ProseMirror selection and
-      // that view is hidden while a timeline is open. The menu item is the
-      // one route left, so it is the one that raises the sentence.
-      addComment: () => {
-        if (continuousChapter?.crossBoundarySelection()) return;
-        if (timelineMount !== null) {
-          raiseNotice(t("timeline.no-comments"));
-          return;
-        }
-        void comments?.open("compose");
-      },
+      addComment: composeComment,
       addToDictionary: () => {
+        if (timelineMount === null && !proseShown()) return;
         const word = timelineMount === null ? editor.wordAtCaret() : null;
         if (word === null) {
           raiseNotice(t("dict.no-word"));
@@ -3592,8 +3634,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       navForward: () => goHistory("forward"),
       canNavBack: () => navHistory.canGoBack(openableIds()),
       canNavForward: () => navHistory.canGoForward(openableIds()),
-      undo: () => { if (timelineMount === null && !continuousChapter?.crossBoundarySelection()) editor.undo(); },
-      redo: () => { if (timelineMount === null && !continuousChapter?.crossBoundarySelection()) editor.redo(); },
+      undo: () => { if (proseShown() && !continuousChapter?.crossBoundarySelection()) editor.undo(); },
+      redo: () => { if (proseShown() && !continuousChapter?.crossBoundarySelection()) editor.redo(); },
       // The outline's structural stack, distinct from the editor's prose undo above.
       // Swallowed like every other outline call from a synchronous menu
       // handler: the unit banners its own failures.

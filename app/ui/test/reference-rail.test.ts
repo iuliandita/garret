@@ -57,6 +57,50 @@ describe("saved reference", () => {
     rail.destroy(); container.remove();
   });
 
+  test.each(["save", "load"])("a slow %s leaves focus where the writer moved it", async (slow) => {
+    const container = document.createElement("div"); const prose = document.createElement("textarea");
+    document.body.append(container, prose);
+    let resolveRead: (value: { body: string; rev: number }) => void = () => undefined;
+    let saved: () => void = () => undefined;
+    const rail = createReferenceRail({ container, drain: () => slow === "save" ? new Promise((resolve) => { saved = resolve; }) : Promise.resolve(), failed: () => false,
+      load: () => new Promise((resolve) => { resolveRead = resolve; }), openSource: () => undefined, onDismiss: () => undefined, onNotice: () => undefined });
+    rail.setItems([item("s1")]);
+    const pending = rail.open(item("s1")); await tick();
+    expect(container.contains(document.activeElement)).toBe(true);
+    prose.focus();
+    saved(); await tick();
+    resolveRead({ body: rich, rev: 1 }); await pending;
+    expect(document.activeElement === prose).toBe(true);
+    rail.destroy(); container.remove(); prose.remove();
+  });
+
+  test("a refused save says so in the reference, which can be tried again", async () => {
+    const container = document.createElement("div"); document.body.append(container);
+    let refuse = true; const notices: string[] = [];
+    const rail = createReferenceRail({ container, drain: async () => { if (refuse) throw new Error("disk full"); }, failed: () => false,
+      load: async () => ({ body: rich, rev: 1 }), openSource: () => undefined, onDismiss: () => undefined, onNotice: (message) => notices.push(message) });
+    rail.setItems([item("s1")]);
+    await rail.open(item("s1"));
+    expect(container.querySelector(".reference-revision")!.textContent).toBe(notices[0]!);
+    refuse = false;
+    container.querySelector<HTMLButtonElement>("#reference-refresh")!.click(); await tick(); await tick();
+    expect(container.querySelector(".reference-body")!.textContent).toBe("bold italic under");
+    rail.destroy(); container.remove();
+  });
+
+  test("a source deleted and restored during a slow save is still read", async () => {
+    const container = document.createElement("div"); document.body.append(container);
+    let saved: () => void = () => undefined;
+    const rail = createReferenceRail({ container, drain: () => new Promise((resolve) => { const before = saved; saved = () => { before(); resolve(); }; }), failed: () => false,
+      load: async () => ({ body: rich, rev: 1 }), openSource: () => undefined, onDismiss: () => undefined, onNotice: () => undefined });
+    rail.setItems([item("s1")]);
+    const pending = rail.open(item("s1")); await tick();
+    rail.setItems([]); rail.setItems([item("s1")]);
+    saved(); await pending; await tick(); await tick();
+    expect(container.querySelector(".reference-body")!.textContent).toBe("bold italic under");
+    rail.destroy(); container.remove();
+  });
+
   test("late read cannot repaint after close, and timeline is explicitly refused", async () => {
     const container = document.createElement("div"); document.body.append(container);
     let resolveRead: (value: { body: string; rev: number }) => void = () => undefined;

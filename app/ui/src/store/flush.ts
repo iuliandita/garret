@@ -511,15 +511,21 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       dirty.clear();
     },
     async drain(): Promise<void> {
-      while (!failedFlag && dirty.size > 0) {
-        if (timer !== null) {
-          clearTimer(timer);
-          timer = null;
+      // UNTIL NOTHING IS LEFT, which is known only after a wait: words typed
+      // while a save was under way are new work, and that save's own follow-up
+      // is a later one.
+      for (;;) {
+        if (!failedFlag && dirty.size > 0) {
+          if (timer !== null) {
+            clearTimer(timer);
+            timer = null;
+          }
+          fire();
         }
-        fire();
-        await inFlight;
+        const waited = inFlight;
+        await waited;
+        if (failedFlag || (dirty.size === 0 && inFlight === waited)) break;
       }
-      await inFlight;
     },
   };
 }

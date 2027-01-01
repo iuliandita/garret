@@ -1169,6 +1169,37 @@ describe("createOutline: restore", () => {
     expect(argsOf(r, "item_move")?.["afterId"]).toBe("p2");
   });
 
+  test.each([true, false])("a private note under a deleted chapter asks before it is printed (%p)", async (answer) => {
+    const filed = (): ProjectItem[] => [
+      item("p1", null, 0, 1, "p1", "part"),
+      item(BIN, null, 0, 1, "Trash", "trash"),
+      item("c1", BIN, 1, 1, "Chapter", "chapter"),
+      item("s1", "c1", 2),
+      item("n1", "s1", 3, 1, "Secret", "note"),
+      item("n2", BIN, 1, 1, "Elsewhere", "note"),
+    ];
+    const asked: unknown[] = [];
+    const r = await seeded({ walks: [filed(), filed()], confirmSectionMove: async (title, change) => { asked.push([title, change]); return answer; } });
+
+    expect(await r.outline.restore("c1")).toBe(answer ? "applied" : "inert");
+
+    expect(asked).toEqual([["Chapter", { count: 1, from: "outside", to: "body", notes: true }]]);
+    expect(r.calls.filter((c) => c.cmd === "item_move")).toHaveLength(answer ? 1 : 0);
+  });
+
+  test("restoring the only bible asks nothing, as its notes stay out of the book", async () => {
+    const filed = (): ProjectItem[] => [
+      item("p1", null, 0, 1, "p1", "part"),
+      item(BIN, null, 0, 1, "Trash", "trash"),
+      item("bible", BIN, 1, 1, "Bible", BIBLE_TYPE),
+      item("n1", "bible", 2, 1, "Secret", "note"),
+    ];
+    let asked = 0;
+    const r = await seeded({ walks: [filed(), filed()], confirmSectionMove: async () => { asked += 1; return false; } });
+    expect(await r.outline.restore("bible")).toBe("applied");
+    expect(asked).toBe(0);
+  });
+
   test("with only the bin at root, afterId is null", async () => {
     const onlyBin = (): ProjectItem[] => [
       item(BIN, null, 0, 1, "Trash", "trash"),

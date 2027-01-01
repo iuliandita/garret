@@ -634,6 +634,35 @@ describe("source attribution and serialized writes", () => {
     await drained;
   });
 
+  test("a drain begun during a save waits for what is typed while it runs", async () => {
+    const t = manualTimers();
+    const releases: (() => void)[] = [];
+    const bodies: string[] = [];
+    const f = createFlushScheduler({
+      invoke: (entries) => new Promise((resolve) => {
+        bodies.push(...entries.map((entry) => entry.body));
+        releases.push(() => resolve(entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }))));
+      }),
+      ...t,
+    });
+    const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+    f.register("scene-0", 1);
+    f.markDirty("scene-0", "first");
+    t.advance(1000); // the pause has passed, and the first save is running
+    let done = false;
+    const drained = f.drain().then(() => { done = true; });
+    for (const later of ["second", "third"]) {
+      f.markDirty("scene-0", later);
+      releases.shift()!();
+      await turn();
+      expect(done).toBe(false);
+    }
+    releases.shift()!();
+    await drained;
+    expect(bodies).toEqual(["first", "second", "third"]);
+    expect(f.dirtyCount()).toBe(0);
+  });
+
   test("a rejected in-flight write keeps the latest body and stays failed", async () => {
     const t = manualTimers();
     const calls: FlushEntry[][] = [];
