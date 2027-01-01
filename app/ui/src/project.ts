@@ -157,6 +157,7 @@ const ROW_HEIGHT = 24;
  *  paragraphs. */
 const COUNT_REFRESH_MS = 4000;
 const NOTE_CONTEXT_MS = 150;
+const REREAD_MS = 250;
 const OVERSCAN = 4;
 
 export type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -487,7 +488,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // mutable reference resolves the cycle without reordering page assembly. A
   // click before the session exists is a click during boot, and doing nothing
   // is the correct answer to it.
-  let openDocument: ((itemId: string, how?: { live?: boolean; created?: boolean }) => Promise<void>) | null = null;
+  let openDocument: ((itemId: string, how?: { live?: boolean; created?: boolean; from?: Element | null }) => Promise<void>) | null = null;
   let undoInFlight = false;
   let inflightOpens = 0;
   let openRequest = 0;
@@ -718,6 +719,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let commentRead = 0;
   let commentReading = false;
   const supersedeCommentRead = (): number => { commentReading = false; return ++commentRead; };
+  /** Goes up whenever the prose editor is given another body. Notes read from
+   *  the store before that may name places in the old one. */
+  let proseEpoch = 0;
+  const replaceProse = (input: Parameters<typeof editor.replaceDoc>[0]): void => {
+    proseEpoch += 1;
+    editor.replaceDoc(input);
+  };
   /** Something else owns the open document, and may be replacing it. */
   const pageHeld = (): boolean => undoInFlight || sourceCommandInFlight || historyOperationInFlight ||
     reviewDecisionInFlight || reviewTransportInFlight || projectLeaving;
@@ -726,6 +734,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Edits saved while a scene's notes were unread, by scene, for the next time
    *  it is open. */
   const unreadEdits = new Map<string, UnreadEdits>();
+  /** Notes whose read was given up because the page was held are read again
+   *  once it is free. Nothing else may come along to ask. */
+  let rereadTimer: ReturnType<typeof setTimeout> | null = null;
+  const rereadWhenFree = (): void => {
+    if (rereadTimer !== null) return;
+    rereadTimer = setTimeout(() => {
+      rereadTimer = null;
+      if (projectDestroyed) return;
+      if (pageHeld()) rereadWhenFree();
+      else if (session?.activeDocId() === proseId && editor.commentsUnread() !== null) void loadComments(proseId, true);
+    }, REREAD_MS);
+  };
   // A fixed body control, deliberately outside the fading chrome. It receives
   // only successful comment reads, so a slow outgoing scene cannot paint a
   // count over the incoming one.
@@ -746,33 +766,48 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
   };
   /** Before the book closes: the places of notes that were never read after the
-   *  text around them was edited and saved. Nothing later could work them out. */
-  async function settleUnreadNotes(): Promise<void> {
-    if (invoke === undefined || persistMode !== "write" || projectDestroyed) return;
+   *  text around them was edited and saved. Nothing later could work them out.
+   *  Answers false when some could not be. */
+  async function settleUnreadNotes(): Promise<boolean> {
+    if (invoke === undefined || persistMode !== "write" || projectDestroyed) return true;
     const open = session?.activeDocId();
     const unread = editor.commentsUnread();
     if (hasUnreadEdits(unread)) {
       if (open === proseId) await loadComments(proseId, true);
       else unreadEdits.set(proseId, unread);
     }
-    if (unreadEdits.size === 0 && !hasUnreadEdits(unread)) return;
+    if (unreadEdits.size === 0 && !hasUnreadEdits(unread)) return true;
     await flusher.drain();
-    if (flusher.failed() || persistError !== null) return;
+    // A failing save is reported on its own.
+    if (flusher.failed() || persistError !== null) return true;
     for (const [itemId, edits] of [...unreadEdits]) {
       if (itemId === open) continue;
-      const listed = (await invoke("comment_list", { itemId })) as CommentRow[];
-      const placed = placeUnread(listed.map((row) => ({ id: row.id, from: row.anchor_from, to: row.anchor_to, resolved: row.resolved })), edits);
-      if (placed !== null && placed.length > 0) {
-        const doc = (await invoke("doc_load", { itemId })) as { body: string; rev: number };
-        if (projectDestroyed) return;
-        await invoke("doc_flush", {
-          entries: [{ item_id: itemId, body: doc.body, base_rev: doc.rev, comments: placed.map(({ id, from, to }) => ({ id, from, to })) }],
-          sources: [], generation: deps.generation,
-        });
+      try {
+        const listed = ((await invoke("comment_list", { itemId })) as CommentRow[])
+          .map((row) => ({ id: row.id, from: row.anchor_from, to: row.anchor_to, resolved: row.resolved }));
+        const placed = placeUnread(listed, edits);
+        if (placed !== null && placed.length > 0) {
+          const doc = (await invoke("doc_load", { itemId })) as { body: string; rev: number };
+          if (projectDestroyed) return true;
+          await invoke("doc_flush", {
+            entries: [{ item_id: itemId, body: doc.body, base_rev: doc.rev, comments: placed.map(({ id, from, to }) => ({ id, from, to })) }],
+            sources: [], generation: deps.generation,
+          });
+        }
+        if (projectDestroyed) return true;
+        unreadEdits.delete(itemId);
+        // Behind a timeline the editor still counts these edits, and would
+        // apply them again if the writer stays.
+        if (itemId === proseId) editor.setCommentAnchors(listed);
+      } catch {
+        // The other scenes' notes are still worth placing.
       }
-      unreadEdits.delete(itemId);
     }
+    return unreadEdits.size === 0 && !hasUnreadEdits(editor.commentsUnread());
   }
+  const unreadScenes = (): string =>
+    [...new Set([...unreadEdits.keys(), ...(hasUnreadEdits(editor.commentsUnread()) ? [proseId] : [])])]
+      .map((id) => titleOf(id) || id).join(", ");
   /** The count is only meaningful for the live document the editor currently
    *  names. Unlike editor anchors, it must not survive binning that document or
    *  a panel callback carrying rows from another scene. */
@@ -1207,8 +1242,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       previewRail?.saveStateChanged(state);
       // The notes of the open scene could not be read before. Saving works, so
       // reading may too.
-      if (state === "saved" && !commentReading && editor.commentsUnread() !== null && session?.activeDocId() === proseId && !pageHeld()) {
-        void loadComments(proseId, true);
+      if (state === "saved" && !commentReading && editor.commentsUnread() !== null && session?.activeDocId() === proseId) {
+        if (pageHeld()) rereadWhenFree();
+        else void loadComments(proseId, true);
       }
     },
   });
@@ -1224,7 +1260,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         serialize: () => editor.serialize(),
         replaceDoc: (input) => {
           const unread = editor.commentsUnread();
-          editor.replaceDoc(input);
+          replaceProse(input);
           if (hasUnreadEdits(unread)) unreadEdits.set(proseId, unread);
           void refreshNoteContext();
           timelineMount?.destroy();
@@ -1308,7 +1344,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (projectDestroyed || mine !== commentRead || session?.activeDocId() !== itemId) return;
         // A restore began meanwhile. Saving the notes' places now would bring
         // back the text it is replacing; they are read again after it.
-        if (!held && pageHeld() && hasUnreadEdits(editor.commentsUnread())) return;
+        if (!held && pageHeld() && hasUnreadEdits(editor.commentsUnread())) {
+          rereadWhenFree();
+          return;
+        }
         editor.setCommentAnchors(
           listed.map((row) => ({
             id: row.id,
@@ -1428,8 +1467,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // only the newest is loaded. A part or chapter opens nothing and so
       // overtakes nothing.
       const mine = isOpenableType(typeOf(itemId) ?? "") ? ++openRequest : openRequest;
-      const wanted = (): boolean => mine === openRequest && !projectDestroyed && (how.live !== true || stillLive(itemId, how.created));
-      const at = document.activeElement;
+      const newest = (): boolean => mine === openRequest && !projectDestroyed;
+      // A scene picked while in the book must not open from the Trash. One
+      // already there may be read.
+      const live = how.live === true || liveItemsIn(latestItems).some((item) => item.id === itemId);
+      const known = (): boolean => !live || stillLive(itemId, how.created);
+      // Asked right before the swap. A Delete or Undo that is not on screen yet
+      // may be taking this scene away.
+      let unsettled = false;
+      const wanted = (): boolean => {
+        if (!newest()) return false;
+        if (live && (outline?.busy() === true || outline?.behind() === true)) {
+          unsettled = true;
+          return false;
+        }
+        return known();
+      };
+      const at = how.from !== undefined ? how.from : document.activeElement;
       // A new scene takes the keyboard, but not from a field being typed in.
       const typing = at !== null && !editorEl.contains(at) && at.matches("input,textarea,select,[contenteditable=true]");
       const from = how.created === true && typing ? null : at;
@@ -1444,11 +1498,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       inflightOpens += 1;
       const run = (async (): Promise<void> => {
         if (before !== null) await before;
-        if (!wanted()) return;
-        openedFrom = from;
-        openedRow = row;
-        openedPicks = picks;
-        await open(itemId, wanted);
+        while (newest() && known()) {
+          openedFrom = from;
+          openedRow = row;
+          openedPicks = picks;
+          unsettled = false;
+          await open(itemId, wanted);
+          if (!unsettled || !await caughtUp()) return;
+        }
       })();
       opening = Promise.allSettled([opening, run]).then(() => undefined);
       try {
@@ -1566,7 +1623,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           if (openId !== undefined && typeOf(openId) !== TIMELINE_TYPE) {
             void invoke("comment_list", { itemId: openId })
               .then((rows) => updateSceneNotes(openId, rows as CommentRow[]))
-              .catch((err: unknown) => raiseNotice(t("comments.error.read", { error: String(err) })));
+              .catch((err: unknown) => {
+                if (session?.activeDocId() === openId) raiseNotice(t("comments.error.read", { error: String(err) }));
+              });
           }
         }
         scheduleNoteContext();
@@ -1668,7 +1727,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
 
   /** Reads the outline again when a change was made that it does not show. */
   async function caughtUp(): Promise<boolean> {
-    return await outline?.refresh() === "applied";
+    return await outline?.settle() === "applied" && outline?.behind() === false;
   }
 
   /** Open a document from outside the tree, and answer whether it is now open.
@@ -1676,7 +1735,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  Alt+Arrow always act on what the writer is looking at. A row the writer
    *  picked in the meantime is theirs and stays. */
   async function jumpTo(id: string): Promise<boolean> {
-    if (outline?.behind() === true && !await caughtUp()) return false;
+    const asked = outlinePicks + writerOpens;
+    const from = document.activeElement;
+    // Picking something else while the outline was read again is the newer wish.
+    if (outline?.behind() === true && (!await caughtUp() || asked !== outlinePicks + writerOpens)) return false;
     if (!stillLive(id)) return false;
     if (!isOpenableType(typeOf(id) ?? "")) {
       showInOutline(id);
@@ -1685,7 +1747,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
     const selected = selectedId();
     const picks = outlinePicks;
-    await openDocument?.(id, { live: true });
+    await openDocument?.(id, { live: true, from });
     if (projectDestroyed || session?.activeDocId() !== id) return false;
     if (selectedId() === selected && outlinePicks === picks) showInOutline(id);
     return true;
@@ -1991,7 +2053,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       raiseNotice(t("project.error.unreadable-body", { item: itemId }));
       return;
     }
-    editor.replaceDoc({ kind: "pmjson", json });
+    replaceProse({ kind: "pmjson", json });
     flusher.register(itemId, doc.rev);
     // `replaceDoc` builds a fresh EditorState, so the comment plugin's anchors
     // are gone - the same reason an activation reloads them. Without this the
@@ -2396,7 +2458,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             if (json === null) {
               raiseNotice(t("project.error.unreadable-body", { item: handle.itemId }));
             } else {
-              editor.replaceDoc({ kind: "pmjson", json });
+              replaceProse({ kind: "pmjson", json });
               void loadComments(handle.itemId);
               editor.setCastNames(namesForCast(castMembers));
               wordCount?.refreshSceneNow();
@@ -2495,7 +2557,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           } else {
             const json = readableBody(body);
             if (json === null) throw new Error(t("project.error.unreadable-body", { item: itemId }));
-            editor.replaceDoc({ kind: "pmjson", json });
+            replaceProse({ kind: "pmjson", json });
             theFlusher.register(itemId, rev);
             await loadComments(itemId);
             if (projectDestroyed) return;
@@ -2541,16 +2603,27 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       container: commentsEl,
       // A note added while the others are unread would be the only one the
       // editor follows, so they are read first.
+      // While the page is held its text may be about to be replaced: nothing
+      // is saved or read, and `blocked` says so.
       drain: async () => {
+        if (pageHeld()) return;
         await theFlusher.drain();
         if (editor.commentsUnread() === null) return;
         await loadComments(theSession.activeDocId(), true);
         await theFlusher.drain();
       },
-      blocked: () => theFlusher.failed() || persistError !== null ? t("comments.error.unsaved")
+      blocked: () => pageHeld() ? t("comments.error.busy") : theFlusher.failed() || persistError !== null ? t("comments.error.unsaved")
         : editor.commentsUnread() !== null ? t("comments.error.unread") : null,
       activeDocId: () => theSession.activeDocId(),
-      list: async (itemId) => (await invoke("comment_list", { itemId })) as CommentRow[],
+      // Read again when the text was replaced meanwhile: the answer may be from
+      // before a restore moved or orphaned these notes.
+      list: async (itemId) => {
+        for (;;) {
+          const epoch = proseEpoch;
+          const listed = (await invoke("comment_list", { itemId })) as CommentRow[];
+          if (epoch === proseEpoch || projectDestroyed) return listed;
+        }
+      },
       create: async (itemId, body, from, to, quote) =>
         (await invoke("comment_create", {
           itemId,
@@ -2573,6 +2646,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       selectionRange: () => editor.selection(),
       track: (from, to) => editor.trackRange(from, to),
       adopt: (id, sent, now) => {
+        // The list read after this brings the note in.
+        if (pageHeld()) return;
         supersedeCommentRead();
         editor.setCommentAnchors([...editor.commentAnchors(), { id, ...now, resolved: false }]);
         // The store has the note where it was sent. Positions travel with the
@@ -2593,8 +2668,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // cannot describe different sets of notes - which they would the moment a
       // create or a resolve refreshed one and not the other.
       syncEditor: (rows) => {
+        // Behind a timeline the editor holds another document's notes.
+        if (theSession.activeDocId() !== proseId) return;
         const first = editor.commentsUnread() !== null;
-        if (pageHeld() && hasUnreadEdits(editor.commentsUnread())) return;
+        if (pageHeld() && hasUnreadEdits(editor.commentsUnread())) {
+          rereadWhenFree();
+          return;
+        }
         supersedeCommentRead();
         editor.setCommentAnchors(
           rows.map((row) => ({
@@ -2768,14 +2848,17 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
 
   // A panel naming an item opens it through openDocument, which refuses while
   // an unsaved atom draft is unconfirmed or another operation holds the page.
-  const openFromPanel = (itemId: string): void => {
+  const openFromPanel = (itemId: string, from: Element | null = document.activeElement): void => {
     if (outline?.behind() === true) {
-      void caughtUp().then((known) => { if (known && !projectDestroyed) openFromPanel(itemId); });
+      const asked = outlinePicks + writerOpens;
+      void caughtUp().then((known) => {
+        if (known && !projectDestroyed && asked === outlinePicks + writerOpens) openFromPanel(itemId, from);
+      });
       return;
     }
     if (!stillLive(itemId)) return;
     navigator.revealAndSelectById?.(itemId);
-    void openDocument?.(itemId, { live: true }).catch((err: unknown) => {
+    void openDocument?.(itemId, { live: true, from }).catch((err: unknown) => {
       raiseNotice(t("project.error.open-document", { error: String(err) }));
     });
   };
@@ -2949,7 +3032,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           }
           // The host computed the only accepted body. Install it with its revision
           // before yielding so an edit cannot be saved against the old pair.
-          if (activeTarget && session?.activeDocId() === itemId) editor.replaceDoc({ kind: "pmjson", json });
+          if (activeTarget && session?.activeDocId() === itemId) replaceProse({ kind: "pmjson", json });
           flusher.register(itemId, result.doc_rev);
           savedTextChanged(itemId);
           if (activeTarget && session?.activeDocId() === itemId) {
@@ -2986,7 +3069,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           if (result.body !== null) {
             const json = readableBody(result.body);
             if (json === null) throw new Error(t("review.invalid-result"));
-            if (activeTarget && session?.activeDocId() === itemId) editor.replaceDoc({ kind: "pmjson", json });
+            if (activeTarget && session?.activeDocId() === itemId) replaceProse({ kind: "pmjson", json });
             flusher.register(itemId, result.doc_rev);
             savedTextChanged(itemId);
             if (activeTarget && session?.activeDocId() === itemId) {
@@ -3574,7 +3657,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
     reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false) ||
-      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || unsavedPanels().length > 0,
+      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || unsavedPanels().length > 0 ||
+      unreadEdits.size > 0 || hasUnreadEdits(editor.commentsUnread()),
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
     refreshProgress: () => {
       void wordCount?.refreshProject();
@@ -3605,8 +3689,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           return false;
         }
         reviewPanel?.setLeaving(true);
-        // The book closes either way: what this could not read stays unread.
-        await settleUnreadNotes().catch(() => undefined);
+        const settled = await settleUnreadNotes().catch(() => false);
+        if (projectDestroyed || deps.privacyLocked?.() || (!settled && !await askUpgrade(
+          t("leave.unread-comments", { scenes: unreadScenes() }), t("review.keep"), t("leave.anyway"),
+        ))) {
+          mounted.cancelLeave();
+          return false;
+        }
         return true;
       } catch {
         mounted.cancelLeave();

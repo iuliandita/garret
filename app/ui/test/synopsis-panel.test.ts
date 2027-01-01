@@ -151,6 +151,26 @@ describe("typing that was not saved", () => {
     expect(r.panel.unsavedItem()).toBeNull();
   });
 
+  test("Cancel while a save is on its way leaves no draft behind", async () => {
+    const r = rig(); holdWrite(r); r.fail.write = true;
+    await r.panel.open("i1", "One"); field().value = "draft"; save().click(); cancel().click();
+    expect(r.panel.unsavedItem()).toBeNull();
+    r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+    expect(r.panel.unsavedItem()).toBeNull();
+  });
+
+  test("a second save waits for the first and is kept when it fails", async () => {
+    const r = rig(); r.stored.set("i1", "old"); holdWrite(r);
+    Object.defineProperty(r.fail, "write", { get: () => r.writes.length > 1 });
+    await r.panel.open("i1", "One"); edit().click(); field().value = "new"; save().click();
+    field().value = "old"; save().click(); r.panel.close();
+    expect(r.writes.map((write) => write.body)).toEqual(["new"]);
+    r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+    expect([r.writes.length, r.stored.get("i1")]).toEqual([2, "new"]);
+    await r.panel.open("i1", "One");
+    expect([mode(), field().value]).toEqual(["edit", "old"]);
+  });
+
   for (const failed of [false, true]) {
     test(`a save that ${failed ? "fails" : "lands"} after the panel closed ${failed ? "keeps" : "ends"} the draft`, async () => {
       const r = rig(); holdWrite(r); r.fail.write = failed;

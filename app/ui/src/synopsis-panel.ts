@@ -185,8 +185,11 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
   /** Typing put away unsaved, by row. Only Save and Cancel end one: another
    *  panel opening in this one's place is not the writer giving it up. */
   const drafts = new Map<string, string>();
-  /** What the last save still on its way sends, by row. */
-  const sending = new Map<string, { body: string }>();
+  /** What the store last confirmed it holds, trimmed, by row. */
+  const acked = new Map<string, string>();
+  /** The last save of each row. The next one waits for it: two on their way at
+   *  once could land in the other order. */
+  const saving = new Map<string, Promise<unknown>>();
   /** An answer that resolves after a newer open, or after the panel closed,
    *  must not repaint or report: the writer would be told about a row they are
    *  no longer looking at. */
@@ -265,10 +268,8 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
 
   function unsaved(): boolean {
     if (editing === null || panel.dataset.mode !== "edit" || field.readOnly || field.disabled) return false;
-    // Neither what is stored nor, once a save lands, what will be.
-    const typed = field.value.trim();
-    const sent = sending.get(editing.id)?.body;
-    return typed !== (stored ?? "").trim() || (sent !== undefined && typed !== sent.trim());
+    // While a save is on its way nobody knows yet what will be stored.
+    return saving.has(editing.id) || field.value.trim() !== (stored ?? "").trim();
   }
 
   /** Before the field is handed to another row, or put away. */
@@ -278,6 +279,10 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
 
   function close(): void {
     stash();
+    putAway();
+  }
+
+  function putAway(): void {
     // BUMPED HERE TOO, the appearances map's own rule (`appearances-map.ts`'s
     // `close`): a write started before this close resolves after it and must
     // not repaint a panel the writer already dismissed. Escape and Cancel on
@@ -306,12 +311,16 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     generation += 1;
     const mine = generation;
     const before = (stored ?? "").trim();
-    const sent = { body };
-    sending.set(row.id, sent);
-    void deps
-      .write(row.id, body)
+    const prior = saving.get(row.id);
+    const write = prior === undefined
+      ? deps.write(row.id, body)
+      : prior.then(() => deps.write(row.id, body), () => deps.write(row.id, body));
+    saving.set(row.id, write);
+    const over = (): void => { if (saving.get(row.id) === write) saving.delete(row.id); };
+    void write
       .then(() => {
-        if (sending.get(row.id) === sent) sending.delete(row.id);
+        over();
+        acked.set(row.id, trimmed);
         if (drafts.get(row.id) === body) drafts.delete(row.id);
         if (destroyed) return;
         if (mine !== generation) {
@@ -361,9 +370,10 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         editButton.focus();
       })
       .catch((err: unknown) => {
-        if (sending.get(row.id) === sent) sending.delete(row.id);
-        // Typed back to what is still stored.
-        if (drafts.get(row.id)?.trim() === before) drafts.delete(row.id);
+        over();
+        // Typed back to what is still stored, which an earlier save may have
+        // changed since this one was asked for.
+        if (drafts.get(row.id)?.trim() === (acked.get(row.id) ?? before)) drafts.delete(row.id);
         if (destroyed || mine !== generation) return;
         // LEFT OPEN, with the text still in the field. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are
@@ -397,8 +407,8 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     if (row === null) return;
     drafts.delete(row.id);
     if (stored === null) {
-      field.value = "";
-      close();
+      // Given up, so there is nothing to keep for the next open.
+      putAway();
       deps.onDismiss();
       return;
     }
@@ -483,6 +493,7 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         return;
       }
       if (destroyed || mine !== generation) return;
+      acked.set(itemId, (held ?? "").trim());
       field.readOnly = false;
       saveButton.disabled = false;
       // Read on every open, never held: the panel outlives any number of opens

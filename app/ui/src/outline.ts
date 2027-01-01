@@ -531,6 +531,9 @@ export interface Outline {
    *  Until the unit has a walk from somewhere, every id is absent and rename and
    *  move fail, correctly: they would otherwise have to invent a base_rev. */
   refresh(): Promise<OutlineOutcome>;
+  /** Wait for every operation asked for so far, and read the walk again only
+   *  if it is behind. */
+  settle(): Promise<OutlineOutcome>;
   /** Take back the last structural change this unit landed, or the one
    *  `redo()` last put back. `inert` when the stack is empty - not an error,
    *  the writer just has nothing left to undo.
@@ -1441,6 +1444,8 @@ export function createOutline(deps: OutlineDeps): Outline {
         return "applied";
       });
     },
+
+    settle: () => serialized(async () => "applied"),
 
     undo(): Promise<OutlineOutcome> {
       return serialized(async () => {
