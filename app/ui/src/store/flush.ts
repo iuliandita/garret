@@ -150,9 +150,13 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     onStateChange,
   } = opts;
 
+  interface DatedMovement extends SourceMovement {
+    day?: string;
+  }
+
   interface SourceLedger {
-    /** Finished source segments, aggregated in first-seen order. */
-    changes: SourceMovement[];
+    /** Finished source segments, aggregated by day in first-seen order. */
+    changes: DatedMovement[];
     /** The one source segment whose end is not known until the next transition
      * or the body is claimed for a write. */
     current?: { source: WordSource; beforeWords: number };
@@ -162,8 +166,8 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     /** The last claimed count lets a same-source edit during an in-flight write
      * start at the exact checkpoint it follows. */
     claimed?: { source: WordSource; words: number };
-    /** The local day this batch of typing began. Read at the edit, because the
-     * save that reports it can run after midnight. */
+    /** The local day of the open segment. Read at the edit, because the save
+     * that reports it can run after midnight. */
     day?: string;
   }
 
@@ -194,9 +198,9 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     return typeof value === "number" && Number.isFinite(value) && value >= 0 && Number.isInteger(value);
   }
 
-  function appendMovement(ledger: SourceLedger, source: WordSource, before: number, after: number): void {
-    const movement = ledger.changes.find((change) => change.source === source) ?? (() => {
-      const created: SourceMovement = { source, added: 0, deleted: 0 };
+  function appendMovement(ledger: SourceLedger, source: WordSource, before: number, after: number, day = ledger.day): void {
+    const movement = ledger.changes.find((change) => change.source === source && change.day === day) ?? (() => {
+      const created: DatedMovement = { source, added: 0, deleted: 0, day };
       ledger.changes.push(created);
       return created;
     })();
@@ -217,8 +221,11 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
   function mergeLedger(before: SourceLedger | undefined, after: SourceLedger | undefined): SourceLedger | undefined {
     if (!before) return cloneLedger(after);
     if (!after) return cloneLedger(before);
-    const merged: SourceLedger = { changes: before.changes.map((change) => ({ ...change })), segments: before.segments + after.segments, day: before.day };
-    for (const change of after.changes) appendMovement(merged, change.source, 0, change.added), appendMovement(merged, change.source, change.deleted, 0);
+    const merged: SourceLedger = { changes: before.changes.map((change) => ({ ...change })), segments: before.segments + after.segments, day: after.day ?? before.day };
+    for (const change of after.changes) {
+      appendMovement(merged, change.source, 0, change.added, change.day);
+      appendMovement(merged, change.source, change.deleted, 0, change.day);
+    }
     merged.current = after.current && { ...after.current };
     merged.claimed = after.claimed && { ...after.claimed };
     return merged.segments > MAX_SOURCE_SEGMENTS ? undefined : merged;
@@ -282,6 +289,30 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     ledger.segments++;
   }
 
+  /** Typing that runs past midnight is two days' work. The open segment ends at
+   *  the text as it stood before this edit. */
+  function turnDay(document: DirtyDocument): void {
+    const ledger = document.ledger;
+    if (!ledger || ledger.day === undefined || !localDay || !wordCountOf) return;
+    try {
+      const today = localDay();
+      if (today === ledger.day) return;
+      if (ledger.current) {
+        const words = wordCountOf(document.body);
+        if (!usableCount(words) || ledger.segments >= MAX_SOURCE_SEGMENTS) {
+          document.ledger = undefined;
+          return;
+        }
+        appendMovement(ledger, ledger.current.source, ledger.current.beforeWords, words);
+        ledger.current = { source: ledger.current.source, beforeWords: words };
+        ledger.segments++;
+      }
+      ledger.day = today;
+    } catch {
+      document.ledger = undefined;
+    }
+  }
+
   /** A day that cannot be read leaves the batch unattributed. */
   function stampDay(document: DirtyDocument): void {
     if (!document.ledger || document.ledger.day !== undefined || !localDay) return;
@@ -292,23 +323,29 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     }
   }
 
-  function claimAttribution(itemId: string, document: DirtyDocument): FlushAttribution | undefined {
+  /** One entry for each day the words were written on. */
+  function claimAttribution(itemId: string, document: DirtyDocument): FlushAttribution[] {
     const ledger = document.ledger;
-    if (!ledger || !ledger.current || !wordCountOf || !ledger.day || ledger.segments > MAX_SOURCE_SEGMENTS) return undefined;
-    const day = ledger.day;
+    if (!ledger || !ledger.current || !wordCountOf || !ledger.day || ledger.segments > MAX_SOURCE_SEGMENTS) return [];
     let finalWords: number;
     try {
       finalWords = wordCountOf(document.body);
     } catch {
-      return undefined;
+      return [];
     }
-    if (!usableCount(finalWords)) return undefined;
+    if (!usableCount(finalWords)) return [];
     appendMovement(ledger, ledger.current.source, ledger.current.beforeWords, finalWords);
     ledger.claimed = { source: ledger.current.source, words: finalWords };
     claimedBaselines.set(itemId, ledger.claimed);
     ledger.current = undefined;
-    const changes = ledger.changes.filter((change) => change.added > 0 || change.deleted > 0).map((change) => ({ ...change }));
-    return changes.length === 0 ? undefined : { item_id: itemId, day, changes };
+    const days = new Map<string, SourceMovement[]>();
+    for (const { day, ...change } of ledger.changes) {
+      if (day === undefined || (change.added === 0 && change.deleted === 0)) continue;
+      const changes = days.get(day) ?? [];
+      changes.push(change);
+      days.set(day, changes);
+    }
+    return [...days].map(([day, changes]) => ({ item_id: itemId, day, changes }));
   }
 
   function saveState(): SaveState {
@@ -356,10 +393,7 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
         base_rev: revs.get(item_id) ?? 0,
         comments: commentsOf?.(item_id),
       }));
-      const attribution = [...captured].flatMap(([itemId, document]) => {
-        const claimed = claimAttribution(itemId, document);
-        return claimed ? [claimed] : [];
-      });
+      const attribution = [...captured].flatMap(([itemId, document]) => claimAttribution(itemId, document));
       const edits: FlushEdits = {};
       for (const [itemId, document] of captured) {
         const sent = document.edits.toSend();
@@ -426,6 +460,7 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       if (stopped) return;
       if (failedFlag) {
         const document = dirty.get(itemId) ?? { body, edits: new EditAccount() };
+        turnDay(document);
         document.body = body;
         document.edits.add(change);
         recordChange(itemId, document, change);
@@ -434,6 +469,7 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
         return;
       }
       const document = dirty.get(itemId) ?? { body, edits: new EditAccount() };
+      turnDay(document);
       document.body = body;
       document.edits.add(change);
       recordChange(itemId, document, change);

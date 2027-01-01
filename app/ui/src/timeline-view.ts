@@ -126,6 +126,10 @@ export interface TimelineMountDeps {
 
 export interface TimelineMount {
   destroy(): void;
+  /** Saves an event that is being edited. False when it cannot be saved as it
+   *  stands; the form is still open then. */
+  commit(): boolean;
+  hasUnsaved(): boolean;
   setEditable(editable: boolean): void;
   focus(): void;
   setBody(body: string): void;
@@ -334,8 +338,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         field,
         value,
       }));
-      doEntry(steps);
+      applyEntry(steps);
     },
+    canSave: () => timeline !== null && editable && deps.canEdit?.() !== false,
     onDelete(eventId) {
       doEntry([{ kind: "remove", entity: "event", id: eventId }]);
     },
@@ -400,7 +405,20 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     return w > 0 ? w : 800;
   }
 
+  /** An open form was filled in against the timeline as it stands, so it is
+   *  saved before anything else changes the tracks, branches or events it
+   *  names. One that cannot be saved has said why, and nothing else moves. */
+  function formSettled(): boolean {
+    if (card.commit()) return true;
+    render();
+    return false;
+  }
+
   function doEntry(steps: TimelineStep[]): void {
+    if (formSettled()) applyEntry(steps);
+  }
+
+  function applyEntry(steps: TimelineStep[]): void {
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     let t2 = timeline;
     const inverses: TimelineStep[] = [];
@@ -417,6 +435,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function undo(): void {
+    if (!formSettled()) return;
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     const steps = undoStack.pop();
     if (steps === undefined) return;
@@ -434,6 +453,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function redo(): void {
+    if (!formSettled()) return;
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     const steps = redoStack.pop();
     if (steps === undefined) return;
@@ -567,8 +587,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     setTimeout(() => {
       dragMoved = false;
     }, 0);
+    // The open form may hold a newer start or end for this very event.
+    if (!formSettled()) return;
+    const ev = timeline?.events.find((e) => e.id === session.event.id);
+    if (ev === undefined) { render(); return; }
+    const by = session.snappedAt - session.startAt;
     const steps: TimelineStep[] = [
-      { kind: "set", entity: "event", id: session.event.id, field: "at", value: session.snappedAt },
+      { kind: "set", entity: "event", id: ev.id, field: "at", value: ev.at + by },
     ];
     // TRACKS ONLY WHEN THE LANE ACTUALLY CHANGED -- a drag confined to its
     // own lane must never touch `tracks`, or a meeting dragged along its own
@@ -590,11 +615,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     }
     // The whole event moves: an end left behind would change its length, or
     // land before its start.
-    if (session.event.until !== null) {
-      steps.push({
-        kind: "set", entity: "event", id: session.event.id, field: "until",
-        value: session.event.until + session.snappedAt - session.event.at,
-      });
+    if (ev.until !== null) {
+      steps.push({ kind: "set", entity: "event", id: ev.id, field: "until", value: ev.until + by });
     }
     doEntry(steps);
   }
@@ -678,7 +700,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     const calendar = timeline.scale.calendar;
     const step = niceTickStep(view.pxPerUnit, calendar === null ? MIN_TICK_GAP_PX : CALENDAR_TICK_GAP_PX);
     const first = Math.floor(view.originUnit / step) * step;
-    for (let u = first; u <= view.originUnit + view.widthPx / view.pxPerUnit + step; u += step) {
+    for (let u = first, last = NaN; u !== last && u <= view.originUnit + view.widthPx / view.pxPerUnit + step; last = u, u += step) {
       const px = unitToPx(u, view);
       if (px < -MIN_TICK_GAP_PX || px > view.widthPx + MIN_TICK_GAP_PX) continue;
       const tick = document.createElement("div");
@@ -838,9 +860,16 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
   function openCard(ev: TimelineEvent, mode: "read" | "edit", anchorEl: HTMLElement): void {
     if (timeline === null) return;
-    const anchor = anchorEl.getBoundingClientRect();
+    // The click that opens this card can have saved the one before it, which
+    // replaces the lanes: the event and the button are looked up again.
+    const now = timeline.events.find((event) => event.id === ev.id);
+    if (now === undefined) return;
+    const button = anchorEl.isConnected ? anchorEl
+      : [...lanes.querySelectorAll<HTMLElement>(".tl-event")].find((el) =>
+        el.dataset.eventId === ev.id && el.dataset.trackId === anchorEl.dataset.trackId && el.dataset.branchId === anchorEl.dataset.branchId);
+    const anchor = (button ?? lanes).getBoundingClientRect();
     const pane = container.getBoundingClientRect();
-    card.open(ev, timeline.tracks, anchor, pane, mode);
+    card.open(now, timeline.tracks, anchor, pane, mode);
   }
 
   /** `deps.cast()`, resolved live -- a cast track's lane header (design
@@ -1091,7 +1120,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function deleteBranch(branchId: string): void {
-    if (timeline === null) return;
+    if (!formSettled() || timeline === null) return;
     const orphans = timeline.events.filter((e) => e.branch === branchId);
     if (armedBranchDeleteId !== branchId) {
       armedBranchDeleteId = branchId;
@@ -1301,7 +1330,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   document.addEventListener("keydown", onMenuKeyDown);
 
   function deleteTrack(trackId: string): void {
-    if (timeline === null) return;
+    if (!formSettled() || timeline === null) return;
     const { stranded, steps } = planTrackRemoval(timeline, trackId);
     if (stranded > 0) {
       deps.onNotice(plural("timeline.track.delete.occupied", stranded));
@@ -1770,6 +1799,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (event.key === "Delete") {
       if (current === null) return;
       event.preventDefault();
+      // A held key is one press. Focus moves on after a removal, so its repeats
+      // would arm and remove the next event too.
+      if (event.repeat) return;
       if (armedDeleteId === current.event.id) {
         doEntry([{ kind: "remove", entity: "event", id: current.event.id }]);
         armedDeleteId = null;
@@ -1870,6 +1902,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       container.classList.remove("timeline-open");
       root.remove();
     },
+    commit: () => card.commit(),
+    hasUnsaved: () => card.hasUnsaved(),
     setEditable(value) {
       editable = value;
       for (const button of toolbar.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !value;

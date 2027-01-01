@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
-      },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
-      "source_sha256": "3cc1b6ff0e47067845460c008a87a8752f1659c56e7bf206f7e424664e7d5b65"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "3a4172dc9526b813e0d07bac4a98c7a53a31f6d9b1f1a89b22b0d980008164a4"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
-      },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
-      "source_sha256": "c4c456fdeacb49279c03ca7aa061a769f18fabeb7723c5fa3f02a5558fa48a59"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "97934f0d50a4ca2175af38eaba2dcba97fa499de35f678ddcf2980c7bebbbc38"
     },
     "native-packaging": {
       "breaking": "none",
@@ -62,23 +58,19 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
-      },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
-      "source_sha256": "b3d6c3edc4c256423f1d4083cda22f423f493bcdf8b2a6da5f8891c167a2c10f"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "2a05111e438e67b40d8f931264c174db4c29b9237b80f6f37633cd55f5ee07c4"
     },
     "schema": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
-      },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
-      "source_sha256": "024567fbf7c7281233cfc5db5e1c413ad81c369523b729f48836527f1cb7bd80"
+      "docs": {},
+      "migration": "",
+      "no_impact": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "note": "timeline event edits are kept when the writer clicks away or leaves, a removed cast entry keeps its latest text, and word counts follow the day and the corrected activity",
+      "source_sha256": "7c89145d36ba63fb5d55b665695b31917bc243c9ab866f1fb6adf338ce150cc3"
     }
   },
   "version": 1

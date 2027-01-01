@@ -201,10 +201,14 @@ pub(crate) fn analytics_adjust(
 ) -> std::result::Result<(), String> {
     let mut guard = locked(&state);
     let project = current(&mut guard, generation, session_id.as_deref())?;
-    project
+    if let Some(next) = project
         .store
-        .analytics_adjust(&segment_id, adjustment)
-        .map_err(|error| error.to_string())
+        .analytics_adjust_in_session(project.analytics.as_ref(), &segment_id, adjustment)
+        .map_err(|error| error.to_string())?
+    {
+        project.analytics = Some(next);
+    }
+    Ok(())
 }
 
 #[command_boundary::command]
