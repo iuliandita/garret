@@ -862,7 +862,21 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
-  test("notes read while a restore runs do not bring the old text back", async () => {
+  test("an older list does not mark a note again that was just resolved", async () => {
+    shell(); const held = gate(); let lists = 0; const h = host({ comments: { "scene-0": [comment(42, "note")] } });
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      const answer = await h.invoke(cmd, args);
+      if (cmd === "comment_list") { const rows = structuredClone(answer); if (++lists === 1) await held.wait; return rows; }
+      return answer;
+    } }));
+    try {
+      mounted.menuActions.openComments(); await settle(); one(".comment-resolve").click(); await settle();
+      held.open(); await settle();
+      expect(mounted.editor.commentAnchors()[0]?.resolved).toBe(true);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  for (const asked of ["after a save", "by the comments panel"]) test(`notes read ${asked} while a restore runs do not bring the old text back`, async () => {
     shell(); const r = noted(); const list = gate(); const restore = gate();
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
       if (cmd === "doc_restore") { await restore.wait; r.docs["scene-0"] = { body: body("restored"), rev: r.docs["scene-0"]!.rev + 1 }; return { ...r.docs["scene-0"] }; }
@@ -870,8 +884,11 @@ describe("captured review integration", () => {
       return r.invoke(cmd, args);
     } }));
     try {
-      await settle(); mounted.menuActions.openHistory(); await settle(); await settle();
-      r.ctl.fail = false; r.ctl.hold = list.wait; typeAt(mounted, 1, "Z"); await mounted.session!.flushPending(); await settle();
+      await settle(); const panel = asked !== "after a save"; r.ctl.fail = panel;
+      r.ctl.hold = list.wait; typeAt(mounted, 1, "Z"); await mounted.session!.flushPending(); await settle();
+      r.ctl.fail = false;
+      if (panel) { mounted.menuActions.openComments(); await settle(); }
+      mounted.menuActions.openHistory(); await settle(); await settle();
       one(".history-restore").click(); await settle(); await settle();
       list.open(); await settle(); restore.open(); await settle(); await settle(); await settle();
       typeAt(mounted, 1, "N"); await mounted.session!.flushPending();
