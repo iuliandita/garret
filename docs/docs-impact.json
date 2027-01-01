@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "98e5792952cc63e835b09df4eff83bfb098961e3097b3d96b46495f671a307ac"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "book-wide replace, identical restores, proposals beside repeated text, returned reviews and stale thumbnails described",
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "98e5792952cc63e835b09df4eff83bfb098961e3097b3d96b46495f671a307ac"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "book-wide replace, identical restores, proposals beside repeated text, returned reviews and stale thumbnails described",
-      "source_sha256": "050163f2bf413acfd3158f23b843fac72efc0c409e8cd1a2462b2f28f20676a0"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "60a47efb2e254e3d36fbb9c4de5b24c84331d1982611fb8f4f5b95227b75c974"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "98e5792952cc63e835b09df4eff83bfb098961e3097b3d96b46495f671a307ac"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "book-wide replace, identical restores, proposals beside repeated text, returned reviews and stale thumbnails described",
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "98e5792952cc63e835b09df4eff83bfb098961e3097b3d96b46495f671a307ac"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "book-wide replace, identical restores, proposals beside repeated text, returned reviews and stale thumbnails described",
-      "source_sha256": "c129e8b1870f3da679d0f94517acca31c8ca4c7a7c5a27928c24e2d949efca82"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "66bf8dad9e66b82577efa9d145c0f32e10865ded1ebaa06eae01511a0805f5c2"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "98e5792952cc63e835b09df4eff83bfb098961e3097b3d96b46495f671a307ac"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "book-wide replace, identical restores, proposals beside repeated text, returned reviews and stale thumbnails described",
-      "source_sha256": "f92fab617984f90e1170b5580af8ca63241316101c5045aad37bb0ede71b25e7"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "31471019be13a7f754ec14b83680be36eda4ddd9d5cb2f18e0bf8bef32c9039f"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "98e5792952cc63e835b09df4eff83bfb098961e3097b3d96b46495f671a307ac"
+        "docs/COMPATIBILITY.md": "1c3a5b6c27c9f4c346905876e63a878ffb9b73f37b93e1bf1b2cd75491e40b40"
       },
-      "migration": "no stored data changes",
+      "migration": "",
       "no_impact": "",
-      "note": "book-wide replace, identical restores, proposals beside repeated text, returned reviews and stale thumbnails described",
-      "source_sha256": "803c5345bc5e0d8bd496a7ec926ba582fc5b9815d9e6bf61c5d4af55247885f0"
+      "note": "startup, book moves, library drafts, single window and device export size; stored formats unchanged",
+      "source_sha256": "ffc19e71259f78883455ff12d25ec5a105ce76fea679b32dc80c69ace53568da"
     }
   },
   "version": 1
