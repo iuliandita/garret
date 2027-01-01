@@ -1589,6 +1589,9 @@ export const DE = {
   "export.done.xmlCharacters.other": "{count} unsichtbare Steuerzeichen ersetzt oder entfernt, die EPUB- und Word-Dateien nicht enthalten können; Ihr Manuskript bleibt unverändert.",
   "export.done.unreadable.one": "Der gespeicherte Text von {titles} konnte nicht gelesen werden und fehlt in der Datei.",
   "export.done.unreadable.other": "Der gespeicherte Text von {count} Seiten konnte nicht gelesen werden und fehlt in der Datei: {titles}.",
+  "export.done.front-cover-missing": "Das Bild des vorderen Umschlags konnte nicht gelesen werden und fehlt in der Datei.",
+  "export.done.back-cover-missing": "Das Bild des hinteren Umschlags konnte nicht gelesen werden und fehlt in der Datei.",
+  "export.done.covers-missing": "Die Bilder beider Umschlagseiten konnten nicht gelesen werden und fehlen in der Datei.",
   "export.done.assets": "Geben Sie die Markdown-Datei zusammen mit dem benachbarten Ordner assets weiter.",
   "export.done.underlined.one":
     "{format} nach {path} exportiert. {format} kennt kein Unterstrichen, {count} unterstrichene Stelle wurde deshalb als einfacher Text geschrieben.",

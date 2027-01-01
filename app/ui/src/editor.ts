@@ -8,7 +8,7 @@ import { atomSignature, holdsAtom, mayChangeAtoms, preserveAtoms, readerViews, r
 import { baseKeymap, toggleMark as toggleMarkCommand } from "prosemirror-commands";
 import { history, isHistoryTransaction, redo, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
-import { type MarkType, type Node as PmNode, Schema } from "prosemirror-model";
+import { DOMParser, DOMSerializer, type Mark, type MarkType, type Node as PmNode, Schema } from "prosemirror-model";
 import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import type { CorpusBlock } from "./fixture/source";
@@ -24,9 +24,13 @@ import { editBetween, editsOf, EditSourceTracker, type EditSourceChange, type Te
 import { t } from "./i18n";
 import { validDocument, validDocumentShape } from "./document-format";
 import { clipboardPlaintext, positionalText, proseText, type PlaintextLabels } from "./document-projections";
+import { BreakParser, BreakSerializer } from "./clipboard-breaks";
 import { refusesPicture, remintClipboard, validateClipboardHtml } from "./document-clipboard";
 import { trailingTextblockPlugin, withTrailingTextblock } from "./trailing-block";
 import type { FieldLocator } from "./find-locate";
+
+/** The font weights that are not bold. */
+const LIGHT = ["normal", "lighter", "100", "200", "300", "400"];
 
 export const schema = new Schema({
   nodes: {
@@ -58,7 +62,10 @@ export const schema = new Schema({
     em: {
       // `font-style=italic` is an exact value match, and `italic` is the literal
       // every source emits for it -- unlike font-weight below.
-      parseDOM: [{ tag: "i" }, { tag: "em" }, { style: "font-style=italic" }],
+      parseDOM: [
+        { tag: "i" }, { tag: "em" }, { style: "font-style=italic" },
+        { style: "font-style=normal", clearMark: (m) => m.type.name === "em" },
+      ],
       toDOM: () => ["em", 0],
     },
     strong: {
@@ -70,13 +77,15 @@ export const schema = new Schema({
       // or more.
       //
       // `clearMark` is the other half. A word processor wraps a run in <b> and
-      // un-bolds part of it with an explicit weight of 400, so without a rule
+      // un-bolds part of it with an explicit normal weight, so without a rule
       // that REMOVES the mark the whole run pastes in bold, silently changing
       // the writer's emphasis.
       parseDOM: [
         { tag: "strong" },
-        { tag: "b" },
-        { style: "font-weight=400", clearMark: (m) => m.type.name === "strong" },
+        // Google Docs wraps every copy in a <b> that says it is not bold.
+        { tag: "b", getAttrs: (b) => LIGHT.includes(b.style.fontWeight) ? false : null },
+        ...LIGHT.map((weight) => (
+          { style: `font-weight=${weight}`, clearMark: (m: Mark) => m.type.name === "strong" })),
         { style: "font-weight", getAttrs: (v) => /^(bold(er)?|[5-9]\d{2,})$/.test(v) && null },
       ],
       toDOM: () => ["strong", 0],
@@ -98,6 +107,9 @@ export const schema = new Schema({
   },
 });
 
+const clipboardSerializer = new BreakSerializer(DOMSerializer.nodesFromSchema(schema), DOMSerializer.marksFromSchema(schema));
+const clipboardParser = new BreakParser(schema, DOMParser.fromSchema(schema).rules);
+
 function clipboardAttrs(dom: HTMLElement, type: "endnote" | "figure"): Record<string, unknown> | false {
   try {
     const attrs: unknown = JSON.parse(dom.getAttribute("data-garret-" + type) ?? "null");
@@ -112,8 +124,12 @@ export function plaintextLabels(): PlaintextLabels {
     alt: t("document.field.alt"), loss: t("document.plaintext-loss") };
 }
 
+/** Marks the rest of a partly marked selection, and unmarks one that carries
+ *  the mark throughout: what the toolbar's pressed state announces. */
 export function toggleMark(type: MarkType): Command {
-  return (state, dispatch) => toggleMarkCommand(type)(state, dispatch && (tr => {
+  return (state, dispatch) => toggleMarkCommand(type, null, {
+    removeWhenPresent: state.selection.empty || carriedThroughout(state, type),
+  })(state, dispatch && (tr => {
     for (const range of state.selection.ranges) {
       tr.doc.nodesBetween(range.$from.pos, range.$to.pos, (node, pos) => {
         if (node.isAtom && !node.isText) tr.removeMark(pos, pos + node.nodeSize);
@@ -316,25 +332,35 @@ export function unionSelectionRect(
   return { left, top, right, bottom };
 }
 
+/** Whether all the selected text carries `type`. Spaces between words count
+ *  only when nothing else is selected: marking a selection leaves the spaces at
+ *  its ends alone, so they would keep it from ever being fully marked. */
+function carriedThroughout(state: EditorState, type: MarkType): boolean {
+  const { from, to } = state.selection;
+  const words = { seen: false, all: true };
+  const spaces = { seen: false, all: true };
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isText) return true;
+    const text = node.text!.slice(Math.max(0, from - pos), to - pos);
+    const kind = text.trim() === "" ? spaces : words;
+    kind.seen = true;
+    if (!type.isInSet(node.marks)) kind.all = false;
+    return false;
+  });
+  // A selection holding no text at all (an empty paragraph swept over) is not
+  // "entirely marked": answering true there would light every control up over
+  // nothing.
+  return words.seen ? words.all : spaces.seen && spaces.all;
+}
+
 export function activeMarksIn(state: EditorState): ActiveMarks {
-  const { from, to, empty, $from } = state.selection;
+  const { empty, $from } = state.selection;
   const carried = (type: MarkType): boolean => {
     if (empty) {
       const marks = state.storedMarks ?? $from.marks();
       return type.isInSet(marks) !== null && type.isInSet(marks) !== undefined;
     }
-    let everywhere = true;
-    let sawText = false;
-    state.doc.nodesBetween(from, to, (node) => {
-      if (!node.isText) return true;
-      sawText = true;
-      if (!type.isInSet(node.marks)) everywhere = false;
-      return false;
-    });
-    // A selection holding no text at all (an empty paragraph swept over) is not
-    // "entirely marked": answering true there would light every control up over
-    // nothing.
-    return sawText && everywhere;
+    return carriedThroughout(state, type);
   };
   return {
     bold: carried(schema.marks.strong),
@@ -739,6 +765,8 @@ export function createEditor(
       }
       return attrs;
     },
+    clipboardSerializer,
+    clipboardParser,
     clipboardTextSerializer: slice => clipboardPlaintext(slice.content, plaintextLabels()),
     handleDOMEvents: {
       // A composition can open before its first character reaches the

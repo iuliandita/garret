@@ -39,6 +39,8 @@ fn figure_text(figure: &Figure) -> String {
         figure.path
     );
     let caption = crate::export::escape(&figure.caption.replace(['\n', '\r'], " "), false);
+    // Emphasis around nothing is two literal asterisks.
+    if caption.trim().is_empty() { return format!("{FIGURE}{metadata} -->\n{image}"); }
     format!("{FIGURE}{metadata} -->\n{image}\n*{caption}*")
 }
 
@@ -170,11 +172,14 @@ pub(crate) fn parse(
             {
                 return Err("invalid figure placement or text".into());
             }
-            let visible = format!(
-                "{line}\n{}\n{}",
-                lines.next().ok_or("missing figure image")?,
-                lines.next().ok_or("missing figure caption")?
-            );
+            let mut visible = format!("{line}\n{}", lines.next().ok_or("missing figure image")?);
+            if figure.caption.trim().is_empty() {
+                // Packages from before the empty line was left out still have it.
+                let old = format!("*{}*", figure.caption.replace(['\n', '\r'], " "));
+                lines.next_if(|next| **next == old);
+            } else {
+                visible = format!("{visible}\n{}", lines.next().ok_or("missing figure caption")?);
+            }
             if visible != figure_text(&figure) {
                 return Err("figure metadata and readable caption or image disagree".into());
             }
@@ -397,6 +402,17 @@ mod tests {
         };
         let text = format!("{MARKER}# Book\n\n## Scene\n\n{}\n", figure_text(&figure));
         assert!(read(&text).is_ok());
+        let plain = Figure { path: "assets/image.png".into(), width: "half".into(), caption: String::new(), alt: "View".into() };
+        let bare = format!("{MARKER}# Book\n\n## Scene\n\n{}\n\nAfter\n", figure_text(&plain));
+        assert!(!bare.contains("**"), "{bare}");
+        // Packages written before the empty caption line went still have it.
+        for source in [bare.clone(), bare.replace("(assets/image.png)\n", "(assets/image.png)\n**\n")] {
+            let parsed = read(&source).unwrap();
+            let doc: Value = serde_json::from_str(parsed.imported.items[0].body.as_ref().unwrap()).unwrap();
+            assert_eq!(doc["content"][0]["attrs"]["caption"], "");
+            assert_eq!(doc["content"][1]["content"][0]["text"], "After");
+            assert_eq!(doc["content"].as_array().unwrap().len(), 2);
+        }
         let oversized = format!("{MARKER}# Book\n\n## Scene\n\n{}", (0..=MAX_PACKAGE_ASSETS)
             .map(|i| figure_text(&Figure { path: format!("assets/{i}.png"), width: "half".into(), caption: "".into(), alt: "View".into() }))
             .collect::<Vec<_>>().join("\n\n"));

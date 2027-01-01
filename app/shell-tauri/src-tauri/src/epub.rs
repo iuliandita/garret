@@ -764,11 +764,16 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     // leaves the parent item open, and staying level closes one item and opens
     // the next. Written from the levels 041 carried out of the render and never
     // from the depths, so an entry and its heading cannot disagree.
+    //
+    // An entry sits under the nearest listed one above it that is shallower. A
+    // level nobody listed is not a step: it would open an item with no label,
+    // which readers reject, and would hang a chapter off the title page.
     let mut open = 0usize;
+    let mut above: Vec<usize> = Vec::new();
     for (_, _, level, title, href) in navigation {
-        // One step deeper at most: a skipped level would open an item with no
-        // label, which readers reject.
-        let want = level.saturating_sub(crate::export::heading_level(0)).min(open + 1);
+        while above.last().is_some_and(|last| *last >= level) { above.pop(); }
+        let want = above.len();
+        above.push(level);
         if want > open {
             nav.push_str("\n<ol>\n<li>");
             open = want;
@@ -2137,6 +2142,32 @@ mod tests {
         let archive = render(&input(&book, &bodies(&[])));
         let nav = named(&archive, &format!("{OEBPS}/{NAV_HREF}")).replace('\n', "");
         assert!(!nav.contains("<li></li>"), "{nav}");
+    }
+
+    #[test]
+    fn the_contents_nests_only_under_entries_it_lists() {
+        // Levels 2 then 1 with nothing above them: neither belongs under the
+        // title page, and the second is not inside the first.
+        for (depths, want) in [
+            (&[2, 1, 2][..], "T A B ( C )"),
+            (&[1, 1, 0, 1], "T A B C ( D )"),
+            (&[0, 2, 2, 1, 0], "T A ( B C D ) E"),
+        ] {
+            let names = ["A", "B", "C", "D", "E"];
+            let rows: Vec<_> = depths.iter().zip(names).map(|(depth, name)| (name, name, *depth)).collect();
+            let rows = chapters(&rows);
+            let book = plain("T", &rows);
+            let archive = render(&input(&book, &bodies(&[])));
+            let nav = named(&archive, &format!("{OEBPS}/{NAV_HREF}"));
+            let list = nav.split_once("<ol>").unwrap().1.split_once("</nav>").unwrap().0;
+            let mut shape = Vec::new();
+            for piece in list.split('<').skip(1) {
+                let (tag, text) = piece.split_once('>').unwrap();
+                match tag { "ol" => shape.push("("), "/ol" => shape.push(")"), _ => {} }
+                if !text.trim().is_empty() { shape.push(text.trim()); }
+            }
+            assert_eq!(shape.join(" "), format!("{want} )"), "{depths:?}");
+        }
     }
 
     #[test]

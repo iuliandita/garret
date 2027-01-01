@@ -1146,6 +1146,43 @@ describe("the cast panel's picture", () => {
     expect(present("cast-picture")).toBe(false);
   });
 
+  test("a picture can only be changed once it is known whether there is one", async () => {
+    const r = rig([member({ picture_path: "a.jpg" })]);
+    r.views.set("m1", { state: "present", data_uri: "data:image/png;base64,AAA" });
+    let release: (() => void) | undefined;
+    r.holdPicture = { wait: new Promise<void>((resolve) => { release = resolve; }), release: undefined };
+    r.picked = null;
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    await settle();
+    const choose = el<HTMLButtonElement>("cast-picture-choose");
+    const add = el<HTMLButtonElement>("cast-sheet-picture-add");
+    expect([choose.disabled, add.disabled]).toEqual([true, true]);
+    choose.click(); add.click();
+    await settle();
+    expect(r.picks).toEqual([]);
+
+    release!();
+    await settle();
+    expect(choose.disabled).toBe(false);
+    choose.click();
+    expect([choose.disabled, el<HTMLButtonElement>("cast-picture-clear").disabled]).toEqual([true, true]);
+    await settle();
+    // Cancelled: the picture is still there and can still be changed.
+    expect(r.picks).toEqual(["m1"]);
+    expect(present("cast-picture")).toBe(true);
+    expect([choose.disabled, add.disabled, el<HTMLButtonElement>("cast-picture-clear").disabled]).toEqual([false, false, false]);
+
+    r.picked = "fail";
+    choose.click();
+    await settle();
+    expect(choose.disabled).toBe(false);
+    el("cast-picture-clear").click();
+    await settle();
+    expect(present("cast-picture")).toBe(false);
+    expect(choose.disabled).toBe(false);
+  });
+
   test("a refused file is reported and the member is left alone", async () => {
     const r = rig([member()]);
     r.picked = "fail";

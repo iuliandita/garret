@@ -522,13 +522,24 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
       const remove = action(confirmTask === task.id ? "planning.confirm-remove" : "planning.remove");
       remove.dataset.action = "remove";
       remove.addEventListener("click", () => {
+        // The form holds unsaved words for this very task.
+        if (taskDraftDirty && editingTask === task.id) {
+          message.textContent = t("planning.discard-task-first");
+          taskBody.focus();
+          return;
+        }
         if (confirmTask !== task.id) {
           confirmTask = task.id;
           remove.textContent = t("planning.confirm-remove");
           return;
         }
         confirmTask = null;
-        void mutate(() => api.deleteTask(task.id));
+        void mutate(() => api.deleteTask(task.id), () => {
+          if (editingTask !== task.id) return;
+          // Typed while the removal ran: the words stay, as a new task.
+          if (taskDraftDirty) editingTask = null;
+          else clearTask();
+        });
       });
       actions.append(done, edit, remove);
       row.append(body, context, actions);

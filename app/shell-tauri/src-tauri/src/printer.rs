@@ -1060,6 +1060,25 @@ mod tests {
         assert_eq!(yielded.report.leaves, 1);
         assert!(!yielded.report.pages[0].contains("margin-top"), "{:?}", yielded.report.pages);
 
+        // A leaf is named by the division that starts it: not the leaf before
+        // it, and also when the leaf was made before the division arrived.
+        let heads = |flow: &str| -> Vec<String> {
+            paginate(document(flow)).unwrap().report.pages.iter().map(|page| {
+                let head = page.split_once("class=\"proof-runhead\"").unwrap().1;
+                head.split_once('>').unwrap().1.split_once('<').unwrap().0.to_string()
+            }).collect()
+        };
+        let named = |tag: &str, class: &str, name: &str| format!(
+            "<{tag} class=\"{class}\" data-proof-break=\"page\" data-proof-running=\"{name}\">*</{tag}>");
+        let (one, two) = (named("p", "ornament", "One"), named("p", "ornament", "Two"));
+        let page = "<p data-proof-break=\"page\">text</p>";
+        assert_eq!(heads(&format!("<p>a</p>{page}{one}{page}{two}{page}")), ["Test", "Test", "One", "Test", "Two", "Test"]);
+        assert_eq!(heads(&format!("<p>a</p>{one}{two}{page}{page}")), ["Test", "Test", "Two", "Test", "Two"]);
+        let plate = "<div data-proof-leaf=\"interior\">plate</div>";
+        let after = named("h2", "", "Three");
+        assert_eq!(heads(&format!("<p>a</p>{plate}{after}"))[2], "Three");
+        assert_eq!(heads("<h2 data-proof-running=\"Front\">Front</h2><p>a</p><p data-proof-running=\"Test\">b</p>"), ["Test"]);
+
         // A heading group is never left at the foot of a leaf without the text
         // it introduces, whichever side the ornament is on.
         let long = "words to wrap ".repeat(40);

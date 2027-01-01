@@ -39,6 +39,8 @@ export interface ExportWritten {
   xml_characters_removed?: number;
   /** Titles of the pages whose stored text could not be read. */
   unreadable?: string[];
+  /** Covers the book names whose picture could not be read. */
+  missing_covers?: ("front" | "back")[];
   assets_written: boolean;
   format: string;
 }
@@ -156,6 +158,11 @@ export function createExportBar(deps: ExportBarDeps): ExportBar {
           count: formatNumber(unreadable.length),
           titles: unreadable.join(", "),
         });
+      }
+      const covers = result?.missing_covers ?? [];
+      if (message !== null && covers.length > 0) {
+        message += " " + t(covers.length > 1 ? "export.done.covers-missing"
+          : covers[0] === "back" ? "export.done.back-cover-missing" : "export.done.front-cover-missing");
       }
       if (message !== null && result?.format === "markdown" && result.assets_written === true) {
         message += ` ${t("export.done.assets")}`;

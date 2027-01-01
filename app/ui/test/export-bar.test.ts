@@ -234,6 +234,22 @@ describe("exporting the manuscript", () => {
     rig.bar.destroy();
   });
 
+  test.each([
+    [["front"], "The picture of the front cover could"],
+    [["back"], "The picture of the back cover could"],
+    [["front", "back"], "The pictures of both covers could"],
+  ] as const)("a cover missing from the file is named: %j", async (missing_covers, sentence) => {
+    const rig = mount({
+      exportProject: () => Promise.resolve({
+        path: "/exports/novel.epub", underlined: 0, assets_written: false, format: "epub", missing_covers: [...missing_covers],
+      }),
+    });
+    rig.bar.run("epub");
+    await settle();
+    expect(rig.dones()[0]).toContain(` ${sentence} not be read and`);
+    rig.bar.destroy();
+  });
+
   test.each([false, true])("asset guidance follows the host's publication result: %s", async (assets_written) => {
     for (const underlined of [0, 2]) {
       const rig = mount({

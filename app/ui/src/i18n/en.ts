@@ -1784,6 +1784,9 @@ export const EN = {
   "export.done.xmlCharacters.other": "Replaced or removed {count} invisible control characters that EPUB and Word files cannot hold; your manuscript is unchanged.",
   "export.done.unreadable.one": "The stored text of {titles} could not be read and is missing from the file.",
   "export.done.unreadable.other": "The stored text of {count} pages could not be read and is missing from the file: {titles}.",
+  "export.done.front-cover-missing": "The picture of the front cover could not be read and is missing from the file.",
+  "export.done.back-cover-missing": "The picture of the back cover could not be read and is missing from the file.",
+  "export.done.covers-missing": "The pictures of both covers could not be read and are missing from the file.",
   "export.done.assets": "Keep the Markdown file with its adjacent assets folder when sharing.",
   // THE COUNTED LOSS, said in the writer's own words. The host counts the
   // underlined runs it dropped and the count rides back with the path; a drop

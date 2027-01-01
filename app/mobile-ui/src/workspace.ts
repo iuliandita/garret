@@ -317,9 +317,17 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     root, actions: draftingActions, locale: opts.locale, host: opts.drafting, editor,
     activeId: () => session.activeDocId(), drain, localDay: opts.localDay,
     lock: setBusy, available: () => !busy && !closed,
-    reload: updated => { scenes = updated; drawScenes(); sceneChanged(); }, openScene,
+    reload: updated => { scenes = updated; drawScenes(); sceneChanged(); void renumber(); }, openScene,
     textSize: opts.textSize ?? 19, saveTextSize: opts.saveTextSize ?? (() => false),
   }) : undefined;
+  /** A moved scene changes how many notes come before the open one. */
+  async function renumber(): Promise<void> {
+    const id = session.activeDocId();
+    try {
+      const { note_offset } = await opts.loadDoc(id);
+      if (!closed && session.activeDocId() === id) editor.setNoteOffset(note_offset);
+    } catch { if (!closed) showError(m.numberingFailed); }
+  }
   function sceneChanged() {
     const id = session.activeDocId();
     heading.textContent = scenes.find(scene => scene.id === id)?.title || m.untitled;

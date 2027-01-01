@@ -1563,7 +1563,10 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 for title in &r.unreadable {
                     eprintln!("The text of \"{title}\" could not be read and is not in the file.");
                 }
-                Ok(if r.unreadable.is_empty() { EXIT_OK } else { EXIT_ANSWER_IS_FAILURE })
+                for side in &r.missing_covers {
+                    eprintln!("The {side} cover could not be read and is not in the file.");
+                }
+                Ok(if r.unreadable.is_empty() && r.missing_covers.is_empty() { EXIT_OK } else { EXIT_ANSWER_IS_FAILURE })
             })
         }
         "history" => {

@@ -21,6 +21,9 @@ pub(crate) struct ExportResult {
     /// The titles of the pages whose stored text could not be read. The file
     /// has their headings and nothing under them.
     pub(crate) unreadable: Vec<String>,
+    /// The covers this book names, as `covers::SIDE_FRONT` and `SIDE_BACK`,
+    /// whose picture is gone or cannot be read, so the file is without them.
+    pub(crate) missing_covers: Vec<&'static str>,
     /// WHICH FILE THIS IS, as `export::Format::id` spells it -- `"markdown"`
     /// today, and the reason this field exists before there is a second answer.
     /// The page words its own notice from it (`export-formats.ts`), so the
@@ -206,7 +209,7 @@ pub(crate) fn export_scope_into_with(
     vault: &crate::identity::Vault, strings: crate::strings::Strings, story_id: Option<&str>,
     convert: impl FnOnce(Vec<u8>) -> std::result::Result<Vec<u8>, String>,
 ) -> std::result::Result<ExportResult, String> {
-    let (written, items, words, preflight, xml_characters_removed, unreadable) = render_scope_with(path, name, format, vault, strings, None, story_id)?;
+    let (written, items, words, preflight, xml_characters_removed, gaps) = render_scope_with(path, name, format, vault, strings, None, story_id)?;
     check_destination_mode(&written, mode)?;
     let bytes = convert(written.bytes)?;
     let pages = match format {
@@ -237,7 +240,8 @@ pub(crate) fn export_scope_into_with(
         words,
         underlined: written.underlined_runs,
         xml_characters_removed,
-        unreadable,
+        unreadable: gaps.unreadable,
+        missing_covers: gaps.covers,
         assets_written,
         format: written.format.id().to_string(),
         pages,
@@ -296,7 +300,13 @@ fn render_project(
 
 /// What one render answers with: the bytes, the two figures that describe the
 /// BOOK rather than the file, and what the export was checked for.
-type Rendered = (crate::export::Manuscript, u64, u64, crate::identity::Preflight, u64, Vec<String>);
+type Rendered = (crate::export::Manuscript, u64, u64, crate::identity::Preflight, u64, Gaps);
+
+/// What the book holds and the written file does not.
+struct Gaps {
+    unreadable: Vec<String>,
+    covers: Vec<&'static str>,
+}
 
 /// The same, with the bound a PREVIEW puts on how much markup comes back. Every
 /// other format ignores it, which is why it is a parameter here and not a field
@@ -499,7 +509,7 @@ fn render_scope_with(
             crate::docx::render_planned(&book, &bodies, strings.tag(), plan.as_ref())?
         },
     };
-    Ok((written, items.len() as u64, index.count().words, preflight, xml_characters_removed, unreadable))
+    Ok((written, items.len() as u64, index.count().words, preflight, xml_characters_removed, Gaps { unreadable, covers: covers.missing }))
 }
 
 fn clean_xml_inputs(
@@ -598,6 +608,7 @@ struct Walked {
 struct CoverCopies {
     front: Option<(crate::pictures::Format, Vec<u8>)>,
     back: Option<(crate::pictures::Format, Vec<u8>)>,
+    missing: Vec<&'static str>,
 }
 
 impl CoverCopies {
@@ -619,17 +630,23 @@ fn publication_media(
         // renderer re-encodes the images it is handed.
         Some(crate::publication_plan::Plan::from_store(book, bodies, scopes, store, path)?)
     } else { None };
-    // A missing cover still leaves the book exportable, without changing its
-    // stored selection. An EPUB has no place for a back cover.
-    let copy = |side: &str| crate::covers::cover_of(store, side)?
-        .and_then(|stored| crate::pictures::original(&crate::pictures::dir_for(path), &stored))
-        .map(|(format, bytes)| Ok::<_, String>((format, crate::publication_plan::image_metadata::sanitize(&bytes)?)))
-        .transpose();
-    let covers = match format {
-        crate::export::Format::Epub if include_cover => CoverCopies { front: copy(crate::covers::SIDE_FRONT)?, back: None },
-        crate::export::Format::Pdf if include_cover => CoverCopies { front: copy(crate::covers::SIDE_FRONT)?, back: copy(crate::covers::SIDE_BACK)? },
-        _ => CoverCopies::default(),
+    // A missing or damaged cover still leaves the book exportable, without
+    // changing its stored selection: the file goes without it and the result
+    // says so. An EPUB has no place for a back cover.
+    let mut covers = CoverCopies::default();
+    let mut copy = |side: &'static str| -> Result<_, String> {
+        let Some(stored) = crate::covers::cover_of(store, side)? else { return Ok(None) };
+        let clean = crate::pictures::original(&crate::pictures::dir_for(path), &stored)
+            .and_then(|(format, bytes)| Some((format, crate::publication_plan::image_metadata::sanitize(&bytes).ok()?)));
+        if clean.is_none() { covers.missing.push(side); }
+        Ok(clean)
     };
+    let (front, back) = match format {
+        crate::export::Format::Epub if include_cover => (copy(crate::covers::SIDE_FRONT)?, None),
+        crate::export::Format::Pdf if include_cover => (copy(crate::covers::SIDE_FRONT)?, copy(crate::covers::SIDE_BACK)?),
+        _ => (None, None),
+    };
+    (covers.front, covers.back) = (front, back);
     Ok((plan, covers))
 }
 
@@ -2978,6 +2995,49 @@ mod tests {
             html.contains("proof-title"),
             "the book is still there: {html}"
         );
+    }
+
+    #[test]
+    fn a_damaged_or_missing_cover_is_left_out_of_the_file_and_named() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("p.db");
+        let pictures = crate::pictures::dir_for(&db);
+        std::fs::create_dir_all(&pictures).unwrap();
+        let whole = include_bytes!("../../fixtures/two-halves.png");
+        let source = dir.path().join("in.png");
+        std::fs::write(&source, whole).unwrap();
+        let front = crate::pictures::attach(&pictures, &source).unwrap();
+        let other = dir.path().join("in.jpg");
+        std::fs::write(&other, include_bytes!("../../fixtures/two-halves.jpg")).unwrap();
+        let back = crate::pictures::attach(&pictures, &other).unwrap();
+        {
+            let store = seeded_project(&db);
+            crate::covers::set_cover(&store, "front", &front).unwrap();
+            crate::covers::set_cover(&store, "back", &back).unwrap();
+        }
+        let mut count = 0;
+        let mut export = |format| {
+            count += 1;
+            let dest = dir.path().join(format!("{count}.out"));
+            let mut rendered = Vec::new();
+            let result = export_into_with(&db, "N", &dest, Dest::New, format, |bytes| {
+                rendered = bytes.clone();
+                Ok(if format == crate::export::Format::Pdf { fake_pdf(1) } else { bytes })
+            }).unwrap();
+            (result.missing_covers, String::from_utf8_lossy(&rendered).into_owned())
+        };
+        use crate::export::Format::{Docx, Epub, Pdf};
+        assert!(export(Pdf).0.is_empty());
+        // Still a PNG by its first bytes, and nothing that can be drawn.
+        std::fs::write(pictures.join(&front), &whole[..whole.len() / 2]).unwrap();
+        let (missing, html) = export(Pdf);
+        assert_eq!(missing, ["front"]);
+        assert_eq!(html.matches("data:image/").count(), 1, "the back cover stays, and the damaged bytes do not go out");
+        assert_eq!(export(Epub).0, ["front"]);
+        assert!(export(Docx).0.is_empty(), "a Word file has no cover to miss");
+        std::fs::remove_file(pictures.join(&back)).unwrap();
+        assert_eq!(export(Pdf).0, ["front", "back"]);
+        assert!(super::preflight_of(&db, "N", Pdf, &Default::default()).is_ok());
     }
 
     #[test]
