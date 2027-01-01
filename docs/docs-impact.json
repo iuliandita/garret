@@ -32,13 +32,11 @@
     },
     "encryption": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "6e225bf35a138dc9dd50f085e54e31d17ea99b00efe7a4a857b77ce5ce3f0dd3"
-      },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
-      "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "08fc8f93c1a8a64fee20e1bde27fc0b6c3a0e350ab57783d0c43fc23ec933720"
+      "docs": {},
+      "migration": "",
+      "no_impact": "syn is used only while compiling; the built application and its formats do not change.",
+      "note": "syn is used only while compiling; the built application and its formats do not change.",
+      "source_sha256": "62613e3b6b8cd355531cbeed2c55032e21ab4fc476e1888dd0fb1c171e05a7c6"
     },
     "maintenance": {
       "breaking": "none",
@@ -50,13 +48,11 @@
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {
-        "scripts/android/README.md": "d2c8eec2cda9eeab969ad3e8337bcfa621bb63bfefe5d478fda1dd831ca5a49b"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "The Android build now refuses Gradle downloads with unlisted checksums; the readme says how to refresh the list.",
-      "source_sha256": "2be81c0da058b56a7f494654aab4249a1a618e305c8f167cc2ec6aa91aed1286"
+      "no_impact": "syn is used only while compiling; the built application and its formats do not change.",
+      "note": "syn is used only while compiling; the built application and its formats do not change.",
+      "source_sha256": "57eb066da1fdcd500b8c3b14e8e39b7b6f49f45f0ed33ec3e36eacfcae7ad7e3"
     },
     "project-format": {
       "breaking": "none",
