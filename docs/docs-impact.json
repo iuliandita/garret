@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "eb399650af4e46de9f41aed55620387e1509b7380c09ece8854bcc327b655d38"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "650a2c6cb8cc93a00a9d6ad89d771423c732eb819116dd3860b34d9aa7b9d586"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "eb399650af4e46de9f41aed55620387e1509b7380c09ece8854bcc327b655d38"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "aa1bc96f794f27eaf18da4c185d806c3fba6cf5e5a58756c3042e95a5ac77bc4"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "eb399650af4e46de9f41aed55620387e1509b7380c09ece8854bcc327b655d38"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "eb399650af4e46de9f41aed55620387e1509b7380c09ece8854bcc327b655d38"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "1475bf1713d0e76351ffe954c270793e3e02ae57049d7225c41c44987c6ef29f"
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "a15955dc2cc2faeb9335b9bc021d7437872974bfeb8c34e17eacf4d936fcd6ae"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,21 +63,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "eb399650af4e46de9f41aed55620387e1509b7380c09ece8854bcc327b655d38"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
-      "source_sha256": "3a19755b84dadb19af86c12e2d96cfb3b64b2971c2f7a77a792e4c67934f00c5"
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "941cc25d928bcb292dad116b4b7f7c7d83d4820296a67d327d7700564527a694"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "f486a7e0b8c7dc1831b7d9d1dca1650b3f5ea5d5eec373bc51138aae960876c0"
+        "docs/COMPATIBILITY.md": "eb399650af4e46de9f41aed55620387e1509b7380c09ece8854bcc327b655d38"
       },
-      "migration": "no migration or conversion: existing books and pen name ids stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the longer ids as plain text",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word, markdown and epub round trips, pen name checks and macos pdf refusal",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
     }
   },
