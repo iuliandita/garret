@@ -690,6 +690,28 @@ pub(crate) fn read_manifest<E: serde::de::DeserializeOwned>(dir: &Path) -> Optio
     serde_json::from_slice(&text).ok()
 }
 
+/// The part of an archive's name that says which book it is. A file name the
+/// writer chose can hold what other systems refuse, and the folder is meant to
+/// be carried to one.
+fn portable(slug: &str) -> String {
+    let name: String = slug
+        .chars()
+        .map(|c| if point_id_safe(&format!("a{c}a")) { c } else { '-' })
+        .collect();
+    let name = name.trim_start_matches(['.', ' ']);
+    if name.is_empty() { "book".into() } else { name.into() }
+}
+
+/// Whether an id in a manifest can only name something inside its folder.
+/// Earlier versions named archives after the file as it was, so what Windows
+/// alone refuses is accepted where such a file can exist.
+fn point_id_readable(id: &str) -> bool {
+    if cfg!(windows) {
+        return point_id_safe(id);
+    }
+    !id.is_empty() && !id.chars().any(|c| c.is_control() || matches!(c, '/' | '\\'))
+}
+
 fn point_id_safe(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('.')
@@ -704,7 +726,7 @@ fn read_point_manifest(dir: &Path) -> Result<Option<Manifest<Point>>, String> {
     let manifest = read_manifest::<Point>(dir);
     if manifest
         .as_ref()
-        .is_some_and(|m| m.entries.iter().any(|p| !point_id_safe(&p.id)))
+        .is_some_and(|m| m.entries.iter().any(|p| !point_id_readable(&p.id)))
     {
         return Err("recovery manifest contains an unsafe point id".into());
     }
@@ -714,10 +736,13 @@ fn read_point_manifest(dir: &Path) -> Result<Option<Manifest<Point>>, String> {
 /// A point a run published and was stopped before listing. Listed now, as it
 /// would have been then. None unless it is this book's, under a name this
 /// application gives, with a database that still verifies.
-fn unlisted_point(path: &Path, id: &str, kind: &str, book_id: Option<&str>) -> Option<Point> {
+fn unlisted_point(
+    path: &Path, id: &str, kind: &str, book_id: Option<&str>, now_ms: i64,
+) -> Option<Point> {
     // Its name says the second. It is newer than anything listed in that
-    // second, or it would have been listed too.
-    let at_ms = made_at(id, kind)? + 999;
+    // second, or it would have been listed too, and older than what comes next.
+    let second = made_at(id, kind)?;
+    let at_ms = if now_ms > second { (now_ms - 1).min(second + 999) } else { second + 999 };
     crate::backup_bundle::verify_database_for_restore(path).ok()?;
     let database = crate::backup_bundle::db_path(path);
     let copied = crate::store::Store::open_readonly(&database).ok()?.book_id().ok()?;
@@ -766,9 +791,11 @@ fn settle(
 ) -> Result<Listed, String> {
     let manifest = read_point_manifest(dir)?;
     let known = manifest.is_some() || std::fs::symlink_metadata(manifest_path(dir)).is_err();
-    let (mut entries, mut dropped) =
-        manifest.map(|m| (m.entries, m.unmatched)).unwrap_or_default();
-    let mut found = 0;
+    let (mut entries, mut dropped, figures) = match manifest {
+        Some(m) => (m.entries, m.unmatched, Some((m.project.schema_version, m.completeness))),
+        None => (Vec::new(), Vec::new(), None),
+    };
+    let listed: Vec<String> = entries.iter().map(|p| p.id.clone()).collect();
     for entry in std::fs::read_dir(dir).map_err(|e| format!("backup directory unreadable: {e}"))? {
         let entry = entry.map_err(|e| format!("backup directory entry unreadable: {e}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -776,20 +803,25 @@ fn settle(
         if entries.iter().any(|p| p.bundle && p.id == id) {
             continue;
         }
-        if dropped.contains(&name) && made_at(id, kind).is_some() {
+        // Even one that was to go: a later point can have been given its name.
+        // A whole one is listed, and goes again if it is still due to.
+        let point = known.then(|| unlisted_point(&entry.path(), id, kind, book_id, now_ms)).flatten();
+        if let Some(point) = point {
+            dropped.retain(|gone| *gone != name);
+            entries.push(point);
+        } else if dropped.contains(&name) && made_at(id, kind).is_some() {
             remove_dropped(dir, &name);
-            continue;
+        } else {
+            return Err(format!("unlisted backup point {name}; inspect it before another backup"));
         }
-        let point = known.then(|| unlisted_point(&entry.path(), id, kind, book_id)).flatten();
-        entries.push(point.ok_or_else(|| format!(
-            "unlisted backup point {name}; inspect it before another backup"
-        ))?);
-        found += 1;
     }
     dropped.retain(|name| std::fs::symlink_metadata(dir.join(name)).is_ok());
-    if found > 0 {
+    if entries.len() > listed.len() {
         sort_newest_first(&mut entries);
-        describe(dir, kind, project, now_ms, entries.clone(), dropped.clone())?;
+        // The figures are the newest point's. If that one was listed already
+        // they stand, and its folder may have been moved away by now.
+        let figures = figures.filter(|_| listed.contains(&entries[0].id));
+        describe(dir, kind, project, now_ms, entries.clone(), dropped.clone(), figures)?;
     }
     Ok(Listed { entries, dropped })
 }
@@ -814,21 +846,24 @@ fn describe(
     now_ms: i64,
     entries: Vec<Point>,
     dropped: Vec<String>,
+    figures: Option<(i64, Completeness)>,
 ) -> Result<(), String> {
-    let read = newest_counts(dir, &entries)?;
-    let project = ProjectRef {
-        slug: slug.to_string(),
-        name: name.to_string(),
-        schema_version: read.schema_version,
+    let (schema_version, mut completeness) = match figures {
+        Some(figures) => figures,
+        None => {
+            let read = newest_counts(dir, &entries)?;
+            (read.schema_version, Completeness {
+                items_total: read.items_total,
+                entries_written: 0,
+                documents_with_prose: read.documents_with_prose,
+                unreadable_bodies: read.unreadable,
+                pictures: read.pictures,
+                covers: read.covers,
+            })
+        }
     };
-    let completeness = Completeness {
-        items_total: read.items_total,
-        entries_written: entries.len() as u64,
-        documents_with_prose: read.documents_with_prose,
-        unreadable_bodies: read.unreadable,
-        pictures: read.pictures,
-        covers: read.covers,
-    };
+    completeness.entries_written = entries.len() as u64;
+    let project = ProjectRef { slug: slug.to_string(), name: name.to_string(), schema_version };
     let make = if kind == KIND_ARCHIVE { Manifest::archive } else { Manifest::recovery };
     write_manifest(dir, &make(project, now_ms, completeness, entries).leaving(dropped))
 }
@@ -971,7 +1006,7 @@ fn take_point_inner(
     // snapshot in place, including the one just copied.
     let bundles = drop.iter().map(|i| &entries_before_prune[*i]).filter(|p| p.bundle);
     dropped.extend(bundles.map(|p| format!("{}{}", p.id, crate::backup_bundle::SUFFIX)));
-    describe(dir, KIND_RECOVERY, (slug, name), now_ms, retained, dropped)?;
+    describe(dir, KIND_RECOVERY, (slug, name), now_ms, retained, dropped, None)?;
     for i in &drop {
         let old = &entries_before_prune[*i];
         if old.bundle {
@@ -1067,7 +1102,7 @@ fn take_archive_inner(
     let _lock = lock_manifest(dir)?;
     // The project name comes before the timestamp so the writer can identify
     // its archive folder in a file manager.
-    let (id, path) = pick_point_path(dir, &format!("{slug}-{}", point_id(now_ms)));
+    let (id, path) = pick_point_path(dir, &format!("{}-{}", portable(slug), point_id(now_ms)));
 
     let book_id = reader.book_id().map_err(|e| e.to_string())?;
     let Listed { mut entries, dropped } =
@@ -1098,7 +1133,7 @@ fn take_archive_inner(
     // and meets more clock corrections than a capped directory does.
     // BEFORE the archive is returned, never after: the caller's return is the
     // "file is handed to the writer" half of the encryption seam.
-    describe(dir, KIND_ARCHIVE, (slug, name), now_ms, entries, dropped)?;
+    describe(dir, KIND_ARCHIVE, (slug, name), now_ms, entries, dropped, None)?;
 
     let result = Archive {
         file: format!("{id}{}", crate::backup_bundle::SUFFIX),
@@ -1858,6 +1893,74 @@ mod tests {
         stopped_before_listing(&out, Some(&before));
         take_point(&source, "book", "Book", &out, NOW + DAY).unwrap();
         assert_eq!(ids(&out), [point_id(NOW + DAY), second.id]);
+    }
+
+    #[test]
+    fn a_point_taken_in_is_older_than_the_retry_that_lists_it() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("points");
+        let left = take_point(&source, "book", "Book", &out, NOW + 200).unwrap();
+        stopped_before_listing(&out, None);
+        let retry = take_point(&source, "book", "Book", &out, NOW + 800).unwrap();
+        assert_eq!(ids(&out), [retry.id, left.id]);
+    }
+
+    #[test]
+    fn a_whole_point_is_never_deleted_for_a_name_that_was_to_go() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("points");
+        let point = take_point(&source, "book", "Book", &out, NOW).unwrap();
+        let mut manifest = read_manifest::<Point>(&out).unwrap();
+        manifest.entries.clear();
+        manifest.unmatched = vec![format!("{}.point", point.id)];
+        write_manifest(&out, &manifest).unwrap();
+        take_point(&source, "book", "Book", &out, NOW + 1000).unwrap();
+        assert_eq!(ids(&out), [point_id(NOW + 1000), point.id.clone()]);
+        crate::backup_bundle::verify(&generated_bundle(&out, &point.id)).unwrap();
+        assert!(read_manifest::<Point>(&out).unwrap().unmatched.is_empty());
+    }
+
+    #[test]
+    fn an_archive_is_taken_in_while_a_newer_one_has_been_carried_away() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let away = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        let before = std::fs::read(out.join(MANIFEST_NAME)).unwrap();
+        // The clock was ahead, and has been corrected.
+        let left = take_archive(&source, "book", "Book", &out, NOW - HOUR).unwrap();
+        stopped_before_listing(&out, Some(&before));
+        std::fs::remove_dir_all(out.join(&away.file)).unwrap();
+        let next = take_archive(&source, "book", "Book", &out, NOW + HOUR).unwrap();
+        assert_eq!(ids(&out), [next.id, away.id, left.id]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archives_go_on_for_a_book_whose_file_name_is_not_portable() {
+        assert_eq!(portable("My Book"), "My Book");
+        assert_eq!(portable("..."), "book");
+        let root = tempfile::tempdir().unwrap();
+        for (stem, named) in [("Book: One?", "Book- One-"), (".draft", "draft")] {
+            let source = root.path().join(format!("{stem}.db"));
+            drop(crate::test_support::seeded_project(&source));
+            let out = root.path().join(format!("archives of {named}"));
+            let first = take_archive(&source, stem, "Book", &out, NOW).unwrap();
+            assert_eq!(first.id, format!("{named}-{}", point_id(NOW)));
+            // As an earlier version named it.
+            let old = format!("{stem}-{}", point_id(NOW));
+            std::fs::rename(out.join(&first.file), out.join(format!("{old}.point"))).unwrap();
+            let mut manifest = read_manifest::<Point>(&out).unwrap();
+            manifest.entries[0].id = old.clone();
+            write_manifest(&out, &manifest).unwrap();
+            let second = take_archive(&source, stem, "Book", &out, NOW + 1000).unwrap();
+            assert_eq!(ids(&out), [second.id, old]);
+        }
     }
 
     #[test]

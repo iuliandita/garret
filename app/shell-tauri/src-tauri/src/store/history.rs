@@ -224,9 +224,13 @@ pub struct ReplacedText {
 
 /// A document nobody has put anything in. One that cannot be read is not that.
 fn nothing_written(body: &str) -> bool {
+    fn holds_something(node: &serde_json::Value) -> bool {
+        matches!(node["type"].as_str(), Some("figure" | "endnote" | "scene_break"))
+            || node["content"].as_array().is_some_and(|nodes| nodes.iter().any(holds_something))
+    }
     body == super::EMPTY_TIMELINE_BODY
         || (super::document_text(body).is_some_and(|text| text.trim().is_empty())
-            && !["\"figure\"", "\"endnote\"", "\"scene_break\""].iter().any(|kind| body.contains(kind)))
+            && serde_json::from_str(body).is_ok_and(|document| !holds_something(&document)))
 }
 
 fn normalized_restore_body(body: &str, validate: impl FnOnce(&str) -> Result<()>) -> Result<String> {
@@ -376,12 +380,19 @@ impl Store {
     /// its reason: a failure here costs a version and never the save. Called
     /// after it too, or the text kept here would put off the version it is due.
     pub fn keep_replaced(&self, texts: &[ReplacedText]) -> Result<()> {
+        self.keep_replaced_at(texts, now_ms())
+    }
+
+    fn keep_replaced_at(&self, texts: &[ReplacedText], now: i64) -> Result<()> {
         if texts.is_empty() {
             return Ok(());
         }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         for ReplacedText { item_id, body, at } in texts {
-            if let Err(err) = self.insert_version(item_id, body, *at, None) {
+            if let Err(err) = self
+                .insert_version(item_id, body, *at, None)
+                .and_then(|_| self.prune_versions(item_id, now))
+            {
                 let _ = self.conn.execute_batch("ROLLBACK");
                 return Err(err);
             }
@@ -1205,7 +1216,7 @@ mod tests {
 
     fn keep(store: &Store, entries: &[FlushEntry], now: i64) -> usize {
         let texts = store.unkept_text_at(entries, now).unwrap();
-        store.keep_replaced(&texts).unwrap();
+        store.keep_replaced_at(&texts, now).unwrap();
         texts.len()
     }
 
@@ -1218,7 +1229,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::open(&dir.path().join("p.db")).unwrap();
         let figure = r#"{"type":"doc","content":[{"type":"figure","attrs":{}}]}"#;
-        let endnote = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"endnote","attrs":{"content":"kept"}}]}]}"#;
+        let endnote = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"\u0065ndnote","attrs":{"content":"kept"}}]}]}"#;
         let empty = r#"{"content":[{"type":"paragraph"}],"type":"doc"}"#;
         for (arrived, kept) in [(body("imported words"), true), (figure.to_string(), true), (endnote.to_string(), true),
             ("not a document".to_string(), true), (empty.to_string(), false),
@@ -1251,6 +1262,16 @@ mod tests {
         assert_eq!(bodies(&store, &id), [body("first and more"), body("first")]);
         // Already the newest version, so there is nothing to add.
         assert_eq!(keep(&store, &save("gone"), DAY), 0);
+    }
+
+    #[test]
+    fn kept_text_is_thinned_like_any_version() {
+        let (_dir, store, id, _) = seeded("first");
+        for i in 0..MAX_AUTO_VERSIONS as i64 + 10 {
+            let at = 100 * DAY + i * 1000;
+            store.keep_replaced_at(&[ReplacedText { item_id: id.clone(), body: body(&i.to_string()), at }], at).unwrap();
+        }
+        assert_eq!(store.doc_versions(&id).unwrap().len(), MAX_AUTO_VERSIONS);
     }
 
     #[test]
