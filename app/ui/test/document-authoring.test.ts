@@ -350,6 +350,9 @@ test("a figure that cannot be added offers nothing of the one before it", async 
   fail = true; editor.editFigure(); await tick();
   expect(await editor.confirmAtomDraft()).toBe(true);
   expect(shown(panel)).toBe(false);
+  editor.editFigure(); await tick();
+  editor.editEndnote();
+  expect([shown(field()), shown(save), document.activeElement === field()]).toEqual([true, true, true]);
 });
 
 test("the figure editor starts where its buttons can be reached in a low window", async () => {

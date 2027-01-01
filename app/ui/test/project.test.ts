@@ -681,6 +681,17 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); }
   });
 
+  for (const covers of [true, false]) test(`a comment's place is not left behind the panel (covers ${covers})`, async () => {
+    shell(); const h = host({ comments: { "scene-0": [comment(42, "note")] } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); mounted.menuActions.openComments(); await settle();
+      reportSide("inspector", covers ? 2000 : null);
+      one(".comment-quote").click(); await settle();
+      expect(one("#comments-panel").hidden).toBe(covers);
+    } finally { reportSide("inspector", null); mounted.destroy(); clearBanners(); }
+  });
+
   test("saving one comment leaves the draft of the next alone", async () => {
     shell(); const h = host({ comments: { "scene-0": [comment(42, "note"), comment(43, "another")] } }); const held = gate();
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
@@ -2970,6 +2981,18 @@ describe("mountProject appearances", () => {
     expect(rows.map((r) => r.dataset.id)).toContain("scene-0");
     expect(rows.length).toBeGreaterThan(1);
     mounted.destroy();
+  });
+
+  test("a scene opened from the map is not left behind it", async () => {
+    shell(); const h = host({ cast: CAST, appearances: { "scene-1": ["m-ada"] } });
+    const mounted = await mountProject(deps({ invoke: h.invoke }));
+    try {
+      await settle(); mounted.menuActions.openAppearancesMap(); await settle();
+      reportSide("inspector", 2000);
+      document.querySelector<HTMLButtonElement>('.appears-map-member-scene[data-id="scene-1"]')!.click(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(document.querySelector<HTMLElement>("#appears-map-panel")!.hidden).toBe(true);
+    } finally { reportSide("inspector", null); mounted.destroy(); }
   });
 
   test("both panels leave the page when the project is torn down", async () => {

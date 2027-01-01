@@ -253,12 +253,12 @@ test("relationships reread on switch, disclose changed anchors and discard close
 });
 
 const prose = (text: string): string => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
-function reports(extra: { items?: ProjectItem[]; open?: () => string | null; selected?: string; invoke?: (cmd: string, args?: Record<string, unknown>) => unknown } = {}) {
+function reports(extra: { openPassage?: (link: { anchor_stale: boolean }) => Promise<boolean>; items?: ProjectItem[]; open?: () => string | null; selected?: string; invoke?: (cmd: string, args?: Record<string, unknown>) => unknown } = {}) {
   const container = document.createElement("span"); document.body.append(container);
   const loaded: string[] = []; const exported: unknown[] = [];
   const panel = createCraftPanel({ container, generation: 1, items: () => extra.items ?? [scene], selectedId: () => extra.selected ?? scene.id,
     openItemId: extra.open ?? (() => scene.id), drain: async () => undefined, failed: () => false, anchor: () => null,
-    openPassage: async () => false, openFinding: async () => true, onNotice: () => undefined, onDismiss: () => undefined,
+    openPassage: extra.openPassage ?? (async () => false), openFinding: async () => true, onNotice: () => undefined, onDismiss: () => undefined,
     invoke: async (cmd, args) => {
       const answer = await extra.invoke?.(cmd, args);
       if (answer !== undefined) return answer;
@@ -441,7 +441,8 @@ test("a Knowledge row says its passage changed without disturbing the form besid
   const link = { id: "l1", source: { kind: "item", id: scene.id }, target: { kind: "cast", id: "c1" }, source_caption: scene.title,
     target_caption: "Sam", source_available: true, target_available: true, label: "knows", note: "a note", citation: "",
     anchor: { item_id: scene.id, quote: "before", doc_rev: 1, from: 1, to: 2 }, anchor_stale: false };
-  const r = reports({ invoke: (cmd) => cmd === "knowledge_links" ? [link, { ...link, id: "l2", anchor: { ...link.anchor, item_id: "other" } }] : undefined });
+  const asked: boolean[] = [];
+  const r = reports({ openPassage: async (now) => { asked.push(now.anchor_stale); return false; }, invoke: (cmd) => cmd === "knowledge_links" ? [link, { ...link, id: "l2", anchor: { ...link.anchor, item_id: "other" } }] : undefined });
   try {
     await r.panel.open("knowledge");
     const rows = (): boolean[] => [...r.container.querySelectorAll("#craft-links > p")].map((row) => row.textContent!.includes("passage changed"));
@@ -452,6 +453,8 @@ test("a Knowledge row says its passage changed without disturbing the form besid
     expect(rows()).toEqual([true, false]);
     expect([...r.container.querySelectorAll("#craft-links .craft-row-detail")].map((line) => line.textContent!.includes("a note"))).toEqual([true, true]);
     expect([document.activeElement === field, field.value]).toEqual([true, "half typed"]);
+    r.container.querySelector<HTMLButtonElement>("#craft-links button")!.click();
+    expect(asked).toEqual([true]);
   } finally { r.end(); }
 });
 

@@ -523,7 +523,7 @@ describe("by member", () => {
 });
 
 test("an open map follows the outline, a closed one reads nothing", async () => {
-  const r = rig();
+  const r = rig(() => undefined);
   r.stored = { s1: ["m-ada"], s2: ["m-ada"] };
   await r.panel.open();
   expect(painted().map((row) => row.dataset.id)).toContain("s2");
@@ -531,6 +531,10 @@ test("an open map follows the outline, a closed one reads nothing", async () => 
   r.panel.itemsChanged(r.items); await new Promise((resolve) => setTimeout(resolve, 0));
   expect(painted().map((row) => row.dataset.id)).toEqual(expect.arrayContaining(["s1"]));
   expect(painted().map((row) => row.dataset.id)).not.toContain("s2");
+  // The keyboard stays in the panel when the button it was on is made again.
+  document.querySelector<HTMLButtonElement>(".appears-map-member-scene")!.focus();
+  r.panel.itemsChanged(r.items); await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(panelEl().contains(document.activeElement)).toBe(true);
   r.panel.close(); r.fail = true;
   r.panel.itemsChanged(r.items); await new Promise((resolve) => setTimeout(resolve, 0));
   expect(r.notices).toEqual([]);
