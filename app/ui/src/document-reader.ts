@@ -40,10 +40,29 @@ export function preserveAtoms(authoring = false): Plugin {
   });
 }
 
+const notePositions = new WeakMap<PmNode, number[]>();
+
+/** One walk for each document: every note asks for its own number. */
+function notesIn(doc: PmNode): number[] {
+  let positions = notePositions.get(doc);
+  if (positions === undefined) {
+    const found: number[] = [];
+    doc.descendants((node, pos) => { if (node.type.name === "endnote") found.push(pos); });
+    notePositions.set(doc, positions = found);
+  }
+  return positions;
+}
+
 export function noteNumberAt(doc: PmNode, pos: number | undefined, offset = 0): number {
-  let number = offset + 1;
-  if (pos !== undefined) doc.nodesBetween(0, pos, node => { if (node.type.name === "endnote") number++; });
-  return number;
+  if (pos === undefined) return offset + 1;
+  const positions = notesIn(doc);
+  let low = 0;
+  let high = positions.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (positions[middle]! < pos) low = middle + 1; else high = middle;
+  }
+  return offset + low + 1;
 }
 
 export function readerViews(load?: LoadFigurePreview, options: {
@@ -136,7 +155,9 @@ export function refreshNoteReferences(view: EditorView, offset: number, editable
   for (const button of view.dom.querySelectorAll<HTMLButtonElement>("button[data-endnote-id]")) {
     const number = numbers.get(button.dataset.endnoteId!);
     if (number === undefined) continue;
-    button.textContent = formatNumber(number);
-    button.setAttribute("aria-label", t(editable ? "authoring.reference" : "document.note-reference", { number: formatNumber(number) }));
+    const shown = formatNumber(number);
+    if (button.textContent === shown) continue;
+    button.textContent = shown;
+    button.setAttribute("aria-label", t(editable ? "authoring.reference" : "document.note-reference", { number: shown }));
   }
 }

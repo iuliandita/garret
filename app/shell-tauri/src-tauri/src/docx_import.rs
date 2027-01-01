@@ -78,6 +78,11 @@ pub struct Losses {
     /// `w:sym` whose character is known only to its font: a placeholder stands
     /// in the text.
     pub symbols: u64,
+    /// `m:oMath`: the equation stands in the text on one line, as in `(a+b)/2`.
+    pub equations: u64,
+    /// `w:altChunk`, `w:subDoc` and `w:object`: content that is another file
+    /// inside the package or beside it, and is left out.
+    pub embedded: u64,
     /// `w:commentRangeStart`: the anchor is dropped. Word comments becoming
     /// this application's comments is its own slice.
     pub comments: u64,
@@ -602,6 +607,7 @@ struct NoteBody {
     guides: u64,
     drawings: bool,
     symbols: u64,
+    equations: u64,
     paragraphs: usize,
     /// The last paragraph's end is a tracked deletion, so the next one goes on
     /// in the same line.
@@ -624,7 +630,12 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
                     }
                 }
             },
-            "drawing" | "pict" => result.drawings = true,
+            "drawing" | "pict" | "object" => result.drawings = true,
+            "oMath" => {
+                let text = equation(children);
+                result.equations += u64::from(!text.is_empty());
+                result.body.push_str(&text);
+            },
             "t" => result.body.extend(children.iter().filter_map(text_of)),
             "br" | "cr" => result.body.push('\n'),
             "noBreakHyphen" => result.body.push(NO_BREAK_HYPHEN),
@@ -659,6 +670,11 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
     }
 }
 
+/// An ID is a number, and `01` is the same one as `1`.
+fn note_id(raw: &str) -> String {
+    raw.trim().parse::<i64>().map_or_else(|_| raw.to_string(), |id| id.to_string())
+}
+
 fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
     let mut result = HashMap::new();
     for (part, element, reference) in [
@@ -677,12 +693,12 @@ fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
                 Some(_) => return Err(format!("{part}: unsupported note type")),
             }
             let Some(id) = attr_val(attrs, "id") else { return Err(format!("{part}: note without ID")); };
-            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, paragraphs: 0, joins: false, revisions: count_revisions(children) };
+            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, equations: 0, paragraphs: 0, joins: false, revisions: count_revisions(children) };
             flatten_note(children, &mut note);
             if note.body.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES {
                 return Err(format!("{part}: note {id} exceeds the plain-text note limit"));
             }
-            if result.insert((reference.to_string(), id.to_string()), note).is_some() { return Err(format!("{part}: duplicate note ID {id}")); }
+            if result.insert((reference.to_string(), note_id(id)), note).is_some() { return Err(format!("{part}: duplicate note ID {id}")); }
         }
     }
     Ok(result)
@@ -693,7 +709,7 @@ fn check_note_expansion(tree: &[Node], notes: &NoteBodies) -> Result<(), String>
         for node in nodes {
             if let Node::Element { name, attrs, children } = node {
                 if matches!(name.as_str(), "footnoteReference" | "endnoteReference") {
-                    let key = (name.clone(), attr_val(attrs, "id").unwrap_or("").to_string());
+                    let key = (name.clone(), note_id(attr_val(attrs, "id").unwrap_or("")));
                     if let Some(note) = notes.get(&key) {
                         *total = total.checked_add(note.body.len()).ok_or("note body expansion exceeds limit")?;
                         if *total > MAX_PACKAGE_EXPANDED_BYTES {
@@ -780,6 +796,95 @@ fn text_of(node: &Node) -> Option<&str> {
     }
 }
 
+/// An equation on one line, the way one is typed: `(a+b)/2`, `x^2`, `√(x+1)`.
+/// Everything that stands above, below or around something else is written with
+/// signs, because without them the words of it say something different.
+fn equation(nodes: &[Node]) -> String {
+    /// One sign or one number stands alone; anything longer needs parentheses.
+    fn group(text: String) -> String {
+        let alone = text.chars().count() == 1 || text.chars().all(|c| c.is_ascii_digit());
+        let mut depth = 0;
+        let mut closed = 0;
+        for c in text.chars() {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            closed += i32::from(depth == 0);
+        }
+        // Nothing but the last sign closes the parenthesis it opens with.
+        if alone || text.starts_with('(') && closed == 1 { text } else { format!("({text})") }
+    }
+    fn script(sign: char, text: String) -> String {
+        if text.is_empty() { text } else { format!("{sign}{}", group(text)) }
+    }
+    let mut out = String::new();
+    // Where a fraction at the end of `out` starts.
+    let mut fraction: Option<usize> = None;
+    for node in nodes {
+        let Node::Element { name, children, .. } = node else { continue; };
+        let parts = |wanted: &str| children.iter().filter_map(|child| match child {
+            Node::Element { name, children, .. } if name == wanted => Some(children.as_slice()),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let part = |wanted: &str| parts(wanted).first().map(|nodes| equation(nodes)).unwrap_or_default();
+        // A property of this construct, such as the sign of a sum.
+        let property = |wanted: &str| parts(&format!("{name}Pr")).into_iter().flatten().find_map(|child| match child {
+            Node::Element { name, attrs, .. } if name == wanted => Some(attr_val(attrs, "val").unwrap_or_default().to_string()),
+            _ => None,
+        });
+        let rows = |wanted: &str| parts(wanted).into_iter().map(equation).collect::<Vec<_>>();
+        let text = match name.as_str() {
+            "del" | "moveFrom" => continue,
+            "r" => children.iter().filter_map(|child| match child {
+                Node::Element { name, children, .. } if name == "t" => Some(children.iter().filter_map(text_of).collect::<String>()),
+                Node::Element { name, .. } if name == "br" => Some(" ".to_string()),
+                _ => None,
+            }).collect(),
+            "f" => {
+                let bar = if property("type").as_deref() == Some("noBar") { '¦' } else { '/' };
+                format!("{}{bar}{}", group(part("num")), group(part("den")))
+            }
+            "sSup" => format!("{}{}", group(part("e")), script('^', part("sup"))),
+            "sSub" => format!("{}{}", group(part("e")), script('_', part("sub"))),
+            "sSubSup" => format!("{}{}{}", group(part("e")), script('_', part("sub")), script('^', part("sup"))),
+            "sPre" => format!("{}{}{}", script('_', part("sub")), script('^', part("sup")), group(part("e"))),
+            "limLow" => format!("{}{}", part("e"), script('_', part("lim"))),
+            "limUpp" => format!("{}{}", part("e"), script('^', part("lim"))),
+            "rad" => match part("deg") {
+                degree if degree.is_empty() => format!("√{}", group(part("e"))),
+                degree => format!("{}^(1/{})", group(part("e")), group(degree)),
+            },
+            "nary" => format!("{}{}{} {}", property("chr").unwrap_or_else(|| "∫".into()),
+                script('_', part("sub")), script('^', part("sup")), part("e")),
+            "func" => format!("{} {}", part("fName"), part("e")),
+            "acc" => format!("{}{}", part("e"), property("chr").unwrap_or_else(|| "\u{302}".into())),
+            "d" => format!("{}{}{}", property("begChr").unwrap_or_else(|| "(".into()),
+                rows("e").join(&property("sepChr").unwrap_or_else(|| "|".into())),
+                property("endChr").unwrap_or_else(|| ")".into())),
+            "m" => parts("mr").into_iter().map(equation).collect::<Vec<_>>().join("; "),
+            "eqArr" => rows("e").join("; "),
+            _ if name.ends_with("Pr") => continue,
+            _ => equation(children),
+        };
+        if text.is_empty() { continue; }
+        // `1/2` and then `x` would read as `1/(2x)`.
+        let adjoins = |c: char| c.is_alphanumeric() || matches!(c, '(' | '√');
+        if let Some(start) = fraction.filter(|_| text.starts_with(adjoins)) {
+            out.insert(start, '(');
+            out.push(')');
+        }
+        let after = out.ends_with(|c: char| c.is_alphanumeric() || c == ')');
+        fraction = None;
+        if name == "f" && after {
+            out.push_str(&format!("({text})"));
+        } else {
+            if name == "f" { fraction = Some(out.len()); }
+            // The cells of a matrix row.
+            if name == "e" && !out.is_empty() { out.push_str(", "); }
+            out.push_str(&text);
+        }
+    }
+    out
+}
+
 /// A whole paragraph's content, walked once: runs (their marks and their
 /// `w:t`/`w:br`/`w:cr`/`w:tab`/`w:noBreakHyphen`), transparent wrappers (`w:hyperlink`,
 /// `w:fldSimple`, `w:ins`, and anything this walker does not name, on
@@ -850,18 +955,20 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                             underline,
                         }),
                         "drawing" | "pict" => losses.pictures += 1,
+                        "object" => losses.embedded += 1,
                         "footnoteReference" | "endnoteReference" => {
                             let Some(notes) = notes else {
                                 losses.notes += 1;
                                 continue;
                             };
                             custom_mark = attr_val(attrs, "customMarkFollows").is_some_and(|value| matches!(value, "1" | "true" | "on"));
-                            let key = (n2.clone(), attr_val(attrs, "id").unwrap_or("").to_string());
+                            let key = (n2.clone(), note_id(attr_val(attrs, "id").unwrap_or("")));
                             let body = if let Some(note) = notes.get(&key) {
                                 losses.note_formatting += u64::from(note.formatted);
                                 losses.phonetic_guides += note.guides;
                                 losses.note_drawings += u64::from(note.drawings);
                                 losses.symbols += note.symbols;
+                                losses.equations += note.equations;
                                 note.body.clone()
                             } else {
                                 losses.missing_note_bodies += 1;
@@ -889,6 +996,14 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
             "fldSimple" => {
                 losses.fields += 1;
                 walk_para_content(children, out, losses, notes);
+            }
+            "subDoc" => losses.embedded += 1,
+            "oMath" => {
+                let text = equation(children);
+                if !text.is_empty() {
+                    losses.equations += 1;
+                    out.push(RunOut { note: None, text, strong: false, em: false, underline: false });
+                }
             }
             "ins" => walk_para_content(children, out, losses, notes),
             "del" | "moveFrom" => {}
@@ -1110,6 +1225,16 @@ fn walk_body<'a>(nodes: &'a [Node], styles: &StyleMap, losses: &mut Losses, out:
             "tbl" => {
                 end_joined(joined, styles, losses, out, notes);
                 losses.tables += 1;
+            }
+            "altChunk" => {
+                end_joined(joined, styles, losses, out, notes);
+                losses.embedded += 1;
+            }
+            // Word keeps an equation inside a paragraph; the format also allows
+            // one beside them.
+            "oMath" | "oMathPara" => {
+                out.push(parse_p(joined, std::slice::from_ref(node), styles, losses, notes));
+                joined.clear();
             }
             "sectPr" => {}
             "moveFrom" => {}
@@ -1632,6 +1757,61 @@ mod tests {
         assert!(!read("Normal", &["Water", "Salt"]));
         // A line added to the generated page in Word takes the same style.
         assert!(!read("Entry9", &["Water", "Salt", "Ask about the third one."]));
+    }
+
+    fn prose(document: &str) -> (String, Losses) {
+        let parsed = parse(&package(document, None), "x").unwrap();
+        let body: serde_json::Value = serde_json::from_str(parsed.imported.items[0].body.as_deref().unwrap()).unwrap();
+        (body["content"].as_array().unwrap().iter().map(words_of).collect::<Vec<_>>().join("|"), parsed.losses)
+    }
+
+    #[test]
+    fn an_equation_keeps_its_meaning_on_one_line() {
+        let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+        let (x, two) = (r("x"), r("2"));
+        let f = |num: &str, den: &str| format!("<m:f><m:num>{num}</m:num><m:den>{den}</m:den></m:f>");
+        let sup = |base: &str, sup: &str| format!("<m:sSup><m:e>{base}</m:e><m:sup>{sup}</m:sup></m:sSup>");
+        let round = |inner: &str| format!("<m:d><m:e>{inner}</m:e></m:d>");
+        for (math, expected) in [
+            (format!("{}{}", r("x="), f(&r("1"), &two)), "x=1/2"),
+            (f(&r("a+b"), &r("12")), "(a+b)/12"),
+            (format!("{}{x}", f(&r("1"), &two)), "(1/2)x"),
+            (format!("{x}{}", f(&r("1"), &two)), "x(1/2)"),
+            (sup(&x, &two), "x^2"),
+            (sup(&round(&r("a+b")), &two), "(a+b)^2"),
+            (sup(&format!("{}{}", round(&r("a")), round(&r("b"))), &two), "((a)(b))^2"),
+            (sup(&x, &r("n+1")), "x^(n+1)"),
+            (format!("<m:sSubSup><m:e>{x}</m:e><m:sub>{}</m:sub><m:sup>{two}</m:sup></m:sSubSup>", r("i")), "x_i^2"),
+            (format!("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{}</m:e></m:rad>", r("x+1")), "√(x+1)"),
+            (format!("<m:rad><m:deg>{}</m:deg><m:e>{x}</m:e></m:rad>", r("3")), "x^(1/3)"),
+            (format!("<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{x}</m:e></m:nary>", r("i=1"), r("n")), "∑_(i=1)^n x"),
+            (format!("<m:d><m:dPr><m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/></m:dPr><m:e><m:m><m:mr><m:e>{x}</m:e><m:e>{two}</m:e></m:mr><m:mr><m:e>{two}</m:e><m:e>{x}</m:e></m:mr></m:m></m:e></m:d>"), "[x, 2; 2, x]"),
+        ] {
+            let (text, losses) = prose(&doc(&format!("<w:p><w:r><w:t>so </w:t></w:r><m:oMath>{math}</m:oMath><w:r><w:t>.</w:t></w:r></w:p>")));
+            assert_eq!((text.as_str(), losses), (format!("so {expected}.").as_str(), Losses { equations: 1, ..Losses::default() }));
+            let (text, _) = prose(&doc(&format!("<w:p><w:r><w:t>a</w:t></w:r></w:p><m:oMathPara><m:oMath>{math}</m:oMath></m:oMathPara>")));
+            assert_eq!(text, format!("a|{expected}"));
+        }
+    }
+
+    #[test]
+    fn content_kept_in_another_file_is_counted() {
+        let (text, losses) = prose(&doc("<w:p><w:r><w:t>a</w:t><w:object/></w:r><w:subDoc/></w:p><w:altChunk/><w:p><w:r><w:t>b</w:t></w:r></w:p>"));
+        assert_eq!((text.as_str(), losses), ("a|b", Losses { embedded: 3, ..Losses::default() }));
+    }
+
+    #[test]
+    fn a_note_is_found_by_its_number_and_keeps_an_equation() {
+        let document = doc(r#"<w:p><w:r><w:t>a</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#);
+        let note = |ids: &[&str]| format!(r#"<w:footnotes xmlns:w="{W_NS}">{}</w:footnotes>"#, ids.iter().map(|id| format!(r#"<w:footnote w:id="{id}"><w:p><w:r><w:t>is </w:t></w:r><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p></w:footnote>"#)).collect::<String>());
+        let zipped = |ids: &[&str]| crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &document),
+            crate::epub::Entry::text("word/footnotes.xml", &note(ids)),
+        ]);
+        let parsed = parse(&zipped(&["01"]), "x").unwrap();
+        assert_eq!(owned_notes(&parsed)[0]["attrs"]["body"], "is 1/2");
+        assert_eq!(parsed.losses, Losses { equations: 1, ..Losses::default() });
+        assert!(parse(&zipped(&["01", "1"]), "x").err().unwrap().contains("duplicate"));
     }
 
     #[test]
@@ -2339,7 +2519,7 @@ mod tests {
                 {"type": "text", "text": "First\nSecond"}
             ])
         );
-        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, paragraphs: 0, joins: false, revisions: 0 };
+        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, equations: 0, paragraphs: 0, joins: false, revisions: 0 };
         let nodes = build_tree("<w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t><w:cr/><w:t>end</w:t></w:r></w:p>").unwrap();
         flatten_note(&nodes, &mut note);
         assert_eq!(note.body, "co\u{2011}op\nend");

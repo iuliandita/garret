@@ -416,17 +416,17 @@ pub struct Store {
     conn: Connection,
     /// Which file this is, as long as it is open. A path can come to name
     /// another one.
-    file: Option<(u64, u64)>,
+    file: Option<crate::private_fs::Held>,
 }
 
 impl Store {
     fn of(conn: Connection) -> Store {
-        let file = conn.path().and_then(|path| crate::private_fs::file_id(Path::new(path)));
+        let file = conn.path().and_then(|path| crate::private_fs::Held::of(Path::new(path)));
         Store { conn, file }
     }
 
     pub(crate) fn file(&self) -> Option<(u64, u64)> {
-        self.file
+        self.file.as_ref().map(crate::private_fs::Held::id)
     }
 }
 

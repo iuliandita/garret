@@ -348,6 +348,8 @@ fn last_outcome(state: &MirrorState, book: Option<&Path>) -> mirror::PassOutcome
 #[derive(Clone)]
 struct MirrorContext {
     path: PathBuf,
+    /// The file the book was opened from, as `Store::file` knows it.
+    file: Option<(u64, u64)>,
     book_id: String,
     registry_home: Option<PathBuf>,
     name: String,
@@ -364,6 +366,7 @@ fn mirror_context(state: &StoreState, paused: &MirrorPaused) -> Option<MirrorCon
     let paused = paused_handle(paused)?;
     Some(MirrorContext {
         path: project.path.clone(),
+        file: project.store.file(),
         book_id: project.book_id.clone(),
         registry_home: project.registry_home.clone(),
         name: project.name.clone(),
@@ -388,6 +391,7 @@ fn take_dirty_mirror_context(
     let paused = paused_handle(paused)?;
     Some(MirrorContext {
         path: project.path.clone(),
+        file: project.store.file(),
         book_id: project.book_id.clone(),
         registry_home: project.registry_home.clone(),
         name: project.name.clone(),
@@ -1487,6 +1491,7 @@ fn import_path(
             format!("cannot read {}: {reason}", path.display())
         }
     };
+    private_fs::refuse_held(path)?;
     let source =
         backup_bundle::open_regular_with_limit(path, MAX_IMPORT_BYTES).map_err(read_error)?;
     // Keep the checked handle and enforce the bound again if its file grows.
@@ -1694,6 +1699,7 @@ fn set_open_project_locked(
                 pauses.left.retain(|context| context.path != outgoing.path);
                 let current = pauses.current.clone();
                 pauses.left.push(MirrorContext {
+                    file: outgoing.store.file(),
                     path: outgoing.path,
                     book_id: outgoing.book_id,
                     registry_home: outgoing.registry_home,
@@ -2381,7 +2387,9 @@ fn find_open_project(
 ) -> std::result::Result<find::FindResults, String> {
     let path = {
         let guard = locked(state);
-        open_project(&guard)?.path.clone()
+        let project = open_project(&guard)?;
+        book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
+        project.path.clone()
     };
     scan(&path, query, limit)
 }
@@ -2575,6 +2583,7 @@ fn capture_archive_source(state: &StoreState, generation: Option<u64>) -> Result
         name: project.name.clone(),
         book_id: project.book_id.clone(),
         registry_home: project.registry_home.clone(),
+        file: project.store.file(),
     })
 }
 
@@ -3414,11 +3423,7 @@ fn require_mirror_canonical(
     if context.registry_home.is_some() {
         book_open::require_canonical(settings, &context.book_id, &context.path)?;
     }
-    let reader = store::Store::open_readonly(&context.path).map_err(|error| error.to_string())?;
-    if project_book_id(&reader)? != context.book_id {
-        return Err("the readable folder source identity changed; reopen the book".into());
-    }
-    Ok(())
+    book_open::require_identity(&context.path, &context.book_id, context.file)
 }
 
 fn mirror_dir_for(
@@ -5518,7 +5523,7 @@ mod tests {
         let path = home.path().join("book.db");
         let dir = home.path().join("mirror");
         let context = super::MirrorContext {
-            path: path.clone(), book_id: "book-id".into(), registry_home: None,
+            file: None, path: path.clone(), book_id: "book-id".into(), registry_home: None,
             name: "Book".into(), generation: 7,
             paused: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         };
@@ -5550,7 +5555,7 @@ mod tests {
             projects::record_book_location(settings, &id, &src);
         }).unwrap();
         let mut context = super::MirrorContext {
-            path: src.clone(), book_id: id.clone(), registry_home: Some(home.clone()),
+            file: crate::private_fs::file_id(&src), path: src.clone(), book_id: id.clone(), registry_home: Some(home.clone()),
             name: "Book".into(), generation: 1,
             paused: Arc::new(Mutex::new(PauseIds::new())),
         };
@@ -5560,6 +5565,9 @@ mod tests {
         }).unwrap();
         assert!(super::mirror_dir_for(&context, &home, None).is_err());
         context.path = copy.clone();
+        #[cfg(unix)]
+        assert!(super::mirror_dir_for(&context, &home, None).is_err());
+        context.file = crate::private_fs::file_id(&copy);
         assert!(super::mirror_dir_for(&context, &home, None).unwrap().is_some());
         store::Store::open(&copy).unwrap().fork_book_identity(&id).unwrap();
         assert!(super::mirror_dir_for(&context, &home, None).is_err());
@@ -5575,6 +5583,7 @@ mod tests {
         let root = tmp.path().join("mirror");
         enable_test_mirror(&data_home, &book_id);
         let context = super::MirrorContext {
+            file: crate::private_fs::file_id(&src),
             path: src,
             book_id,
             registry_home: None,
@@ -5938,6 +5947,7 @@ mod tests {
         let context = super::MirrorContext {
             book_id,
             registry_home: None,
+            file: crate::private_fs::file_id(&src),
             path: src,
             name: "My Book".to_string(),
             generation: 1,

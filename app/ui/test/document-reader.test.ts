@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { EditorState } from "prosemirror-state";
 import { undo, redo } from "prosemirror-history";
 import { createEditor, editorPlugins, schema } from "../src/editor";
-import { atomSignature, preserveAtoms } from "../src/document-reader";
+import { atomSignature, noteNumberAt, preserveAtoms } from "../src/document-reader";
 import { t } from "../src/i18n";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
@@ -32,6 +32,29 @@ test.each([false, true])("prose edits preserve atoms and ordinary replacement re
     if (node.type.name === "endnote") dispatch(state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, body: "changed" }));
   });
   expect(state).toBe(before);
+});
+
+test("numbering many notes walks the document once and leaves unchanged numbers alone", () => {
+  const notes = Array.from({ length: 50 }, (_, at) => schema.nodes.endnote.create({ id: `01900000-0000-7000-8000-${String(at).padStart(12, "0")}`, fmt: "text", body: "" }));
+  const long = schema.node("doc", null, notes.map(each => schema.node("paragraph", null, [schema.text("ab"), each])));
+  let walks = 0;
+  const descendants = long.descendants.bind(long);
+  long.descendants = visit => { walks++; descendants(visit); };
+  // Each paragraph is five positions long, and its note sits after two letters.
+  expect(notes.map((_, at) => noteNumberAt(long, at * 5 + 3, 10))).toEqual(notes.map((_, at) => at + 11));
+  expect(noteNumberAt(long, undefined, 10)).toBe(11);
+  expect(walks).toBe(1);
+
+  const mount = document.createElement("div"); document.body.append(mount);
+  const editor = createEditor(mount, { kind: "pmjson", json: long.toJSON() }, { onDocChange: () => {} } as never);
+  const label = () => mount.querySelectorAll("button[data-endnote-id]")[3]!.firstChild;
+  const before = label();
+  expect(before?.textContent).toBe("4");
+  editor.setNoteOffset(0);
+  expect(label()).toBe(before);
+  editor.setNoteOffset(2);
+  expect(label()?.textContent).toBe("6");
+  editor.destroy(); mount.remove();
 });
 
 test("desktop authoring refuses ordinary Delete and Select All removal of existing figures", () => {

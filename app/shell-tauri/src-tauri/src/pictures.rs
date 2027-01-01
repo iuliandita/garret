@@ -769,6 +769,7 @@ pub fn attach(dir: &Path, source: &Path) -> Result<String, PictureError> {
             limit: MAX_PICTURE_BYTES,
         });
     }
+    crate::private_fs::refuse_held(source).map_err(PictureError::Io)?;
     let data = std::fs::read(source)
         .map_err(|e| PictureError::Io(format!("{}: {e}", source.display())))?;
     let format = sniff(&data).ok_or(PictureError::UnknownFormat)?;

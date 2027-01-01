@@ -83,6 +83,7 @@ pub(crate) fn read_key<R: Read>(reader: R) -> Result<Identity, String> {
 }
 
 pub fn key_from_path(path: &Path) -> Result<Identity, String> {
+    crate::private_fs::refuse_held(path)?;
     read_key(safe_file(path, KEY_LIMIT)?)
 }
 
@@ -410,6 +411,7 @@ pub(crate) fn extract_with_limits(cipher: &Path, key: &Identity, stage: &Path, m
 }
 
 pub(crate) fn extract_checked(cipher: &Path, key: &Identity, stage: &Path, max_cipher: u64, max_payload: u64, check: impl FnOnce(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
+    crate::private_fs::refuse_held(cipher)?;
     let input = safe_file(cipher, max_cipher)?;
     let cipher_size = input.metadata().map_err(|_| "encrypted archive metadata unreadable")?.len();
     let counted = Rc::new(Cell::new(0));

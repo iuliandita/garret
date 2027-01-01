@@ -80,6 +80,7 @@ struct SidecarValues {
 }
 
 fn read_source(path: &Path) -> Result<Vec<u8>, String> {
+    crate::private_fs::refuse_held(path)?;
     let file = crate::backup_bundle::open_regular_with_limit(path, MAX_SOURCE_BYTES)
         .map_err(|e| format!("design source {e}"))?;
     let mut bytes = Vec::new();

@@ -4,7 +4,7 @@ import type { LibraryBook } from "../src/library";
 
 function report(): Report {
   return {
-    recording_enabled: true, metric_version: 1, motivation_since_ms: null, motivation_visible: false,
+    recording_enabled: true, metric_version: 1, motivation_since_ms: null, motivation_since_day: null, motivation_visible: false,
     forecast_goal_words: null, more_sessions: 0, source_definition: "", coverage_definition: "",
     sessions: [{ id: "session", started_ms: 1, ended_ms: 2, start_day: "2026-09-24", start_offset_min: 120, metric_version: 1,
       gap: false, segments: [{ id: "segment", category: { id: "drafting", name: "Drafting" }, started_ms: 1, ended_ms: 2, gap: false,
@@ -49,6 +49,15 @@ describe("session metrics", () => {
       return summarize([reading], { from: "", through: "" }, null).adjustedMinutes;
     };
     expect([correct(0, 0), correct(0, 5), correct(1, 2)]).toEqual([1, 6, 7]);
+  });
+
+  test("a session two books carry counts once, as the book that has more of it knows it", () => {
+    const original = report(); const restored = structuredClone(original);
+    restored.sessions[0]!.segments[0]!.movements.pop();
+    const alone = summarize([original], { from: "", through: "" }, null);
+    expect(summarize([restored, original], { from: "", through: "" }, null)).toEqual(alone);
+    restored.sessions[0]!.id = "another";
+    expect(summarize([restored, original], { from: "", through: "" }, null).sessions).toBe(2);
   });
 
   test("exclusion removes adjusted activity without deleting observations", () => {

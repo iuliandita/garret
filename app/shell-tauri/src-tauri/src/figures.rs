@@ -25,6 +25,7 @@ fn read_original(path: &Path) -> Result<Vec<u8>, String> {
     if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err("figure_symlink".into());
     }
+    crate::private_fs::refuse_held(path)?;
     let file = backup_bundle::open_regular_with_limit(path, pictures::MAX_PICTURE_BYTES)
         .map_err(str::to_string)?;
     let mut data = Vec::new();

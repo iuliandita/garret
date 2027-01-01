@@ -712,10 +712,8 @@ pub(crate) fn summarize(path: &Path) -> ProjectSummary {
     }
 }
 
-/// Every *.db directly in the library, newest first. A file that fails to open
-/// is INCLUDED carrying its error, never skipped: a manuscript that has become
-/// unreadable must be visible, not silently absent.
-pub fn list(library: &Path) -> Vec<ProjectSummary> {
+/// Every *.db directly in the library, in no order.
+fn databases(library: &Path) -> Vec<PathBuf> {
     let entries = match fs::read_dir(library) {
         Ok(e) => e,
         // A library that does not exist yet holds no projects. Distinguishing
@@ -723,12 +721,18 @@ pub fn list(library: &Path) -> Vec<ProjectSummary> {
         // differently.
         Err(_) => return Vec::new(),
     };
-    let mut out: Vec<ProjectSummary> = entries
+    entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("db"))
-        .map(|p| summarize(&p))
-        .collect();
+        .collect()
+}
+
+/// Every *.db directly in the library, newest first. A file that fails to open
+/// is INCLUDED carrying its error, never skipped: a manuscript that has become
+/// unreadable must be visible, not silently absent.
+pub fn list(library: &Path) -> Vec<ProjectSummary> {
+    let mut out: Vec<ProjectSummary> = databases(library).iter().map(|path| summarize(path)).collect();
     // Name breaks the tie so two projects written in the same second do not
     // swap places between calls.
     out.sort_by(|a, b| {
@@ -766,8 +770,10 @@ pub fn known(data_home: &Path) -> Vec<PathBuf> {
     // also recorded. Kept and labelled rather than deleted -- the recorded rule
     // is that a guard no input can reach is worse than none, and this one is
     // not a guard.
-    for summary in list(&library_dir(data_home)) {
-        let path = PathBuf::from(summary.path);
+    // The files are not opened: this is asked before every use of a book.
+    let mut library = databases(&library_dir(data_home));
+    library.sort_by_cached_key(|path| (std::cmp::Reverse(modified_at(path)), path.clone()));
+    for path in library {
         if seen.insert(identity(&path)) {
             out.push(path);
         }
@@ -985,6 +991,10 @@ struct UnfinishedMove {
     research: bool,
     book_id: String,
     follow_last: bool,
+    /// The settings already name the new place. A book that takes the old one
+    /// after that is a book of its own.
+    #[serde(default)]
+    followed: bool,
 }
 
 const MOVE_RECORD: &str = "unfinished-move-";
@@ -1004,14 +1014,16 @@ impl UnfinishedMove {
         at.is_file() && self.folders(at).iter().all(|folder| folder.is_dir())
     }
 
-    fn is_book(&self, path: &Path) -> bool {
-        Store::open_readonly(path).and_then(|store| store.book_id()).is_ok_and(|id| id.as_deref() == Some(&self.book_id))
+    /// In the folder the move named, and not in one its path leads to by now.
+    fn is_book(&self, path: &Path, dir: &Path) -> bool {
+        real_parent(path).is_ok_and(|real| real == dir) && Store::open_readonly(path).and_then(|store| store.book_id()).is_ok_and(|id| id.as_deref() == Some(&self.book_id))
     }
 
-    fn finish(&self, data_home: &Path) -> Result<(), String> {
-        let (from, to) = (&self.from, &self.to);
-        let moved = self.is_book(to);
-        if self.is_book(from) {
+    fn finish(&mut self, data_home: &Path, record: &Path) -> Result<(), String> {
+        let (from, to) = (self.from.clone(), self.to.clone());
+        let (from, to) = (&from, &to);
+        let moved = self.is_book(to, &self.to_dir);
+        if self.is_book(from, &self.from_dir) {
             // The book was never taken from its old place, or went back to it.
             // A second one at the new place is a copy somebody made.
             if self.together(from) {
@@ -1025,7 +1037,7 @@ impl UnfinishedMove {
         }
         // First, so that the book opens from where it is even when a folder
         // cannot follow yet. Once, so that a later choice is not overruled.
-        if moved {
+        if moved && !self.followed {
             let (settings, from_s, to_s) = (read_settings_checked(data_home)?, from.to_string_lossy(), to.to_string_lossy());
             let last = settings.last_project.as_deref() == Some(&*from_s);
             if last || settings.books.iter().any(|book| book == &*from_s)
@@ -1033,6 +1045,8 @@ impl UnfinishedMove {
             {
                 record_move_checked(data_home, from, to, &self.book_id, self.follow_last && last)?;
             }
+            self.followed = true;
+            self.save(record)?;
         }
         let (here, there, there_dir) = if moved { (to, from, &self.from_dir) } else { (from, to, &self.to_dir) };
         let mut left_over = Vec::new();
@@ -1051,6 +1065,18 @@ impl UnfinishedMove {
         }
         if left_over.is_empty() { Ok(()) } else { Err(left_over.join("; ")) }
     }
+
+    fn save(&self, record: &Path) -> Result<(), String> {
+        let failed = |e: std::io::Error| format!("{}: {e}", record.display());
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        let dir = record.parent().expect("inside the data folder");
+        let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(failed)?;
+        std::io::Write::write_all(&mut staged, &bytes).and_then(|()| staged.as_file().sync_all()).map_err(failed)?;
+        staged.persist(record).map_err(|e| failed(e.error))?;
+        #[cfg(unix)]
+        fs::File::open(dir).and_then(|dir| dir.sync_all()).map_err(failed)?;
+        Ok(())
+    }
 }
 
 impl MoveRecord {
@@ -1061,15 +1087,10 @@ impl MoveRecord {
             moving: UnfinishedMove {
                 from: from.into(), to: to.into(), from_dir: real(from)?, to_dir: real(to)?,
                 pictures: crate::pictures::dir_for(from).is_dir(), research: crate::research::dir_for(from).is_dir(),
-                book_id: book_id.into(), follow_last,
+                book_id: book_id.into(), follow_last, followed: false,
             },
         };
-        let failed = |e: std::io::Error| format!("{}: {e}", record.path.display());
-        let bytes = serde_json::to_vec(&record.moving).map_err(|e| e.to_string())?;
-        let mut file = crate::private_fs::file_options().write(true).create_new(true).open(&record.path).map_err(failed)?;
-        std::io::Write::write_all(&mut file, &bytes).and_then(|()| file.sync_all()).map_err(failed)?;
-        #[cfg(unix)]
-        fs::File::open(record.path.parent().expect("inside the data folder")).and_then(|dir| dir.sync_all()).map_err(failed)?;
+        record.moving.save(&record.path)?;
         Ok(record)
     }
 }
@@ -1108,7 +1129,7 @@ pub(crate) fn finish_unfinished_moves(data_home: &Path) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("{}: {e}", record.display());
         let finished = fs::read(&record).map_err(failed).and_then(|bytes| {
             // One that was never whole was written before the first rename.
-            serde_json::from_slice::<UnfinishedMove>(&bytes).map_or(Ok(()), |moving| moving.finish(data_home))
+            serde_json::from_slice::<UnfinishedMove>(&bytes).map_or(Ok(()), |mut moving| moving.finish(data_home, &record))
         });
         if let Err(error) = finished.and_then(|()| fs::remove_file(&record).map_err(failed)) {
             errors.push(error);
@@ -6234,6 +6255,11 @@ mod tests {
         update_settings(home.path(), |s| s.books.clear()).unwrap();
         assert!(finish_unfinished_moves(home.path()).is_err());
         assert!(read_settings(home.path()).books.is_empty());
+        // The book that took the old name joins the library and is opened.
+        update_settings(home.path(), |s| { s.books = vec![book_s.clone()]; s.last_project = Some(book_s.clone()); }).unwrap();
+        assert!(finish_unfinished_moves(home.path()).is_err());
+        let settings = read_settings(home.path());
+        assert_eq!((settings.last_project, settings.books), (Some(book_s.clone()), vec![book_s.clone()]));
 
         // Moving something else leaves it alone.
         let second = book_at(a.path(), "Weir");
@@ -6255,6 +6281,33 @@ mod tests {
         fs::rename(&third, b.path().join("mill.db")).unwrap();
         drop(split);
         assert_eq!(move_records(home.path()).unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_on_another_drive_does_not_get_the_originals_of_an_interrupted_move() {
+        let home = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let dir = |name: &str| { let dir = root.path().join(name); fs::create_dir(&dir).unwrap(); dir };
+        let (a, b, c) = (dir("a"), dir("b"), dir("c"));
+        let drive = root.path().join("drive");
+        let mount = |at: &Path| { let _ = fs::remove_file(&drive); std::os::unix::fs::symlink(at, &drive).unwrap(); };
+        fs::create_dir_all(library_dir(home.path())).unwrap();
+        mount(&b);
+        let book = book_at(&a, "Harbour");
+        let id = Store::open_readonly(&book).unwrap().book_id().unwrap().unwrap();
+        let to = drive.join(book.file_name().unwrap());
+        let pictures = crate::pictures::dir_for(&book);
+        fs::create_dir(&pictures).unwrap();
+        std::mem::forget(MoveRecord::begin(home.path(), &book, &to, &id, true).unwrap());
+        fs::copy(&book, c.join(book.file_name().unwrap())).unwrap();
+        fs::rename(&book, &to).unwrap();
+        mount(&c);
+        assert!(finish_unfinished_moves(home.path()).unwrap_err().contains("neither"));
+        assert!(pictures.is_dir());
+        mount(&b);
+        finish_unfinished_moves(home.path()).unwrap();
+        assert!(!pictures.exists() && crate::pictures::dir_for(&to).is_dir());
     }
 
     #[test]
