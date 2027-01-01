@@ -166,7 +166,7 @@ fn recheck_floor(dir: &Path, now_ms: i64, just_written: &str, entries: &mut [Poi
             (crate::backup_bundle::verify(&path), crate::backup_bundle::verify_database_for_restore(&path).is_ok())
         } else {
             let read = crate::validation::validate(&dir.join(format!("{}.db", point.id)));
-            (if read.is_ok_and(|report| report.ok) { Ok(()) } else { Err("snapshot database failed validation".into()) }, false)
+            (read.and_then(|report| report.refusal().map_or(Ok(()), Err)), false)
         };
         let file = if point.bundle {
             crate::backup_bundle::db_path(&crate::backup_bundle::path_for(dir, &point.id))

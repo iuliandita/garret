@@ -1417,10 +1417,11 @@ fn restore_point_impl(
     // it found it.
     let validation = crate::cli::validate(&source_db)
         .map_err(|e| format!("{}: cannot be read: {e}", source_db.display()))?;
-    if !validation.ok {
+    if let Some(first) = validation.findings.first() {
         return Err(format!(
-            "{}: this recovery point does not read cleanly and was not restored",
-            point.display()
+            "{}: this recovery point does not read cleanly and was not restored: {}",
+            point.display(),
+            first.detail
         ));
     }
     if !bundled && crate::backup_bundle::marker_present(&source_db)? {

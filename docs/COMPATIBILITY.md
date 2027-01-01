@@ -353,7 +353,13 @@ the disabled new-node policy. A damaged original is copied with a
 `corrupt_figure_original` loss and its recorded hash kept for diagnosis. An unreadable registry row or directory records
 a loss without stopping the remaining recovery. A `-wal` or `-journal` file that
 cannot be read records an `unreadable_log` loss, because the newest writing can be
-in it alone. A body with parts that cannot be written as text, in the book or in a
+in it alone. So does a `-wal` file with a damaged entry that SQLite would skip
+without an error. Text with bytes that are not text is written with each of them
+replaced by a mark, its stored bytes are kept beside it, and `damaged_text` names it.
+A file whose version number is lower than its tables show is read by its tables and
+records `damaged_schema_version`. An outline entry that lost its text records
+`missing_doc`; the read-only check reports it too, so a copy of such a book counts as
+incomplete and restoring it is refused with the entry's title. A body with parts that cannot be written as text, in the book or in a
 named snapshot, keeps its raw bytes
 beside the Markdown and records `unknown_content`. The salvage manifest adds
 `figure_assets_recovered` and `figure_originals_recovered` counts, plus `figures`
