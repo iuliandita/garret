@@ -300,7 +300,7 @@ export const DE = {
   "relationships.search": "Person, Dokument oder Quelle suchen",
   "relationships.focus": "Beziehungen erkunden für",
   "relationships.endpoint": "{caption} ({kind}){distinction} {state}",
-  "craft.endpoint.in": "{title} (in {parent})",
+  "craft.endpoint.in": "{title} (unter {parent})",
   "relationships.distinction": " [{id}]",
   "relationships.kind.item": "Dokument",
   "relationships.kind.cast": "Figurenverzeichniseintrag",

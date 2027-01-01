@@ -205,7 +205,7 @@ export function passageAround(doc: PmNode, from: number, to: number, before: rea
     || doc.resolve(end.depth > 0 ? end.after() : to).nodeAfter?.textContent || "";
   const left = [...lead], right = [...tail];
   return {
-    lead: left.length > PASSAGE ? `\u2026${left.slice(-PASSAGE).join("")}` : lead,
-    tail: right.length > PASSAGE ? `${right.slice(0, PASSAGE).join("")}\u2026` : tail,
+    lead: left.length > PASSAGE ? "\u2026" + left.slice(-PASSAGE).join("") : lead,
+    tail: right.length > PASSAGE ? right.slice(0, PASSAGE).join("") + "\u2026" : tail,
   };
 }

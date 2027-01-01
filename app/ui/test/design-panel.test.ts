@@ -158,6 +158,7 @@ describe("the book design panel", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(tokens).toEqual(["fresh-preview"]);
+    expect(applied).toBe(1);
     expect(r.dones()).toContain(EN["design.transfer.applied"]);
     expect(apply.hidden).toBe(true);
   });

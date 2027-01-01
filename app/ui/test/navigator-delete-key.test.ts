@@ -121,6 +121,8 @@ test("a selected row scrolled out of sight stays in the page, and Delete brings 
   container.scrollTop = 2000; container.dispatchEvent(new Event("scroll"));
   expect(container.querySelector('[data-item-id="row-4"]')).toBeNull();
   expect(named()?.getAttribute("data-item-id")).toBe("row-3");
+  nav.setSynopses(new Set(["row-3"]));
+  expect(named()?.getAttribute("data-synopsis")).toBe("true");
   press(container, "Delete");
   expect(removed).toEqual([{ id: "row-3", top: 60 }]);
   // Nothing is left behind by the row that was selected before.
