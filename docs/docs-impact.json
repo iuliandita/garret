@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
-      "note": "focus, wording and language fixes, nothing the docs describe differently",
-      "source_sha256": "150393b35fba97112e39d50d1a8a07b0f14629e37b99bb6ba91f8d34c402d67b"
+      "no_impact": "internal speedups for large books, nothing a writer does differently",
+      "note": "internal speedups for large books, nothing a writer does differently",
+      "source_sha256": "1d3b203af5fa4eea3ddd959a16642711dc18a8db649601b1378558e4c72cca78"
     },
     "encryption": {
       "breaking": "none",
@@ -44,9 +44,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
-      "note": "focus, wording and language fixes, nothing the docs describe differently",
-      "source_sha256": "3501fcc5b6ec861436e4841f5674e0dd18ea680e2ac9bb384a3163e052a67b5c"
+      "no_impact": "internal speedups for large books, nothing a writer does differently",
+      "note": "internal speedups for large books, nothing a writer does differently",
+      "source_sha256": "b859682c6891d52375a425837e86ebe82a7a7f3d7998c884cf1c400d8731c282"
     },
     "native-packaging": {
       "breaking": "none",
@@ -60,16 +60,16 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
-      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "no_impact": "internal speedups for large books, nothing a writer does differently",
+      "note": "internal speedups for large books, nothing a writer does differently",
       "source_sha256": "3e501eb93189f0e6bb68f14aacdf818a776c7015069d3c0e1153f4c819c033bf"
     },
     "schema": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "focus, wording and language fixes, nothing the docs describe differently",
-      "note": "focus, wording and language fixes, nothing the docs describe differently",
+      "no_impact": "internal speedups for large books, nothing a writer does differently",
+      "note": "internal speedups for large books, nothing a writer does differently",
       "source_sha256": "aed8820cef9139a6052133b19f6bd2584febb27403c600ec48aa67dddca14cfc"
     }
   },
