@@ -1170,7 +1170,7 @@ describe("captured review integration", () => {
       const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
         if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
         const answer = await h.invoke(cmd, args);
-        if (cmd === "doc_load" && wait) { wait = false; await held.wait; }
+        if (cmd === "doc_load" && wait) { wait = act === "another finding"; await held.wait; }
         return answer;
       } }));
       try {
