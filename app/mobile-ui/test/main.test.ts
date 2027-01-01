@@ -16,6 +16,7 @@ test("a long Library exposes New book before its list and loads the device's rem
   const original = Object.getOwnPropertyDescriptor(window, "__TAURI__");
   const requested: string[] = [];
   const created: Record<string, unknown>[] = [];
+  const books: unknown[] = [];
   let retained = 1;
   let catalogs = 0;
   let refuse = true;
@@ -37,6 +38,7 @@ test("a long Library exposes New book before its list and loads the device's rem
         return { item_id: "next", scenes: [...scenes, { id: "next", title: args!.title, depth: 0 }] };
       }
       if (command === "mobile_close") return;
+      if (command === "mobile_create") books.push(args);
       throw new Error(`unexpected mobile command ${command}`);
     },
   } } });
@@ -56,12 +58,19 @@ test("a long Library exposes New book before its list and loads the device's rem
     expect(appearance.textContent).toBe("");
     expect(appearance.getAttribute("aria-label")).toBe(`Appearance: ${firstTheme === "dark" ? "Light" : "Dark"}`);
     expect(appearance.querySelector("svg")!.getAttribute("aria-hidden")).toBe("true");
+    const typed = app.querySelector<HTMLInputElement>("form input")!;
+    typed.value = "Half a na";
     appearance.click();
     await waitFor(() => app.querySelectorAll("nav button").length === 100);
     const switched = app.querySelector<HTMLButtonElement>(".mobile-appearance")!;
     expect(app.querySelector<HTMLElement>(".mobile-library")!.dataset.theme).toBe(firstTheme === "dark" ? "light" : "dark");
     expect(switched.getAttribute("aria-label")).toBe(`Appearance: ${firstTheme === "dark" ? "Dark" : "Light"}`);
     expect(switched.querySelector("path")!.getAttribute("d")).not.toBe(firstIcon);
+    const draft = app.querySelector<HTMLInputElement>("form input")!;
+    expect(draft.value).toBe("Half a na");
+    draft.form!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await waitFor(() => books.length === 1);
+    expect(books).toEqual([{ name: "Half a na", locale: "en" }]);
     const discard = Array.from(app.querySelectorAll("button")).find(node => node.textContent === "Discard leftover transfer files")!;
     expect(discard.disabled).toBe(false); discard.click();
     await waitFor(() => !app.textContent!.includes("Discard leftover transfer files"));

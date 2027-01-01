@@ -2329,6 +2329,8 @@ export const DE = {
   "library.never-opened": "noch nie geöffnet",
   "library.words.one": "{count} Wort",
   "library.words.other": "{count} Wörter",
+  "library.words.incomplete.one": "{words} ohne {count} unlesbares Dokument",
+  "library.words.incomplete.other": "{words} ohne {count} unlesbare Dokumente",
   "library.new-book": "Neues Buch",
   "library.new-book.name": "Buchname",
   "library.new-book.create": "Erstellen",
