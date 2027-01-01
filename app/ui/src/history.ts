@@ -907,9 +907,7 @@ export function createHistory(deps: HistoryDeps): History {
       if (comparing !== null) closeDiff();
     },
     textSaved(): void {
-      if (destroyed || panel.hidden) return;
-      if (busy || comparing !== null) behind = true;
-      else void readVersionsAgain();
+      if (!destroyed && !panel.hidden) void readVersionsAgain();
     },
     savedTextChanged(): void {
       if (destroyed || panel.hidden) return;

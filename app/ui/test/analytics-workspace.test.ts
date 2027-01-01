@@ -5,7 +5,7 @@ import type { AnalyticsView } from "../src/analytics-metrics";
 import type { LibraryOverview } from "../src/library";
 import type { BookStats } from "../src/library-summary";
 import { HostCommandError } from "../src/command-error";
-import { formatShortDate, t } from "../src/i18n";
+import { formatShortDate, plural, t } from "../src/i18n";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
@@ -169,7 +169,7 @@ test("a filter or a chosen copy that is gone stops leaving books out", async () 
     membership_error: null, cover: { state: "none" as const, data_uri: null }, error: null, missing: false };
   const copy = { ...book, path: "copy.db" };
   const overview = { identities: [{ id: "pen", name: "Name" }], selected_identity: null, vault_error: null, settings_error: null,
-    books: [book, copy, { ...book, path: "b.db", book_id: "two", series: null, universe: null }], more: 0, took_ms: 0 } as unknown as LibraryOverview;
+    books: [book, copy, { ...book, path: "third.db" }, { ...book, path: "b.db", book_id: "two", series: null, universe: null }], more: 0, took_ms: 0 } as unknown as LibraryOverview;
   let asked: string[] = [];
   const workspace = createAnalyticsWorkspace({
     invoke: async (command, args) => {
@@ -190,7 +190,13 @@ test("a filter or a chosen copy that is gone stops leaving books out", async () 
   await choose("analytics-scope", "library");
   await choose("analytics-copy-one", "copy.db");
   expect(asked).toEqual(["copy.db", "b.db"]);
-  // The chosen copy is deleted, and what is left is no longer a question.
+  // The chosen copy is deleted: the two left are a question again, and one alone is none.
+  overview.books.splice(1, 1);
+  await choose("analytics-scope", "library");
+  expect(asked).toEqual(["b.db"]);
+  const copies = document.getElementById("analytics-copy-one") as HTMLSelectElement;
+  expect([copies.value, copies.selectedIndex]).toEqual(["", 0]);
+  expect(document.getElementById("analytics-workspace")?.textContent).toContain(plural("analytics.library.unknown.copies", 1));
   overview.books.splice(1, 1);
   await choose("analytics-scope", "library");
   expect(asked).toEqual(["a.db", "b.db"]);

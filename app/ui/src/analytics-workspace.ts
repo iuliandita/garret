@@ -2,7 +2,7 @@ import { formatClock, formatNumber, formatShortDate, plural, t } from "./i18n";
 import { createHelpTip } from "./help-tip";
 import { HostCommandError } from "./command-error";
 import type { LibraryBook, LibraryOverview } from "./library";
-import { duplicateCopies, groupLabel, groupsOf, type LibraryScope } from "./library-summary";
+import { chosenCopy, duplicateCopies, groupLabel, groupsOf, type LibraryScope } from "./library-summary";
 import type { BookStats } from "./library-summary";
 import { localDate } from "./goals";
 import {
@@ -376,7 +376,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         select.id = `analytics-copy-${copies[0].book_id!}`;
         const prompt = node("option", "", "analytics.duplicate.skip"); prompt.value = ""; select.append(prompt);
         for (const copy of copies) { const option = node("option"); option.value = copy.path; option.textContent = t("analytics.duplicate.copy", { name: copy.name, path: copy.path }); select.append(option); }
-        select.value = representatives.get(copies[0].book_id!) ?? "";
+        select.value = chosenCopy(copies, representatives) ?? "";
         select.addEventListener("change", () => { if (select.value) representatives.set(copies[0].book_id!, select.value); else representatives.delete(copies[0].book_id!); void reload(); });
         filters.append(label("analytics.duplicate.choose", select));
       }
@@ -578,17 +578,13 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     if (focusId) document.getElementById(focusId)?.focus();
   }
 
-  /** A filter or a chosen copy that the library no longer holds has no control
-   *  on screen that shows it, and would go on leaving books out. */
-  function forgetMissingChoices({ books, identities }: LibraryOverview): void {
+  /** A filter the library no longer holds has no control on screen that shows
+   *  it, and would go on leaving books out. */
+  function forgetMissingFilters({ books, identities }: LibraryOverview): void {
     const has = (known: readonly { id: string }[], id: string | null) => known.some((entry) => entry.id === id);
     if (!has(identities, scopeFilter.identity)) scopeFilter.identity = null;
     for (const kind of ["series", "universe"] as const) {
       if (!has(groupsOf(books, kind), scopeFilter[kind])) scopeFilter[kind] = null;
-    }
-    const copies = duplicateCopies(books);
-    for (const [id, path] of representatives) {
-      if (!copies.get(id)?.some((copy) => copy.path === path)) representatives.delete(id);
     }
   }
 
@@ -608,7 +604,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       if (scope === "library") {
         overview = await deps.invoke("library_overview") as LibraryOverview;
         if (token !== request || destroyed || root.hidden) return;
-        forgetMissingChoices(overview);
+        forgetMissingFilters(overview);
         const selection = selectLibraryBooks(overview.books, scopeFilter, representatives, overview.more);
         for (const book of selection.books) {
           let stats: BookStats;

@@ -49,7 +49,7 @@ import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n
 import type { PictureView } from "./cast-panel";
 import { createPenNameForm, type PenNameFields } from "./pen-name-form";
 import {
-  duplicateCopies, groupLabel, groupsOf, inScope, selectSummary,
+  chosenCopy, duplicateCopies, groupLabel, groupsOf, inScope, selectSummary,
   type BookStats, type GroupEdit, type LibraryGroup, type LibraryMembership,
   type MembershipEdit, type MembershipView, type SourceTotals,
 } from "./library-summary";
@@ -807,7 +807,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         });
         picker.append(option);
       }
-      picker.value = representatives.get(copies[0].book_id ?? "") ?? "";
+      picker.value = chosenCopy(copies, representatives) ?? "";
       picker.addEventListener("change", () => {
         const id = copies[0].book_id;
         if (id === null) return;
