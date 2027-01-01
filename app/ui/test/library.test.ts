@@ -1165,6 +1165,7 @@ for (const result of ["unopened", "failure"] as const) {
     await flush();
     expect(document.activeElement?.id).toBe(result === "failure" ? "library-new-book-name" : "library-new-book-tile");
     if (result === "failure") expect((document.activeElement as HTMLInputElement).value).toBe("  Dracula  ");
+    expect(document.getElementById("library-new-book-name") !== null).toBe(result === "failure");
     expect(r.created).toEqual([{ name: "Dracula", identityId: null }]);
   });
 }
