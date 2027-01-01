@@ -116,6 +116,7 @@ describe("matchesInText: the pure matcher", () => {
     const names: CastNamePair[] = [{ text: "Kell", memberId: "m1" }];
     // MUTATION TARGET 1. "Kellner" contains "Kell" but is not it.
     expect(matchesInText("Kellner arrived", names)).toEqual([]);
+    expect(matchesInText("McKell arrived", names)).toEqual([]);
     expect(matchesInText("Kell arrived", names)).toEqual([
       { from: 0, to: 4, memberId: "m1" },
     ]);
