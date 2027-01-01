@@ -38,7 +38,7 @@
 // reason -- and here the argument is stronger rather than weaker. A recovery
 // state that changed while the writer was mid-sentence is exactly the
 // announcement the design forbids ("not an alert, not a modal").
-import { formatDate, plural, t } from "./i18n";
+import { formatDate, formatShortDateTime, plural, t } from "./i18n";
 
 /** The host's `recovery::Status`. Field names are the host's, snake_case by the
  *  recorded rule: command ARGUMENTS are camelCase, returned struct fields are
@@ -122,6 +122,9 @@ const DAY = 24 * HOUR;
  *  other two. */
 export function formatWhen(atMs: number, now: number): string {
   const diff = now - atMs;
+  // Taken while the clock was ahead. "Just now" would make a day of these look
+  // alike and keep saying so until the clock caught up.
+  if (diff < -MINUTE) return formatShortDateTime(atMs);
   if (diff < 45 * 1000) return t("recovery.when.now");
   if (diff < 90 * MINUTE) return plural("recovery.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("recovery.when.hours", Math.round(diff / HOUR));
@@ -233,6 +236,8 @@ export interface RecoveryIndicatorDeps {
 
 export interface RecoveryIndicator {
   set(view: RecoveryView): void;
+  /** Say the last report again with its age as of now. */
+  repaint(): void;
   /** Ask the host and repaint. */
   refresh(): Promise<void>;
   /** Take a point because the writer asked, then repaint on either outcome. */
@@ -272,6 +277,12 @@ export function createRecoveryIndicator(deps: RecoveryIndicatorDeps): RecoveryIn
 
   container.append(element);
 
+  // The age is worked out when painted, so a page that slept says an old one.
+  let last: RecoveryReport | null = null;
+  const repaint = (): void => {
+    if (last !== null) set(describe(last, clock()));
+  };
+
   const refresh = async (): Promise<void> => {
     let report: RecoveryReport;
     try {
@@ -282,7 +293,8 @@ export function createRecoveryIndicator(deps: RecoveryIndicatorDeps): RecoveryIn
       // point" here would report a missing file because a call failed.
       return;
     }
-    set(describe(report, clock()));
+    last = report;
+    repaint();
   };
 
   const backupNow = async (): Promise<void> => {
@@ -319,6 +331,7 @@ export function createRecoveryIndicator(deps: RecoveryIndicatorDeps): RecoveryIn
 
   return {
     set,
+    repaint,
     refresh,
     backupNow,
     destroy(): void {

@@ -199,6 +199,7 @@ const DAY = 24 * HOUR;
  *  module header). `atMs` and `nowMs` are both unix MILLISECONDS. */
 function formatWhen(atMs: number, nowMs: number): string {
   const diff = nowMs - atMs;
+  if (diff < -MINUTE) return formatShortDateTime(atMs);
   if (diff < 45 * 1000) return t("library.when.now");
   if (diff < 90 * MINUTE) return plural("library.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("library.when.hours", Math.round(diff / HOUR));

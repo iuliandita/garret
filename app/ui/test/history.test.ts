@@ -56,7 +56,11 @@ describe("formatWhen", () => {
     // now_ms() is the host's clock and Date.now() is the page's. They are the
     // same clock today; a rendered "-4 minutes ago" would be the first sign
     // they had stopped being.
-    expect(formatWhen(NOW + 5 * MINUTE, NOW)).toBe("just now");
+    expect(formatWhen(NOW + 30_000, NOW)).toBe("just now");
+    // Further ahead it was saved before a clock correction: say its own time.
+    const ahead = [5, 65].map((minutes) => formatWhen(NOW + minutes * MINUTE, NOW));
+    expect(ahead[0]).toMatch(/\d:\d\d/);
+    expect(ahead[0]).not.toBe(ahead[1]);
   });
 });
 

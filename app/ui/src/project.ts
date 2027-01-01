@@ -1920,6 +1920,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     makeArchive: invoke === undefined ? undefined : () => void archiveIndicator?.archiveNow(),
     openMirrorSetup: invoke === undefined ? undefined : deps.openProjectPanel,
     openEncryptedBackups: deps.openEncryptedBackups,
+    onOpen: () => {
+      recoveryIndicator?.repaint();
+      archiveIndicator?.repaint();
+      mirrorIndicator?.repaint();
+    },
   });
 
   let recoveryIndicator: RecoveryIndicator | null = null;

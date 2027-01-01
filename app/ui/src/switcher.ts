@@ -1083,6 +1083,23 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     recoveryList.replaceChildren(frag);
   }
 
+  /** Take down what the panel said about another book, whose recovery points
+   *  must not stay on offer while this one's are being read. */
+  let shownFor: string | null = null;
+  function forgetOtherBook(): boolean {
+    const book = [deps.currentGeneration?.(), deps.currentPath()].join(":");
+    if (book === shownFor) return false;
+    shownFor = book;
+    renderRecoveryMessage(t("switcher.copies.loading"));
+    renderArchiveMessage(t("switcher.copies.loading"));
+    archiveWhere.textContent = "";
+    mirrorWhere.textContent = "";
+    mirrorState.textContent = t("switcher.copies.loading");
+    mirrorToggle.textContent = t("switcher.mirror.enable");
+    mirrorCheck.disabled = true;
+    return true;
+  }
+
   async function reloadRecovery(): Promise<void> {
     if (!hasBook()) return;
     // Reads `generation` WITHOUT bumping it, exactly as `reloadImports` does
@@ -2014,6 +2031,12 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       // fresh mount that was never mid-rename to begin with.
       nameField.hidden = true;
       if (!open) invalidateLegacyProtection();
+      if (open && forgetOtherBook() && !panel.hidden) {
+        void reload();
+        void reloadRecovery();
+        void reloadArchives();
+        void reloadMirror();
+      }
     },
     beginRename,
     open(focus): void {
@@ -2026,6 +2049,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       // Each open starts from the rule, not from how the last one was left:
       // closed unless asked for, or unless a copy needs attention.
       expand(importToggle, importBody, focus === "import");
+      forgetOtherBook();
       expand(copiesToggle, copies, focus === "copies" || focus === "backups" || focus === "restore" || (deps.copiesNeedAttention?.() ?? false));
       // ORDER IS LOAD-BEARING. `reloadImports` reads `generation` WITHOUT
       // bumping it - it rides the bump `reload()` makes synchronously before its

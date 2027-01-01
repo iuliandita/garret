@@ -94,3 +94,11 @@ test("library scope requires an explicit representative for duplicate identities
   expect(selected.books.map((entry) => entry.path)).toEqual(["second"]);
   expect(selected.unknown).toBe(1);
 });
+
+test("a day recorded while the clock was ahead does not end the current run", () => {
+  const day = (name: string) => ({ day: name, minutes: 1, typingNet: 0 });
+  const days = [day("2026-09-24"), day("2026-09-25"), day("2027-03-01")];
+  expect(streak(days, "2026-09-25")).toEqual({ current: 2, longest: 2 });
+  expect(streak(days, "2026-09-28")).toEqual({ current: 0, longest: 2 });
+  expect(streak([day("2027-03-01")], "2026-09-25")).toEqual({ current: 0, longest: 1 });
+});

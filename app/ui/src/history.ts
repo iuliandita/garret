@@ -12,7 +12,7 @@
 // why restoring captures what it overwrites first. Undo is not the way back
 // from a restore; the version the restore just made is.
 import { isCompositionKey } from "./composition-key";
-import { formatDate, formatNumber, plural, t } from "./i18n";
+import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { diffDocumentFields, type FieldDiff } from "./document-diff";
 import { renderPieces } from "./diff-view";
@@ -54,7 +54,8 @@ const DAY = 24 * HOUR;
  */
 export function formatWhen(createdAt: number, now: number): string {
   const diff = now - createdAt;
-  if (diff < 0) return t("history.when.now");
+  // Saved while the clock was ahead; "just now" would hide which came first.
+  if (diff < -MINUTE) return formatShortDateTime(createdAt);
   if (diff < 45 * 1000) return t("history.when.now");
   if (diff < 90 * MINUTE) return plural("history.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("history.when.hours", Math.round(diff / HOUR));

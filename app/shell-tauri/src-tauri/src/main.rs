@@ -243,7 +243,9 @@ struct MirrorDirty(std::sync::atomic::AtomicBool, std::sync::atomic::AtomicBool)
 /// because this is three fields that must agree: reporting `last_ok = false`
 /// beside a cleared `last_error` would give the `failing` state nothing to
 /// name, and the design requires it to name the cause.
-struct MirrorState(std::sync::Mutex<mirror::PassOutcome>);
+///
+/// WITH THE BOOK IT BELONGS TO: one book's failure is not the next one's.
+struct MirrorState(std::sync::Mutex<(PathBuf, mirror::PassOutcome)>);
 
 struct MirrorPreviewTicket {
     token: String,
@@ -335,9 +337,12 @@ struct MirrorPassing(std::sync::Mutex<()>);
 ///
 /// `locked`'s rule: a panicked writer must not make the status surface
 /// unrenderable. A default outcome reads as "never run", which is the honest
-/// answer when the record is unreadable.
-fn last_outcome(state: &State<'_, MirrorState>) -> mirror::PassOutcome {
-    state.0.lock().map(|g| g.clone()).unwrap_or_default()
+/// answer when the record is unreadable. So does one about another book.
+fn last_outcome(state: &MirrorState, book: Option<&Path>) -> mirror::PassOutcome {
+    state.0.lock().ok()
+        .filter(|recorded| book == Some(recorded.0.as_path()))
+        .map(|recorded| recorded.1.clone())
+        .unwrap_or_default()
 }
 
 #[derive(Clone)]
@@ -494,7 +499,10 @@ fn finish_mirror_pass(
         return false;
     }
     if let Ok(mut recorded) = outcome.0.lock() {
-        recorded.record(result, now);
+        if recorded.0 != context.path {
+            *recorded = (context.path.clone(), mirror::PassOutcome::default());
+        }
+        recorded.1.record(result, now);
     }
     dirty.1.store(dirty.0.load(Ordering::Relaxed), Ordering::Relaxed);
     true
@@ -2633,7 +2641,7 @@ fn mirror_status(
     mirror::describe_checked(
         &dir,
         enabled,
-        &last_outcome(&outcome),
+        &last_outcome(&outcome, context.as_ref().map(|context| context.path.as_path())),
         &context.as_ref().map(|context| paused_ids(&context.paused)).unwrap_or_default(),
         updating,
         digest,
@@ -3140,7 +3148,7 @@ fn mirror_enable(
     let report = mirror::describe_checked(
         &dir,
         on,
-        &last_outcome(&outcome),
+        &last_outcome(&outcome, Some(&context.path)),
         &paused_ids(&context.paused),
         mirror_pending(&dirty),
         digest,
@@ -4950,9 +4958,7 @@ fn main() {
                 last: Mutex::new(None),
             });
             app.manage(MirrorDirty(AtomicBool::new(false), AtomicBool::new(false)));
-            app.manage(MirrorState(std::sync::Mutex::new(
-                mirror::PassOutcome::default(),
-            )));
+            app.manage(MirrorState(std::sync::Mutex::default()));
             app.manage(MirrorPaused(std::sync::Mutex::new(initial_pauses)));
             app.manage(MirrorPassing(std::sync::Mutex::new(())));
             app.manage(MirrorPreviewState(std::sync::Mutex::new(None)));
@@ -5313,7 +5319,7 @@ mod tests {
         close_point_wanted, create_into, data_home_from, find_in,
         find_open_project, flush_into, import_named as import_named_with,
         import_path as import_path_with, import_report,
-        begin_mirror_pass_if_current, finish_mirror_pass, install_detect_result, install_paused,
+        begin_mirror_pass_if_current, finish_mirror_pass, install_detect_result, last_outcome, install_paused,
         js_string, locked, looks_like_a_date, may_open, mime_for, mirror_context, missing_assets_page, move_within,
         name_if_unnamed, new_book_dir_with, preferences_js, progress_for, recovery_interval,
         enable_outcome, mark_mirror_dirty, mirror_pending, pass_mirror, pass_scenes_while_held, rename_open, replace_across, replace_snapshot_label,
@@ -6040,7 +6046,7 @@ mod tests {
         let state = StoreState(Mutex::new(Some(open_for_test(&a))));
         let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
         let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
-        let outcome = MirrorState(Mutex::new(mirror::PassOutcome::default()));
+        let outcome = MirrorState(Mutex::default());
 
         assert!(mark_mirror_dirty(&dirty));
         let context = take_dirty_mirror_context(&state, &paused, &dirty).unwrap();
@@ -6127,7 +6133,7 @@ mod tests {
         let state = StoreState(Mutex::new(Some(open_for_test(&src))));
         let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
         let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(true));
-        let outcome = MirrorState(Mutex::new(mirror::PassOutcome::default()));
+        let outcome = MirrorState(Mutex::default());
         let context = mirror_context(&state, &paused).unwrap();
         let data_home = tmp.path().join("data");
         let root = tmp.path().join("mirror");
@@ -6147,7 +6153,7 @@ mod tests {
             Err("folder unavailable".to_string()), store::now_ms(),
         ));
         assert!(!mirror_pending(&dirty));
-        assert_eq!(outcome.0.lock().unwrap().last_error.as_deref(), Some("folder unavailable"));
+        assert_eq!(outcome.0.lock().unwrap().1.last_error.as_deref(), Some("folder unavailable"));
     }
 
     #[test]
@@ -6157,7 +6163,7 @@ mod tests {
         let state = StoreState(Mutex::new(Some(open_for_test(&a))));
         let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
         let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
-        let outcome = MirrorState(Mutex::new(mirror::PassOutcome::default()));
+        let outcome = MirrorState(Mutex::default());
 
         assert!(mark_mirror_dirty(&dirty));
         let old = take_dirty_mirror_context(&state, &paused, &dirty).unwrap();
@@ -6168,7 +6174,27 @@ mod tests {
             &state, &paused, &dirty, &outcome, &old, Ok(()), store::now_ms(),
         ));
         assert!(mirror_pending(&dirty), "the stale pass did not clear the new generation");
-        assert!(outcome.0.lock().unwrap().last_run_ms.is_none(), "a stale pass rewrote the outcome");
+        assert!(outcome.0.lock().unwrap().1.last_run_ms.is_none(), "a stale pass rewrote the outcome");
+    }
+
+    #[test]
+    fn a_folder_failure_is_not_reported_for_the_next_book() {
+        let tmp = tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a.db"), tmp.path().join("b.db"));
+        let state = StoreState(Mutex::new(Some(open_for_test(&a))));
+        let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
+        let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
+        let outcome = MirrorState(Mutex::default());
+        let first = mirror_context(&state, &paused).unwrap();
+        assert!(finish_mirror_pass(&state, &paused, &dirty, &outcome, &first, Err("full".into()), 5));
+        assert_eq!(last_outcome(&outcome, Some(&first.path)).last_error.as_deref(), Some("full"));
+
+        set_open_project(&state, &paused, &dirty, open_for_test(&b));
+        let second = mirror_context(&state, &paused).unwrap();
+        assert_eq!(last_outcome(&outcome, Some(&second.path)), mirror::PassOutcome::default());
+        assert!(finish_mirror_pass(&state, &paused, &dirty, &outcome, &second, Ok(()), 6));
+        assert_eq!(last_outcome(&outcome, Some(&second.path)).last_run_ms, Some(6));
+        assert_eq!(last_outcome(&outcome, Some(&first.path)), mirror::PassOutcome::default());
     }
 
     #[test]

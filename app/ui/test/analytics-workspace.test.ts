@@ -61,7 +61,7 @@ test("recording discloses disabled global time tracking", async () => {
     openStatistics: () => {}, onDismiss: () => {},
   });
   await workspace.open();
-  expect(document.getElementById("analytics-workspace")?.textContent).toContain("Time tracking is off in Preferences");
+  expect(document.getElementById("analytics-workspace")?.textContent).toContain("Time tracking is off, so this book records no minutes");
   workspace.destroy();
 });
 

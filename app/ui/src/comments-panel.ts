@@ -13,7 +13,7 @@
 // pair would show a note a second's worth of typing out of date, and clicking it
 // would take the writer to the wrong words - which is the whole failure this
 // feature exists not to have.
-import { formatDate, formatNumber, plural, t } from "./i18n";
+import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n";
 import { createIcon } from "./icons";
 import { createPanelShell } from "./panel-shell";
 import { type CommentAnchor, type CommentRow, isOrphaned } from "./comments";
@@ -33,6 +33,7 @@ const DAY = 24 * HOUR;
  */
 export function formatWhen(createdAt: number, now: number): string {
   const diff = now - createdAt;
+  if (diff < -MINUTE) return formatShortDateTime(createdAt);
   if (diff < 45 * 1000) return t("comments.when.now");
   if (diff < 90 * MINUTE) return plural("comments.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("comments.when.hours", Math.round(diff / HOUR));
