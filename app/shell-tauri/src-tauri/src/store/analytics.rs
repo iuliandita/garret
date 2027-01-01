@@ -479,7 +479,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::store::{
-        source_words::{FlushAttribution, SourceMovement, WordSource},
+        source_words::{FlushAttribution, SourceCount, SourceMovement, SourceTotals, WordSource},
         FlushEntry,
     };
 
