@@ -295,6 +295,13 @@ describe("createTimelineScalePanel", () => {
     removes()[1]!.click();
     removes()[0]!.click();
     expect(document.activeElement?.textContent).toBe("+ Month");
+
+    // A month that is gone takes its unfinished number with it.
+    press("+ Month");
+    type(field(0, 1) as HTMLInputElement, "3.5");
+    removes()[0]!.click();
+    calendarToggle().click();
+    expect(panel.hasUnsaved()).toBe(false);
   });
 
   test("Escape closes and calls onDismiss without saving", () => {

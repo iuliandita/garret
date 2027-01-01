@@ -113,14 +113,16 @@ describe("opening and closing", () => {
       expect(rig.calls.counts).toBe(0);
       await rig.panel.open();
       const button = [...rig.el().querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.hidden && b.id.startsWith("stats-export"))!;
-      button?.focus();
+      button.focus();
       const before = rig.el().textContent;
       minutes = 0;
       rig.panel.dayChanged();
+      // What a browser does to a control the repaint hides.
+      button.blur();
       for (let n = 0; n < 5; n++) await new Promise((resolve) => setTimeout(resolve, 0));
       expect(rig.calls.counts).toBe(2);
       expect(rig.el().textContent).not.toBe(before);
-      expect(rig.el().contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).toBe(button);
     } finally {
       teardown(rig);
     }
