@@ -88,6 +88,8 @@ export interface FindBarDeps {
   /** False while another view covers the open scene: replacing would change
    *  text the writer cannot see. */
   sceneVisible?: () => boolean;
+  /** Whether an endnote or figure is open for editing, which holds the scene. */
+  draftOpen?: () => boolean;
   /** Rewrite the term across the WHOLE manuscript, in the host, having first
    *  taken a named snapshot of every document.
    *
@@ -424,6 +426,10 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   };
 
   const refuseOffScreen = (): boolean => {
+    if (deps.draftOpen?.() === true) {
+      status.textContent = t("find.replaced.draft");
+      return true;
+    }
     if (deps.sceneVisible?.() !== false) return false;
     status.textContent = t("find.replaced.off-screen");
     return true;
@@ -614,10 +620,16 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     row.scrollIntoView({ block: "nearest" });
   }
 
-  function setHighlight(row: HTMLElement): void {
+  function clearHighlight(): void {
     for (const other of results.querySelectorAll('[aria-selected="true"]')) {
       other.setAttribute("aria-selected", "false");
     }
+    highlighted = null;
+    input.removeAttribute("aria-activedescendant");
+  }
+
+  function setHighlight(row: HTMLElement): void {
+    clearHighlight();
     row.setAttribute("aria-selected", "true");
     highlighted = row.id;
     // Focus stays in the query field - the writer is still typing - so the
@@ -713,6 +725,8 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   // Any change to what would be replaced, or to what it would become, retires a
   // confirmation that was about something else.
   input.addEventListener("input", disarmBook);
+  // Enter on another word searches for it; the row belonged to the last one.
+  input.addEventListener("input", clearHighlight);
   replaceInput.addEventListener("input", disarmBook);
   input.addEventListener("keydown", onInputKeyDown);
   results.addEventListener("click", onResultsClick);

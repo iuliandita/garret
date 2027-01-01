@@ -124,8 +124,9 @@ export function createReferenceRail(deps: {
       body.replaceChildren();
       rail.hidden = false;
       doc.body.dataset.referenceOpen = "true";
+      // Now, not once the text is read: the writer may be typing again by then.
+      title.focus();
       await read();
-      if (pin?.id === item.id && !rail.hidden) title.focus();
     },
     close() {
       const wasOpen = !rail.hidden;

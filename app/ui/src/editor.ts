@@ -751,6 +751,9 @@ export function createEditor(
     handlePaste(_view, event, slice) {
       try {
         validateClipboardHtml(event.clipboardData?.getData("text/html") ?? "");
+        // Nothing here can be read: replacing the selection with it would only
+        // delete what the writer selected.
+        if (slice.size === 0) throw new Error("nothing to paste");
         const reminted = remintClipboard(slice);
         const tr = view.state.tr.replaceSelection(reminted).setMeta("uiEvent", "paste").scrollIntoView();
         // Pasted notes and breaks are additions. Pasting OVER one is not.

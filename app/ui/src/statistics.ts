@@ -386,8 +386,12 @@ export interface SessionWords {
    *
    *  `skip` is the OPEN document, and skipping it is load-bearing. An answer
    *  asked for before a save can arrive after it, and would read that save as
-   *  words deleted and then written again. */
-  observeAll(counts: DocumentCounts, skip?: string | null): void;
+   *  words deleted and then written again. `since` does the same for a scene
+   *  left open no longer: what was observed after that `mark` is newer than the
+   *  answer. */
+  observeAll(counts: DocumentCounts, skip?: string | null, since?: number): void;
+  /** This moment, for a later `observeAll`. Taken before asking. */
+  mark(): number;
   totals(): SessionTotals;
 }
 
@@ -412,12 +416,15 @@ export interface SessionWords {
  */
 export function createSessionWords(): SessionWords {
   const baseline = new Map<string, number>();
+  const observedAt = new Map<string, number>();
+  let observations = 0;
   let added = 0;
   let deleted = 0;
 
   function observe(itemId: string, words: number): void {
     const before = baseline.get(itemId);
     baseline.set(itemId, words);
+    observedAt.set(itemId, ++observations);
     if (before === undefined) return;
     const delta = words - before;
     if (delta > 0) added += delta;
@@ -427,11 +434,16 @@ export function createSessionWords(): SessionWords {
   return {
     observe,
     seed(itemId: string, words: number): void {
-      if (!baseline.has(itemId)) baseline.set(itemId, words);
+      if (baseline.has(itemId)) return;
+      baseline.set(itemId, words);
+      observedAt.set(itemId, ++observations);
     },
-    observeAll(counts: DocumentCounts, skip?: string | null): void {
+    mark: () => observations,
+    observeAll(counts: DocumentCounts, skip?: string | null, since = Infinity): void {
+      const at = Math.min(since, observations);
       for (const [id, words] of Object.entries(counts)) {
         if (skip !== undefined && skip !== null && id === skip) continue;
+        if ((observedAt.get(id) ?? 0) > at) continue;
         observe(id, words);
       }
     },

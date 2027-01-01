@@ -44,7 +44,7 @@ export function createSectionMovePrompt(container: HTMLElement): {
 
   return {
     open(title, change) {
-      const key = change.from === change.to
+      const key = change.notes ? "outline.section-change.notes" : change.from === change.to
         ? "outline.section-change.same"
         : "outline.section-change.body";
       body.textContent = plural(key, change.count, {

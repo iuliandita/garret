@@ -46,12 +46,17 @@ export interface MoveTarget {
   afterId: string | null;
 }
 
+/** What the reference section holds, and the book does not print. */
+const PRIVATE_TYPES: ReadonlySet<string> = new Set([NOTE_TYPE, BIBLE_FOLDER_TYPE, TIMELINE_TYPE, BIBLE_TYPE]);
+
 export type PrintSection = "front" | "body" | "back" | "outside";
 
 export interface SectionChange {
   count: number;
   from: PrintSection;
   to: PrintSection;
+  /** Private notes filed under a deleted item, which would come back with it. */
+  notes?: true;
 }
 
 /** Compare the actual section membership on both sides of a planned move.
@@ -1368,6 +1373,14 @@ export function createOutline(deps: OutlineDeps): Outline {
         // root, which is what `restore()` itself does for the opposite reason.
         const before = walk;
         const title = before.find((i) => i.id === id)?.title ?? id;
+        // Rows can be filed under one another in the bin without a question,
+        // because nothing there is printed. Coming back, they would be.
+        if (parentId === null) {
+          const inside = new Set([id]);
+          for (const item of before) if (item.parent_id !== null && inside.has(item.parent_id)) inside.add(item.id);
+          const count = before.filter((item) => inside.has(item.id) && PRIVATE_TYPES.has(item.type)).length;
+          if (count > 0 && (await deps.confirmSectionMove?.(title, { count, from: "outside", to: "body", notes: true })) === false) return "inert";
+        }
         // newParentId explicitly null: it is an Option arg, and a missing key
         // would ALSO mean root. Correct here by luck, stated anyway, because
         // remove's create depends on the same thing and the two must not drift.

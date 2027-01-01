@@ -199,6 +199,8 @@ export interface OutlineView {
   mode(): OutlineViewMode;
   setItems(items: readonly ProjectItem[]): void;
   setCounts(counts: ReadonlyMap<string, number>): void;
+  /** Saved text changed outside the editor: read-through shows it again. */
+  sourceChanged(): void;
   selectById(id: string | null): void;
   destroy(): void;
 }
@@ -808,6 +810,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     mode: () => currentMode,
     setItems(next) { items = next; synopsisCache.clear(); synopsisFailures.clear(); if (currentMode !== "reading") { const index = manuscriptItemsIn(items).findIndex((item) => item.id === selectedId); if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1; } paint(); },
     setCounts(next) { counts = next; if (currentMode !== "reading") paint(); },
+    sourceChanged() { if (currentMode === "reading") paint(); },
     selectById(id) { selectedId = id; if (currentMode === "table" || currentMode === "cards") { const index = manuscriptItemsIn(items).findIndex((item) => item.id === id); if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1; paint(); } },
     destroy() {
       ++readGeneration;
