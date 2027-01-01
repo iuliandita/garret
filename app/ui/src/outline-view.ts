@@ -3,6 +3,7 @@ import { formatNumber, plural, t } from "./i18n";
 import { createIcon } from "./icons";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
 import { isContextMenuChord } from "./nav-context-menu";
+import { MATTER_ROOT_TYPES } from "./item-types";
 import { isOpenableType } from "./open";
 import { manuscriptItemsIn, planMove, type MoveDirection, type OutlineOutcome } from "./outline";
 import { formatCount } from "./outline-counts";
@@ -188,6 +189,10 @@ export function planDrop(
   const at = siblings.indexOf(anchor) + (edge === "after" ? 1 : 0);
   const to = at > from ? at - 1 : at;
   if (to === from) return { kind: "same" };
+  // Front and back matter stay at the ends of the book: `planMove` stops there,
+  // and a run that stopped halfway would land where nobody pointed.
+  const crossed = siblings.slice(Math.min(from, to), Math.max(from, to) + 1);
+  if (dragged.parent_id === null && crossed.some((row) => MATTER_ROOT_TYPES.includes(row.type))) return { kind: "refused" };
   const steps: MoveDirection[] = Array.from({ length: Math.abs(to - from) }, () => (to < from ? "up" : "down"));
   return { kind: "reorder", steps, line: edge === "before" ? { id: anchor.id, edge } : { id: rows[end - 1]!.id, edge } };
 }
@@ -201,6 +206,8 @@ export interface OutlineView {
   setCounts(counts: ReadonlyMap<string, number>): void;
   /** Saved text changed outside the editor: read-through shows it again. */
   sourceChanged(): void;
+  /** A synopsis was saved: read it again. */
+  synopsisChanged(id: string): void;
   selectById(id: string | null): void;
   /** Select an item and put the keyboard on it, or on the heading of a view
    *  that does not show it. */
@@ -377,7 +384,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       // chip read as a button beside the real buttons. Parts and chapters are
       // not openable, so theirs is plain text and the row itself selects.
       const title: HTMLElement = openable
-        ? button(item.title, () => { selectedId = item.id; activeId = item.id; deps.onOpen(item.id); }, false, "open-title", item.id)
+        ? button(item.title, () => deps.onOpen(item.id), false, "open-title", item.id)
         : document.createElement("span");
       if (!openable) title.textContent = item.title;
       title.classList.add("outline-view-title");
@@ -404,7 +411,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       if (openable) {
         // "Open" on the row, "Open in editor" to a screen reader: the long
         // label beside Move pushed the column past the pane's right edge.
-        const open = button(t("outline-view.open.short"), () => { selectedId = item.id; activeId = item.id; deps.onOpen(item.id); }, false, "open", item.id);
+        const open = button(t("outline-view.open.short"), () => deps.onOpen(item.id), false, "open", item.id);
         open.setAttribute("aria-label", t("outline-view.open"));
         controls.append(open);
       }
@@ -586,7 +593,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       }
       case "activate": {
         const item = items.find((candidate) => candidate.id === id);
-        if (item !== undefined && isOpenableType(item.type)) { selectedId = id; deps.onOpen(id); return; }
+        if (item !== undefined && isOpenableType(item.type)) { deps.onOpen(id); return; }
         selectedId = id;
         deps.onSelect(id);
         paint();
@@ -844,6 +851,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       // A page painted since then was read after the change.
       queueMicrotask(() => { rereadQueued = false; if (currentMode === "reading" && shown === readGeneration) readRows(); });
     },
+    synopsisChanged(id) { synopsisCache.delete(id); synopsisFailures.delete(id); if (currentMode !== "reading") paint(); },
     selectById,
     focusItem(id) {
       selectById(id);

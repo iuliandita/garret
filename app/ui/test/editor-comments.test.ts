@@ -41,6 +41,21 @@ describe("anchors through a real transaction", () => {
     editor.destroy();
   });
 
+  test("edits from the last time a scene was open come before the ones since", () => {
+    const mount = document.createElement("div");
+    const editor = createEditor(mount, input, { onChange: () => undefined });
+    editor.restoreSelection(1, 1); editor.typeChar("ZZ");
+    const unread = editor.commentsUnread()!;
+    const saved: DocInput = { kind: "blocks", blocks: [{ type: "paragraph", text: "ZZalpha beta gamma" }] };
+    editor.replaceDoc(saved); editor.restoreSelection(1, 1); editor.typeChar("Y");
+    editor.resumeUnreadComments(unread);
+    editor.setCommentAnchors([{ id: 1, from: 7, to: 11, resolved: false }]);
+    const at = editor.commentAnchors()[0]!;
+    expect(editor.textIn(at.from, at.to)).toBe("beta");
+    expect(editor.commentsUnread()).toBeNull();
+    editor.destroy();
+  });
+
   test("typing before the passage moves the note with it", () => {
     const { editor } = editorWith([{ id: 1, from: 7, to: 11 }]);
 

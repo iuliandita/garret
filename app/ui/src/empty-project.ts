@@ -93,6 +93,8 @@ function inertEditor(): Editor {
     commentAnchors: (): readonly CommentAnchor[] => [],
     trackRange: () => ({ current: () => null, reached: () => null, release: () => undefined }),
     commentsCapped: () => false,
+    commentsUnread: () => null,
+    resumeUnreadComments: () => undefined,
     textIn: () => "",
     selectRange: () => false,
     restoreSelection: () => undefined,

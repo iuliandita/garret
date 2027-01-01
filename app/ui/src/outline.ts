@@ -415,7 +415,10 @@ export interface OutlineDeps {
    *  Scene, Chapter, Part.
    *
    *  Called after the re-read, so the id names a row the navigator can show. */
-  onCreated: (id: string) => void;
+  onCreated: (id: string, asked: number) => void;
+  /** Counts what the writer has selected or opened. Read when a create is asked
+   *  for and handed to `onCreated`, which can tell a choice made since. */
+  attention?: () => number;
   onFailure: (message: string) => void;
   /** A structural undo or redo landed. THE NAME ELEVEN OTHER UNITS USE (wired
    *  to `announce` in `project.ts`), not a name of this unit's own invention:
@@ -528,6 +531,9 @@ export interface Outline {
    *  Until the unit has a walk from somewhere, every id is absent and rename and
    *  move fail, correctly: they would otherwise have to invent a base_rev. */
   refresh(): Promise<OutlineOutcome>;
+  /** Wait for every operation asked for so far, and read the walk again only
+   *  if it is behind. */
+  settle(): Promise<OutlineOutcome>;
   /** Take back the last structural change this unit landed, or the one
    *  `redo()` last put back. `inert` when the stack is empty - not an error,
    *  the writer just has nothing left to undo.
@@ -542,6 +548,8 @@ export interface Outline {
    *  the row was never deleted, only moved, and redo just moves it back. */
   redo(): Promise<OutlineOutcome>;
   busy(): boolean;
+  /** Whether a change reached the store that `items()` does not show yet. */
+  behind(): boolean;
   canUndo(): boolean;
   canRedo(): boolean;
   /** What `undo()` would name in its banner, or null with nothing to undo.
@@ -614,6 +622,9 @@ export function createOutline(deps: OutlineDeps): Outline {
   /** The last re-read failed or was refused by a lock, so the walk may be
    *  behind the store. Read again before the next operation plans on it. */
   let behind = false;
+  /** Whether the last command reached the store. True also when the re-read
+   *  after it failed: the change is there and needs its undo step. */
+  let landed = false;
   const canMutate = (): boolean => !destroyed && (deps.canMutate?.() ?? true);
   const reload = (items: ProjectItem[]): void => {
     if (destroyed) return;
@@ -711,9 +722,11 @@ export function createOutline(deps: OutlineDeps): Outline {
      *  command here answers something the walk already tells us. */
     capture?: (value: unknown) => void,
   ): Promise<OutlineOutcome> {
+    landed = false;
     if (!canMutate()) return "inert";
     try {
       const value = await deps.invoke(command, { ...args, generation: deps.generation });
+      landed = true;
       capture?.(value);
     } catch (err: unknown) {
       fail(t("outline.failed.command", { attempt: attemptCopy(command), command, error: String(err) }));
@@ -766,7 +779,12 @@ export function createOutline(deps: OutlineDeps): Outline {
    *  an ordinary move once the bin exists, and its reverse is the row's
    *  current position - which is also what lets a REDO of a binned create put
    *  the row back with no second `item_create`. See outline-undo.ts's header. */
-  async function applyUndoStep(step: UndoStep): Promise<{ outcome: OutlineOutcome; reverse: UndoStep | null }> {
+  async function applyUndoStep(step: UndoStep): Promise<{
+    outcome: OutlineOutcome;
+    reverse: UndoStep | null;
+    /** The step itself never ran: only making the bin for it did. */
+    retry?: boolean;
+  }> {
     const row = walk.find((i) => i.id === step.id);
     if (row === undefined) {
       fail(t("outline.undo.gone", { title: step.title, id: step.id }));
@@ -776,12 +794,12 @@ export function createOutline(deps: OutlineDeps): Outline {
       case "rename": {
         const reverse = inverseOf(step, walk);
         const outcome = await run("item_rename", { id: step.id, title: step.title, baseRev: row.rev });
-        return { outcome, reverse: outcome === "applied" ? reverse : null };
+        return { outcome, reverse: landed ? reverse : null };
       }
       case "state": {
         const reverse = inverseOf(step, walk);
         const outcome = await run("item_set_state", { id: step.id, state: step.state, baseRev: row.rev });
-        return { outcome, reverse: outcome === "applied" ? reverse : null };
+        return { outcome, reverse: landed ? reverse : null };
       }
       case "move": {
         // A recorded parent the live walk no longer holds: refusing beats
@@ -796,7 +814,7 @@ export function createOutline(deps: OutlineDeps): Outline {
         const outcome = await run("item_move", {
           id: step.id, newParentId: step.parentId, afterId, baseRev: row.rev,
         });
-        return { outcome, reverse: outcome === "applied" ? reverse : null };
+        return { outcome, reverse: landed ? reverse : null };
       }
       case "bin": {
         // Computed BEFORE `ensureBin()`, which may itself re-read the whole
@@ -808,7 +826,7 @@ export function createOutline(deps: OutlineDeps): Outline {
           walk,
         );
         const bin = await ensureBin();
-        if (bin === null) return { outcome: "failed", reverse: null };
+        if (bin === null) return { outcome: "failed", reverse: null, retry: landed };
         // `ensureBin()` may have re-read the walk; re-look-up rather than
         // trust the `row` captured above, exactly as `remove()` re-reads the
         // rev after its own bin-create.
@@ -818,7 +836,7 @@ export function createOutline(deps: OutlineDeps): Outline {
           return { outcome: "failed", reverse: null };
         }
         const outcome = await run("item_move", { id: step.id, newParentId: bin, afterId: null, baseRev: live.rev });
-        return { outcome, reverse: outcome === "applied" ? reverse : null };
+        return { outcome, reverse: landed ? reverse : null };
       }
     }
   }
@@ -844,6 +862,7 @@ export function createOutline(deps: OutlineDeps): Outline {
     docTitle: (items: readonly ProjectItem[]) => string;
     noSection: () => string;
   }, anchorId?: string | null): Promise<OutlineOutcome> {
+    const asked = deps.attention?.() ?? 0;
     return serialized(async () => {
       const selected = anchorId === undefined ? deps.selectedId() : anchorId;
       // ROOT-LEVEL, matching the host's `root_subtree_ids`. A row of one of
@@ -888,8 +907,8 @@ export function createOutline(deps: OutlineDeps): Outline {
           if (typeof got === "string") id = got;
         },
       );
-      if (outcome === "applied" && id !== null) {
-        if (canMutate()) deps.onCreated(id);
+      if (landed && id !== null) {
+        if (outcome === "applied" && canMutate()) deps.onCreated(id, asked);
         // THE DOCUMENT ONLY, never the section. A reserved root a press
         // MADE is never binned - an empty section is harmless, and a reserved
         // type inside the bin is a shape no reader expects. "Undoing 'New
@@ -950,9 +969,10 @@ export function createOutline(deps: OutlineDeps): Outline {
     let moved = false;
     let outcome: OutlineOutcome = "inert";
     for (let step = 0; step < count; step += 1) {
+      landed = false;
       outcome = await moveOnce(id, direction);
+      if (landed) moved = true;
       if (outcome !== "applied") break;
-      moved = true;
     }
     if (moved) {
       const inverse = inverseOf({ kind: "move", id, title, parentId: null, afterId: null }, before);
@@ -978,6 +998,7 @@ export function createOutline(deps: OutlineDeps): Outline {
       // `numbering.ts`, neither of them here, because a rule inside this
       // closure is a rule no test can reach - the recorded shape that let three
       // flush mutations survive.
+      const asked = deps.attention?.() ?? 0;
       return serialized(async () => {
         // CAPTURED BEFORE ANYTHING RUNS. Undoing a create bins the OUTERMOST
         // row it made and, when it adopted loose chapters, moves
@@ -1018,6 +1039,13 @@ export function createOutline(deps: OutlineDeps): Outline {
         // one, otherwise `created` itself once the loop below finishes. What
         // undo bins: binning it takes its subtree, holder and all, with it.
         let outermostId: string | null = null;
+        let outermostTitle = "";
+        // THE INVERSE OF EACH ADOPTION MOVE, computed from `before` - the walk
+        // as it stood at the very start of this press, which is where undo
+        // must put each chapter back. Built alongside the forward moves rather
+        // than re-derived later: by the time undo runs, `before` is long gone
+        // and only this closure ever held it.
+        const adoptedMoves: UndoStep[] = [];
         let outcome: OutlineOutcome = "inert";
         for (const type of creating) {
           // PER STEP, against the walk as it stands NOW: `run` re-reads before
@@ -1042,9 +1070,15 @@ export function createOutline(deps: OutlineDeps): Outline {
           // would be a second write on a path that has just told us writes are
           // failing, and `item_remove` has its own bin semantics that have no
           // business firing here.
-          if (outcome !== "applied" || id === null) return outcome;
+          if (landed && id !== null && outermostId === null) {
+            outermostId = id;
+            outermostTitle = title;
+          }
+          if (outcome !== "applied" || id === null) {
+            pushCreateUndo();
+            return outcome;
+          }
           created = id;
-          if (outermostId === null) outermostId = id;
           if (type === "part") adoptInto = id;
           parentId = id;
           // Appended inside the holder just made: there is nothing in it yet,
@@ -1060,12 +1094,6 @@ export function createOutline(deps: OutlineDeps): Outline {
         // guard here would be one no input can reach, which this repo deletes
         // rather than keeps (a reader credits an unreachable guard for a
         // refusal it never makes). The empty list IS the guard.
-        // THE INVERSE OF EACH ADOPTION MOVE, computed from `before` - the walk
-        // as it stood at the very start of this press, which is where undo
-        // must put each chapter back. Built alongside the forward moves rather
-        // than re-derived later: by the time undo runs, `before` is long gone
-        // and only this closure ever held it.
-        const adoptedMoves: UndoStep[] = [];
         // PUSHES AN ENTRY FOR WHATEVER LANDED, whether this press finished or
         // a move partway through the adoption loop failed. The holder and
         // every chapter already moved into it are real structural changes -
@@ -1078,10 +1106,10 @@ export function createOutline(deps: OutlineDeps): Outline {
         function pushCreateUndo(): void {
           if (outermostId === null) return;
           const outermostRow = walk.find((i) => i.id === outermostId);
-          const outermostTitle = outermostRow?.title ?? outermostId;
+          const madeTitle = outermostRow?.title ?? outermostTitle;
           undoStack.push({
-            label: t("outline.undo.label.create", { title: outermostTitle }),
-            steps: [...adoptedMoves, { kind: "bin", id: outermostId, title: outermostTitle }],
+            label: t("outline.undo.label.create", { title: madeTitle }),
+            steps: [...adoptedMoves, { kind: "bin", id: outermostId, title: madeTitle }],
           });
         }
         {
@@ -1097,20 +1125,20 @@ export function createOutline(deps: OutlineDeps): Outline {
             if (rev === null) continue;
             const priorRow = before.find((i) => i.id === id);
             outcome = await run("item_move", { id, newParentId: adoptInto, afterId: after, baseRev: rev });
-            // STOPS AND LEAVES WHAT LANDED, exactly as a failed holder does.
-            // Unwinding would be another write on a path that has just said
-            // writes are failing. The undo entry still gets pushed below, for
-            // the chapters that DID land before the failure.
-            if (outcome !== "applied") {
-              pushCreateUndo();
-              return outcome;
-            }
-            if (priorRow !== undefined) {
+            if (landed && priorRow !== undefined) {
               const reverse = inverseOf(
                 { kind: "move", id, title: priorRow.title, parentId: null, afterId: null },
                 before,
               );
               if (reverse) adoptedMoves.push(reverse);
+            }
+            // STOPS AND LEAVES WHAT LANDED, exactly as a failed holder does.
+            // Unwinding would be another write on a path that has just said
+            // writes are failing. The undo entry still gets pushed, for the
+            // chapters that DID land.
+            if (outcome !== "applied") {
+              pushCreateUndo();
+              return outcome;
             }
             after = id;
           }
@@ -1122,7 +1150,7 @@ export function createOutline(deps: OutlineDeps): Outline {
         // Only on success: a failed create has no row to select, and moving the
         // selection anyway would leave the writer pointing at whatever happened
         // to be there.
-        if (outcome === "applied" && created !== null && canMutate()) deps.onCreated(created);
+        if (outcome === "applied" && created !== null && canMutate()) deps.onCreated(created, asked);
         if (outcome === "applied") {
           pushCreateUndo();
           if (!adoptionSafe) done(t("outline.adoption-kept-order"));
@@ -1145,7 +1173,7 @@ export function createOutline(deps: OutlineDeps): Outline {
         if (row.title === title) return "inert";
         const oldTitle = row.title;
         const outcome = await run("item_rename", { id, title, baseRev: row.rev });
-        if (outcome === "applied") {
+        if (landed) {
           undoStack.push({
             label: t("outline.undo.label.rename", { title }),
             steps: [{ kind: "rename", id, title: oldTitle }],
@@ -1203,7 +1231,7 @@ export function createOutline(deps: OutlineDeps): Outline {
         // hazard, with a destructive reading.
         const oldState = row.state ?? null;
         const outcome = await run("item_set_state", { id, state, baseRev: row.rev });
-        if (outcome === "applied") {
+        if (landed) {
           undoStack.push({
             label: t("outline.undo.label.state", { title: row.title }),
             steps: [{ kind: "state", id, title: row.title, state: oldState }],
@@ -1320,7 +1348,7 @@ export function createOutline(deps: OutlineDeps): Outline {
         // null here would land every new delete ahead of what came before it.
         const lastInBin = [...before].reverse().find((i) => i.parent_id === bin)?.id ?? null;
         const outcome = await run("item_move", { id, newParentId: bin, afterId: lastInBin, baseRev: rev });
-        if (outcome === "applied") {
+        if (landed) {
           const inverse = inverseOf({ kind: "move", id, title, parentId: null, afterId: null }, before);
           if (inverse) {
             undoStack.push({ label: t("outline.undo.label.delete", { title }), steps: [inverse] });
@@ -1396,12 +1424,12 @@ export function createOutline(deps: OutlineDeps): Outline {
           ? lastManuscriptRootId(before)
           : siblingsOf(before, parentId).at(-1)?.id ?? null;
         const moved = await run("item_move", { id, newParentId: parentId, afterId, baseRev: rev });
-        if (moved !== "applied") return moved;
+        if (!landed) return moved;
         const inverse = inverseOf({ kind: "move", id, title, parentId, afterId }, before);
         if (inverse) {
           undoStack.push({ label: t("outline.undo.label.restore", { title }), steps: [inverse] });
         }
-        return "applied";
+        return moved;
       });
     },
 
@@ -1416,6 +1444,8 @@ export function createOutline(deps: OutlineDeps): Outline {
         return "applied";
       });
     },
+
+    settle: () => serialized(async () => "applied"),
 
     undo(): Promise<OutlineOutcome> {
       return serialized(async () => {
@@ -1434,17 +1464,23 @@ export function createOutline(deps: OutlineDeps): Outline {
           }
         }
         const redoSteps: UndoStep[] = [];
-        for (const step of entry.steps) {
-          const { outcome, reverse } = await applyUndoStep(step);
+        for (const [index, step] of entry.steps.entries()) {
+          const { outcome, reverse, retry } = await applyUndoStep(step);
+          if (reverse) redoSteps.push(reverse);
           // A FAILED STEP STOPS THE ENTRY AND DROPS IT: it has
           // already been popped, so there is nothing left to retry, and
           // redo is cleared - a stack whose top no longer applies cleanly is
-          // one this unit refuses to reason about further.
+          // one this unit refuses to reason about further. One that landed
+          // with only the re-read failing did apply: the entry splits there.
           if (outcome !== "applied") {
-            undoStack.clearRedo();
+            if (reverse === null && retry !== true) undoStack.clearRedo();
+            else {
+              const rest = entry.steps.slice(retry === true ? index : index + 1);
+              if (rest.length > 0) undoStack.pushUndoFromRedo({ label: entry.label, steps: rest });
+              if (redoSteps.length > 0) undoStack.pushRedo({ label: entry.label, steps: redoSteps.reverse() });
+            }
             return outcome;
           }
-          if (reverse) redoSteps.push(reverse);
         }
         // REVERSED: undo applied step 1..n in that order, so redoing this
         // entry has to replay their reverses n..1 - inv(sn) first, inv(s1)
@@ -1473,17 +1509,22 @@ export function createOutline(deps: OutlineDeps): Outline {
           }
         }
         const undoSteps: UndoStep[] = [];
-        for (const step of entry.steps) {
-          const { outcome, reverse } = await applyUndoStep(step);
+        for (const [index, step] of entry.steps.entries()) {
+          const { outcome, reverse, retry } = await applyUndoStep(step);
+          if (reverse) undoSteps.push(reverse);
           // Mirrors undo's own failure branch: the failed entry is already
           // popped, and whatever is left below it in the redo stack was
           // built against a tree this same failure says has moved under us,
           // so it is no more trustworthy than the entry that just failed.
           if (outcome !== "applied") {
-            undoStack.clearRedo();
+            if (reverse === null && retry !== true) undoStack.clearRedo();
+            else {
+              const rest = entry.steps.slice(retry === true ? index : index + 1);
+              if (rest.length > 0) undoStack.pushRedo({ label: entry.label, steps: rest });
+              if (undoSteps.length > 0) undoStack.pushUndoFromRedo({ label: entry.label, steps: undoSteps.reverse() });
+            }
             return outcome;
           }
-          if (reverse) undoSteps.push(reverse);
         }
         // REVERSED for the same reason undo's own push is: redo applied
         // step 1..n in that order, so undoing it again has to replay n..1.
@@ -1494,6 +1535,7 @@ export function createOutline(deps: OutlineDeps): Outline {
     },
 
     busy: () => queued > 0,
+    behind: () => behind,
     canUndo: () => undoStack.canUndo(),
     canRedo: () => undoStack.canRedo(),
     undoLabel: () => undoStack.undoLabel(),
