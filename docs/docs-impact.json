@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
-      "source_sha256": "bfb2c5cd4dc78bbf244ceb022a77ebc01f4d964ef4e824e889bc4fb6d69a6a02"
+      "docs": {},
+      "migration": "",
+      "no_impact": "paste, comment, outline keyboard, cast, appearances, revision, synopsis and craft report corrections; documented steps and controls are unchanged",
+      "note": "paste, comment, outline keyboard, cast, appearances, revision, synopsis and craft report corrections; documented steps and controls are unchanged",
+      "source_sha256": "67c3f28d1438090add0dbc125fcf8c17ec5051fba9671bd374dda928dc11e538"
     },
     "encryption": {
       "breaking": "none",
