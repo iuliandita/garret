@@ -1445,8 +1445,10 @@ fn extract(
         .iter()
         .map(|i| (i.id.as_str(), i.title.as_str()))
         .collect();
+    let unfiled: HashSet<String> =
+        losses.iter().filter(|loss| loss.kind == KIND_ORPHAN_DOC).filter_map(|loss| loss.item_id.clone()).collect();
     for (id, _) in &docs {
-        if !known.contains(id.as_str()) {
+        if !known.contains(id.as_str()) && !unfiled.contains(id) {
             losses.push(Loss {
                 kind: KIND_ORPHAN_DOC.into(),
                 detail: format!(
@@ -3356,10 +3358,23 @@ fn read_docs(
         .map_err(|e| e.to_string())?;
     for rowid in ids {
         let row = stmt.query_row([rowid], |r| {
-            Ok((r.get::<_, String>(0)?, stored_text(r, 1)?))
+            Ok((r.get::<_, String>(0).ok(), stored_text(r, 1)?))
         });
         match row {
             Ok((id, (body, bytes))) => {
+                // The text is whole even when nothing says which scene it is.
+                let id = id.unwrap_or_else(|| {
+                    let made = format!("unfiled-text-{rowid}");
+                    losses.push(Loss {
+                        kind: KIND_ORPHAN_DOC.into(),
+                        detail: format!(
+                            "document row {rowid} does not say which scene it belongs to; \
+                             its prose is recovered as {made}, its title and its place in the book are not"
+                        ),
+                        item_id: Some(made.clone()),
+                    });
+                    made
+                });
                 if let Some(bytes) = bytes {
                     damaged.insert(id.clone(), bytes);
                 }
@@ -5963,6 +5978,26 @@ pub(crate) mod tests {
         // And the prose still comes out, which is the whole point of reporting
         // rather than refusing.
         assert_eq!(v.documents_recovered, 2);
+    }
+
+    #[test]
+    fn prose_whose_scene_id_is_unreadable_is_still_recovered() {
+        for damaged in ["NULL", "CAST(X'FF' AS TEXT)"] {
+            let dir = tempdir().unwrap();
+            let db = dir.path().join("book.db");
+            let scenes = fixture(&db);
+            damage(&db, &format!("UPDATE doc SET item_id = {damaged} WHERE item_id = '{}'", scenes[0]));
+            let out = dir.path().join("out");
+            let v = salvage(&db, &out).unwrap();
+            assert!(!v.complete);
+            assert_eq!(v.documents_recovered, 2, "{:?}", v.losses);
+            let orphans: Vec<_> = v.losses.iter().filter(|l| l.kind == KIND_ORPHAN_DOC).collect();
+            assert_eq!(orphans.len(), 1, "{:?}", v.losses);
+            let id = orphans[0].item_id.clone().unwrap();
+            assert!(read(&out.join(DOCUMENTS_DIR).join(format!("{id}.md"))).contains("the harbour was quiet"));
+            // And the scene it was is named as the one without text.
+            assert!(v.losses.iter().any(|l| l.kind == KIND_MISSING_DOC && l.item_id.as_ref() == Some(&scenes[0])));
+        }
     }
 
     /// The same defect in `read_docs`, where what is lost is the prose itself.

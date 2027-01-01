@@ -339,7 +339,12 @@ pub(crate) fn retain(root: &Path, relative: &str, bytes: &[u8], limit: u64) -> i
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if read(root, relative, limit)? != bytes {
+            let found = read(root, relative, limit)?;
+            // A write that was cut short, by a full disk or a crash.
+            if found.len() < bytes.len() && bytes.starts_with(&found) {
+                return write(root, relative, bytes);
+            }
+            if found != bytes {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "mirror figure original differs; retained without replacement",

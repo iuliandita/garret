@@ -301,7 +301,7 @@ export function createMirrorChanges(deps: MirrorChangesDeps): MirrorChanges {
      *  It moves down when the diff opens, which is what a disclosure does
      *  everywhere and is the point: the accept is what you do after looking. */
     const appendAccept = (): void => {
-      if (row.blocked === "no-document" || row.blocked === "unsupported") {
+      if (row.blocked === "no-document" || row.blocked === "unsupported" || row.blocked === "copy-pending") {
         const why = document.createElement("div");
         why.className = "mirror-change-blocked";
         why.textContent = t(`mirror.changes.blocked.${row.blocked}`);
@@ -430,8 +430,9 @@ export function createMirrorChanges(deps: MirrorChangesDeps): MirrorChanges {
     if (destroyed || ids.length === 0 || actionPending) return;
     const labels = new Map(currentRows.map((row) => [row.id, rowLabel(row)]));
     const seen: Record<string, string> = {};
+    const wanted = new Set(ids);
     for (const row of currentRows) {
-      if (ids.includes(row.id) && row.seen !== null) seen[row.id] = row.seen;
+      if (wanted.has(row.id) && row.seen !== null) seen[row.id] = row.seen;
     }
     actionPending = true;
     let committed = false;

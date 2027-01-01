@@ -15,40 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
-      "source_sha256": "f2c783285d7f91ff8f22626468c72658d7a44d906f6455d3a9e07c0db8f6f22b"
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "12f8546b50364c577bf641573ad2e42b15e2162730d00d267ba976dd0cedb6d2"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "a pen name form and a comment box keep unsaved text; the pen name form has a cancel button",
-      "note": "a pen name form and a comment box keep unsaved text; the pen name form has a cancel button",
-      "source_sha256": "2bcd17516db28da3a7328cba5d5aad605336ba6e587841a530b40f7856c5e88e"
+      "docs": {
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "77a32109dce8d4307e307c88c9feb1ee136f2ff544e114e346fe1f7a3445f520"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
-      "source_sha256": "c696b0255f5b168b0248b71665c4f3de1267dfaf57dc19206a354cfc0e35db28"
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "6dab9db74004103f9ec8492d431b25b67e9fa11a6776a9a23e42998ac1cc03da"
     },
     "native-packaging": {
       "breaking": "none",
@@ -61,21 +63,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
-      "source_sha256": "f3b0e93cd5c6d17c960c2155c787b8bfa3c25528f4372c09ef37cdd05c170746"
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
+      "source_sha256": "357e8a4f7faf2a8328ab26d529be99679af8b12c8d9a4cef7ae4bbe9eb0748e0"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e02bf2c59f0cec1fc24836f9fade8cffa42bb1b4913a05cb1b224b29c809f294"
+        "docs/COMPATIBILITY.md": "70794c37871dc227741899389e8817f408bbb335d0722241a7f6a9390d86153b"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "word symbols, blank titles and edited collection contents; writing statistics, search and craft report fixes",
+      "note": "documents recovered text without a known scene, what the pen name check reads, figure originals in the readable folder and when a conflicting file can be taken",
       "source_sha256": "8d6563147cb52e602dc70967a8c9a1b590afa24652bad57fa169385109c8d9a1"
     }
   },

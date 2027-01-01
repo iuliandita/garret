@@ -2161,7 +2161,7 @@ export const DE = {
   "switcher.mirror.preview.state.not_applicable": "Es waren keine bekannten Namen oder Aliasse zum Vergleichen vorhanden. Das ist keine erfolgreiche Identitätsprüfung.",
   "switcher.mirror.preview.finding": "Treffer {match} in {where}",
   "switcher.mirror.preview.limit.known_names": "Die Prüfung kann nur Namen und Aliasse finden, die in der privaten Liste der Pseudonyme stehen.",
-  "switcher.mirror.preview.limit.excluded": "Synopsen, Notizen, Verlauf und Originalbilder werden nicht in diesen Ordner geschrieben.",
+  "switcher.mirror.preview.limit.excluded": "Synopsen, Notizen und Verlauf werden nicht in diesen Ordner geschrieben. Die Originaldatei einer Abbildung schon, samt den darin gespeicherten Angaben, etwa dem Aufnahmeort eines Fotos.",
   "switcher.mirror.preview.limit.external": "Der Verlauf des Betriebssystems und von Synchronisierungsdiensten kann hier nicht geprüft werden.",
   "switcher.mirror.preview.confirm": "Diesen unverschlüsselten Ordner schreiben",
   "switcher.mirror.preview.cancel": "Abbrechen; nichts schreiben",
@@ -2233,6 +2233,7 @@ export const DE = {
   // ---- taking a change into the book --------------------------------
   "mirror.changes.blocked.no-document": "Teile und Kapitel haben in Ihrem Buch keinen eigenen Text, daher kann dieser nicht übernommen werden.",
   "mirror.changes.blocked.unsupported": "Diese Szene enthält in Ihrem Buch Endnoten, Bilder oder Szenentrenner, die aus der Datei nicht zurückkommen. Die Wörter können daher nicht übernommen werden.",
+  "mirror.changes.blocked.copy-pending": "Die aktuelle Fassung Ihres Buchs liegt noch nicht neben dieser Datei, deshalb können diese Wörter nicht übernommen werden. Warten Sie, bis der Ordner aktualisiert ist, und öffnen Sie diese Liste dann erneut.",
   "mirror.changes.accept": "Diese Wörter übernehmen",
   "mirror.changes.accept.name": "Die Wörter der Datei in {title} übernehmen",
   "mirror.changes.accept.all.one": "Die Wörter aus 1 Datei übernehmen",

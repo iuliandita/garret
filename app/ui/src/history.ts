@@ -168,6 +168,8 @@ export interface HistoryDeps {
   /** Own editor writes and departure until the stored result is reconciled. */
   withOperation(operation: () => Promise<void>): Promise<void>;
   activeDocId(): string;
+  /** False for a document whose versions have no text to compare. */
+  comparable?(itemId: string): boolean;
   /** The revision the page believes the open document is at. `undefined` means
    *  the page does not know, and a restore is refused rather than sent with a
    *  guess -- guessing is how a base_rev discipline becomes decorative. */
@@ -206,6 +208,8 @@ export interface History {
   isOpen(): boolean;
   /** Another document is open: an open panel has to list that one's versions. */
   documentChanged(): void;
+  /** The open document was edited: a comparison with its text is out of date. */
+  textChanged(): void;
   destroy(): void;
 }
 
@@ -416,6 +420,7 @@ export function createHistory(deps: HistoryDeps): History {
 
   function renderVersions(): void {
     const at = now();
+    const comparable = listedItemId === null || deps.comparable?.(listedItemId) !== false;
     const frag = document.createDocumentFragment();
     for (const [i, row] of rows.entries()) {
       // rows are newest first, so the version BEFORE this one is the next
@@ -470,7 +475,8 @@ export function createHistory(deps: HistoryDeps): History {
         t("history.row.compare.label", { version: versionLabel(row, previous, at) }),
       );
 
-      el.append(when, words, delta, restore, compare);
+      el.append(when, words, delta, restore);
+      if (comparable) el.append(compare);
       item.append(el);
       frag.append(item);
     }
@@ -844,6 +850,9 @@ export function createHistory(deps: HistoryDeps): History {
       rows = [];
       renderVersions();
       void refresh();
+    },
+    textChanged(): void {
+      if (comparing !== null) closeDiff();
     },
     destroy(): void {
       destroyed = true;

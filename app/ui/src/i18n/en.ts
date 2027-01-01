@@ -2500,7 +2500,7 @@ export const EN = {
   "switcher.mirror.preview.state.not_applicable": "No known names or aliases were available to compare. This is not a clean identity check.",
   "switcher.mirror.preview.finding": "{match} in {where}",
   "switcher.mirror.preview.limit.known_names": "The scan can only find names and aliases recorded in the private pen-name list.",
-  "switcher.mirror.preview.limit.excluded": "Synopses, notes, history and original images are not written to this folder.",
+  "switcher.mirror.preview.limit.excluded": "Synopses, notes and history are not written to this folder. A figure's original picture file is, with any details stored inside it, such as where a photo was taken.",
   "switcher.mirror.preview.limit.external": "Operating-system and sync-service history cannot be checked here.",
   "switcher.mirror.preview.confirm": "Write this plaintext folder",
   "switcher.mirror.preview.cancel": "Cancel; write nothing",
@@ -2632,6 +2632,7 @@ export const EN = {
   // vocabulary one word at a time.
   "mirror.changes.blocked.no-document": "Parts and chapters keep no words of their own in your book, so these cannot be taken.",
   "mirror.changes.blocked.unsupported": "In your book this scene holds endnotes, pictures or scene breaks that the file cannot bring back, so these words cannot be taken.",
+  "mirror.changes.blocked.copy-pending": "Your book's current version is not beside this file yet, so these words cannot be taken. Wait for the folder to update, then open this list again.",
   "mirror.changes.accept": "Take these words",
   "mirror.changes.accept.name": "Take the words in the file into {title}",
   "mirror.changes.accept.all.one": "Take the words from 1 file",

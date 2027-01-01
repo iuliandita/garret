@@ -662,8 +662,10 @@ describe("the change set panel", () => {
   });
 
   test("words that cannot be taken say why", async () => {
-    const rig = mount([row({ can_accept: false, blocked: "no-document" }), row({ id: "it-2", path: "b.md" })]);
+    const rig = mount([row({ can_accept: false, blocked: "no-document" }), row({ id: "it-2", path: "b.md" }),
+      row({ id: "it-3", path: "c.md", state: "conflict", can_accept: false, blocked: "copy-pending" })]);
     await rig.unit.setOpen(true);
+    expect(items(rig)[2]?.querySelector(".mirror-change-blocked")?.textContent).toContain("Wait for the folder to update");
     expect(items(rig)[0]?.querySelector(".mirror-change-blocked")?.textContent).toContain("Parts and chapters");
     expect(items(rig)[0]?.querySelector(".mirror-change-accept")).toBeNull();
     expect(items(rig)[1]?.querySelector(".mirror-change-blocked")).toBeNull();
