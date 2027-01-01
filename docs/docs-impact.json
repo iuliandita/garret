@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "phone import, export and back behaviour, damaged synopses",
       "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "b9de2e5609a853a3423d8cf44701d517937a3eefc9337aab462cb7f074e44a79"
+      "note": "phone import, export and back behaviour, damaged synopses",
+      "source_sha256": "ac6ccd3795ff339039492ca4e3a7974d74c4eafac87a8dc3eaad2ff31eb1e4b2"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
+      "note": "phone import, export and back behaviour, damaged synopses",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "0b397cbcda133c12a71a17f1cc568fc9d501aabde795b3e5fb30183692276b93"
+      "note": "phone import, export and back behaviour, damaged synopses",
+      "source_sha256": "3981983473cd585c28a92d6bebc9e96815f50dd48621902f9457ff7342fec038"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,22 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "8d6e9856b34d95226838a8c31de22e18c83f824cff4416973642c090eb169bca"
+      "note": "phone import, export and back behaviour, damaged synopses",
+      "source_sha256": "0260e601c64bc48f02404eede06a76bdcd138fb3dff026b5f21c74f796dbbb38"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "57fd367b636c5b69370867a4e1e7cc2d6f8fb5afc0d605843f7304aa2199dc44"
+        "docs/COMPATIBILITY.md": "1404b7bb5aae5712a7b3e53c023d4704d34458b4f8cfc5fd12457c9a2aa097ba"
       },
-      "migration": "no stored data changes",
+      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "a replacement saved without an account of its edits marks pending proposals as conflicting",
-      "source_sha256": "f5b9f0d15ba1910b0bcdf9e28d400042f63b7715b6f82efa94ef129d3f8e7e4c"
+      "note": "phone import, export and back behaviour, damaged synopses",
+      "source_sha256": "024567fbf7c7281233cfc5db5e1c413ad81c369523b729f48836527f1cb7bd80"
     }
   },
   "version": 1
