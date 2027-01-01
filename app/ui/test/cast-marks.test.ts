@@ -96,11 +96,14 @@ describe("castNamesFor", () => {
       { id: "d", name: "Zo\u00e9 Kell", aliases: [] },
     ]);
     expect(matchesInText("O\u2019Neil and O'Neil met Zo\u00e9.", shared)).toEqual([]);
-    const alias = castNamesFor([
-      { id: "a", name: "Sam O'Neil", aliases: [] },
-      { id: "z", name: "Tessa Vale", aliases: ["O\u2019Neil"] },
-    ]);
-    expect(matchesInText("O'Neil arrived.", alias)).toEqual([{ from: 0, to: 6, memberId: "z" }]);
+    for (const [surname, alias, mark] of [["a", "z", "'"], ["z", "a", "\u2019"]] as const) {
+      const names = castNamesFor([
+        { id: surname, name: `Sam O${mark}Neil`, aliases: [] },
+        { id: alias, name: "Tessa Vale", aliases: [mark === "'" ? "O\u2019Neil" : "O'Neil"] },
+      ]);
+      expect(names.filter((name) => name.memberId === surname).map((name) => name.text)).toEqual([`Sam O${mark}Neil`, "Sam"]);
+      expect(matchesInText("O'Neil arrived.", names)).toEqual([{ from: 0, to: 6, memberId: alias }]);
+    }
   });
 
   test("splits trimmed Unicode whitespace names, keeps hyphenated and non-Latin parts, and skips middle names", () => {
