@@ -583,6 +583,12 @@ optional `unrestorable` field, which older versions ignore. Restoring a named
 snapshot changes nothing when the stored text of
 any document in it is missing.
 
+If garret is stopped while it makes a recovery point, the next one lists the copy
+that was left, provided it belongs to this book and still verifies. Any other
+unlisted point folder stops further copies until it is inspected, and is never
+deleted. Scene history also keeps the text a scene arrived with, such as an
+imported chapter, when the first change to it is saved.
+
 If the computer's clock ran ahead and was corrected, recovery points and scene
 versions dated in the future stay listed, but they are the first to go when the
 retention limits are reached. New ones are kept and dated normally.
