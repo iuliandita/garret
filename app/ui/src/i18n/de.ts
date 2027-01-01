@@ -207,6 +207,7 @@ export const DE = {
   "review.submit": "Vorschlag speichern",
   "review.one-block": "Dieser Entwurf wird ein Änderungsblock. Änderungen an mehreren Stellen werden gemeinsam angenommen oder abgelehnt. Für getrennte Entscheidungen reichen Sie getrennte Vorschläge ein.",
   "review.leave-question": "Ungespeicherte Entwürfe und Nachrichten verwerfen?",
+  "leave.unsaved": "Nicht gespeicherter Text in: {panels}. Beim Verlassen dieses Buchs geht er verloren.",
   "review.keep": "Weiter bearbeiten",
   "review.discard": "Entwürfe verwerfen",
   "review.no-text": "Kein Text",

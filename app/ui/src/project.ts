@@ -43,6 +43,7 @@ import {
 } from "./outline";
 import { createRenamePanel, type RenamePanel } from "./rename-panel";
 import { createSectionMovePrompt } from "./section-move-prompt";
+import { askUpgrade } from "./upgrade-prompt";
 import { createQuickOpen, type QuickOpen } from "./quick-open";
 import { createNavHistory, historyChordOf } from "./nav-history";
 import { createHistory, type History, type SnapshotRow, type VersionRow } from "./history";
@@ -629,6 +630,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     const scene = persistMode === "write" && itemId !== undefined && typeOf(itemId) === "scene";
     editor.setEmptyHint(scene ? t("editor.empty-hint") : null);
   };
+  // Up here because the navigator can report a selection while it is built.
+  let revisionPanel: RevisionPanel | null = null;
   const navigator = createNavigator({
     sidebarWordCounts: deps.sidebarWordCounts?.(),
     container: navEl,
@@ -644,7 +647,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         raiseNotice(t("project.error.open-document", { error: String(err) }));
       });
     },
-    onSelect: (itemId) => outlineView?.selectById(itemId),
+    onSelect: (itemId) => {
+      outlineView?.selectById(itemId);
+      revisionPanel?.selectionChanged();
+    },
     onMove: (itemId, direction) => moveItem?.(itemId, direction),
     onRemove: (itemId) => removeItem?.(itemId),
     onUndo: () => undoItem?.(),
@@ -2448,7 +2454,6 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   };
 
   // Revision states. The state lives on a store item.
-  let revisionPanel: RevisionPanel | null = null;
   const stateEl = document.getElementById("state-controls");
   if (stateEl === null) {
     throw new Error("page shell is missing #state-controls: index.html and project.ts disagree");
@@ -2487,6 +2492,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       openTarget: openFromPanel,
       onDismiss: () => editor.focus(),
     });
+  }
+
+  /** The panels holding typing that leaves with the book. Review asks for its
+   *  own drafts. */
+  function unsavedPanels(): { name: string; open: () => void }[] {
+    return [
+      { name: t("planning.heading"), unsaved: revisionPanel?.hasUnsaved(), open: () => revisionPanel?.open() },
+      { name: t("cast.heading"), unsaved: castPanel?.hasUnsaved(), open: () => void castPanel?.open().catch(() => undefined) },
+      { name: t("comments.heading"), unsaved: comments?.hasUnsaved(), open: () => void comments?.open("list").catch(() => undefined) },
+    ].filter((panel) => panel.unsaved === true);
   }
 
   async function openReviewProposals(): Promise<void> {
@@ -3209,7 +3224,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
-    reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false),
+    reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false) ||
+      (revisionPanel?.busy() ?? false) || unsavedPanels().length > 0,
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
     refreshProgress: () => {
       void wordCount?.refreshProject();
@@ -3217,10 +3233,19 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
-      if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) return false;
+      if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
       projectLeaving = true;
       editor.setEditable(false);
       try {
+        const unsaved = unsavedPanels();
+        if (unsaved.length > 0 && !await askUpgrade(
+          t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),
+          t("review.keep"), t("review.discard"),
+        )) {
+          mounted.cancelLeave();
+          if (!projectDestroyed && !deps.privacyLocked?.()) unsaved[0]!.open();
+          return false;
+        }
         const allowed = await reviewPanel?.confirmLeave() ?? true;
         if (!allowed || projectDestroyed || deps.privacyLocked?.()) {
           mounted.cancelLeave();

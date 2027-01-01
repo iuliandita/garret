@@ -426,6 +426,15 @@ older version may need to be deleted by hand once its conflict is settled.
 A new or restored book does not use a name that already has a pictures or research
 folder. It gets the next free number instead.
 
+On macOS, Quit in the application menu closes the window first, so unsaved work
+is written or asked about. Quit from the Dock, logging out and shutting down
+still end the application without that question.
+
+Leaving a book asks before it discards text typed but not saved in the revision
+plan, the cast or the comment box. A research import that is refused leaves no
+copy behind. Recovery reports a damaged run of text and keeps the original body
+beside what it could write.
+
 On Windows, file and folder names in the readable folder leave out the
 characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a
 title. The next update renames files written under an older name. A title with a

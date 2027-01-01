@@ -752,6 +752,9 @@ fn unknown_parts(body: &str) -> std::collections::BTreeSet<String> {
         if !matches!(kind, "doc" | "paragraph" | "text" | "scene_break" | "figure" | "endnote") {
             out.insert(kind.chars().take(40).collect());
         }
+        if kind == "text" && !node.get("text").is_some_and(serde_json::Value::is_string) {
+            out.insert("text without its words".into());
+        }
         for child in node.get("content").and_then(serde_json::Value::as_array).into_iter().flatten() {
             walk(child, out);
         }
@@ -3664,6 +3667,19 @@ pub(crate) mod tests {
         assert!(loss.detail.contains("paragraqh"));
         assert!(!v.complete);
         assert_eq!(read(&out.join(DOCUMENTS_DIR).join(format!("{}.{RAW_EXT}", ids[0]))), damaged);
+    }
+
+    #[test]
+    fn a_text_node_without_its_words_is_an_unknown_part() {
+        let whole = body("words");
+        for (damaged, reported) in [
+            (whole.replacen("\"text\":\"words\"", "\"tezt\":\"words\"", 1), true),
+            (whole.replacen("\"text\":\"words\"", "\"text\":7", 1), true),
+            (whole.replacen("\"text\":\"words\"", "\"text\":\"\"", 1), false),
+            (whole.clone(), false),
+        ] {
+            assert_eq!(!unknown_parts(&damaged).is_empty(), reported, "{damaged}");
+        }
     }
 
     #[test]

@@ -7,11 +7,11 @@
 // either strip risks wrapping it. This hangs off #project-bar exactly as
 // #stats-panel, #history-panel and #find-panel do, and costs the bar nothing.
 //
-// IT ACTS ON THE SELECTION AND READS IT LIVE, never on a captured row. The
-// writer moves the selection between opening the panel and pressing a button -
-// with the panel open, an arrow key still reaches the navigator - and a captured
-// id would mark a row they are no longer looking at. Same rule as the outline
-// bar's `selectedId`.
+// IT ACTS ON THE SELECTION AND READS IT LIVE. The writer moves the selection
+// between opening the panel and pressing a button - with the panel open, an
+// arrow key still reaches the navigator - so the panel repaints with it. A press
+// that finds another row than the one it names marks neither: it shows the new
+// row and waits for the next press.
 import { formatNumber, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { TRASH_TYPE, BIBLE_TYPE, FRONT_MATTER_TYPE, BACK_MATTER_TYPE } from "./item-types";
@@ -80,6 +80,12 @@ export interface RevisionPanelDeps {
 export interface RevisionPanel {
   open(): void;
   isOpen(): boolean;
+  /** Another row is selected. Nothing to do while the panel is closed. */
+  selectionChanged(): void;
+  /** Whether a task or a pass has typing the store has not taken. */
+  hasUnsaved(): boolean;
+  /** Whether a planning change is on its way to the store. */
+  busy(): boolean;
   destroy(): void;
 }
 
@@ -177,9 +183,11 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
    *  must not repaint: the writer would be shown the previous choice as
    *  current. */
   let generation = 0;
+  let paintedId: string | null = null;
 
   function paint(message?: string): void {
     const row = deps.selected();
+    paintedId = row?.id ?? null;
     const current = row !== null && isRevisionState(row.state) ? row.state : "";
     for (const [value, button] of buttons) {
       // aria-pressed on every button rather than a class on the chosen one: the
@@ -217,6 +225,10 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
       paint(NO_SELECTION);
       return;
     }
+    if (row.id !== paintedId) {
+      paint();
+      return;
+    }
     const next = isRevisionState(value) ? value : null;
     generation += 1;
     const mine = generation;
@@ -250,6 +262,15 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
     isOpen(): boolean {
       return !panel.hidden;
     },
+    selectionChanged(): void {
+      if (panel.hidden || (deps.selected()?.id ?? null) === paintedId) return;
+      // An answer about the row that was left must not be read as this one's.
+      generation += 1;
+      paint();
+      planning?.selectionChanged();
+    },
+    hasUnsaved: () => planning?.hasUnsaved() ?? false,
+    busy: () => planning?.busy() ?? false,
     destroy(): void {
       destroyed = true;
       planning?.destroy();
@@ -263,7 +284,9 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
 /** Where the task field starts saying how long it may be: 90% of its 4,000. */
 const TASK_LIMIT_NEAR = 3600;
 
-function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh(): Promise<void>; destroy(): void } {
+function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
+  refresh(): Promise<void>; selectionChanged(): void; hasUnsaved(): boolean; busy(): boolean; destroy(): void;
+} {
   const api = deps.planning!;
   const section = document.createElement("section");
   section.id = "revision-planning";
@@ -650,5 +673,14 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
     removePass.textContent = t("planning.pass-remove");
     void mutate(() => api.deletePass(id), () => { passSelect.value = "all"; });
   });
-  return { refresh, destroy: () => { destroyed = true; loading += 1; } };
+  return {
+    refresh,
+    // A change in flight repaints when it answers.
+    selectionChanged: () => { if (!mutationPending) { renderSelectors(); renderTasks(); showTarget(); } },
+    hasUnsaved: () =>
+      (taskDraftDirty && (editingTask !== null || taskBody.value.trim() !== "")) ||
+      (passDraftDirty && (passDraftId !== null || passName.value.trim() !== "" || passPurpose.value.trim() !== "")),
+    busy: () => mutationPending,
+    destroy: () => { destroyed = true; loading += 1; },
+  };
 }

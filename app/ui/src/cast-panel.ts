@@ -139,6 +139,8 @@ export interface CastPanel {
   open(focusId?: string): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Whether any entry has typing the store has not taken. */
+  hasUnsaved(): boolean;
   destroy(): void;
 }
 
@@ -791,7 +793,11 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
   /** Hold what the form currently says, so selecting away does not discard it. */
   function stash(): void {
     if (editing === null) return;
-    drafts.set(editing, readForm());
+    const shown = readForm();
+    const stored = [...members, ...deletedMembers].find((m) => m.id === editing);
+    // Text the store already has is not a draft.
+    if (stored !== undefined && sameDraft(shown, draftOf(stored))) drafts.delete(editing);
+    else drafts.set(editing, shown);
   }
 
   function fieldRow(field: CastFieldRow): HTMLElement {
@@ -1335,6 +1341,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       status.textContent = t("cast.status.reading");
       entries.replaceChildren();
       showingDeleted = false;
+      // Opened again over an edit, as the hover card does: the typing stays.
+      stash();
       clearSelection();
       newButton.disabled = false;
       deletedToggle.disabled = true;
@@ -1375,6 +1383,10 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    hasUnsaved(): boolean {
+      stash();
+      return drafts.size > 0;
     },
     destroy(): void {
       if (destroyed) return;

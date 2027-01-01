@@ -144,6 +144,18 @@ pub fn copy_checked(
     result
 }
 
+/// One import publishes at a time, so a refused one cannot remove an original
+/// that another import of the same file has just recorded.
+static PUBLISHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn unreferenced(project_db: &Path, hash: &str) -> bool {
+    crate::validation::readonly_conn(project_db).is_ok_and(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM research_resource WHERE sha256=?1", [hash], |row| row.get::<_, i64>(0),
+        ).is_ok_and(|count| count == 0)
+    })
+}
+
 /// Explicit import only. The source is opened for reading and never renamed,
 /// truncated or written. A failed operation removes only its own staging file.
 pub fn import_copy(
@@ -191,15 +203,24 @@ pub fn import_copy(
         staged.sync_all().map_err(|e| e.to_string())?;
         let hash = crate::hex::encode(digest.finalize());
         let destination = path_for(project_db, &hash)?;
-        match fs::hard_link(&stage, &destination) {
-            Ok(()) => {}
+        let _publishing = PUBLISHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let created = match fs::hard_link(&stage, &destination) {
+            Ok(()) => true,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 verify_original(project_db, &hash, bytes)?;
+                false
             }
             Err(error) => return Err(format!("research original could not be published: {error}")),
+        };
+        let committed = crate::backup_bundle::sync_directory(&dir)
+            .and_then(|()| commit(original_name, bytes, &hash));
+        // A refused import leaves nothing behind. The book itself has to say
+        // that no entry names the file: a failed answer can follow a write.
+        if committed.is_err() && created && unreferenced(project_db, &hash) {
+            fs::remove_file(&destination).map_err(|error|
+                format!("research import was refused, and its copy could not be removed: {error}"))?;
         }
-        crate::backup_bundle::sync_directory(&dir)?;
-        commit(original_name, bytes, &hash)
+        committed
     })();
     drop(staged);
     match fs::remove_file(&stage) {
@@ -288,6 +309,29 @@ mod tests {
         fs::write(&regular, b"original").unwrap();
         copy_checked(&regular, &destination, None).unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"original");
+    }
+
+    #[test]
+    fn a_refused_import_leaves_no_copy_unless_the_book_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("book.db");
+        let store = crate::store::Store::open(&db).unwrap();
+        let source = root.path().join("notes.txt");
+        fs::write(&source, b"field notes").unwrap();
+        let add = |title: &str, name: &str, bytes: u64, hash: &str|
+            store.research_resource_add(title, name, "text/plain", bytes, hash, "", "");
+        let originals = || fs::read_dir(dir_for(&db)).unwrap().count();
+
+        import_copy(&db, &source, |name, bytes, hash| add("", name, bytes, hash)).unwrap_err();
+        assert_eq!(originals(), 0);
+        // The write landed and only its answer was lost.
+        import_copy(&db, &source, |name, bytes, hash| {
+            add("Notes", name, bytes, hash)?;
+            Err("could not be read back".into())
+        }).unwrap_err();
+        assert_eq!(originals(), 1);
+        import_copy(&db, &source, |name, bytes, hash| add("", name, bytes, hash)).unwrap_err();
+        assert_eq!(originals(), 1);
     }
 
     #[test]

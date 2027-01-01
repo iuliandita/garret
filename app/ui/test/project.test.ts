@@ -555,6 +555,26 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); }
   });
 
+  test("departure asks about unsaved planning text and keeps it when the writer stays", async () => {
+    shell(); const r = reviewHost(); const mounted = await mountProject(deps({ invoke: r.invoke }));
+    const answer = (index: number): void =>
+      document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[index]!.click();
+    try {
+      mounted.menuActions.openRevisionState(); await settle();
+      const field = document.querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      field.value = "Strengthen the ending"; field.dispatchEvent(new Event("input"));
+      expect(mounted.reviewPending()).toBe(true);
+      const staying = mounted.prepareToLeave();
+      expect(document.querySelector("dialog.upgrade-prompt p")!.textContent).toContain("Revision plan");
+      answer(0);
+      expect(await staying).toBe(false);
+      expect(field.value).toBe("Strengthen the ending");
+      mounted.editor.typeChar("x"); expect(mounted.editor.serialize()).toContain("x");
+      const leaving = mounted.prepareToLeave(); answer(1);
+      expect(await leaving).toBe(true);
+    } finally { mounted.destroy(); }
+  });
+
   const returnedPreview = { token: "opaque-return", item_id: "scene-0", scene_title: "Arrival", doc_rev: 7,
     decisions: [{ hunk_id: 10, decision: "accept", proposal_author: "Mara",
       before: [{ kind: "text", text: "alpha" }], after: [{ kind: "text", text: "accepted" }] }],
