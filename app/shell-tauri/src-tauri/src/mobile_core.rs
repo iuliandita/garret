@@ -48,11 +48,11 @@ pub fn flush_edited(
     let acks = store
         .flush_edited(entries, attribution, None, false, edits)
         .map_err(|error| error.to_string())?;
-    if let Err(error) = replaced.and_then(|texts| store.keep_replaced(&texts)) {
-        eprintln!("history: could not keep the replaced text: {error}");
-    }
     if let Err(error) = store.record_versions(entries) {
         eprintln!("history: could not record a version: {error}");
+    }
+    if let Err(error) = replaced.and_then(|texts| store.keep_replaced(&texts)) {
+        eprintln!("history: could not keep the replaced text: {error}");
     }
     Ok(acks)
 }

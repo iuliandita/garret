@@ -843,7 +843,14 @@ fn link_existing_original(
             return Ok(false);
         }
         if matches!(directory.read(name), Ok(read) if read == data) {
-            return Ok(true);
+            // The attachment that wrote these bytes may not have synced them yet.
+            return match directory.open_regular(name).and_then(|file| file.sync_all()) {
+                Ok(()) => Ok(true),
+                Err(e) => {
+                    let _ = directory.unlink(name);
+                    Err(PictureError::Io(format!("{name}: {e}")))
+                }
+            };
         }
         directory
             .unlink(name)

@@ -226,7 +226,7 @@ pub struct ReplacedText {
 fn nothing_written(body: &str) -> bool {
     body == super::EMPTY_TIMELINE_BODY
         || (super::document_text(body).is_some_and(|text| text.trim().is_empty())
-            && !body.contains("\"figure\""))
+            && !["\"figure\"", "\"endnote\"", "\"scene_break\""].iter().any(|kind| body.contains(kind)))
 }
 
 fn normalized_restore_body(body: &str, validate: impl FnOnce(&str) -> Result<()>) -> Result<String> {
@@ -373,7 +373,8 @@ impl Store {
     }
 
     /// In its own transaction after the save, like `record_versions`, and for
-    /// its reason: a failure here costs a version and never the save.
+    /// its reason: a failure here costs a version and never the save. Called
+    /// after it too, or the text kept here would put off the version it is due.
     pub fn keep_replaced(&self, texts: &[ReplacedText]) -> Result<()> {
         if texts.is_empty() {
             return Ok(());
@@ -1217,8 +1218,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let store = Store::open(&dir.path().join("p.db")).unwrap();
         let figure = r#"{"type":"doc","content":[{"type":"figure","attrs":{}}]}"#;
+        let endnote = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"endnote","attrs":{"content":"kept"}}]}]}"#;
         let empty = r#"{"content":[{"type":"paragraph"}],"type":"doc"}"#;
-        for (arrived, kept) in [(body("imported words"), true), (figure.to_string(), true),
+        for (arrived, kept) in [(body("imported words"), true), (figure.to_string(), true), (endnote.to_string(), true),
             ("not a document".to_string(), true), (empty.to_string(), false),
             (super::super::EMPTY_TIMELINE_BODY.to_string(), false)] {
             let id = store.item_create(None, "scene", "One").unwrap().id;

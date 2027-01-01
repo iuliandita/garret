@@ -722,11 +722,11 @@ fn flush_into_with_sources(
     // The cheap path -- every flush not at a version boundary -- is one indexed
     // SELECT per entry with no transaction and no fsync. See
     // store::history::record_versions.
-    if let Err(e) = replaced.and_then(|texts| project.store.keep_replaced(&texts)) {
-        eprintln!("history: could not keep the replaced text: {e}");
-    }
     if let Err(e) = project.store.record_versions(entries) {
         eprintln!("history: could not record a version: {e}");
+    }
+    if let Err(e) = replaced.and_then(|texts| project.store.keep_replaced(&texts)) {
+        eprintln!("history: could not keep the replaced text: {e}");
     }
     Ok(acks)
 }
@@ -7708,10 +7708,13 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut project = opened(&dir.path().join("imported.db"));
         let ids = project.store.import_tree(&[(None, "scene", "One", Some(&body("imported words")))]).unwrap();
-        let save = [FlushEntry { item_id: ids[0].clone(), body: body(""), base_rev: 1, comments: None }];
+        // A save in the same millisecond as the import has no order to keep.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let save = [FlushEntry { item_id: ids[0].clone(), body: body("first save"), base_rev: 1, comments: None }];
         flush_into(&mut project, &save, 1).unwrap();
         let versions = project.store.doc_versions(&ids[0]).unwrap();
-        assert!(versions.iter().any(|v| project.store.version_body(v.id).unwrap() == body("imported words")));
+        let bodies: Vec<_> = versions.iter().map(|v| project.store.version_body(v.id).unwrap()).collect();
+        assert_eq!(bodies, [body("first save"), body("imported words")]);
     }
 
     #[test]
