@@ -73,6 +73,8 @@ pub struct Losses {
     pub missing_note_bodies: u64,
     /// Notes containing drawings that could not be retained.
     pub note_drawings: u64,
+    /// `w:ruby`: the base text is kept, the reading printed above it is lost.
+    pub phonetic_guides: u64,
     /// `w:commentRangeStart`: the anchor is dropped. Word comments becoming
     /// this application's comments is its own slice.
     pub comments: u64,
@@ -549,6 +551,10 @@ fn resolve_heading(style_id: Option<&str>, own_outline: Option<u32>, styles: &St
 /// Word stores this as an element of its own rather than as text.
 const NO_BREAK_HYPHEN: char = '\u{2011}';
 
+/// A page or column break, until `settle_page_breaks` decides what it was. XML
+/// cannot carry this character, so no prose can hold one.
+const PAGE_BREAK: char = '\u{c}';
+
 /// Text and manual line breaks share the editor's supported text-node shape.
 /// A break carries its run's marks just like the surrounding text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -574,12 +580,20 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
         let Node::Element { name, children, .. } = node else { continue; };
         match name.as_str() {
             "del" | "moveFrom" | "footnoteRef" | "endnoteRef" => {},
+            "ruby" => {
+                result.formatted = true;
+                for child in children {
+                    if matches!(child, Node::Element { name, .. } if name == "rubyBase") {
+                        flatten_note(std::slice::from_ref(child), result);
+                    }
+                }
+            },
             "drawing" | "pict" => result.drawings = true,
             "t" => result.body.extend(children.iter().filter_map(text_of)),
             "br" | "cr" => result.body.push('\n'),
             "noBreakHyphen" => result.body.push(NO_BREAK_HYPHEN),
-            "tab" if !result.body.is_empty() => result.body.push(' '),
-            "tab" => {},
+            "tab" | "ptab" if !result.body.is_empty() => result.body.push(' '),
+            "tab" | "ptab" => {},
             "p" => {
                 if result.paragraphs > 0 { result.body.push('\n'); }
                 result.paragraphs += 1;
@@ -734,12 +748,15 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                         }),
                         "br" | "cr" => out.push(RunOut {
                             note: None,
-                            text: "\n".to_string(),
+                            text: match attr_val(attrs, "type") {
+                                Some("page" | "column") => PAGE_BREAK.to_string(),
+                                _ => "\n".to_string(),
+                            },
                             strong,
                             em,
                             underline,
                         }),
-                        "tab" => out.push(RunOut {
+                        "tab" | "ptab" => out.push(RunOut {
                             note: None,
                             text: " ".to_string(),
                             strong,
@@ -765,6 +782,14 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                             out.push(RunOut { note: Some(body), text: String::new(), strong: false, em: false, underline: false });
                         },
                         "instrText" => losses.fields += 1,
+                        "ruby" => {
+                            losses.phonetic_guides += 1;
+                            for base in cc {
+                                if matches!(base, Node::Element { name, .. } if name == "rubyBase") {
+                                    walk_para_content(std::slice::from_ref(base), out, losses, notes);
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -783,6 +808,22 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
             _ => walk_para_content(children, out, losses, notes),
         }
     }
+}
+
+/// A page break at either end of a paragraph only says where the next page
+/// starts, and every chapter Word opens on a fresh page would otherwise begin
+/// with an empty line. One between words still separates them.
+fn settle_page_breaks(runs: &mut Vec<RunOut>) {
+    fn drop_edge<'a>(runs: impl Iterator<Item = &'a mut RunOut>) {
+        for run in runs {
+            if run.note.is_some() || !run.text.chars().all(|c| c == PAGE_BREAK) { return; }
+            run.text.clear();
+        }
+    }
+    drop_edge(runs.iter_mut());
+    drop_edge(runs.iter_mut().rev());
+    runs.retain(|run| run.note.is_some() || !run.text.is_empty());
+    for run in runs { run.text = run.text.replace(PAGE_BREAK, "\n"); }
 }
 
 /// Adjacent runs with identical marks, including manual breaks, merge into
@@ -856,6 +897,17 @@ struct ParaClass {
     /// application (or pandoc, from this application's Markdown) generated.
     /// None when the paragraph holds a note, which no generated list does.
     list_text: Option<String>,
+    /// The paragraph's text whether or not it is a list, None when it holds a
+    /// note. A collection's contents page is ordinary paragraphs.
+    plain: Option<String>,
+}
+
+/// The style `docx::publication` gives an explicit scene break, by name: the
+/// id is what Word localizes.
+fn is_scene_break(style_id: Option<&str>, styles: &StyleMap, text: &str) -> bool {
+    text.trim() == crate::docx::SCENE_BREAK_TEXT
+        && style_id.and_then(|id| styles.get(id))
+            .is_some_and(|info| normalize_style_name(&info.name) == normalize_style_name(crate::docx::SCENE_BREAK_STYLE_NAME))
 }
 
 fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> ParaClass {
@@ -886,7 +938,14 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
     let kind = resolve_heading(style_id.as_deref(), own_outline, styles);
     let mut runs = Vec::new();
     walk_para_content(children, &mut runs, losses, notes);
+    settle_page_breaks(&mut runs);
     let merged = merge_runs(runs);
+    let plain = merged.iter().all(|run| run.note.is_none()).then(|| plain_text(&merged));
+    // The break is a node only a document with owned notes can hold; the older
+    // policy keeps the asterisks.
+    if notes.is_some() && plain.as_deref().is_some_and(|text| is_scene_break(style_id.as_deref(), styles, text)) {
+        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, plain: None };
+    }
     match kind {
         Some(_) => ParaClass {
             kind,
@@ -896,12 +955,14 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             heading_text: Some(plain_text(&merged).trim().to_string()),
             prose: notes.and_then(|_| build_pm_paragraph(&merged.iter().filter(|run| run.note.is_some()).cloned().collect::<Vec<_>>())),
             list_text: None,
+            plain: None,
         },
         None => ParaClass {
             kind: None,
             heading_text: None,
             prose: build_pm_paragraph(&merged),
-            list_text: (is_list && merged.iter().all(|run| run.note.is_none())).then(|| plain_text(&merged)),
+            list_text: plain.clone().filter(|_| is_list),
+            plain,
         },
     }
 }
@@ -958,6 +1019,9 @@ struct DocxSection {
     /// paragraph in it is one. None as soon as one ordinary paragraph is in
     /// the section -- a contents section holds a list and nothing else.
     list_entries: Option<Vec<String>>,
+    /// The texts of every paragraph, list or not. None once one holds a note,
+    /// a scene break or the heading's own prose.
+    plain_entries: Option<Vec<String>>,
 }
 
 fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
@@ -966,6 +1030,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
         heading_text: None,
         paragraphs: Vec::new(),
         list_entries: Some(Vec::new()),
+        plain_entries: Some(Vec::new()),
     }];
     for p in paras {
         match p.kind {
@@ -974,6 +1039,7 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                 heading_text: p.heading_text,
                 // A heading's own prose is its notes: written, not generated.
                 list_entries: p.prose.is_none().then(Vec::new),
+                plain_entries: p.prose.is_none().then(Vec::new),
                 paragraphs: p.prose.into_iter().collect(),
             }),
             None => {
@@ -981,6 +1047,10 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
                 if let Some(node) = p.prose {
                     last.paragraphs.push(node);
                     match (&mut last.list_entries, p.list_text) {
+                        (Some(entries), Some(text)) => entries.push(text),
+                        (entries, _) => *entries = None,
+                    }
+                    match (&mut last.plain_entries, p.plain) {
                         (Some(entries), Some(text)) => entries.push(text),
                         (entries, _) => *entries = None,
                     }
@@ -1002,7 +1072,25 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
 /// heading after it, with at most one heading before it (the file's title).
 /// The list paragraphs it drops were counted as list losses; they are not
 /// losses, so the count is given back.
+///
+/// A collection's page lists only some of the headings, as ordinary paragraphs,
+/// so it is found by `import::is_collection_contents` instead.
 fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses) -> Option<String> {
+    let headings: Vec<Option<(usize, String)>> = sections.iter().map(|s| {
+        let level = match s.kind? { HeadingKind::Title => 0, HeadingKind::Level(level) => level };
+        Some((level, s.heading_text.clone()?))
+    }).collect();
+    let collection = sections.iter().enumerate().skip(1).take(2).position(|(at, s)| {
+        s.plain_entries.as_deref().is_some_and(|entries| {
+            let following: Vec<(usize, &str)> = headings[at + 1..].iter().flatten().map(|(level, text)| (*level, text.as_str())).collect();
+            s.heading_text.as_deref().is_some_and(|title| import::is_collection_contents(title, entries, &following))
+        })
+    });
+    if let Some(at) = collection.map(|n| n + 1) {
+        let listed = sections[at].list_entries.as_ref().map_or(0, Vec::len);
+        losses.lists = losses.lists.saturating_sub(listed as u64);
+        return sections.remove(at).heading_text;
+    }
     let Some(at) = sections.iter().enumerate().position(|(i, s)| {
         i > 0 && s.kind.is_some() && s.list_entries.as_ref().is_some_and(|e| !e.is_empty())
     }) else {
@@ -1339,6 +1427,53 @@ mod tests {
             if let Some(body) = &item.body {
                 assert_eq!(crate::store::document_text(body).as_deref(), Some("Prose"));
             }
+        }
+    }
+
+    #[test]
+    fn an_explicit_scene_break_survives_word_and_typed_asterisks_stay_text() {
+        let chapters = [("a".into(), "One".into(), 0)];
+        let book = crate::export::Book { publication: None, single_scene: false, name: "Breaks", contents_title: "Contents", front: &[], chapters: &chapters, back: &[] };
+        let text = |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+        let content = json!([text("Before."), {"type": "scene_break"}, text("* * *"), text("After.")]);
+        let bodies = HashMap::from([("a".to_string(), json!({"type": "doc", "content": content}).to_string())]);
+        let scopes = crate::publication_plan::Scopes {
+            by_item: HashMap::from([("a".into(), 0)]),
+            rows: vec![crate::publication_plan::Scope { label: "One".into(), end: "a".into(), owner: None }],
+        };
+        let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
+        let bytes = crate::docx::render_planned(&book, &bodies, "en", Some(&plan)).unwrap().bytes;
+        let read = |notes: bool| -> serde_json::Value {
+            serde_json::from_str(parse_with_policy(&bytes, "book", notes).unwrap().imported.items[0].body.as_ref().unwrap()).unwrap()
+        };
+        assert_eq!(read(true)["content"], content);
+        assert_eq!(read(false)["content"][1], text("* * *"));
+    }
+
+    #[test]
+    fn base_text_under_a_phonetic_guide_and_a_positional_tab_are_kept() {
+        let out = parse(&package(&doc(r#"<w:p><w:r><w:t xml:space="preserve">To </w:t></w:r><w:r><w:ruby><w:rubyPr/>
+            <w:rt><w:r><w:t>toukyou</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>Tokyo</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:t>!</w:t></w:r></w:p>
+            <w:p><w:r><w:t>one</w:t><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/><w:t>two</w:t></w:r></w:p>"#), None), "stem").unwrap();
+        assert_eq!(crate::store::document_text(out.imported.items[0].body.as_ref().unwrap()).as_deref(), Some("To Tokyo! one two"));
+        assert_eq!(out.losses, Losses { phonetic_guides: 1, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_page_break_adds_a_line_only_between_words() {
+        let page = r#"<w:r><w:br w:type="page"/></w:r>"#;
+        let words = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+        for (runs, expected) in [
+            (format!("{page}{}", words("It began.")), "It began."),
+            (format!("{}{page}{page}", words("It ended.")), "It ended."),
+            (format!("{}{page}{}", words("one"), words("two")), "one\ntwo"),
+            // Shift+Enter is the writer's own line, wherever it stands.
+            (format!("<w:r><w:br/></w:r>{}", words("late")), "\nlate"),
+        ] {
+            let out = parse(&package(&doc(&format!("<w:p>{runs}</w:p>")), None), "stem").unwrap();
+            let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_ref().unwrap()).unwrap();
+            let text: String = body["content"][0]["content"].as_array().unwrap().iter().map(|node| node["text"].as_str().unwrap()).collect();
+            assert_eq!(text, expected);
         }
     }
 

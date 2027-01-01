@@ -1267,6 +1267,8 @@ export const DE = {
   "import.loss.missing_note_bodies.other": "{count} fehlende Notentexte (leere Verweise beibehalten)",
   "import.loss.note_drawings.one": "Zeichnungen in {count} Note",
   "import.loss.note_drawings.other": "Zeichnungen in {count} Noten",
+  "import.loss.phonetic_guides.one": "Lesehilfe über {count} Wort (das Wort bleibt erhalten)",
+  "import.loss.phonetic_guides.other": "Lesehilfen über {count} Wörtern (die Wörter bleiben erhalten)",
   "import.loss.comments.one": "{count} Kommentar",
   "import.loss.comments.other": "{count} Kommentare",
   "import.loss.links.one": "{count} Link",
@@ -1487,6 +1489,7 @@ export const DE = {
   "preflight.surface.item_title": "die Titel in der Gliederung",
   "preflight.surface.story_author": "Autoren der Geschichten",
   "preflight.surface.document_body": "die Prosa",
+  "preflight.surface.export_metadata": "Rechte- und Verlagsangaben in der Datei",
   "preflight.surface.revision_pass_name": "Namen der Überarbeitungsgänge",
   "preflight.surface.revision_pass_purpose": "Zwecke der Überarbeitungsgänge",
   "preflight.surface.revision_task_body": "Überarbeitungsaufgaben",
@@ -1503,6 +1506,7 @@ export const DE = {
   "preflight.surface.readable_mirror": "der lesbare Ordner",
   "preflight.surface.series_name": "Namen von Reihen",
   "preflight.surface.universe_name": "Namen von Universen",
+  "preflight.error.unsaved": "Ihre letzten Änderungen konnten nicht gespeichert werden und wurden deshalb nicht geprüft.",
   "preflight.error.load": "Die Exportprüfungen konnten nicht ausgeführt werden: {error}",
 
   // ---- covers.ts, covers-panel.ts and picture-viewer.ts -------------------

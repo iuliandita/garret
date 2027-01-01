@@ -88,6 +88,7 @@ export interface ImportLosses {
   note_formatting: number;
   missing_note_bodies: number;
   note_drawings: number;
+  phonetic_guides: number;
   comments: number;
   links: number;
   fields: number;
@@ -281,6 +282,7 @@ export function lossesNotice(losses: ImportLosses, derivedContents?: string | nu
     ["note_formatting", "import.loss.note_formatting"],
     ["missing_note_bodies", "import.loss.missing_note_bodies"],
     ["note_drawings", "import.loss.note_drawings"],
+    ["phonetic_guides", "import.loss.phonetic_guides"],
     ["comments", "import.loss.comments"],
     ["links", "import.loss.links"],
     ["fields", "import.loss.fields"],

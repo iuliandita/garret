@@ -4622,7 +4622,6 @@ fn main() {
             commands::export::__wire_project_export,
             commands::export::__wire_epub_preview,
             commands::export::__wire_epub_preview_image,
-            #[cfg(any(target_os = "linux", windows))]
             commands::export::__wire_pdf_preview,
             __wire_project_find,
             commands::settings::__wire_settings_set_theme,

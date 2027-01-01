@@ -21,11 +21,17 @@
 // table for the same reason `MARKDOWN_FIELDS` is empty -- there is nowhere in
 // this file identity metadata goes.
 
-use crate::epub::{xml_escape, zip, Entry};
+use crate::epub::{xml_escape, zip, zip_checked, Entry};
 use crate::export::{heading_level, Book, Format, Manuscript};
 use std::collections::HashMap;
 
 mod publication;
+
+/// An explicit scene break, marked by its paragraph style so that the importer
+/// can tell it from asterisks a writer typed.
+const SCENE_BREAK_STYLE: &str = "SceneBreak";
+pub(crate) const SCENE_BREAK_STYLE_NAME: &str = "scene break";
+pub(crate) const SCENE_BREAK_TEXT: &str = "* * *";
 
 pub(crate) fn render_planned(
     book: &Book,
@@ -45,7 +51,7 @@ const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main
 
 /// A run's text, wrapped in `<w:rPr>` for whichever of `strong`, `em` and
 /// `underline` the node carries, in that order. STABLE ORDER, for
-/// `export::wrap_marks`'s reason: marks are a SET on a text node, so
+/// `export::carried_marks`'s reason: marks are a SET on a text node, so
 /// `["em","strong"]` and `["strong","em"]` are the same node and must produce
 /// the same bytes. A plain run carries no `<w:rPr>` at all rather than an
 /// empty one, which is what
@@ -545,7 +551,7 @@ mod tests {
             "{p}"
         );
         // b, i, u -- STABLE regardless of the order the marks array holds
-        // them, the same claim `export::wrap_marks` makes for strong/em.
+        // them, the same claim `export::carried_marks` makes for strong/em.
         assert!(
             p.contains(
                 "<w:r><w:rPr><w:b/><w:i/><w:u w:val=\"single\"/></w:rPr>\

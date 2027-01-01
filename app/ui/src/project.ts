@@ -1660,7 +1660,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // The flusher is what makes the export "as saved" mean "as the writer sees
   // it", so the command exists only where there is one to drain. On the store
   // path there always is - it is built above from the same two conditions.
-  async function drainForPublishing(kind: "export" | "preview"): Promise<void> {
+  async function drainForPublishing(kind: "export" | "preview" | "preflight"): Promise<void> {
     const unavailable = (): boolean => projectDestroyed || projectLeaving || (deps.privacyLocked?.() ?? false);
     if (unavailable()) throw new Error(t("publishing.error.unavailable"));
     await flusher.drain();
@@ -2893,14 +2893,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   }
   preflightPanel = createPreflightPanel({
     container: preflightEl,
-    read: async (format) => (await invoke("preflight_get", { format })) as Preflight,
-    append: async (format, token, reason) =>
-      (await invoke("preflight_reason_add", {
+    // THE HOST CHECKS THE SAVED BOOK, so a check over unsaved prose would call
+    // clean a manuscript that is not the one on the screen.
+    read: async (format) => {
+      await drainForPublishing("preflight");
+      return (await invoke("preflight_get", { format })) as Preflight;
+    },
+    append: async (format, token, reason) => {
+      await drainForPublishing("preflight");
+      return (await invoke("preflight_reason_add", {
         format,
         token,
         reason,
         generation: deps.generation,
-      })) as Preflight,
+      })) as Preflight;
+    },
     onNotice: raiseNotice,
     onDismiss: () => editor.focus(),
   });

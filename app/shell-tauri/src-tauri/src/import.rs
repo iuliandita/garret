@@ -276,7 +276,7 @@ impl Closers {
 ///
 /// Marks nest by toggling rather than by recursion: `strong` and `em` are a SET
 /// on a text node in this schema, not a tree, so the only thing a nested parse
-/// would recover is an ordering the store cannot represent and `export::wrap_marks`
+/// would recover is an ordering the store cannot represent and `export::carried_marks`
 /// deliberately normalises away.
 fn inline(text: &str) -> Vec<Run> {
     let mut closers = Closers::new(text);
@@ -470,6 +470,40 @@ fn contents_entries(lines: &[&str]) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Whether a section is the contents page of a COLLECTION, which lists its
+/// stories and matter pages but neither the groups around them nor the scenes
+/// inside, and may add a story's author in brackets. `following` holds the
+/// level and text of every later heading. One that is not listed has to be a
+/// scene below a listed heading or a group with a listed heading in it, and the
+/// page must carry the title this application gives it, in any language.
+pub(crate) fn is_collection_contents(title: &str, entries: &[String], following: &[(usize, &str)]) -> bool {
+    if !crate::strings::CATALOGS.iter().any(|locale| {
+        crate::strings::Strings::new(locale).t(crate::commands::export::CONTENTS_KEY) == title.trim()
+    }) {
+        return false;
+    }
+    let names = |entry: &str, heading: &str| {
+        let (entry, heading) = (entry.trim(), heading.trim());
+        entry == heading || entry.strip_prefix(heading).is_some_and(|rest| rest.starts_with(" (") && rest.ends_with(')'))
+    };
+    let mut entries = entries.iter().peekable();
+    let mut listed: Option<usize> = None;
+    // The groups that have not shown a listed heading yet.
+    let mut open: Vec<usize> = Vec::new();
+    for (level, heading) in following {
+        if open.iter().any(|group| level <= group) {
+            return false;
+        }
+        if entries.next_if(|entry| names(entry, heading)).is_some() {
+            listed = Some(*level);
+            open.clear();
+        } else if listed.is_none_or(|above| *level <= above) {
+            open.push(*level);
+        }
+    }
+    listed.is_some() && open.is_empty() && entries.next().is_none()
+}
+
 /// Drop the table of contents this application GENERATES, so that
 /// export -> import -> export stays stable.
 ///
@@ -506,11 +540,13 @@ fn drop_generated_contents(sections: &mut Vec<Section<'_>>) -> Option<String> {
     let Some(entries) = contents_entries(&sections[at].lines) else {
         return None;
     };
-    let following: Vec<String> = sections[at + 1..]
+    let following: Vec<(usize, String)> = sections[at + 1..]
         .iter()
-        .filter_map(|s| s.heading.map(|(_, raw)| title_text(raw)))
+        .filter_map(|s| s.heading.map(|(level, raw)| (level, title_text(raw))))
         .collect();
-    if entries == following {
+    let headings: Vec<(usize, &str)> = following.iter().map(|(level, text)| (*level, text.as_str())).collect();
+    let title = sections[at].heading.map(|(_, raw)| title_text(raw)).unwrap_or_default();
+    if entries.iter().eq(following.iter().map(|(_, text)| text)) || is_collection_contents(&title, &entries, &headings) {
         return sections.remove(at).heading.map(|(_, raw)| title_text(raw));
     }
     None
@@ -803,6 +839,21 @@ mod tests {
         );
         let titles: Vec<&str> = out.items.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, vec!["Contents", "Chapter One", "Chapter Two"]);
+    }
+
+    /// A collection's page leaves out its groups and the scenes in a story.
+    #[test]
+    fn a_collections_contents_leaves_out_only_groups_and_inner_scenes() {
+        let read = |title: &str, entries: &str, rest: &str| {
+            parse(&format!("# Tales\n\n## {title}\n\n{entries}\n\n{rest}\n"), "tales").derived_contents.is_some()
+        };
+        let rest = "## Harbour\n\nAda\n\n### Scene 1\n\nx\n\n## Shores\n\n### Forest\n\n#### Scene 1\n\ny";
+        assert!(read("Contents", "- Harbour (Ada)\n- Forest", rest));
+        assert!(read("Inhalt", "- Harbour (Ada)\n- Forest", rest));
+        assert!(!read("To read first", "- Harbour (Ada)\n- Forest", rest));
+        assert!(!read("Contents", "- Harbour", rest), "a story is missing");
+        assert!(!read("Contents", "- Forest\n- Harbour", rest));
+        assert!(!read("Contents", "- Harbour\n- Forest\n- Desert", rest));
     }
 
     /// The exporter escapes a title the same way in the list and in the heading,
@@ -1200,6 +1251,32 @@ mod tests {
             "stem",
             &["*quite*", "**entirely**"],
         );
+    }
+
+    #[test]
+    fn touching_and_partly_underlined_emphasis_reads_back_as_it_was() {
+        let run = |text: &str, marks: &[&str]| serde_json::json!({"type": "text", "text": text,
+            "marks": marks.iter().map(|m| serde_json::json!({"type": m})).collect::<Vec<_>>()});
+        let (em, strong) = (&["em"][..], &["strong"][..]);
+        // What is written, and the runs it must read back as: (text, strong, em).
+        type Runs<'a> = Vec<(&'a str, bool, bool)>;
+        let cases: Vec<(Vec<serde_json::Value>, Runs)> = vec![
+            (vec![run("hot", em), run("dog", strong)], vec![("hot", false, true), ("dog", true, false)]),
+            (vec![run("hot", em), run("dog", strong), run("s", &[])], vec![("hot", false, true), ("dog", true, false), ("s", false, false)]),
+            (vec![run("a ", &[]), run("hot", strong), run("dog", em), run("s", strong), run(".", &[])],
+                vec![("a ", false, false), ("hot", true, false), ("dog", false, true), ("s", true, false), (".", false, false)]),
+            (vec![run("one ", em), run("two", &["em", "underline"]), run(" three", em)], vec![("one two three", false, true)]),
+        ];
+        for (content, expected) in cases {
+            let doc = serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": content}]}).to_string();
+            let written = crate::export::document_markdown(&doc).unwrap();
+            let read = parse(&format!("# Book\n\n## One\n\n{written}\n"), "stem");
+            let body: serde_json::Value = serde_json::from_str(read.items[0].body.as_ref().unwrap()).unwrap();
+            let has = |node: &serde_json::Value, mark: &str| node["marks"].as_array().is_some_and(|marks| marks.iter().any(|m| m["type"] == mark));
+            let runs: Runs = body["content"][0]["content"].as_array().unwrap().iter()
+                .map(|node| (node["text"].as_str().unwrap(), has(node, "strong"), has(node, "em"))).collect();
+            assert_eq!(runs, expected, "{written}");
+        }
     }
 
     #[test]

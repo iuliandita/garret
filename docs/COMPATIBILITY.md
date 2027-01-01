@@ -260,6 +260,27 @@ adds `derived_contents`, the heading of a generated contents page left out, and
 always prints the full path of the new book. Books imported earlier do not
 change; import the file again to get text an older version left out.
 
+Word import also keeps the base text under a phonetic guide and counts the
+dropped readings (`phonetic_guides` in the CLI loss object), reads a positional
+tab as a space, and ignores a page or column break at the edge of a paragraph.
+Word exports that hold notes, pictures or explicit scene breaks mark each scene
+break with a `scene break` paragraph style, which import turns back into a scene
+break; asterisks typed by hand stay text. The contents page of an exported
+collection is recognized and left out like that of a single book. Markdown
+exports separate touching bold and italic text with `*` and `_`, and escape a
+colon after a note that opens a line.
+
+An EPUB or Word file that would need more than 65,535 parts or 4 GB is refused
+before anything is written. PDF proofs are made on Linux and Windows only; on
+macOS the app says so before asking for a file name. On Windows they need the
+app window, so the command line refuses them.
+
+New pen names get an id with a random ending, and a book stays tied to its pen
+name only when the name or a later edit of it still matches, so a name added
+after another was removed is checked as a different person. The pen name check
+also covers the rights and imprint lines an export writes. Existing pen names
+and books keep their ids.
+
 Prepared DOCX publication uses the shared plan for native endnotes, scoped
 numbering, inline pictures, captions, alternative text, and scene breaks. Legacy
 DOCX bytes remain unchanged. Existing schema-18 books can publish these nodes;
