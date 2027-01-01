@@ -1428,13 +1428,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         history?.documentChanged();
         // EVERYTHING BELOW IS PROSE-ONLY. A timeline has no scene word
         // count, no comment anchors and no cast marks -- `sessionEditor`'s
-        // own `onTimelineDoc` branch is what actually mounted it, and
-        // reaching any of these three would either read the HIDDEN
-        // ProseMirror doc's stale state (word count, cast marks) or cost a
-        // round trip for a document type comment_list already refuses
-        // (comments). `markOpen`'s three lines above still ran: the row is
-        // marked open, the header names it, and it is reachable by Back.
-        if (typeOf(itemId) === TIMELINE_TYPE) return;
+        // own `onTimelineDoc` branch is what actually mounted it. What the
+        // footer and the comments panel said about the scene left goes.
+        if (typeOf(itemId) === TIMELINE_TYPE) {
+          wordCount?.refreshSceneNow();
+          comments?.documentChanged();
+          return;
+        }
         // The scene figure belongs to the OPEN document, and a switch reaches
         // the editor through replaceDoc, which uses updateState specifically so
         // no onChange fires. onChange is the only other thing that repaints the
@@ -1614,6 +1614,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
   });
   const bibleCreate = createBibleCreateControl(navEl, () => creationChooser.open(true), preset);
+  let storyPanel: ReturnType<typeof createStoryPanel> | null = null;
   /** What the Outline menu's one context item is currently OFFERING.
    *
    *  Held rather than re-derived when the item runs, so the action taken is the
@@ -1641,6 +1642,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // deleted. Only the graded run could see that; every unit test passed.
         latestItems = items;
         craftPanel?.itemsChanged();
+        storyPanel?.itemsChanged(items);
         previewRail?.sourceChanged();
         continuousChapter?.setItems(items);
         referenceRail?.setItems(liveItemsIn(items));
@@ -1738,11 +1740,19 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     };
     renamePanel = createRenamePanel({
       container: renameEl,
-      rename: (id, title) => unit.rename(id, title),
+      // Left as it was shown, a name the store does not hold is not a new one.
+      rename: (id, title) => title === shownTitle(id) ? Promise.resolve("inert") : unit.rename(id, title),
       // #nav, never the row: the tree is an aria-activedescendant surface and a
       // row is not a tab stop, so `.focus()` on one drops focus to <body>.
       returnFocus: () => navEl.focus(),
     });
+  }
+
+  /** What the outline calls a row. The reference root of a nonfiction book is
+   *  shown under a name of its own while it has the stored default. */
+  function shownTitle(id: string): string {
+    const row = latestItems.find((item) => item.id === id);
+    return row?.parent_id === null && row.type === BIBLE_TYPE ? referenceTitle(preset, row.title) : row?.title ?? "";
   }
 
   /** A jump from outside the tree: a row under a collapsed parent is opened up
@@ -1810,6 +1820,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     return false;
   }
 
+  /** The same, and what is selected is in that text: in the continuous chapter
+   *  it can be in a scene beside it, which the editor does not hold. */
+  function proseEditable(): boolean {
+    return proseShown() && !continuousChapter?.crossBoundarySelection();
+  }
+
   function showManuscript(): void {
     continuousChapter?.exit();
     outlineViewTransitions?.returnToEditor();
@@ -1863,7 +1879,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     wordCount = createWordCount({
       container: countEl,
       goalBar: goalBarEl,
-      sceneWords: () => editor.wordCount(),
+      sceneWords: () => timelineMount === null ? editor.wordCount() : null,
       // The figure this view just computed, attributed to the document it is
       // about. Keyed by id, so a switch cannot read the incoming scene's length
       // as words written into the outgoing one.
@@ -2119,7 +2135,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
     // A document the operation left alone keeps its editor state: replacing it
     // with the same text would only empty its undo history.
-    if (flusher.revOf(itemId) !== doc.rev) {
+    const replaced = flusher.revOf(itemId) !== doc.rev;
+    if (replaced) {
       replaceProse({ kind: "pmjson", json });
       flusher.register(itemId, doc.rev);
       history?.textChanged();
@@ -2134,6 +2151,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     if (strict) await loadComments(itemId);
     else void loadComments(itemId);
     if (projectDestroyed) return;
+    if (replaced) comments?.documentChanged();
     // Same fresh EditorState, same empty names list until this runs: a
     // restore or a manuscript-wide replace must not leave the marks off for
     // whatever the writer opens next.
@@ -2164,6 +2182,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       heldBecause: () => timelineMount !== null || editor.editable() ? null
         : t(editor.atomDraftPending() ? "find.replaced.draft" : "find.replaced.held"),
       sceneVisible: () => inflightOpens === 0 && (outlineView?.mode() ?? "manuscript") === "manuscript",
+      sceneCovered: pageCovered,
+      outsideText: (query) => timelineMount === null && editor.matchesOutsideText(query),
       replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
         ? editor.replaceAll(query, replacement)
@@ -2190,7 +2210,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             documents: number;
             snapshot: { label: string };
           };
-          if (report.documents > 0) savedTextChanged();
+          if (report.documents > 0) {
+            savedTextChanged();
+            history?.savedTextChanged();
+          }
           try {
             // Only for a scene that was rewritten: reloading one that was not
             // would cost the writer its undo history.
@@ -2699,6 +2722,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // Read again when the text was replaced meanwhile: the answer may be from
       // before a restore moved or orphaned these notes.
       list: async (itemId) => {
+        // A timeline carries no comments.
+        if (typeOf(itemId) === TIMELINE_TYPE) return [];
         for (;;) {
           const epoch = proseEpoch;
           const listed = (await invoke("comment_list", { itemId })) as CommentRow[];
@@ -3667,7 +3692,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     });
   }
 
-  const storyPanel = preset === "collection" ? createStoryPanel({
+  storyPanel = preset === "collection" ? createStoryPanel({
     read: async (id) => await invoke("story_get", { id, generation: deps.generation }) as StoryFields,
     save: async (story) => {
       // The outcome alone cannot say it: a failed read before the save and one
@@ -3724,7 +3749,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // field prefilled with nothing, which reads as a title that has been
         // erased.
         if (row === undefined) return;
-        renamePanel?.open(row.id, row.title);
+        renamePanel?.open(row.id, shownTitle(row.id));
       },
       remove: (itemId) => void unit.remove(itemId).catch(() => undefined),
       restore: (itemId) => void unit.restore(itemId).catch(() => undefined),
@@ -3849,12 +3874,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // reimplementing it. The menu is a second SURFACE, not a second
     // implementation.
     menuActions: {
-      editFigure: () => { if (proseShown()) editor.editFigure(); },
-      editEndnote: () => { if (proseShown()) editor.editEndnote(); },
-      insertSceneBreak: () => { if (proseShown()) editor.insertSceneBreak(); },
-      deleteSelectedAtom: () => { if (proseShown()) editor.deleteSelectedAtom(); },
+      editFigure: () => { if (proseEditable()) editor.editFigure(); },
+      editEndnote: () => { if (proseEditable()) editor.editEndnote(); },
+      insertSceneBreak: () => { if (proseEditable()) editor.insertSceneBreak(); },
+      deleteSelectedAtom: () => { if (proseEditable()) editor.deleteSelectedAtom(); },
       setEndnoteNumbering: mode => {
-        void invoke("endnote_numbering_set", { generation: deps.generation, numbering: mode }).then(refreshNoteContext)
+        void invoke("endnote_numbering_set", { generation: deps.generation, numbering: mode })
+          .then(() => { previewRail?.sourceChanged(); return refreshNoteContext(); })
           .catch(() => raiseNotice(t("authoring.numbering-failed")));
       },
       exportProject: () => exportBar?.run("markdown"),
@@ -3996,8 +4022,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       navForward: () => goHistory("forward"),
       canNavBack: () => navHistory.canGoBack(openableIds()),
       canNavForward: () => navHistory.canGoForward(openableIds()),
-      undo: () => { if (proseShown() && !continuousChapter?.crossBoundarySelection()) editor.undo(); },
-      redo: () => { if (proseShown() && !continuousChapter?.crossBoundarySelection()) editor.redo(); },
+      undo: () => { if (proseEditable()) editor.undo(); },
+      redo: () => { if (proseEditable()) editor.redo(); },
       // The outline's structural stack, distinct from the editor's prose undo above.
       // Swallowed like every other outline call from a synchronous menu
       // handler: the unit banners its own failures.
@@ -4057,7 +4083,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const id = selectedId();
         // Nothing selected is not an error - there is simply no row to name.
         if (id === null) return;
-        renamePanel?.open(id, navigator.activeTitle());
+        renamePanel?.open(id, shownTitle(id));
       },
       // THE ACTION TAKEN IS THE ONE THE WRITER READ. `offering` is written by
       // `selectedTrashed` below, which the menu calls when it PAINTS the item's

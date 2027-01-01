@@ -130,8 +130,9 @@ export interface WordCountDeps {
   container: HTMLElement;
   /** The live open scene's count. NOT cheap: it walks the whole open document.
    *  Called at most once per SCENE_COALESCE_MS while typing, which is what
-   *  keeps it off the keystroke path. */
-  sceneWords: () => number;
+   *  keeps it off the keystroke path. Null while what is open is not a scene:
+   *  the figure is left out then. */
+  sceneWords: () => number | null;
   /** The whole project's saved count AND today's share of it, from ONE call.
    *  Two calls would let the bar show a total and a day's progress read at
    *  different instants, and the gap between them is exactly the figure a
@@ -246,7 +247,6 @@ export function createWordCount(deps: WordCountDeps): WordCountView {
 
   const scene = document.createElement("span");
   scene.id = "word-count-scene";
-  scene.textContent = sceneDisplay(sceneWords);
 
   // Punctuation between two figures, with no meaning of its own; a screen
   // reader announcing "vertical line" between them is noise.
@@ -254,6 +254,12 @@ export function createWordCount(deps: WordCountDeps): WordCountView {
   separator.id = "word-count-separator";
   separator.setAttribute("aria-hidden", "true");
   separator.textContent = " · ";
+
+  const showScene = (): void => {
+    scene.hidden = separator.hidden = sceneWords === null;
+    scene.textContent = sceneWords === null ? "" : sceneDisplay(sceneWords);
+  };
+  showScene();
 
   const project = document.createElement("span");
   project.id = "word-count-project";
@@ -295,7 +301,7 @@ export function createWordCount(deps: WordCountDeps): WordCountView {
       "aria-label",
       t("words.label", {
         prefix: LABEL_PREFIX,
-        scene: sceneSpoken(sceneWords),
+        scene: sceneWords === null ? "" : t("words.label.scene", { scene: sceneSpoken(sceneWords) }),
         project: projectSpoken(projectFigure),
         progress,
       }),
@@ -408,7 +414,7 @@ export function createWordCount(deps: WordCountDeps): WordCountView {
   // place too.
   const paintScene = (): void => {
     sceneWords = deps.sceneWords();
-    scene.textContent = sceneDisplay(sceneWords);
+    showScene();
     relabel();
     // The one figure in the application that is recomputed off the keystroke
     // path and describes the document being typed into, so it is also the only
@@ -416,7 +422,7 @@ export function createWordCount(deps: WordCountDeps): WordCountView {
     // It is handed the number this function already computed, never asked for
     // another: a second `sceneWords()` here would restore exactly the cost the
     // throttle above exists to remove.
-    deps.onSceneWords?.(sceneWords);
+    if (sceneWords !== null) deps.onSceneWords?.(sceneWords);
   };
 
   // Throttle state. `throttleWindow` is armed for coalesceMs after a paint and

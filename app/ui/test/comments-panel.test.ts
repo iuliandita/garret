@@ -192,12 +192,12 @@ describe("the accessible name of a row", () => {
     expect(name).toContain("1 minute ago");
   });
 
-  test("an orphan's name says the passage was deleted instead of quoting it", () => {
+  test("an orphan's name says the passage is gone instead of quoting it", () => {
     // Built from the STATE, not by reading the rendered row back out of the DOM
     // - the recorded word-count rule.
     const name = commentLabel(row(), "the moon", true, NOW);
 
-    expect(name).toContain("deleted");
+    expect(name).toContain("passage is gone");
     expect(name).not.toContain("“the moon”");
   });
 

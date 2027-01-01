@@ -102,6 +102,27 @@ describe("replaceAll", () => {
     }
   });
 
+  test("every press of replace is undone on its own, also when the matches touch", () => {
+    const { editor } = open(["catcat"]);
+    editor.selectRange(1, 4);
+    expect(editor.replaceMatch("cat", "dog")).toBe(true);
+    expect(editor.replaceMatch("cat", "dog")).toBe(true);
+    expect(paragraphs(editor)).toEqual(["dogdog"]);
+    editor.undo();
+    expect(paragraphs(editor)).toEqual(["dogcat"]);
+    expect(editor.replaceAll("cat", "cow").replaced).toBe(1);
+    editor.undo();
+    expect(paragraphs(editor)).toEqual(["dogcat"]);
+  });
+
+  test("a restored selection never starts inside an emoji", () => {
+    const { editor } = open(["a\u{1f600}b"]);
+    editor.restoreSelection(3, 5);
+    expect(editor.selection()).toEqual({ from: 2, to: 5 });
+    editor.restoreSelection(4, 4);
+    expect(editor.selection()).toEqual({ from: 4, to: 4 });
+  });
+
   test("is ONE transaction: a single undo restores the document exactly", () => {
     // THE LOAD-BEARING CLAIM OF THE SLICE. A writer who replaces forty
     // occurrences and regrets it must not press undo forty times, and must not
