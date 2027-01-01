@@ -47,7 +47,7 @@ isolated undo step; Cancel or Escape discards the draft. A failed save keeps the
 draft available. Leaving a scene or book requires Save, Discard or Cancel.
 Edit > Endnote numbering chooses book, chapter or story; editor and publication
 numbers derive from that scope and the manuscript reading order. Collections
-default to story numbering. Identifiers remain stable through edit and undo.
+default to story numbering. Android shows the same numbers. Identifiers remain stable through edit and undo.
 
 Edit > Insert scene break creates an explicit block rendered as `* * *`.
 Literal typed asterisks remain ordinary prose. Select a note or break and choose
@@ -269,6 +269,10 @@ change; import the file again to get text an older version left out.
 Word import also keeps the base text under a phonetic guide and counts the
 dropped readings (`phonetic_guides` in the CLI loss object), reads a positional
 tab as a space, and ignores a page or column break at the edge of a paragraph.
+A paragraph whose end is a tracked deletion joins the next one, as it does in
+Word once the change is accepted. The import report also counts tracked changes
+inside notes, comments placed at a point, and numbering that comes from a
+paragraph's style; a heading style's own numbering is not counted.
 Word exports that hold notes, pictures or explicit scene breaks mark each scene
 break with a `scene break` paragraph style, which import turns back into a scene
 break; asterisks typed by hand stay text. The contents page of an exported collection
@@ -382,7 +386,7 @@ after the selected text and deletes nothing.
 EPUB export includes endnotes, figures, and scene breaks. Notes use book, typed chapter, or collection-story numbering; selected
 stories include only their own notes and verified originals. Figure media uses
 relative hashed names and declared MIME types. Endnotes include reference links,
-backlinks, and contents entries; a page-width preference is a reflowable break
+backlinks, and contents entries; an untitled scene is listed as "Untitled"; a page-width preference is a reflowable break
 hint. Bodies containing new nodes use strict publication validation, refusing
 unsupported content, unresolved figures, missing or changed originals, blank
 alternative text. Direct publication-plan inputs still refuse XML-forbidden
