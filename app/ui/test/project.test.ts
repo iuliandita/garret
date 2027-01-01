@@ -6112,6 +6112,22 @@ describe("History persistence and operation ownership", () => {
     expect(mounted.editor.serialize()).toBe(before);
   }
 
+  test("an open history panel shows the version a save just made", async () => {
+    shell(); const h = storedHost(); let id = 1;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_versions") return [{ id, created_at: 0, words: 1, snapshot_label: null, snapshot_id: null }];
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      await openHistory(mounted);
+      const shown = () => document.querySelector<HTMLElement>(".history-row")?.dataset.versionId;
+      expect(shown()).toBe("1");
+      id = 2; mounted.editor.typeChar("x");
+      await mounted.flusher!.drain(); await settle();
+      expect(shown()).toBe("2");
+    } finally { mounted.destroy(); }
+  });
+
   for (const action of ["restore", "snapshot", "take", "compare"] as const) {
     test(`${action} refuses a failed real save and retains the writer's body`, async () => {
       shell(); const h = storedHost(); const mounted = await mountProject(deps({ invoke: h.invoke }));

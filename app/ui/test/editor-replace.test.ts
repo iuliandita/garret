@@ -525,16 +525,23 @@ describe("replaceMatch", () => {
   });
 });
 
+test("replace all counts what it leaves in an endnote, also with none in the text", () => {
+  const note = { type: "endnote", attrs: { id: "0199ed16-8c00-7000-8000-000000000001", fmt: "text", body: "a cat, a cat" } };
+  const { editor } = openJson({ type: "doc", content: [{ type: "paragraph", content: [text("one cat"), note] }] });
+  expect(editor.replaceAll("cat", "dog")).toEqual({ replaced: 1, spanning: 0, unchanged: 0, outside: 2 });
+  expect(editor.replaceAll("cat", "dog")).toEqual({ replaced: 0, spanning: 0, unchanged: 0, outside: 2 });
+});
+
 describe("a match that already is the replacement", () => {
   for (const all of [true, false]) test(`is left alone and not counted by replace ${all ? "all" : "one"}`, () => {
     const { editor } = openJson({ type: "doc", content: [{ type: "paragraph", content: [text("Al"), em("ice"), text(" Alice alice")] }] });
     editor.setCommentAnchors([{ id: 1, from: 3, to: 6, resolved: false }]);
-    if (all) expect(editor.replaceAll("alice", "Alice")).toEqual({ replaced: 1, spanning: 0, unchanged: 2 });
+    if (all) expect(editor.replaceAll("alice", "Alice")).toEqual({ replaced: 1, spanning: 0, unchanged: 2, outside: 0 });
     else {
       editor.selectRange(1, 6);
-      expect(editor.replaceMatch("alice", "Alice")).toBe(false);
+      expect(editor.replaceMatch("alice", "Alice")).toBe("same");
       expect(editor.selection()).toEqual({ from: 7, to: 12 });
-      expect(editor.replaceMatch("alice", "Alice")).toBe(false);
+      expect(editor.replaceMatch("alice", "Alice")).toBe("same");
       expect(editor.replaceMatch("alice", "Alice")).toBe(true);
     }
     expect(runs(editor, 0)).toEqual([{ text: "Al", marks: [] }, { text: "ice", marks: ["em"] }, { text: " Alice Alice", marks: [] }]);

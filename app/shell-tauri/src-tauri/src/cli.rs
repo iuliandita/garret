@@ -1650,9 +1650,9 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 // the one line saying where it landed is the same either way.
                 println!("restored {} as {:?}", summary.path, summary.name);
                 if !point.is_dir() {
-                    eprintln!("This older database-only point did not include original pictures or covers.");
+                    eprintln!("This older database-only point did not include original pictures, covers or research files.");
                 } else if !gaps.is_empty() {
-                    eprintln!("Restored with picture gaps: {}. Missing references remain in the project.", gaps.join(", "));
+                    eprintln!("Restored without these original files: {}. The book still refers to them.", gaps.join(", "));
                 }
                 Ok(EXIT_OK)
             })

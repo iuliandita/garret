@@ -13,7 +13,7 @@ const structure = [
   { id: "later", parent_id: null, type: "chapter", title: "Later", rev: 7, depth: 0 },
 ];
 const task = () => new Promise(resolve => setTimeout(resolve, 0));
-function fixture(overrides: Partial<MobileDrafting> = {}, locale: "en" | "de" = "en", theme: "light" | "dark" = "light", initialBody = body("Tide at dawn, tide at dusk"), noteOffset = () => 0) {
+function fixture(overrides: Partial<MobileDrafting> = {}, locale: "en" | "de" = "en", theme: "light" | "dark" = "light", initialBody = body("Tide at dawn, tide at dusk"), noteOffset = () => 0, localDay = () => "2026-10-17") {
   const host: MobileDrafting = {
     structure: async () => structure,
     rename: async () => scenes, move: async () => scenes,
@@ -30,7 +30,7 @@ function fixture(overrides: Partial<MobileDrafting> = {}, locale: "en" | "de" = 
     initial: { item_id: "a", body: initialBody, rev: 1, comments: [], note_offset: 0 },
     loadDoc: async id => ({ item_id: id, body: body("A different tide"), rev: 1, comments: [], note_offset: noteOffset() }),
     flush: async entries => { writes.push(...entries.map(entry => entry.body)); return entries.map(entry => ({ item_id: entry.item_id, rev: entry.base_rev + 1 })); },
-    drafting: host, localDay: () => "2026-10-17", onLeave: () => {},
+    drafting: host, localDay, onLeave: () => {},
     textSize: 22, saveTextSize: size => { sizes.push(size); return true; },
   });
   return { mount, workspace, writes, sizes, m: mobileMessages(locale) };
@@ -178,6 +178,31 @@ test("mobile goals preserve negative daily progress and save canonical custom ta
   dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); await ready(f.mount);
   expect(calls).toEqual([["2026-10-17"], ["2026-10-17", "1250"]]); expect(dialog.textContent).toContain("1,250");
   await finish(f);
+});
+
+test("open goals follow the day, keep a number being typed and never undo a save", async () => {
+  let day = "2026-10-17"; const calls: unknown[] = []; let target = "500"; let hold: Promise<void> | undefined;
+  const f = fixture({ goals: async (...args) => {
+    calls.push(args); const before = target;
+    if (args[1]) target = args[1]; else await hold;
+    return { target: args[1] ?? before, today: day === "2026-10-17" ? 12 : 0, collecting: true, available: true };
+  } }, "en", "light", undefined, undefined, () => day);
+  const dialog = await open(f, f.m.goals);
+  const seen = async () => { document.dispatchEvent(new Event("visibilitychange")); await task(); };
+  await seen();
+  expect(calls).toHaveLength(1);
+  const input = dialog.querySelector("input")!;
+  input.value = "900"; day = "2026-10-18"; await seen();
+  expect(calls.at(-1)).toEqual(["2026-10-18"]);
+  expect(dialog.textContent).toContain("0 / 500"); expect(input.value).toBe("900");
+  let release!: () => void; hold = new Promise(resolve => { release = resolve; });
+  day = "2026-10-19"; await seen();
+  dialog.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); await ready(f.mount);
+  release(); await task();
+  expect(dialog.textContent).toContain("0 / 900"); expect(input.value).toBe("900");
+  hold = undefined; await finish(f);
+  const count = calls.length; day = "2026-10-20"; await seen();
+  expect(calls).toHaveLength(count);
 });
 
 test("mobile synopsis shares the desktop field and preserves failed-save drafts without changing prose", async () => {

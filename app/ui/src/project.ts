@@ -1242,6 +1242,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // structure behind a figure nobody is watching change.
       scheduleCountRefresh();
       for (const ack of acks) { referenceRail?.sourceChanged(ack.item_id); craftPanel?.sourceChanged(ack.item_id); }
+      if (acks.some((ack) => ack.item_id === session?.activeDocId())) history?.textSaved();
       return acks;
     },
     // WHERE THE OPEN SCENE'S NOTES NOW ARE, read at flush time so a
@@ -2205,7 +2206,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
         ? editor.replaceAll(query, replacement)
-        : { replaced: 0, spanning: 0 },
+        : { replaced: 0, spanning: 0, outside: 0 },
       // THE WHOLE MANUSCRIPT, in the host, behind a second confirming press.
       // This was refused earlier because it had no inverse; the host takes a named
       // snapshot of every document in the same transaction, which is the
@@ -2225,6 +2226,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           const report = (await invoke("project_replace", { query, replacement })) as {
             replaced: number;
             spanning: number;
+            outside: number;
             documents: number;
             snapshot: { label: string };
           };

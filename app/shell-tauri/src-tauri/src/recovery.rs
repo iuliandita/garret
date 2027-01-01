@@ -542,7 +542,9 @@ impl<E: serde::Serialize> Manifest<E> {
 /// This picks a name worth trying; the writer lock serializes application
 /// writers, and publication checks the destination again. Two points inside
 /// one second can come from a manual backup landing beside a tick.
-fn pick_point_path(dir: &Path, id: &str) -> (String, PathBuf) {
+/// A listed name is taken even when its folder is gone: an archive is meant to
+/// be carried away, and a second one under its name would be read as the first.
+fn pick_point_path(dir: &Path, entries: &[Point], id: &str) -> (String, PathBuf) {
     for probe in 1u32.. {
         let name = if probe == 1 {
             id.to_string()
@@ -550,7 +552,8 @@ fn pick_point_path(dir: &Path, id: &str) -> (String, PathBuf) {
             format!("{id}-{probe}")
         };
         let path = crate::backup_bundle::path_for(dir, &name);
-        if std::fs::symlink_metadata(&path).is_err()
+        if !entries.iter().any(|p| p.id == name)
+            && std::fs::symlink_metadata(&path).is_err()
             && std::fs::symlink_metadata(dir.join(format!("{name}.db"))).is_err()
         {
             return (name, path);
@@ -648,15 +651,38 @@ struct Counts {
 /// The key is `(at_ms, id)` because that is the sort's key, so "newest" has one
 /// definition in this module rather than two that agree only by inspection.
 fn newest_counts(dir: &Path, entries: &[Point]) -> Result<Counts, String> {
-    let newest = entries
-        .iter()
-        .max_by(|a, b| a.at_ms.cmp(&b.at_ms).then_with(|| a.id.cmp(&b.id)))
+    let newest = newest_of(entries)
         .ok_or_else(|| "cannot describe a manifest with no recovery entries".to_string())?;
     counts(&crate::backup_bundle::point_db(
         dir,
         &newest.id,
         newest.bundle,
     ))
+}
+
+fn newest_of(entries: &[Point]) -> Option<&Point> {
+    entries.iter().max_by(|a, b| a.at_ms.cmp(&b.at_ms).then_with(|| a.id.cmp(&b.id)))
+}
+
+/// The figures already on file for the newest of `entries`, once that archive
+/// has been carried away and cannot be read again. None while it is still here,
+/// readable or not, and when what is on file describes another one. Only for
+/// archives: a recovery point is not meant to be moved, so a missing one is a
+/// fault to report.
+fn figures_of_a_moved_newest(dir: &Path, entries: &[Point]) -> Option<(i64, Completeness)> {
+    let newest = newest_of(entries)?;
+    let copy = if newest.bundle {
+        crate::backup_bundle::path_for(dir, &newest.id)
+    } else {
+        dir.join(format!("{}.db", newest.id))
+    };
+    match std::fs::symlink_metadata(copy) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let on_file = read_manifest::<Point>(dir)?;
+    (on_file.kind == KIND_ARCHIVE && newest_of(&on_file.entries)?.id == newest.id)
+        .then_some((on_file.project.schema_version, on_file.completeness))
 }
 
 fn preflight_counts(
@@ -672,6 +698,7 @@ fn preflight_counts(
     if entries
         .iter()
         .any(|p| (p.at_ms, p.id.as_str()) > (at_ms, id))
+        && figures_of_a_moved_newest(dir, entries).is_none()
     {
         newest_counts(dir, entries)?;
     }
@@ -702,13 +729,16 @@ pub(crate) fn read_manifest<E: serde::de::DeserializeOwned>(dir: &Path) -> Optio
 
 /// The part of an archive's name that says which book it is. A file name the
 /// writer chose can hold what other systems refuse, and the folder is meant to
-/// be carried to one.
+/// be carried to one. Cut short so that the date, the suffix and a staging name
+/// still fit where a file name may have 255 bytes.
 fn portable(slug: &str) -> String {
+    const LONGEST: usize = 120;
     let name: String = slug
         .chars()
         .map(|c| if point_id_safe(&format!("a{c}a")) { c } else { '-' })
         .collect();
     let name = name.trim_start_matches(['.', ' ']);
+    let name = &name[..name.floor_char_boundary(LONGEST)];
     if name.is_empty() { "book".into() } else { name.into() }
 }
 
@@ -858,6 +888,7 @@ fn describe(
     dropped: Vec<String>,
     figures: Option<(i64, Completeness)>,
 ) -> Result<(), String> {
+    let figures = figures.or_else(|| figures_of_a_moved_newest(dir, &entries));
     let (schema_version, mut completeness) = match figures {
         Some(figures) => figures,
         None => {
@@ -965,11 +996,10 @@ fn take_point_inner(
     }
     crate::private_fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let _lock = lock_manifest(dir)?;
-    let (id, path) = pick_point_path(dir, &point_id(now_ms));
-
     let book_id = reader.book_id().map_err(|e| e.to_string())?;
     let Listed { mut entries, mut dropped } =
         settle(dir, KIND_RECOVERY, (slug, name), book_id.as_deref(), now_ms)?;
+    let (id, path) = pick_point_path(dir, &entries, &point_id(now_ms));
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
     let mut written = crate::backup_bundle::write(source, &reader, &path)?;
@@ -1106,13 +1136,13 @@ fn take_archive_inner(
     }
     crate::private_fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let _lock = lock_manifest(dir)?;
-    // The project name comes before the timestamp so the writer can identify
-    // its archive folder in a file manager.
-    let (id, path) = pick_point_path(dir, &format!("{}-{}", portable(slug), point_id(now_ms)));
-
     let book_id = reader.book_id().map_err(|e| e.to_string())?;
     let Listed { mut entries, dropped } =
         settle(dir, KIND_ARCHIVE, (slug, name), book_id.as_deref(), now_ms)?;
+    // The project name comes before the timestamp so the writer can identify
+    // its archive folder in a file manager.
+    let (id, path) =
+        pick_point_path(dir, &entries, &format!("{}-{}", portable(slug), point_id(now_ms)));
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
     let mut written = crate::backup_bundle::write(source, &reader, &path)?;
@@ -1939,6 +1969,49 @@ mod tests {
         std::fs::remove_dir_all(out.join(&away.file)).unwrap();
         let next = take_archive(&source, "book", "Book", &out, NOW + HOUR).unwrap();
         assert_eq!(ids(&out), [next.id, away.id, left.id]);
+    }
+
+    #[test]
+    fn a_second_archive_never_takes_the_name_of_one_that_was_carried_away() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let away = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        std::fs::remove_dir_all(out.join(&away.file)).unwrap();
+        let next = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        assert_ne!(next.id, away.id);
+        assert_eq!(ids(&out), [next.id, away.id]);
+    }
+
+    #[test]
+    fn archives_go_on_after_the_newest_was_carried_away_and_the_clock_corrected() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let away = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        std::fs::remove_dir_all(out.join(&away.file)).unwrap();
+        grow(&source, "Second scene", "two more words");
+        let next = take_archive(&source, "book", "Book", &out, NOW - HOUR).unwrap();
+        assert_eq!(ids(&out), [away.id, next.id]);
+        let figures = read_manifest::<Point>(&out).unwrap().completeness;
+        assert_eq!((figures.entries_written, figures.items_total), (2, 1));
+        // Once it is the newest again, the figures are its own.
+        take_archive(&source, "book", "Book", &out, NOW + HOUR).unwrap();
+        assert_eq!(read_manifest::<Point>(&out).unwrap().completeness.items_total, 2);
+    }
+
+    #[test]
+    fn a_long_book_file_name_leaves_room_for_the_rest_of_an_archive_s() {
+        let root = tempfile::tempdir().unwrap();
+        let stem = format!("a{}", "\u{e9}".repeat(119));
+        let source = root.path().join(format!("{stem}.db"));
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let made = take_archive(&source, &stem, "Book", &out, NOW).unwrap();
+        assert_eq!(made.id, format!("a{}-{}", "\u{e9}".repeat(59), point_id(NOW)));
+        assert!(out.join(&made.file).is_dir());
     }
 
     #[cfg(unix)]

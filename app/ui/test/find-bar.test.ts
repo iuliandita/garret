@@ -95,19 +95,21 @@ interface RigOptions {
   find?: (query: string, limit: number) => Promise<FindResults>;
   /** Whether the single replace changed any text. False is the ordinary first
    *  press: a match got selected and nothing was written. */
-  replaced?: boolean;
+  replaced?: boolean | "same";
   /** How many occurrences replaceAll reports. 0 is the "none in this scene"
    *  answer and is a different status line, not a failure. */
   replacedAll?: number;
   /** How many matches replaceAll reports as LEFT because they cross a paragraph
    *  break. Replacing one of those would merge the two blocks. */
   spanningAll?: number;
+  /** How many sit in endnotes, captions and alt texts. */
+  outsideAll?: number;
   /** Whether the whole-manuscript replace is offered at all. The corpus path
    *  does not offer it, and the button must be ABSENT there rather than
    *  present and inert. */
   book?: boolean;
   /** What the host reports the manuscript-wide replace did. */
-  bookResult?: { replaced: number; spanning: number; documents: number; snapshot: { label: string } };
+  bookResult?: { replaced: number; spanning: number; outside?: number; documents: number; snapshot: { label: string } };
   /** Make the manuscript-wide replace reject. */
   bookFails?: boolean;
 }
@@ -157,7 +159,7 @@ function mount(options: RigOptions = {}): Rig {
     replaceAll: (query, replacement) => {
       calls.push("replaceAll");
       replacements.push({ kind: "replaceAll", query, replacement });
-      return { replaced: options.replacedAll ?? 1, spanning: options.spanningAll ?? 0 };
+      return { replaced: options.replacedAll ?? 1, spanning: options.spanningAll ?? 0, outside: options.outsideAll ?? 0 };
     },
     replaceEverywhere:
       options.book === false
@@ -454,7 +456,7 @@ describe("searching", () => {
     await settle();
 
     expect(rig.status()).not.toContain("Showing");
-    expect(rig.status()).toContain("1 result for");
+    expect(rig.status()).toContain("1 item with matches for “inn”");
   });
 
   test("documents that could not be searched are mentioned", async () => {
@@ -1386,6 +1388,33 @@ describe("matches that cross a paragraph break are reported, never hidden", () =
     rig.clickReplaceAll();
     expect(rig.status()).toContain("3 matches were left alone");
     expect(rig.status()).not.toContain("No occurrences");
+  });
+
+  test("matches outside the text are named by both replaces", async () => {
+    const snapshot = { label: "Before" };
+    const rig = await searched({ replacedAll: 1, spanningAll: 1, outsideAll: 1, bookResult: { replaced: 5, spanning: 0, outside: 2, documents: 3, snapshot } });
+    rig.clickReplaceAll();
+    expect(rig.dones()[0]).toEndWith(" " + t("find.report.outside.one", { count: "1" }));
+    await settle();
+    rig.clickReplaceBook(); rig.clickReplaceBook(); await settle();
+    expect(rig.dones()[1]).toContain(" " + t("find.report.outside.other", { count: "2" }) + " ");
+  });
+
+  test("passing over a match that already reads that way is not a first press", async () => {
+    const rig = await searched({ replaced: "same" });
+    rig.typeReplacement("Alpha");
+    rig.clickReplaceOne();
+    expect(rig.status()).toStartWith(t("find.replaced.same", { replacement: "Alpha" }));
+    expect(rig.status()).not.toContain("again");
+  });
+
+  test("a failed search leaves no earlier count for the whole-book question", async () => {
+    let fail = false;
+    const rig = await searched({ find: () => fail ? Promise.reject(new Error("gone")) : Promise.resolve(results({ total: 1 })) });
+    fail = true;
+    rig.runSearch(); await settle();
+    rig.clickReplaceBook();
+    expect(rig.status()).toContain(t("find.replace-book.unsearched", { query: "alpha" }));
   });
 });
 

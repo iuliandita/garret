@@ -210,6 +210,8 @@ export interface History {
   documentChanged(): void;
   /** The open document was edited: a comparison with its text is out of date. */
   textChanged(): void;
+  /** The open document was saved, which can add a version and drop the oldest. */
+  textSaved(): void;
   /** Saved text was rewritten from outside this panel, which left a snapshot. */
   savedTextChanged(): void;
   destroy(): void;
@@ -320,6 +322,10 @@ export function createHistory(deps: HistoryDeps): History {
   let rows: VersionRow[] = [];
   let listedItemId: string | null = null;
   let busy = false;
+  /** A save landed while the rows could not change: under an open comparison or
+   *  during an operation. */
+  let behind = false;
+  let versionReads = 0;
 
   function setBusy(value: boolean): void {
     busy = value;
@@ -362,6 +368,7 @@ export function createHistory(deps: HistoryDeps): History {
       owner?.removeEventListener("blur", onBlur);
       window.removeEventListener("blur", cancelFocus);
       setBusy(false);
+      catchUp();
       if (ownsFocus && !destroyed && !panel.hidden && ownedGeneration === generation && itemId === deps.activeDocId()
         && (document.activeElement === owner || document.activeElement === document.body)) {
         (owner?.isConnected ? owner : snapName).focus();
@@ -396,9 +403,7 @@ export function createHistory(deps: HistoryDeps): History {
     for (const el of snapList.querySelectorAll("[data-armed]")) {
       el.removeAttribute("data-armed");
       el.setAttribute("aria-label", el.getAttribute("data-restore-label") ?? "");
-      const label = el.getAttribute("data-label") ?? "";
-      const count = Number(el.getAttribute("data-documents") ?? "0");
-      el.textContent = t("history.snapshots.row", { label, documents: documentsLabel(count) });
+      el.textContent = el.getAttribute("data-row-label") ?? "";
     }
   }
 
@@ -488,6 +493,47 @@ export function createHistory(deps: HistoryDeps): History {
     closeDiff();
   }
 
+  function renderStatus(): void {
+    status.textContent = rows.length === 0
+      ? t("history.status.empty")
+      : plural("history.status.count", rows.length, { count: formatNumber(rows.length) });
+  }
+
+  /** List the versions again after a save, without touching anything else: the
+   *  writer may be typing in the scene or standing on one of these buttons. */
+  async function readVersionsAgain(): Promise<void> {
+    behind = false;
+    const mine = generation;
+    const read = ++versionReads;
+    const itemId = listedItemId;
+    if (itemId === null || itemId !== deps.activeDocId()) return;
+    let versions: VersionRow[];
+    try {
+      versions = await deps.versions(itemId);
+    } catch {
+      // Nobody asked for this read, and the next save makes it again.
+      return;
+    }
+    if (destroyed || panel.hidden || mine !== generation || read !== versionReads || itemId !== deps.activeDocId()) return;
+    if (busy || comparing !== null) {
+      behind = true;
+      return;
+    }
+    if (versions.length === rows.length && versions.every((row, i) => row.id === rows[i]?.id)) return;
+    const held = document.activeElement;
+    const button = held instanceof HTMLElement && list.contains(held) ? held : null;
+    rows = versions;
+    renderVersions();
+    renderStatus();
+    if (button === null) return;
+    const again = list.querySelector<HTMLElement>(`.${button.className}[data-version-id="${button.dataset.versionId}"]`);
+    (again ?? snapName).focus();
+  }
+
+  function catchUp(): void {
+    if (behind && !destroyed && !panel.hidden) void readVersionsAgain();
+  }
+
   function renderSnapshots(snaps: SnapshotRow[]): void {
     if (snaps.length === 0) {
       // An empty listbox is indistinguishable from one that failed to paint.
@@ -499,24 +545,29 @@ export function createHistory(deps: HistoryDeps): History {
       snapList.replaceChildren(empty);
       return;
     }
+    // Two automatic snapshots share a name as soon as the same words are
+    // replaced twice, so the moment is part of what a row is called.
+    const named = snaps.map((snap) => ({ label: snap.label, when: formatShortDateTime(snap.created_at) }));
     const frag = document.createDocumentFragment();
-    for (const snap of snaps) {
+    for (const [i, snap] of snaps.entries()) {
+      const { when } = named[i]!;
+      const twin = named.some((other, at) => at !== i && other.label === snap.label && other.when === when);
+      const label = twin ? [snap.label, `#${snap.id}`].join(" ") : snap.label;
       const el = document.createElement("button");
       el.type = "button";
       el.className = "snapshot-row";
       el.disabled = busy;
       el.dataset.snapshotId = String(snap.id);
-      el.dataset.label = snap.label;
+      el.dataset.label = label;
+      el.dataset.when = when;
       el.dataset.documents = String(snap.documents);
-      el.textContent = t("history.snapshots.row", {
-        label: snap.label,
-        documents: documentsLabel(snap.documents),
-      });
+      el.textContent = t("history.snapshots.row", { label, when, documents: documentsLabel(snap.documents) });
+      el.dataset.rowLabel = el.textContent;
       el.setAttribute(
         "aria-label",
         t("history.snapshots.restore.label", {
-          label: snap.label,
-          when: formatWhen(snap.created_at, now()),
+          label,
+          when,
           documents: documentsLabel(snap.documents),
         }),
       );
@@ -548,13 +599,9 @@ export function createHistory(deps: HistoryDeps): History {
     listedItemId = itemId;
     rows = versions;
     renderVersions();
+    behind = false;
     renderSnapshots(snaps);
-    status.textContent =
-      versions.length === 0
-        ? t("history.status.empty")
-        : plural("history.status.count", versions.length, {
-            count: formatNumber(versions.length),
-          });
+    renderStatus();
   }
 
   async function doCompare(versionId: number, row: VersionRow, previous: number | undefined): Promise<void> {
@@ -563,6 +610,7 @@ export function createHistory(deps: HistoryDeps): History {
     // the reader it is a thing that closes.
     if (comparing === versionId) {
       closeDiff();
+      catchUp();
       return;
     }
     closeDiff();
@@ -609,6 +657,7 @@ export function createHistory(deps: HistoryDeps): History {
       diff.hidden = true;
       button?.setAttribute("aria-expanded", "false");
       deps.onNotice(t("history.error.compare", { error: String(err) }));
+      catchUp();
       return;
     } finally {
       button?.removeEventListener("blur", cancelReveal);
@@ -731,6 +780,7 @@ export function createHistory(deps: HistoryDeps): History {
       const label = el.dataset.label ?? "";
       const confirmation = t("history.snapshots.confirm", {
         label,
+        when: el.dataset.when ?? "",
         documents: documentsLabel(Number(el.dataset.documents ?? "0")),
       });
       el.textContent = confirmation;
@@ -855,6 +905,11 @@ export function createHistory(deps: HistoryDeps): History {
     },
     textChanged(): void {
       if (comparing !== null) closeDiff();
+    },
+    textSaved(): void {
+      if (destroyed || panel.hidden) return;
+      if (busy || comparing !== null) behind = true;
+      else void readVersionsAgain();
     },
     savedTextChanged(): void {
       if (destroyed || panel.hidden) return;

@@ -690,7 +690,7 @@ pub fn restore(cipher: &Path, key: &Identity, library: &Path, stem: &str, now_ms
 {
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
     let result = extract_verified_bundle(cipher, key, temp.path())
-        .and_then(|bundle| projects::restore_point_into(&bundle, library, stem, now_ms));
+        .and_then(|bundle| projects::restore_unpacked_point(&bundle, cipher, library, stem, now_ms));
     let cleaned = temp.close();
     match (result, cleaned) {
         (Ok(summary), Ok(())) => Ok(summary),
@@ -1075,6 +1075,7 @@ mod tests {
         assert!(!library.exists());
         let restored = restore(&dest, &key, &library, "book", 1_700_000_000_000, root.path()).unwrap();
         let restored_db = Path::new(&restored.path);
+        assert_eq!(Store::open_readonly(restored_db).unwrap().get_meta(projects::RECOVERED_FROM_KEY).unwrap().as_deref(), Some("portable.age"));
         assert_eq!(fs::read(pictures::dir_for(restored_db).join("face.png")).unwrap(),
             include_bytes!("../fixtures/two-halves.png"));
         assert_eq!(fs::read(crate::research::path_for(restored_db, &research.sha256).unwrap()).unwrap(), b"research original");

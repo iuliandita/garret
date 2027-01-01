@@ -184,16 +184,34 @@ export function createDraftingTools(opts: Options) {
   add(m.goals, async (content, run) => {
     const form = node("form"); const input = node("input"); input.type = "number"; input.min = "0"; input.max = "1000000"; input.step = "1"; input.required = true;
     const status = node("p"); status.setAttribute("role", "status");
-    function paint(goals: MobileGoals) {
-      input.value = goals.target === "off" ? "0" : goals.target;
+    let day = ""; let kept = "";
+    async function show(target?: string, typed = true) {
+      const today = opts.localDay();
+      const goals = await opts.host.goals(today, target);
+      // A read nobody asked for gives way to a save, and leaves a number that
+      // is being typed.
+      if (!typed && (pending || day === today || !form.isConnected)) return;
+      day = today; paint(goals, !typed && input.value !== kept);
+    }
+    function paint(goals: MobileGoals, keep: boolean) {
+      kept = goals.target === "off" ? "0" : goals.target;
+      if (!keep) input.value = kept;
       status.textContent = !goals.available || goals.today === null ? m.goalUnavailable
         : `${m.today}: ${goals.today.toLocaleString(opts.locale)}${goals.target === "off" ? "" : ` / ${Number(goals.target).toLocaleString(opts.locale)}`}`;
       if (!goals.collecting) status.textContent += ` ${m.goalPaused}`;
     }
-    paint(await opts.host.goals(opts.localDay()));
+    await show();
     const submit = node("button", m.saveAction); submit.type = "submit";
     form.append(field(m.dailyTarget, input), submit); content.append(status, form);
-    form.addEventListener("submit", event => { event.preventDefault(); const value = Number(input.value); if (!Number.isInteger(value) || value < 0 || value > 1_000_000) return; run(async () => paint(await opts.host.goals(opts.localDay(), value === 0 ? "off" : String(value)))); });
+    form.addEventListener("submit", event => { event.preventDefault(); const value = Number(input.value); if (!Number.isInteger(value) || value < 0 || value > 1_000_000) return; run(() => show(value === 0 ? "off" : String(value))); });
+    // The dialog can stay open past midnight, also while the phone sleeps.
+    const newDay = () => {
+      if (!form.isConnected) { clearInterval(timer); document.removeEventListener("visibilitychange", newDay); return; }
+      if (pending || document.visibilityState === "hidden" || opts.localDay() === day) return;
+      void show(undefined, false).catch(() => undefined);
+    };
+    const timer = setInterval(newDay, 60_000);
+    document.addEventListener("visibilitychange", newDay);
   });
   add(m.synopsis, async (content, run) => {
     const id = opts.activeId(); const notes = await opts.host.notes(id);

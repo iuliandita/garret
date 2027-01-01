@@ -97,6 +97,8 @@ pub struct ReplaceReport {
     /// still there, a writer has been misled and the reason is not something
     /// they could work out.
     pub spanning: usize,
+    /// Matches in endnotes, captions and alt texts, which this does not reach.
+    pub outside: usize,
     /// Documents actually rewritten.
     pub documents: usize,
     /// The snapshot taken BEFORE any of it. The writer's handle on the inverse.
@@ -716,6 +718,7 @@ impl Store {
             }
             let mut replaced = 0usize;
             let mut spanning = 0usize;
+            let mut outside = 0usize;
             let mut documents = 0usize;
             let mut source_movements: Vec<DatedMovement> = Vec::new();
             for (item_id, body) in &docs {
@@ -729,6 +732,7 @@ impl Store {
                     continue;
                 };
                 spanning += outcome.spanning;
+                outside += outcome.outside;
                 if let Some(next) = outcome.body {
                     self.validate_body_write(item_id, &next)?;
                     if source_words::eligible(&self.conn, item_id)? {
@@ -756,6 +760,7 @@ impl Store {
             Ok(ReplaceReport {
                 replaced,
                 spanning,
+                outside,
                 documents,
                 snapshot: SnapshotSummary {
                     id: snapshot_id,
@@ -1103,6 +1108,11 @@ impl Store {
                     continue;
                 }
                 let was = normalized_restore_body(was, |body| self.validate_body_read(item_id, body))?;
+                // Older text is stored in the current form, which can turn out
+                // to be what the document already holds.
+                if was == *current {
+                    continue;
+                }
                 if source_words::eligible(&self.conn, item_id)? {
                     source_movements.push(source_words::directional(
                         WordSource::Restored,
@@ -1947,6 +1957,33 @@ mod tests {
         assert_eq!((restored.rev, restored.body), (rev + 1, before));
         let note = &store.comments(&id).unwrap()[0];
         assert_eq!((note.anchor_from, note.anchor_to), (4, 10));
+    }
+
+    #[test]
+    fn a_snapshot_in_an_older_spelling_of_the_same_text_rewrites_nothing() {
+        let (_dir, store, id, rev) = seeded("the alpine air");
+        let older = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":""},{"type":"text","text":"the alpine air"}]}]}"#;
+        store.conn.execute("UPDATE doc SET body = ?1 WHERE item_id = ?2", rusqlite::params![older, id]).unwrap();
+        let snap = store.snapshot_create("act one").unwrap();
+        write(&store, &id, "somewhere else", rev);
+        assert_eq!(store.snapshot_restore(snap.id).unwrap().documents, 1);
+        let (rev, versions) = (store.load_doc(&id).unwrap().rev, store.doc_versions(&id).unwrap().len());
+
+        assert_eq!(store.snapshot_restore(snap.id).unwrap().documents, 0);
+        assert_eq!(store.load_doc(&id).unwrap().rev, rev);
+        assert_eq!(store.doc_versions(&id).unwrap().len(), versions);
+    }
+
+    #[test]
+    fn a_manuscript_wide_replace_counts_what_it_leaves_outside_the_prose() {
+        let (_dir, store, id, _rev) = seeded("moon");
+        let noted = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"moon"},{"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000001","fmt":"text","body":"moon, and moon"}}]}]}"#;
+        store.conn.execute("UPDATE doc SET body = ?1 WHERE item_id = ?2", rusqlite::params![noted, id]).unwrap();
+        let none = std::collections::HashSet::new();
+        let report = store.replace_everywhere(&none, "moon", "sun", "before").unwrap();
+        assert_eq!((report.replaced, report.spanning, report.outside), (1, 0, 2));
+        let trashed = std::collections::HashSet::from([id]);
+        assert_eq!(store.replace_everywhere(&trashed, "moon", "sun", "before").unwrap().outside, 0);
     }
 
     #[test]

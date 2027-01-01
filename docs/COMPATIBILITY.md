@@ -592,7 +592,8 @@ nothing changes keeps its comment positions. In one scene, Replace and Replace A
 leave such a match alone too, with its formatting. Book-wide replacement changes
 only the matches Find reports; one that crosses a formatting edge is left alone and
 counted, and so is any text overlapping it. The open scene keeps its undo history
-when it was not rewritten.
+when it was not rewritten. Matches in endnotes, captions and alt texts are left
+alone too, and the message names how many there are.
 
 A comment moves with text that is dragged. When its whole passage is deleted or
 replaced, the comment is kept and marked as having lost its passage, and undoing

@@ -77,15 +77,15 @@ export interface FindBarDeps {
    *  or a chapter, which holds no document. */
   selectItem: (itemId: string) => void;
   /** Replace the selected occurrence in the OPEN SCENE and select the next.
-   *  Returns whether text changed: false with a match now selected is the
-   *  ordinary first press, false with nothing selected means the scene holds no
-   *  occurrence. Optional because the corpus path has no scene to act on. */
-  replaceMatch?: (query: string, replacement: string) => boolean | null;
+   *  Returns whether text changed: false is the ordinary first press, with a
+   *  match now selected; "same" passed over one that already read that way; null
+   *  means the scene holds no occurrence. Optional because the corpus path has no scene to act on. */
+  replaceMatch?: (query: string, replacement: string) => boolean | "same" | null;
   /** Replace every occurrence in the OPEN SCENE, in one undoable transaction.
    *  `spanning` counts matches LEFT ALONE because they cross a paragraph break -
-   *  replacing one of those merges the two blocks. Optional for the same
-   *  reason. */
-  replaceAll?: (query: string, replacement: string) => { replaced: number; spanning: number; unchanged?: number };
+   *  replacing one of those merges the two blocks. `outside` counts those in
+   *  endnotes, captions and alt texts. Optional for the same reason. */
+  replaceAll?: (query: string, replacement: string) => { replaced: number; spanning: number; unchanged?: number; outside?: number };
   /** False while another view covers the open scene: replacing would change
    *  text the writer cannot see. */
   sceneVisible?: () => boolean;
@@ -106,7 +106,7 @@ export interface FindBarDeps {
   replaceEverywhere?: (
     query: string,
     replacement: string,
-  ) => Promise<{ replaced: number; spanning: number; documents: number; snapshot: { label: string } }>;
+  ) => Promise<{ replaced: number; spanning: number; outside?: number; documents: number; snapshot: { label: string } }>;
   /** Non-latching. A failed search must never suppress the autosave banner. */
   /** GOOD NEWS, and a different channel from onNotice deliberately. Both used
    *  to go through onNotice, which raised a red role="alert" bar that could not
@@ -405,6 +405,10 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     } catch (error: unknown) {
       if (destroyed || mine !== generation) return;
       status.textContent = t("find.failed");
+      // Nothing is known about these words now, also where an earlier search
+      // had found them: a count kept here would be read as this one's answer.
+      shownQuery = "";
+      shownSummary = "";
       results.replaceChildren();
       deps.onNotice(t("find.error", { error: messageOf(error) }));
       return;
@@ -471,6 +475,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // which is the failure the cap message exists to prevent.
     const said = changed === null
       ? t(deps.outsideText?.(query) === true ? "find.replaced.outside-text" : "find.replaced.none-left", { query })
+      : changed === "same" ? t("find.replaced.same", { replacement: replaceInput.value })
       : changed ? t("find.replaced.single") : t("find.replaced.none");
     status.textContent =
       shownSummary === "" ? said : t("find.replaced.appended", { said, summary: shownSummary });
@@ -481,24 +486,27 @@ export function createFindBar(deps: FindBarDeps): FindBar {
    *  `spanning` is never folded into the count and never left out: a writer told
    *  "replaced 5" who can still see a sixth highlighted has been misled, and the
    *  reason is not something they could work out. */
-  const replaceReport = (replaced: number, spanning: number): string => {
+  const replaceReport = (replaced: number, spanning: number, outside: number): string => {
     const head = plural("find.report.scene", replaced, { count: formatNumber(replaced) });
-    if (spanning === 0) return head;
+    if (spanning === 0) return withOutside(head, outside);
     const left = plural("find.spanning.left", spanning, { count: formatNumber(spanning) });
     const verb = plural("find.spanning.verb", spanning);
-    return t("find.report.scene.spanning", { head, left, verb });
+    return withOutside(t("find.report.scene.spanning", { head, left, verb }), outside);
   };
+
+  const withOutside = (said: string, outside: number): string => outside === 0 ? said
+    : t("find.replaced.appended", { said, summary: plural("find.report.outside", outside, { count: formatNumber(outside) }) });
 
   const onReplaceAll = (): void => {
     const query = liveQuery();
     if (deps.replaceAll === undefined) return;
     if (refuseWithoutQuery(query) || refuseHeld()) return;
-    const { replaced, spanning, unchanged = 0 } = deps.replaceAll(query, replaceInput.value);
+    const { replaced, spanning, unchanged = 0, outside = 0 } = deps.replaceAll(query, replaceInput.value);
     if (replaced === 0) {
       status.textContent =
         spanning === 0 && unchanged === 0
           ? t(deps.outsideText?.(query) === true ? "find.replaced.outside-text" : "find.replaced.no-occurrences", { query })
-          : replaceReport(0, spanning);
+          : replaceReport(0, spanning, outside);
       return;
     }
     // NOT written to the status line. Re-searching is the right thing to do
@@ -507,7 +515,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // sets the status to "Searching..." SYNCHRONOUSLY, in this same tick. A
     // count written above would never reach a paint. The notice is the only
     // channel that survives, so it is the only one used.
-    deps.onDone(replaceReport(replaced, spanning));
+    deps.onDone(replaceReport(replaced, spanning, outside));
     void search();
   };
 
@@ -516,6 +524,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   const bookReport = (
     replaced: number,
     spanning: number,
+    outside: number,
     documents: number,
     label: string,
   ): string => {
@@ -531,7 +540,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       const verb = plural("find.spanning.verb", spanning);
       out += t("find.report.book.spanning", { left, verb });
     }
-    return t("find.report.book.saved", { report: out, label });
+    return t("find.report.book.saved", { report: withOutside(out, outside), label });
   };
 
   /** Has the whole-manuscript replace been ASKED for but not confirmed? One
@@ -583,7 +592,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       .replaceEverywhere(query, replaceInput.value)
       .then((out) => {
         if (destroyed) return;
-        deps.onDone(bookReport(out.replaced, out.spanning, out.documents, out.snapshot.label));
+        deps.onDone(bookReport(out.replaced, out.spanning, out.outside ?? 0, out.documents, out.snapshot.label));
         void search();
       })
       .catch((err: unknown) => {

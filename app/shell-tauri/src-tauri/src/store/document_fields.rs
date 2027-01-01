@@ -404,10 +404,9 @@ pub(crate) mod tests {
         let unchanged = crate::replace::replace_in_body(&body, "bewitched", "other").unwrap();
         assert_eq!((unchanged.replaced, unchanged.spanning), (0, 0));
         assert!(unchanged.body.is_none());
-        assert!(crate::replace::replace_in_body(&body, "secret", "public")
-            .unwrap()
-            .body
-            .is_none());
+        assert_eq!(unchanged.outside, 0);
+        let unchanged = crate::replace::replace_in_body(&body, "secret", "public").unwrap();
+        assert_eq!((unchanged.spanning, unchanged.outside, unchanged.body), (0, 3, None));
         assert!(crate::replace::replace_in_field(
             &body,
             "0199ed16-8c00-7000-8000-000000000002",

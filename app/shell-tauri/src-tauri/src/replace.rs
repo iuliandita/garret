@@ -31,6 +31,9 @@ pub struct BodyReplacement {
     /// Matches present in the document's PROJECTED text but not inside any one
     /// text node -- so, spanning a block or a mark. Left alone, on purpose.
     pub spanning: usize,
+    /// Matches in the document's endnotes, captions and alt texts. Find lists
+    /// them and this leaves them alone, so the report has to say so.
+    pub outside: usize,
 }
 
 /// Replace every occurrence of `query` (already folded and trimmed by
@@ -46,6 +49,7 @@ pub fn replace_in_body(body: &str, query: &str, replacement: &str) -> Option<Bod
             body: None,
             replaced: 0,
             spanning: 0,
+            outside: 0,
         });
     }
     let mut root = crate::store::document_fields::read(body)?;
@@ -78,6 +82,11 @@ pub fn replace_in_body(body: &str, query: &str, replacement: &str) -> Option<Bod
         // saturating: only reported matches are rewritten, so this cannot go
         // negative, and a write transaction is no place to panic about it.
         spanning: total.saturating_sub(tally.matched),
+        outside: fields
+            .iter()
+            .filter(|field| field.field != "prose")
+            .map(|field| matches_in(&field.text, query).len())
+            .sum(),
     })
 }
 
@@ -88,10 +97,10 @@ pub fn replace_in_field(body: &str, instance_id: &str, field: &str, query: &str,
     let mut root = crate::store::document_fields::read(body)?;
     let projected = crate::store::document_fields::fields(body)?;
     let target = projected.iter().find(|candidate| candidate.instance_id.as_deref() == Some(instance_id) && candidate.field == field)?;
-    if query.is_empty() { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0 }); }
+    if query.is_empty() { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0, outside: 0 }); }
     let (text, tally) = splice(&target.text, &matches_in(&target.text, query), replacement);
     let replaced = tally.changed;
-    if replaced == 0 { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0 }); }
+    if replaced == 0 { return Some(BodyReplacement { body: None, replaced: 0, spanning: 0, outside: 0 }); }
     let key = match field { "note" => "body", "caption" => "caption", "alt" => "alt", _ => return None };
     for block in root["content"].as_array_mut()? {
         if block["attrs"]["id"].as_str() == Some(instance_id) {
@@ -102,7 +111,7 @@ pub fn replace_in_field(body: &str, instance_id: &str, field: &str, query: &str,
         }
     }
     crate::store::document_fields::read(&root.to_string())?;
-    Some(BodyReplacement { body: Some(root.to_string()), replaced, spanning: 0 })
+    Some(BodyReplacement { body: Some(root.to_string()), replaced, spanning: 0, outside: 0 })
 }
 
 /// The same projection `store::document_text` builds, restated here because

@@ -258,9 +258,9 @@ function probeRows(rootPid: number): Probe {
  *  TRUE count in every one of them -- the capped shape reports both figures
  *  precisely so a reader is never shown a partial list as a complete one. */
 const STATUS_DONE = [
-  /^(?<total>[\d,]+) results? for "/u,
-  /^Showing (?<shown>[\d,]+) of (?<total>[\d,]+) results for "/u,
-  /^No matches for "/u,
+  /^(?<total>[\d,]+) items? with matches for “/u,
+  /^Showing (?<shown>[\d,]+) of (?<total>[\d,]+) items with matches for “/u,
+  /^No matches for “/u,
 ];
 
 interface Summary {

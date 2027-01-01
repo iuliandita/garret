@@ -578,6 +578,20 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     if (focusId) document.getElementById(focusId)?.focus();
   }
 
+  /** A filter or a chosen copy that the library no longer holds has no control
+   *  on screen that shows it, and would go on leaving books out. */
+  function forgetMissingChoices({ books, identities }: LibraryOverview): void {
+    const has = (known: readonly { id: string }[], id: string | null) => known.some((entry) => entry.id === id);
+    if (!has(identities, scopeFilter.identity)) scopeFilter.identity = null;
+    for (const kind of ["series", "universe"] as const) {
+      if (!has(groupsOf(books, kind), scopeFilter[kind])) scopeFilter[kind] = null;
+    }
+    const copies = duplicateCopies(books);
+    for (const [id, path] of representatives) {
+      if (!copies.get(id)?.some((copy) => copy.path === path)) representatives.delete(id);
+    }
+  }
+
   async function reload(): Promise<void> {
     const token = ++request;
     say(t("analytics.loading"));
@@ -593,6 +607,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       let unreadable = 0;
       if (scope === "library") {
         overview = await deps.invoke("library_overview") as LibraryOverview;
+        if (token !== request || destroyed || root.hidden) return;
+        forgetMissingChoices(overview);
         const selection = selectLibraryBooks(overview.books, scopeFilter, representatives, overview.more);
         for (const book of selection.books) {
           let stats: BookStats;
