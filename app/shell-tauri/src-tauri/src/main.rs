@@ -646,7 +646,7 @@ fn flush_into(
     entries: &[store::FlushEntry],
     generation: u64,
 ) -> std::result::Result<Vec<store::FlushAck>, String> {
-    flush_into_with_sources(project, entries, generation, &[])
+    flush_into_with_sources(project, entries, generation, &[], &store::FlushEdits::new())
 }
 
 fn flush_into_with_sources(
@@ -654,6 +654,7 @@ fn flush_into_with_sources(
     entries: &[store::FlushEntry],
     generation: u64,
     sources: &[store::source_words::FlushAttribution],
+    edits: &store::FlushEdits,
 ) -> std::result::Result<Vec<store::FlushAck>, String> {
     if !accepts_generation(project.generation, generation) {
         return Err(format!(
@@ -661,8 +662,8 @@ fn flush_into_with_sources(
             project.generation
         ));
     }
-    let acks = project.store.flush_with_sources_and_session(
-        entries, sources, project.analytics.as_ref(), project.tracking_on,
+    let acks = project.store.flush_edited(
+        entries, sources, project.analytics.as_ref(), project.tracking_on, edits,
     ).map_err(|e| e.to_string())?;
     // A timeline's flushed body is JSON but never a ProseMirror document, so
     // handing it to `record` would fail the parse and count a healthy
@@ -704,6 +705,7 @@ fn doc_flush(
     dirty: State<'_, MirrorDirty>,
     entries: Vec<store::FlushEntry>,
     sources: Option<serde_json::Value>,
+    edits: Option<serde_json::Value>,
     generation: u64,
 ) -> std::result::Result<Vec<store::FlushAck>, String> {
     let sources: Vec<store::source_words::FlushAttribution> = sources
@@ -711,7 +713,7 @@ fn doc_flush(
         .unwrap_or_default();
     let (acks, emit) = {
         let mut guard = locked(&state);
-        let acks = flush_into_with_sources(open_project_mut(&mut guard)?, &entries, generation, &sources)?;
+        let acks = flush_into_with_sources(open_project_mut(&mut guard)?, &entries, generation, &sources, &store::flush_edits(edits))?;
         // SCHEDULED, NEVER RUN HERE. The mirror pass happens on a background
         // thread, off this mutex, at most once per `STALENESS_BOUND_MS`.
         // After the flush COMMITTED, so a rejected generation does not schedule
@@ -9760,7 +9762,7 @@ mod tests {
         super::flush_into_with_sources(&mut project, &[crate::store::FlushEntry {
             item_id: item.id.clone(), body: body("one two three four five"),
             base_rev: item.doc_rev.unwrap(), comments: None,
-        }], 1, &sources).unwrap();
+        }], 1, &sources, &Default::default()).unwrap();
         assert_eq!(progress_for(&project.store, 5, "2026-08-16").unwrap().today, Some(2));
         assert_eq!(progress_for(&project.store, 5, "2026-08-17").unwrap().today, Some(0));
         let sources: Vec<crate::store::source_words::FlushAttribution> = serde_json::from_value(serde_json::json!([{
@@ -9770,7 +9772,7 @@ mod tests {
         }])).unwrap();
         super::flush_into_with_sources(&mut project, &[crate::store::FlushEntry {
             item_id: item.id, body: body("one"), base_rev: 2, comments: None,
-        }], 1, &sources).unwrap();
+        }], 1, &sources, &Default::default()).unwrap();
         assert_eq!(progress_for(&project.store, 1, "2026-08-16").unwrap().today, Some(-2));
     }
 
@@ -9796,7 +9798,7 @@ mod tests {
         super::flush_into_with_sources(&mut project, &[crate::store::FlushEntry {
             item_id: item.id, body: body("one two"),
             base_rev: item.doc_rev.unwrap(), comments: None,
-        }], 1, &sources).unwrap();
+        }], 1, &sources, &Default::default()).unwrap();
 
         assert!(super::source_words_collecting_into(&project, 2, false).is_err());
         assert!(super::source_words_reset_into(&project, 2).is_err());

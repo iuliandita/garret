@@ -60,6 +60,28 @@ describe("createFlushScheduler", () => {
     expect(r.calls[0]).toEqual([{ item_id: "a", body: "body-1", base_rev: 1 }]);
   });
 
+  test("a save tells the host what changed, unless part of it is unknown", async () => {
+    const t = manualTimers();
+    const sent: unknown[] = [];
+    const s = createFlushScheduler({
+      invoke: async (entries, _sources, edits) => {
+        sent.push(edits);
+        return entries.map((e) => ({ item_id: e.item_id, rev: e.base_rev + 1 }));
+      },
+      ...t,
+    });
+    s.register("a", 1);
+    s.markDirty("a", "a1", { source: "typing", edits: [[1, 12, 1]] });
+    s.markDirty("a", "a2", { source: "typing", edits: [[12, 13, 13]] });
+    await s.drain();
+    s.markDirty("a", "a3", { source: "typing", edits: [[3, 3, 4]] });
+    await s.drain();
+    s.markDirty("a", "a4");
+    s.markDirty("a", "a5", { source: "typing", edits: [[3, 3, 4]] });
+    await s.drain();
+    expect(sent).toEqual([{ a: [[1, 12, 1], [12, 13, 13]] }, { a: [[3, 3, 4]] }, undefined]);
+  });
+
   test("edits inside the window coalesce into one batched invoke", async () => {
     const t = manualTimers();
     const r = recorder();

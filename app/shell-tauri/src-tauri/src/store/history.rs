@@ -203,6 +203,17 @@ pub fn thin(now: i64, created: &[i64]) -> Vec<usize> {
     thin_with_cap(now, created, MAX_AUTO_VERSIONS)
 }
 
+/// Whether two bodies hold the same document, however each is written down.
+fn same_document(current: &str, restored: &str) -> bool {
+    let current = crate::replace::normalize_legacy_text(current);
+    match crate::review_document::edit_between(&current, restored) {
+        Ok(edit) => edit.is_none(),
+        // Not prose a proposal could be made on, or too large to compare so.
+        Err(_) => serde_json::from_str::<serde_json::Value>(&current).ok()
+            .is_some_and(|now| serde_json::from_str(restored).ok() == Some(now)),
+    }
+}
+
 fn normalized_restore_body(body: &str, validate: impl FnOnce(&str) -> Result<()>) -> Result<String> {
     let body = crate::replace::normalize_legacy_text(body);
     validate(&body)?;
@@ -484,6 +495,11 @@ impl Store {
                     item_id: item_id.to_string(),
                 });
             }
+            // The same words in the same places, so what points into them stays.
+            let same = same_document(&current_body, &body);
+            if same && current_body == body {
+                return Ok(RestoredDoc { rev, body });
+            }
             let movement = source_words::eligible(&self.conn, item_id)?.then(|| {
                 source_words::directional(
                     WordSource::Restored,
@@ -500,8 +516,10 @@ impl Store {
             // mapping between the two -- to this store they are unrelated
             // documents -- so the anchors become orphans in the same
             // transaction as the body they belonged to.
-            self.orphan_comment_anchors(item_id, now)?;
-            self.review_conflict_all(item_id, now)?;
+            if !same {
+                self.orphan_comment_anchors(item_id, now)?;
+                self.review_conflict_all(item_id, now)?;
+            }
             if let Some(movement) = movement {
                 source_words::record(&self.conn, &[movement])?;
             }
@@ -866,6 +884,11 @@ impl Store {
                     item_id: item_id.to_string(),
                 });
             }
+            // The same words in the same places, so what points into them stays.
+            let same = same_document(&current_body, &body);
+            if same && current_body == body {
+                return Ok(RestoredDoc { rev, body });
+            }
             let movement = source_words::eligible(&self.conn, item_id)?.then(|| {
                 source_words::directional(
                     WordSource::Restored,
@@ -878,8 +901,10 @@ impl Store {
                 "UPDATE doc SET body = ?2, rev = rev + 1, updated_at = ?3 WHERE item_id = ?1",
                 rusqlite::params![item_id, body, now],
             )?;
-            self.orphan_comment_anchors(item_id, now)?;
-            self.review_conflict_all(item_id, now)?;
+            if !same {
+                self.orphan_comment_anchors(item_id, now)?;
+                self.review_conflict_all(item_id, now)?;
+            }
             if let Some(movement) = movement {
                 source_words::record(&self.conn, &[movement])?;
             }
@@ -996,8 +1021,10 @@ impl Store {
                 // Every changed document, for `doc_restore`'s reason. Only the
                 // changed ones: a document already equal to the snapshot was
                 // not rewritten, so its notes still describe its prose.
-                self.orphan_comment_anchors(item_id, now)?;
-                self.review_conflict_all(item_id, now)?;
+                if !same_document(current, &was) {
+                    self.orphan_comment_anchors(item_id, now)?;
+                    self.review_conflict_all(item_id, now)?;
+                }
                 changed += 1;
             }
             source_words::record(&self.conn, &source_movements)?;
@@ -1706,6 +1733,32 @@ mod tests {
             {"type":"text","text":"leftright","marks":[{"type":"strong"}]},
             {"type":"text","text":"plain"}
         ]));
+    }
+
+    #[test]
+    fn restoring_the_text_already_there_moves_nothing() {
+        let (_dir, store, id, rev) = seeded("the alpine air");
+        store
+            .comment_create(&id, "does she know?", 4, 10, "alpine")
+            .unwrap();
+        let before = store.load_doc(&id).unwrap().body;
+        store.snapshot_create("act one").unwrap();
+        let version = store.doc_versions(&id).unwrap()[0].id;
+
+        let restored = store.doc_restore(&id, version, rev).unwrap();
+
+        assert_eq!((restored.rev, restored.body), (rev, before.clone()));
+        let note = &store.comments(&id).unwrap()[0];
+        assert_eq!((note.anchor_from, note.anchor_to), (4, 10));
+
+        // Written down differently, it is still the same text.
+        let respelled = before.replace(r#""type":"text","#, r#""type":"text","marks":[],"#);
+        assert_ne!(respelled, before);
+        store.conn.execute("UPDATE doc SET body = ?2 WHERE item_id = ?1", rusqlite::params![id, respelled]).unwrap();
+        let restored = store.doc_restore(&id, version, rev).unwrap();
+        assert_eq!((restored.rev, restored.body), (rev + 1, before));
+        let note = &store.comments(&id).unwrap()[0];
+        assert_eq!((note.anchor_from, note.anchor_to), (4, 10));
     }
 
     #[test]

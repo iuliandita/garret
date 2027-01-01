@@ -484,6 +484,17 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let openDocument: ((itemId: string) => Promise<void>) | null = null;
   let undoInFlight = false;
   let inflightOpens = 0;
+  let openRequest = 0;
+  let opening: Promise<void> = Promise.resolve();
+  /** Where the focus was when the document now opening was asked for. */
+  let openedFrom: Element | null = null;
+  let openedRow: string | null = null;
+  let openedPicks = 0;
+  /** Rows the writer has picked in the outline. One who walked away and came
+   *  back to a row has picked it, which the row alone would not show. */
+  let outlinePicks = 0;
+  /** The Back or Forward now loading. The trail moves when it lands. */
+  let historyStep: { id: string; direction: "back" | "forward" } | null = null;
   /** A saved-word pause, resume or reset is settling saves and updating the
    *  host. Scene opening and mirror undo wait it out. */
   let sourceCommandInFlight = false;
@@ -648,6 +659,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       });
     },
     onSelect: (itemId) => {
+      outlinePicks += 1;
       outlineView?.selectById(itemId);
       revisionPanel?.selectionChanged();
     },
@@ -1007,8 +1019,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // when the page's ordering is wrong: two projects seeded from the same
     // generator share item ids, so a stale flush would otherwise land on a
     // real row in the wrong manuscript with no error anywhere.
-    invoke: async (entries, sources) => {
-      const acks = (await invoke("doc_flush", { entries, sources, generation: deps.generation })) as {
+    invoke: async (entries, sources, edits) => {
+      const acks = (await invoke("doc_flush", { entries, sources, edits, generation: deps.generation })) as {
         item_id: string;
         rev: number;
       }[];
@@ -1095,6 +1107,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   {
     flusher.register(activeDocId, activeDocRev);
     session = createSession({
+      draftOpen: () => editor.atomDraftPending(),
       // Keep the outgoing timeline visible until replaceDoc accepts the
       // prose schema. It can throw before updating the editor, and session
       // restores the outgoing id on failure. replaceDoc fires no onChange.
@@ -1136,7 +1149,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           canEdit: () => !historyOperationInFlight && !historyReconcileFailed && !projectDestroyed && !projectLeaving &&
             !sourceCommandInFlight && !undoInFlight && !reviewDecisionInFlight && !reviewOpenInFlight && !reviewTransportInFlight,
           openScene: (sceneId) => {
-            void openDocument?.(sceneId).catch((err: unknown) => {
+            void jumpTo(sceneId).catch((err: unknown) => {
               raiseNotice(t("project.error.open-document", { error: String(err) }));
             });
           },
@@ -1199,7 +1212,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           return anchor !== undefined && (anchor.from !== row.anchor_from || anchor.to !== row.anchor_to);
         });
         if (moved && persistMode === "write") {
-          session.noteChange({ source: "typing", beforeWords: editor.wordCount() });
+          session.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
         }
       } catch (err: unknown) {
         if (!projectDestroyed) raiseNotice(t("comments.error.read", { error: String(err) }));
@@ -1223,6 +1236,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         //
         // A back or forward navigation also comes through here, and records
         // nothing: navHistory is already standing on the entry it just returned.
+        if (historyStep?.id === itemId) navHistory[historyStep.direction](openableIds());
         navHistory.record(itemId);
         // The new scene has no established note count until its own read
         // succeeds. Clearing before that read prevents the outgoing count from
@@ -1275,7 +1289,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // A timeline is its own pane's content, not the ProseMirror editor:
       // focus goes wherever the writer can actually type or press
       // something, which `timelineMount.focus()` puts on the first event.
-      focusEditor: () => (timelineMount !== null ? timelineMount.focus() : editor.focus()),
+      focusEditor: () => {
+        // A writer who went somewhere else while it loaded is typing there.
+        const at = document.activeElement;
+        if (at !== null && at !== document.body && (at !== openedFrom || selectedId() !== openedRow || outlinePicks !== openedPicks)) return;
+        if (timelineMount !== null) timelineMount.focus();
+        else editor.focus();
+      },
       onFailure: (message) => raiseNotice(t("project.error.open-document", { error: message })),
     });
     openDocument = async (itemId: string): Promise<void> => {
@@ -1284,9 +1304,29 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (outlineView?.mode() !== "manuscript" && isOpenableType(latestItems.find((item) => item.id === itemId)?.type ?? "")) {
         showManuscript();
       }
+      // THE LAST PICK WINS, whichever surface it came from. One still loading is
+      // dropped before it reaches the editor, and of several picked meanwhile
+      // only the newest is loaded. A part or chapter opens nothing and so
+      // overtakes nothing.
+      const mine = isOpenableType(typeOf(itemId) ?? "") ? ++openRequest : openRequest;
+      const wanted = (): boolean => mine === openRequest && !projectDestroyed;
+      const from = document.activeElement;
+      const row = selectedId();
+      const picks = outlinePicks;
+      // The scene already open has nothing to wait for.
+      const before = inflightOpens > 0 && itemId !== session?.activeDocId() ? opening : null;
       inflightOpens += 1;
+      const run = (async (): Promise<void> => {
+        if (before !== null) await before;
+        if (!wanted()) return;
+        openedFrom = from;
+        openedRow = row;
+        openedPicks = picks;
+        await open(itemId, wanted);
+      })();
+      opening = Promise.allSettled([opening, run]).then(() => undefined);
       try {
-        await open(itemId);
+        await run;
       } finally {
         inflightOpens -= 1;
       }
@@ -1464,6 +1504,31 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     });
   }
 
+  /** A jump from outside the tree: a row under a collapsed parent is opened up
+   *  to, or the next Delete would act on whatever was selected before. */
+  function showInOutline(id: string): void {
+    if (navigator.revealAndSelectById !== undefined) navigator.revealAndSelectById(id);
+    else navigator.selectById(id);
+  }
+
+  /** Open a document from outside the tree, and answer whether it is now open.
+   *  The outline follows only once it is, so that Delete, a create and
+   *  Alt+Arrow always act on what the writer is looking at. A row the writer
+   *  picked in the meantime is theirs and stays. */
+  async function jumpTo(id: string): Promise<boolean> {
+    if (!isOpenableType(typeOf(id) ?? "")) {
+      showInOutline(id);
+      await openDocument?.(id);
+      return false;
+    }
+    const selected = selectedId();
+    const picks = outlinePicks;
+    await openDocument?.(id);
+    if (projectDestroyed || session?.activeDocId() !== id) return false;
+    if (selectedId() === selected && outlinePicks === picks) showInOutline(id);
+    return true;
+  }
+
   function showManuscript(): void {
     continuousChapter?.exit();
     outlineViewTransitions?.returnToEditor();
@@ -1474,8 +1539,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     items: latestItems,
     readSynopses: async (ids) => invoke === undefined ? [] : await invoke("synopsis_batch", { ids }) as { item_id: string; body: string }[],
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-    onSelect: (id) => navigator.revealAndSelectById?.(id),
-    onOpen: (id) => { navigator.revealAndSelectById?.(id); showManuscript(); void openDocument?.(id); },
+    onSelect: (id) => { outlinePicks += 1; navigator.revealAndSelectById?.(id); },
+    onOpen: (id) => { showManuscript(); void jumpTo(id); },
     onMove: (id, direction, count) => moveItem?.(id, direction, count),
     onUndo: () => undoItem?.(),
     onRedo: () => redoItem?.(),
@@ -1501,7 +1566,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     heading: sceneHeading, editor: pmElement, items: latestItems,
     activeId: () => session?.activeDocId() ?? "",
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-    activate: async (id) => { await openDocument?.(id); },
+    activate: async (id) => { await jumpTo(id); },
     onReturn: showManuscript,
     onError: (error) => raiseNotice(t("continuous.error", { error: String(error) })),
   });
@@ -1782,6 +1847,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // it lands in the undo history that is already there and the flush
       // scheduler persists it by the same path as typing. The scope is the open
       // scene and nothing wider -- see replace.ts.
+      // Nor is the scene on screen the one a result was just chosen in, until
+      // that scene has opened.
+      sceneVisible: () => inflightOpens === 0 && (outlineView?.mode() ?? "manuscript") === "manuscript",
       replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
         ? editor.replaceAll(query, replacement)
@@ -1810,7 +1878,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           };
           if (report.documents > 0) { referenceRail?.invalidateAll(); craftPanel?.invalidateAll(); continuousChapter?.sourceChanged(); }
           try {
-            await reloadOpenDocument(true);
+            // Only for a scene that was rewritten: reloading one that was not
+            // would cost the writer its undo history.
+            const openId = session?.activeDocId();
+            const rewritten = report.documents > 0 && openId !== undefined &&
+              ((await invoke("doc_load", { itemId: openId })) as { rev: number }).rev !== flusher.revOf(openId);
+            if (rewritten) await reloadOpenDocument(true);
+            else if (report.documents > 0) {
+              wordCount?.refreshProject();
+              await refreshCounts();
+            }
           } catch (error) {
             historyReconcileFailed = true;
             throw new Error(t("history.error.reconcile"), { cause: error });
@@ -1832,9 +1909,22 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // order in session.switchTo, the undo scope, the word-count refresh --
       // stays true and is not restated here.
       openItem: (itemId, query, locator) => {
-        navigator.selectById(itemId);
-        void openDocument?.(itemId)
-          .then(() => {
+        const asked = { scene: session?.activeDocId(), ...editor.selection() };
+        const jump = jumpTo(itemId);
+        const request = openRequest;
+        void jump
+          .then((opened) => {
+            // A later pick answers for the selection now.
+            if (projectDestroyed || timelineMount !== null || request !== openRequest) return;
+            // A refused or cancelled open leaves the previous scene in place.
+            // An earlier match still selected there is not the one chosen, and
+            // the next Replace would change it. A selection made since is the
+            // writer's own.
+            if (!opened) {
+              const { from, to } = editor.selection();
+              if (session?.activeDocId() === asked.scene && from === asked.from && to === asked.to) editor.restoreSelection(from, from);
+              return;
+            }
             // AFTER the open resolves, so the document being searched is the
             // one now in the editor. A reveal fired alongside the open would
             // race it and, on the losing side, select a word in the scene the
@@ -1851,7 +1941,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       },
       // A part or a chapter holds no document. Selecting is the whole of what
       // can honestly happen, and it is more than hiding the row would be.
-      selectItem: (itemId) => navigator.selectById(itemId),
+      selectItem: showInOutline,
       // NOT raiseFailure, which latches: a failed search is not a failed save.
       onNotice: raiseNotice,
       onDone: announce,
@@ -1879,11 +1969,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // the page filters itself.
       items: () => liveItemsIn(outline?.items() ?? latestItems),
       openItem: (itemId) => {
-        void openDocument?.(itemId).catch((err: unknown) => {
+        void jumpTo(itemId).catch((err: unknown) => {
           raiseNotice(t("project.error.open-document", { error: String(err) }));
         });
       },
-      selectItem: (itemId) => navigator.selectById(itemId),
+      selectItem: showInOutline,
       onDismiss: () => editor.focus(),
     });
   }
@@ -1923,8 +2013,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   };
 
   function goHistory(direction: "back" | "forward"): void {
-    const live = openableIds();
-    const target = direction === "back" ? navHistory.back(live) : navHistory.forward(live);
+    const target = navHistory.peek(direction, openableIds());
     if (target === null) {
       // SAID, not silent. A chord and a menu item that both appear to work and
       // do nothing teach a writer the feature is broken; this is the honest
@@ -1932,14 +2021,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       inform(direction === "back" ? t("nav.history.no-back") : t("nav.history.no-forward"));
       return;
     }
-    // The selection moves first, for the reason quick open records: every
-    // selection-driven command - Delete, a create, Alt+Arrow - acts on the row
-    // the keyboard is on, so a jump that moved the open document and not the
-    // selection would leave them pointing at the scene the writer left.
-    navigator.selectById(target);
-    void openDocument?.(target).catch((err: unknown) => {
-      raiseNotice(t("project.error.open-document", { error: String(err) }));
-    });
+    const step = { id: target, direction };
+    historyStep = step;
+    void jumpTo(target)
+      .catch((err: unknown) => {
+        raiseNotice(t("project.error.open-document", { error: String(err) }));
+      })
+      .finally(() => { if (historyStep === step) historyStep = null; });
   }
 
   /** Alt+Left / Alt+Right, on the DOCUMENT.
@@ -2278,7 +2366,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // The store has the note where it was sent. Positions travel with the
         // scene, so a note that has moved since makes the scene owe a save.
         if (sent.from !== now.from || sent.to !== now.to) {
-          theSession.noteChange({ source: "typing", beforeWords: editor.wordCount() });
+          theSession.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
         }
       },
       reveal: (from, to) => {
@@ -2999,7 +3087,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       drain: () => flusher.drain(),
       failed: () => flusher.failed() || persistError !== null || projectDestroyed,
       load: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-      openSource: (id) => { showManuscript(); navigator.revealAndSelectById?.(id); void openDocument?.(id); },
+      openSource: (id) => { showManuscript(); void jumpTo(id); },
       onDismiss: () => {
         if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
         else if (timelineMount !== null) timelineMount.focus();
@@ -3046,9 +3134,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const saved = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
         if (link.anchor_stale || saved.rev !== anchor.doc_rev) return false;
         showManuscript();
-        navigator.revealAndSelectById?.(anchor.item_id);
-        await openDocument?.(anchor.item_id);
-        if (projectDestroyed || session?.activeDocId() !== anchor.item_id) return false;
+        if (!(await jumpTo(anchor.item_id))) return false;
         const current = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
         return current.rev === anchor.doc_rev && flusher.saveState() === "saved"
           && editor.textIn(anchor.from, anchor.to) === anchor.quote
@@ -3061,9 +3147,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const saved = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
         if (saved.rev !== finding.rev) return false;
         showManuscript();
-        navigator.revealAndSelectById?.(finding.item_id);
-        await openDocument?.(finding.item_id);
-        if (projectDestroyed || session?.activeDocId() !== finding.item_id) return false;
+        if (!(await jumpTo(finding.item_id))) return false;
         const current = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
         return current.rev === finding.rev && flusher.saveState() === "saved"
           && editor.textIn(finding.from, finding.to) === finding.matched

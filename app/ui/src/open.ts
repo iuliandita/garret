@@ -47,8 +47,8 @@ export function isOpenableType(itemType: string): boolean {
   return OPENABLE.includes(itemType);
 }
 
-export function createDocumentOpener(deps: OpenerDeps): (itemId: string) => Promise<void> {
-  return async function open(itemId: string): Promise<void> {
+export function createDocumentOpener(deps: OpenerDeps): (itemId: string, wanted?: () => boolean) => Promise<void> {
+  return async function open(itemId: string, wanted?: () => boolean): Promise<void> {
     const type = deps.typeOf(itemId);
     // A miss is not the same answer as "this is not a scene". A part returning
     // silently is the design; an id no walk contains reached this function from
@@ -59,7 +59,7 @@ export function createDocumentOpener(deps: OpenerDeps): (itemId: string) => Prom
       return;
     }
     if (!isOpenableType(type)) return;
-    const outcome = await deps.session.switchTo(itemId);
+    const outcome = await deps.session.switchTo(itemId, wanted);
     if (outcome === "switched") {
       deps.markOpen(itemId);
       deps.focusEditor();

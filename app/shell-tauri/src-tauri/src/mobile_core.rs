@@ -28,12 +28,23 @@ pub fn flush(
     entries: &[store::FlushEntry],
     attribution: &[FlushAttribution],
 ) -> Result<Vec<store::FlushAck>, String> {
+    flush_edited(store, opened_generation, claimed_generation, entries, attribution, &store::FlushEdits::new())
+}
+
+pub fn flush_edited(
+    store: &store::Store,
+    opened_generation: u64,
+    claimed_generation: u64,
+    entries: &[store::FlushEntry],
+    attribution: &[FlushAttribution],
+    edits: &store::FlushEdits,
+) -> Result<Vec<store::FlushAck>, String> {
     if opened_generation != claimed_generation {
         return Err("this request belongs to an older book session".into());
     }
     store.validate_reader_saves(entries).map_err(|error| error.to_string())?;
     let acks = store
-        .flush_with_sources(entries, attribution)
+        .flush_edited(entries, attribution, None, false, edits)
         .map_err(|error| error.to_string())?;
     if let Err(error) = store.record_versions(entries) {
         eprintln!("history: could not record a version: {error}");
