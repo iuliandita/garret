@@ -30,6 +30,9 @@ export interface SessionDeps {
    *  no command-name string to be tested. */
   loadDoc(itemId: string): Promise<{ body: string; rev: number }>;
   docId: string;
+  /** An endnote or figure the writer has open but not finished. It commits into
+   *  whatever document the editor then holds, so no switch may pass it. */
+  draftOpen?(): boolean;
   /** True for an item this session must hand to `onTimelineDoc` rather than
    *  `editor.replaceDoc`. Absent (or answering false for every id)
    *  reproduces the earlier behaviour exactly: every switch is a prose
@@ -111,6 +114,9 @@ export function createSession(deps: SessionDeps): Session {
         await flusher.drain();
         if (flusher.failed()) {
           return { kind: "failed", reason: t("session.late-save-refused") };
+        }
+        if (deps.draftOpen?.() === true) {
+          return { kind: "failed", reason: t("session.draft-open") };
         }
         if (deps.isTimelineDoc?.(docId) !== true) deps.beforeSwap?.(docId, editor.serialize());
         flusher.register(itemId, doc.rev);

@@ -159,9 +159,10 @@ pub(super) fn units(parsed: &Parsed) -> Vec<BTreeSet<usize>> {
         if let [Event::Token(a, Some(left)), Event::Token(b, Some(right))] = pair {
             let structural = !matches!(a, FragmentToken::Text { .. })
                 || !matches!(b, FragmentToken::Text { .. });
+            // A replacement keeps both halves even when the reviewer took a
+            // minute over it: apart they share an edge, which no store accepts.
             if left.author == right.author
-                && left.date == right.date
-                && (left.kind == right.kind && structural
+                && (left.kind == right.kind && structural && left.date == right.date
                     || left.kind == "del" && right.kind == "ins")
             {
                 let a = root(&parents, left.key);

@@ -122,7 +122,7 @@ Batch saves and retained-document validation share one schema/registry read.
 Cast and cover pictures are regular files in a real adjacent
 `<stem>.pictures` directory. The app refuses symlinked or non-regular originals
 and thumbnail entries, and a symlinked pictures directory; a missing thumbnail
-is regenerated. Hard-linked originals that the app shared between equal
+is regenerated, and so is one older than its original, so a damaged original is reported. Hard-linked originals that the app shared between equal
 attachments stay readable. Existing books need no changes and no database
 migration runs. Salvage records unreadable cast pictures and covers as losses and keeps the
 other readable content. Keep the closed database, adjacent originals and
@@ -506,7 +506,17 @@ keeps empty paragraphs readable. Scenes containing empty text runs left by
 the stored body until the next save. This requires no schema migration.
 Matches that already equal the replacement are not counted, and a scene where
 nothing changes keeps its comment positions. In one scene, Replace and Replace All
-leave such a match alone too, with its formatting.
+leave such a match alone too, with its formatting. Book-wide replacement changes
+only the matches Find reports; one that crosses a formatting edge is left alone and
+counted, and so is any text overlapping it. The open scene keeps its undo history
+when it was not rewritten.
+
+Restoring a version with the same text as the scene keeps comment positions and
+pending proposals. A saved edit beside repeated text marks a proposal as
+conflicting when its own text may be the copy that was removed. In a returned
+review, a deletion followed directly by the same author's insertion is one
+replacement, whatever their times; separate changes that meet at an insertion
+are refused in the preview.
 
 Before recovery cleanup deletes a verified point, it checks the newest verified one
 again. If that one was damaged since, it is listed as incomplete and the next intact

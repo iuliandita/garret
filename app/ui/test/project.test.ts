@@ -5292,6 +5292,86 @@ describe("whole-book replacement save boundary", () => {
 });
 
 
+describe("find and replace act on what the writer sees", () => {
+  const found = (itemId: string) => ({
+    results: [{ item_id: itemId, title: "Hit", kind: "scene", snippet: "alpha", matches: 1, title_match: false, openable: true }],
+    total: 1, truncated: false, scanned: 1, skipped: 0,
+  });
+  const value = (id: string, text: string): void => { (document.getElementById(id) as HTMLInputElement).value = text; };
+  const press = (id: string): void => document.getElementById(id)!.click();
+
+  async function searched(extra: (cmd: string) => unknown): Promise<MountedProject> {
+    shell();
+    const h = host();
+    const mounted = await mountProject(deps({
+      invoke: async (cmd, args) => {
+        if (cmd === "project_find") return found("scene-1");
+        const answer = extra(cmd);
+        if (answer instanceof Error) throw answer;
+        return answer ?? h.invoke(cmd, args);
+      },
+    }));
+    await settle();
+    mounted.menuActions.openReplace();
+    value("find-query", "alpha"); value("find-replace", "beta");
+    return mounted;
+  }
+
+  test("a result whose scene will not open selects nothing in the scene left behind", async () => {
+    let refuse = false;
+    const mounted = await searched((cmd) => refuse && cmd === "doc_load" ? new Error("unreadable") : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      const reveal = jest.spyOn(mounted.editor, "revealMatch");
+      refuse = true;
+      document.querySelector<HTMLElement>("#find-results [role=option]")!.click();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      expect(reveal).not.toHaveBeenCalled();
+    } finally { mounted.destroy(); }
+  });
+
+  test("a result inside a collapsed chapter is shown and selected in the outline", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.navigator.selectById("chapter-0");
+      mounted.navigator.handleKey("ArrowLeft");
+      expect(mounted.navigator.rows().some((row) => row.id === "scene-1")).toBe(false);
+      press("find-run"); await settle(); await settle();
+      document.querySelector<HTMLElement>("#find-results [role=option]")!.click();
+      await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(mounted.navigator.rows()[mounted.navigator.activeIndex()]?.id).toBe("scene-1");
+    } finally { mounted.destroy(); }
+  });
+
+  test("replacing behind the read-through changes nothing and says why", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.menuActions.showOutlineTable(); await settle(); await settle();
+      press("find-replace-all"); press("find-replace-one");
+      expect(mounted.editor.serialize()).toBe(before);
+      expect(document.getElementById("find-controls")!.textContent).toContain("Open the scene first");
+    } finally { mounted.destroy(); }
+  });
+
+  test("all in book keeps undo when the open scene was not rewritten", async () => {
+    const mounted = await searched((cmd) => cmd === "project_replace"
+      ? { replaced: 0, spanning: 1, documents: 0, snapshot: { label: "Before" } } : undefined);
+    try {
+      const before = mounted.editor.serialize();
+      mounted.editor.typeChar("x");
+      const edited = mounted.editor.serialize();
+      press("find-replace-book"); press("find-replace-book"); await settle(); await settle();
+      // The store answers a reload with the text before the edit.
+      expect(mounted.editor.serialize()).toBe(edited);
+      mounted.menuActions.undo();
+      expect(mounted.editor.serialize()).toBe(before);
+    } finally { mounted.destroy(); }
+  });
+});
+
 test("outline work excludes departure and accepted departure excludes new outline work", async () => {
   shell(); const h = host(); let entered!: () => void; let release!: () => void;
   const started = new Promise<void>((resolve) => { entered = resolve; });

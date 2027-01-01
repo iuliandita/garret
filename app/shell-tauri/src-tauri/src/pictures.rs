@@ -824,6 +824,27 @@ fn link_existing_original(
     Ok(false)
 }
 
+/// Whether a thumbnail is at least as new as the original it was made from.
+/// A filesystem that keeps no times leaves the cache trusted.
+fn made_after(thumb: &std::fs::File, original: &std::fs::File) -> bool {
+    let changed = |file: &std::fs::File| file.metadata().ok()?.modified().ok();
+    let (Some(made), Some(of)) = (changed(thumb), changed(original)) else { return true };
+    // A file copied over the original can bring an old date with it. The inode
+    // still records when its content or name last changed.
+    #[cfg(unix)]
+    let of = {
+        use std::os::unix::fs::MetadataExt;
+        original.metadata().ok()
+            .and_then(|meta| {
+                let seconds = std::time::Duration::from_secs(u64::try_from(meta.ctime()).ok()?);
+                let nanos = std::time::Duration::from_nanos(u64::try_from(meta.ctime_nsec()).ok()?);
+                std::time::UNIX_EPOCH.checked_add(seconds)?.checked_add(nanos)
+            })
+            .map_or(of, |inode| of.max(inode))
+    };
+    made >= of
+}
+
 /// What to show for a member's picture: one of four states, and a thumbnail
 /// only when there is one.
 ///
@@ -861,11 +882,17 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
         Ok(file) => file,
         Err(error) => return tagged(read_state(error)),
     };
-    match directory.read(&thumb_at) {
-        Ok(cached) => return PictureView {
+    let cached = directory.open_regular(&thumb_at).and_then(|file| {
+        let fresh = made_after(&file, &original);
+        read_picture(file).map(|data| (data, fresh))
+    });
+    match cached {
+        Ok((cached, true)) => return PictureView {
             state: VIEW_PRESENT.to_string(),
             data_uri: Some(format!("data:{};base64,{}", Format::Png.mime(), base64(&cached))),
         },
+        // The original changed since, so this is a picture of something else.
+        Ok((_, false)) => {},
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
         Err(_) => return tagged(VIEW_UNREADABLE),
     }
@@ -1722,6 +1749,27 @@ mod tests {
         assert_eq!(seen.state, VIEW_PRESENT);
         assert!(seen.data_uri.unwrap().starts_with("data:image/png;base64,"));
         assert!(thumb.exists(), "the regenerated thumbnail was not kept");
+    }
+
+    #[test]
+    fn a_changed_original_is_shown_or_reported_rather_than_its_old_thumbnail() {
+        let root = tempdir().unwrap();
+        let dir = root.path().join("p.pictures");
+        let stored = attach(&dir, &write(root.path(), "photo.png", PNG)).unwrap();
+        let before = view(&dir, Some(&stored)).data_uri.unwrap();
+
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        let change = |data: &[u8]| {
+            std::fs::write(dir.join(&stored), data).unwrap();
+            std::fs::OpenOptions::new().write(true).open(dir.join(&stored)).unwrap().set_modified(later).unwrap();
+        };
+        change(WIDE);
+        let after = view(&dir, Some(&stored));
+        assert_eq!(after.state, VIEW_PRESENT);
+        assert_ne!(after.data_uri.unwrap(), before);
+
+        change(b"not a picture");
+        assert_eq!(view(&dir, Some(&stored)).state, VIEW_UNREADABLE);
     }
 
     #[test]

@@ -85,6 +85,9 @@ export interface FindBarDeps {
    *  replacing one of those merges the two blocks. Optional for the same
    *  reason. */
   replaceAll?: (query: string, replacement: string) => { replaced: number; spanning: number; unchanged?: number };
+  /** False while another view covers the open scene: replacing would change
+   *  text the writer cannot see. */
+  sceneVisible?: () => boolean;
   /** Rewrite the term across the WHOLE manuscript, in the host, having first
    *  taken a named snapshot of every document.
    *
@@ -420,10 +423,16 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     return true;
   };
 
+  const refuseOffScreen = (): boolean => {
+    if (deps.sceneVisible?.() !== false) return false;
+    status.textContent = t("find.replaced.off-screen");
+    return true;
+  };
+
   const onReplaceOne = (): void => {
     const query = liveQuery();
     if (deps.replaceMatch === undefined) return;
-    if (refuseWithoutQuery(query)) return;
+    if (refuseWithoutQuery(query) || refuseOffScreen()) return;
     const changed = deps.replaceMatch(query, replaceInput.value);
     // Deliberately NOT re-running the search. The writer is stepping through
     // occurrences one press at a time, and re-listing on every press would move
@@ -455,7 +464,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   const onReplaceAll = (): void => {
     const query = liveQuery();
     if (deps.replaceAll === undefined) return;
-    if (refuseWithoutQuery(query)) return;
+    if (refuseWithoutQuery(query) || refuseOffScreen()) return;
     const { replaced, spanning, unchanged = 0 } = deps.replaceAll(query, replaceInput.value);
     if (replaced === 0) {
       status.textContent =

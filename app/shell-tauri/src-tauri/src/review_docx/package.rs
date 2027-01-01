@@ -551,7 +551,10 @@ pub(super) fn inspect_return(bytes: &[u8], snapshot: &SceneSnapshot) -> Result<R
     if new_hunks.len() > 500
         || new_hunks
             .windows(2)
-            .any(|h| h[0].hunk.to > h[1].hunk.from || h[0].hunk.from == h[1].hunk.from)
+            .any(|h| review_document::ranges_collide(
+                (h[0].hunk.from, h[0].hunk.to),
+                (h[1].hunk.from, h[1].hunk.to),
+            ))
     {
         return Err("new revisions overlap or cannot be separated faithfully".into());
     }

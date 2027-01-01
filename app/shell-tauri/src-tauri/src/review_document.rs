@@ -188,6 +188,35 @@ pub(crate) fn changed_interval(
     old: &str,
     new: &str,
 ) -> Result<Option<(usize, usize, usize)>, String> {
+    Ok(edit_between(old, new)?.map(|edit| (edit.from, edit.old_end, edit.new_end)))
+}
+
+/// Whether two proposals, in order, overlap or meet at an insertion. Deciding
+/// one of those would leave the other without a place of its own.
+pub(crate) fn ranges_collide(a: (usize, usize), b: (usize, usize)) -> bool {
+    a.1 > b.0 || (a.1 == b.0 && (a.0 == a.1 || b.0 == b.1))
+}
+
+/// One edit, as its last possible place and how far left it fits just as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Edit {
+    pub from: usize,
+    pub old_end: usize,
+    pub new_end: usize,
+    /// Beside repeated text the two bodies cannot say which copy was edited:
+    /// the same change reads true anywhere from `from - slide` to `from`.
+    pub slide: usize,
+}
+
+impl Edit {
+    /// True when `range` sits among the places the edit fits: one of them
+    /// moves or removes it, and the last leaves it where it was.
+    pub(crate) fn leaves_in_doubt(&self, range: (usize, usize)) -> bool {
+        self.slide > 0 && self.from - self.slide <= range.0 && range.1 <= self.from
+    }
+}
+
+pub(crate) fn edit_between(old: &str, new: &str) -> Result<Option<Edit>, String> {
     #[derive(PartialEq, Eq)]
     enum Unit {
         Open,
@@ -244,7 +273,22 @@ pub(crate) fn changed_interval(
     let start = old[..prefix].iter().map(width).sum();
     let old_end = old[..old.len() - suffix].iter().map(width).sum();
     let new_end = new[..new.len() - suffix].iter().map(width).sum();
-    Ok(Some((start, old_end, new_end)))
+    // Only a pure insertion or deletion can slide: a replacement differs at
+    // both of its edges.
+    let (changed, end) = if prefix == old.len() - suffix {
+        (&new, new.len() - suffix)
+    } else {
+        (&old, old.len() - suffix)
+    };
+    let slide = if prefix == old.len() - suffix || prefix == new.len() - suffix {
+        (0..prefix)
+            .take_while(|back| changed[prefix - back - 1] == changed[end - back - 1])
+            .map(|back| width(&changed[prefix - back - 1]))
+            .sum()
+    } else {
+        0
+    };
+    Ok(Some(Edit { from: start, old_end, new_end, slide }))
 }
 
 // This reader validates structure without claiming that asset IDs are registered.

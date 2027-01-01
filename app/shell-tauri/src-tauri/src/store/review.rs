@@ -3,7 +3,7 @@
 
 use super::source_words::{self, WordSource};
 use super::{commit, now_ms, Result, Store, StoreError, TIMELINE_TYPE};
-use crate::review_document::{self, FragmentToken, ReviewHunk};
+use crate::review_document::{self, Edit, FragmentToken, ReviewHunk};
 use crate::review_docx::{
     self, GroupSnapshot, HunkSnapshot, MessageSnapshot, OldDecision, ReviewPlan, SceneSnapshot,
 };
@@ -715,9 +715,7 @@ impl Store {
                     self.review_map_pending_known(
                         &item_id,
                         &next,
-                        hunk.from,
-                        hunk.to,
-                        hunk.from + review_document::fragment_width(&hunk.after),
+                        decided_edit(hunk),
                         now,
                         &skip,
                     )?;
@@ -925,9 +923,7 @@ impl Store {
                 self.review_map_pending_known(
                     &plan.expected.item_id,
                     &next,
-                    hunk.from,
-                    hunk.to,
-                    hunk.from + review_document::fragment_width(&hunk.after),
+                    decided_edit(hunk),
                     now,
                     &skip,
                 )?;
@@ -1008,10 +1004,7 @@ impl Store {
             drop(pending_stmt);
             spans.extend(new_hunks.iter().map(|hunk| (hunk.from, hunk.to)));
             spans.sort();
-            if spans.windows(2).any(|pair| {
-                let (a, b) = (pair[0], pair[1]);
-                a.1 > b.0 || (a.1 == b.0 && (a.0 == a.1 || b.0 == b.1))
-            }) {
+            if spans.windows(2).any(|pair| review_document::ranges_collide(pair[0], pair[1])) {
                 return Err(invalid("returned review hunks overlap pending proposals"));
             }
             let existing_groups: i64 = self.conn.query_row(
@@ -1230,20 +1223,12 @@ impl Store {
         if self.review_pending_count(item_id)? == 0 {
             return Ok(());
         }
-        let interval = match review_document::changed_interval(old, new) {
+        let edit = match review_document::edit_between(old, new) {
             Ok(value) => value,
             Err(_) => return self.review_conflict_all(item_id, now),
         };
-        if let Some((from, old_end, new_end)) = interval {
-            self.review_map_pending_known(
-                item_id,
-                new,
-                from,
-                old_end,
-                new_end,
-                now,
-                &HashSet::new(),
-            )?;
+        if let Some(edit) = edit {
+            self.review_map_pending_known(item_id, new, edit, now, &HashSet::new())?;
         }
         Ok(())
     }
@@ -1252,12 +1237,11 @@ impl Store {
         &self,
         item_id: &str,
         new_body: &str,
-        from: usize,
-        old_end: usize,
-        new_end: usize,
+        edit: Edit,
         now: i64,
         skip: &HashSet<i64>,
     ) -> Result<()> {
+        let Edit { from, old_end, new_end, .. } = edit;
         let mut stmt = self.conn.prepare(
             "SELECT h.id, h.group_id, h.mapped_from, h.mapped_to, h.before_json, h.after_json
                FROM review_hunk h JOIN review_group g ON g.id = h.group_id
@@ -1285,7 +1269,10 @@ impl Store {
                 continue;
             }
             let mut hunk = decoded_hunk(mapped_from, mapped_to, &before, &after)?;
-            let mapped = if hunk.to < from || (hunk.to == from && hunk.from < hunk.to) {
+            let mapped = if edit.leaves_in_doubt((hunk.from, hunk.to)) {
+                // Identical text may now sit where the proposal's own text was.
+                None
+            } else if hunk.to < from || (hunk.to == from && hunk.from < hunk.to) {
                 Some((hunk.from, hunk.to))
             } else if hunk.from > old_end || (hunk.from == old_end && hunk.from < hunk.to) {
                 let a = i64::try_from(hunk.from)
@@ -1322,6 +1309,16 @@ impl Store {
             }
         }
         self.review_bump_groups(&changed_groups)
+    }
+}
+
+/// An accepted proposal names its own place, so there is nothing to slide.
+fn decided_edit(hunk: &ReviewHunk) -> Edit {
+    Edit {
+        from: hunk.from,
+        old_end: hunk.to,
+        new_end: hunk.from + review_document::fragment_width(&hunk.after),
+        slide: 0,
     }
 }
 
@@ -1418,6 +1415,30 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap()
+    }
+
+    #[test]
+    fn a_saved_edit_beside_repeated_text_never_moves_a_proposal_to_the_other_copy() {
+        let two = "Rose left. Rose stayed.";
+        let one = "Rose stayed.";
+        for (before, after, from, word, state) in [
+            // The sentence holding the proposal went; an identical word is now there.
+            (two, one, 1, "Rose", "conflicted"),
+            (one, two, 1, "Rose", "conflicted"),
+            // Past the edit wherever it happened.
+            (two, one, 17, "stayed", "pending"),
+            // An ordinary edit after the word, and one doubling its last letter.
+            (two, "Rose left! Rose stayed.", 1, "Rose", "pending"),
+            (two, "Rosee left. Rose stayed.", 1, "Rose", "pending"),
+        ] {
+            let (_dir, store, id, rev, alice) = setup(before);
+            let group = store
+                .review_group_create(&id, rev, alice, &[replace(from, word, "Lily")])
+                .unwrap();
+            write(&store, &id, rev, &doc(after));
+            let hunk = &store.review_group(group.id).unwrap().hunks[0];
+            assert_eq!(hunk.state, state, "{before} -> {after} at {from}");
+        }
     }
 
     #[test]
