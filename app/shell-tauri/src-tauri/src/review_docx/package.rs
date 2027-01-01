@@ -41,7 +41,7 @@ pub(super) fn export(snapshot: &SceneSnapshot) -> Result<ReviewPackage, String> 
         entry("word/document.xml",document),entry("word/_rels/document.xml.rels",format!("<Relationships xmlns=\"{REL}\"><Relationship Id=\"settings\" Type=\"{OFFICE_REL}settings\" Target=\"settings.xml\"/><Relationship Id=\"comments\" Type=\"{OFFICE_REL}comments\" Target=\"comments.xml\"/></Relationships>")),
         entry("word/settings.xml",format!("<w:settings xmlns:w=\"{W}\"><w:trackRevisions/></w:settings>")),entry("word/comments.xml",comments),
         entry(MANIFEST_PATH,metadata::write(&manifest)?)];
-    let bytes = crate::package_format::zip(&entries);
+    let bytes = crate::package_format::zip_checked(&entries)?;
     // Both projections are checked against independent host document semantics;
     // an unrepresentable structural hunk never escapes as a misleading package.
     let plan = inspect_return(&bytes, snapshot)?;

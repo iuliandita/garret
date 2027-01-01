@@ -11,6 +11,14 @@ fn section(start: usize) -> String {
     format!("<w:sectPr><w:endnotePr><w:pos w:val=\"sectEnd\"/><w:numFmt w:val=\"decimal\"/><w:numStart w:val=\"{start}\"/><w:numRestart w:val=\"eachSect\"/></w:endnotePr><w:type w:val=\"continuous\"/><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>")
 }
 
+fn scene_break_style() -> String {
+    format!(
+        "<w:style w:type=\"paragraph\" w:customStyle=\"1\" w:styleId=\"{SCENE_BREAK_STYLE}\">\
+         <w:name w:val=\"{SCENE_BREAK_STYLE_NAME}\"/><w:basedOn w:val=\"Normal\"/>\
+         <w:pPr><w:ind w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr></w:style>\n</w:styles>"
+    )
+}
+
 // Scoped labels remain native custom marks in readers that ignore eachSect.
 fn custom_marks(plan: &Plan) -> bool {
     plan.notes
@@ -112,7 +120,7 @@ fn blocks(id: &str, plan: &Plan, media: &MediaSet, drawing: &mut usize, custom: 
                 *drawing += 1;
                 out.push_str(&figure(node, media, *drawing));
             }
-            "scene_break" => out.push_str("<w:p><w:pPr><w:ind w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t>* * *</w:t></w:r></w:p>"),
+            "scene_break" => out.push_str(&format!("<w:p><w:pPr><w:pStyle w:val=\"{SCENE_BREAK_STYLE}\"/><w:ind w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t>{SCENE_BREAK_TEXT}</w:t></w:r></w:p>")),
             _ => unreachable!("validated publication blocks"),
         }
     }
@@ -212,12 +220,12 @@ pub(super) fn render(
         Entry::text("[Content_Types].xml", &types),
         Entry::text("_rels/.rels", &package_rels_xml()),
         Entry::text("word/_rels/document.xml.rels", &rels),
-        Entry::text("word/styles.xml", &styles_xml(lang)),
+        Entry::text("word/styles.xml", &styles_xml(lang, book.is_collection()).replace("</w:styles>", &scene_break_style())),
         Entry::text("word/document.xml", &document),
     ]);
     Ok(Manuscript {
         assets: Default::default(),
-        bytes: zip(&entries),
+        bytes: zip_checked(&entries)?,
         format: Format::Docx,
         underlined_runs: 0,
     })

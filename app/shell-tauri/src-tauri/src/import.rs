@@ -216,8 +216,14 @@ fn can_close(text: &str, at: usize, width: usize, c: u8) -> bool {
 /// differing length, which is a parser of its own and buys nothing for a subset
 /// with two marks. A file that leans on it imports with those delimiters
 /// visible, which is the stated floor.
+///
+/// One run is split, because two touching marks leave no other spelling when
+/// letters stand on both sides: `a*b***c**d` is an italic `b` and a bold `c`.
+/// Only that exact shape is read so, with no other `*` between its runs.
 struct Closers {
     positions: [Vec<usize>; 6],
+    /// Where such a split run starts, by where the text before it starts.
+    splits: std::collections::HashMap<usize, usize>,
     cursors: [usize; 6],
     #[cfg(test)]
     work: usize,
@@ -228,10 +234,13 @@ impl Closers {
         let bytes = text.as_bytes();
         let mut out = Self {
             positions: std::array::from_fn(|_| Vec::new()),
+            splits: Default::default(),
             cursors: [0; 6],
             #[cfg(test)]
             work: 0,
         };
+        // The last two `*` runs: start and width.
+        let mut before: [Option<(usize, usize)>; 2] = [None, None];
         let mut i = 0;
         while i < bytes.len() {
             #[cfg(test)]
@@ -245,6 +254,18 @@ impl Closers {
                 { out.work += width; }
                 if width <= 3 && can_close(text, i, width, c) {
                     out.positions[Self::key(width, c)].push(i);
+                }
+                if c == b'*' {
+                    if let [Some((first, opens)), Some((middle, 3))] = before {
+                        if opens + width == 3
+                            && can_close(text, i, width, c)
+                            && can_close(text, middle, 3, c)
+                            && can_open(text, bytes, middle, 3, c)
+                        {
+                            out.splits.insert(first + opens, middle);
+                        }
+                    }
+                    before = [before[1], Some((i, width))];
                 }
                 i += width;
             } else {
@@ -260,6 +281,9 @@ impl Closers {
 
     // Inline parsing asks in increasing source order; each closer is visited once.
     fn closer(&mut self, from: usize, width: usize, c: u8) -> Option<usize> {
+        if let (b'*', Some(at)) = (c, self.splits.get(&from)) {
+            return Some(*at);
+        }
         let key = Self::key(width, c);
         let positions = &self.positions[key];
         let cursor = &mut self.cursors[key];
@@ -276,7 +300,7 @@ impl Closers {
 ///
 /// Marks nest by toggling rather than by recursion: `strong` and `em` are a SET
 /// on a text node in this schema, not a tree, so the only thing a nested parse
-/// would recover is an ordering the store cannot represent and `export::wrap_marks`
+/// would recover is an ordering the store cannot represent and `export::carried_marks`
 /// deliberately normalises away.
 fn inline(text: &str) -> Vec<Run> {
     let mut closers = Closers::new(text);
@@ -290,7 +314,7 @@ fn inline_with(text: &str, mut closer: impl FnMut(usize, usize, u8) -> Option<us
     let mut em = false;
     let mut strong = false;
     // Byte offsets at which an open delimiter is due to close.
-    let mut pending: Vec<(usize, bool, bool)> = Vec::new();
+    let mut pending: Vec<(usize, usize, bool, bool)> = Vec::new();
     let mut i = 0;
 
     let mut flush = |current: &mut String, em: bool, strong: bool| {
@@ -322,9 +346,8 @@ fn inline_with(text: &str, mut closer: impl FnMut(usize, usize, u8) -> Option<us
             }
             continue;
         }
-        if let Some(&(at, was_em, was_strong)) = pending.last() {
+        if let Some(&(at, width, was_em, was_strong)) = pending.last() {
             if at == i {
-                let width = run_width(bytes, i, bytes[i]);
                 flush(&mut current, em, strong);
                 em = was_em;
                 strong = was_strong;
@@ -343,7 +366,7 @@ fn inline_with(text: &str, mut closer: impl FnMut(usize, usize, u8) -> Option<us
                 if adds && can_open(text, bytes, i, width, b) {
                     if let Some(at) = closer(i + width, width, b) {
                         flush(&mut current, em, strong);
-                        pending.push((at, em, strong));
+                        pending.push((at, width, em, strong));
                         em |= add_em;
                         strong |= add_strong;
                         i += width;
@@ -470,6 +493,20 @@ fn contents_entries(lines: &[&str]) -> Option<Vec<String>> {
     (!out.is_empty()).then_some(out)
 }
 
+/// Whether every line of a page marked as a collection's contents still names a
+/// heading below it, in order. A collection lists its stories and matter pages
+/// but neither the groups around them nor the scenes inside, and a story with an
+/// author of its own as `Title (Author)`. The mark says who wrote the page; this
+/// only keeps what a writer has typed into it since.
+pub(crate) fn lists_a_collection<'a>(entries: &[String], mut headings: impl Iterator<Item = &'a str>) -> bool {
+    !entries.is_empty() && entries.iter().all(|entry| headings.any(|heading| {
+        entry.trim().strip_prefix(heading.trim()).is_some_and(|rest| {
+            let rest = rest.trim_start();
+            rest.is_empty() || rest.starts_with('(') && rest.ends_with(')')
+        })
+    }))
+}
+
 /// Drop the table of contents this application GENERATES, so that
 /// export -> import -> export stays stable.
 ///
@@ -486,15 +523,21 @@ fn contents_entries(lines: &[&str]) -> Option<Vec<String>> {
 /// foreign document that really does open with its own accurate contents loses
 /// a listing it can regenerate.
 ///
+/// A COLLECTION'S PAGE lists only some of the headings, so no comparison can tell
+/// it from a page the writer made. The exporter marks it instead.
+///
 /// Position is pinned as well: at most one heading may precede it, which is the
 /// file's own title. A list halfway down a manuscript is prose.
 fn drop_generated_contents(sections: &mut Vec<Section<'_>>) -> Option<String> {
-    let Some(at) = sections
-        .iter()
-        .position(|s| s.heading.is_some() && contents_entries(&s.lines).is_some())
-    else {
-        return None;
-    };
+    // A hidden line, never the writer's: it goes even when the page stays.
+    let marked = sections.iter_mut().position(|s| {
+        let before = s.lines.len();
+        s.lines.retain(|line| line.trim() != crate::export::COLLECTION_CONTENTS_MARK);
+        s.heading.is_some() && s.lines.len() < before
+    });
+    let at = marked.or_else(|| {
+        sections.iter().position(|s| s.heading.is_some() && contents_entries(&s.lines).is_some())
+    })?;
     if sections[..at]
         .iter()
         .filter(|s| s.heading.is_some())
@@ -510,7 +553,9 @@ fn drop_generated_contents(sections: &mut Vec<Section<'_>>) -> Option<String> {
         .iter()
         .filter_map(|s| s.heading.map(|(_, raw)| title_text(raw)))
         .collect();
-    if entries == following {
+    if entries == following
+        || marked.is_some() && lists_a_collection(&entries, following.iter().map(String::as_str))
+    {
         return sections.remove(at).heading.map(|(_, raw)| title_text(raw));
     }
     None
@@ -803,6 +848,30 @@ mod tests {
         );
         let titles: Vec<&str> = out.items.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, vec!["Contents", "Chapter One", "Chapter Two"]);
+    }
+
+    /// A collection's page leaves out its groups and the scenes in a story, so
+    /// only the exporter's mark tells it from a page the writer made.
+    #[test]
+    fn a_collections_contents_is_dropped_only_when_marked_and_still_a_listing() {
+        let read = |mark: bool, entries: &str, rest: &str| {
+            let mark = if mark { format!("{}\n\n", crate::export::COLLECTION_CONTENTS_MARK) } else { String::new() };
+            let out = parse(&format!("# Tales\n\n## Contents\n\n{mark}{entries}\n\n{rest}\n"), "tales");
+            let kept = out.items.iter().find(|item| item.title == "Contents");
+            assert_eq!(kept.is_none(), out.derived_contents.is_some());
+            assert!(out.items.iter().all(|item| !item.body.as_deref().unwrap_or_default().contains("<!--")));
+            kept.is_none()
+        };
+        let rest = "## Introduction\n\n### About\n\nx\n\n## Harbour\n\nAda\n\n### Scene 1\n\nx\n\n## Shores\n\n### Forest\n\n#### Scene 1\n\ny";
+        let entries = "- Introduction\n  - About\n- Harbour (Ada)\n- Forest";
+        assert!(read(true, entries, rest));
+        assert!(!read(false, entries, rest));
+        // Changed since: a line the writer added, and a sentence under the list.
+        assert!(!read(true, "- Harbour (Ada)\n- Ask Ada about Forest", rest));
+        assert!(!read(true, "- Harbour (Ada)\n\nStill to come: Desert.", rest));
+        assert!(!read(false, "- Water (boil before drinking)", "## Water\n\nboil before drinking\nor use a filter."));
+        // A scene named like the next story is not that story.
+        assert!(read(true, "- Storm\n- Dawn", "## Storm\n\n### Dawn\n\nx\n\n## Dawn\n\n### Noon\n\ny"));
     }
 
     /// The exporter escapes a title the same way in the list and in the heading,
@@ -1200,6 +1269,54 @@ mod tests {
             "stem",
             &["*quite*", "**entirely**"],
         );
+    }
+
+    #[test]
+    fn touching_and_partly_underlined_emphasis_reads_back_as_it_was() {
+        let run = |text: &str, marks: &[&str]| serde_json::json!({"type": "text", "text": text,
+            "marks": marks.iter().map(|m| serde_json::json!({"type": m})).collect::<Vec<_>>()});
+        let (em, strong) = (&["em"][..], &["strong"][..]);
+        // What is written, and the runs it must read back as: (text, strong, em).
+        type Runs<'a> = Vec<(&'a str, bool, bool)>;
+        let cases: Vec<(Vec<serde_json::Value>, Runs)> = vec![
+            (vec![run("hot", em), run("dog", strong)], vec![("hot", false, true), ("dog", true, false)]),
+            (vec![run("hot", em), run("dog", strong), run("s", &[])], vec![("hot", false, true), ("dog", true, false), ("s", false, false)]),
+            (vec![run("a ", &[]), run("hot", strong), run("dog", em), run("s", strong), run(".", &[])],
+                vec![("a ", false, false), ("hot", true, false), ("dog", false, true), ("s", true, false), (".", false, false)]),
+            (vec![run("one ", em), run("two", &["em", "underline"]), run(" three", em)], vec![("one two three", false, true)]),
+            (vec![run("a", &[]), run("b", em), run("c", strong), run("d", &[])], vec![("a", false, false), ("b", false, true), ("c", true, false), ("d", false, false)]),
+            (vec![run("a", &[]), run("b", strong), run("c", em), run("d", strong), run("e", em), run("f", &[])],
+                vec![("a", false, false), ("b", true, false), ("c", false, true), ("d", true, false), ("e", false, true), ("f", false, false)]),
+        ];
+        for (content, expected) in cases {
+            let doc = serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": content}]}).to_string();
+            let written = crate::export::document_markdown(&doc).unwrap();
+            let read = parse(&format!("# Book\n\n## One\n\n{written}\n"), "stem");
+            let body: serde_json::Value = serde_json::from_str(read.items[0].body.as_ref().unwrap()).unwrap();
+            let has = |node: &serde_json::Value, mark: &str| node["marks"].as_array().is_some_and(|marks| marks.iter().any(|m| m["type"] == mark));
+            let runs: Runs = body["content"][0]["content"].as_array().unwrap().iter()
+                .map(|node| (node["text"].as_str().unwrap(), has(node, "strong"), has(node, "em"))).collect();
+            assert_eq!(runs, expected, "{written}");
+        }
+    }
+
+    #[test]
+    fn emphasis_does_not_run_across_an_empty_line() {
+        let run = |text: &str, marks: &[&str]| serde_json::json!({"type": "text", "text": text,
+            "marks": marks.iter().map(|m| serde_json::json!({"type": m})).collect::<Vec<_>>()});
+        for content in [vec![run("first\n\n", &["em"]), run("second", &["em", "underline"])], vec![run("first\n \nsecond", &["em"])]] {
+            let doc = serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": content}]}).to_string();
+            let written = crate::export::document_markdown(&doc).unwrap();
+            assert!(written.starts_with("*first*\n") && written.ends_with("\n*second*"), "{written}");
+        }
+    }
+
+    #[test]
+    fn a_run_of_three_splits_only_between_two_touching_marks() {
+        let read = |text: &str| inline(text).into_iter().map(|r| (r.text, r.strong, r.em)).collect::<Vec<_>>();
+        assert_eq!(read("*x **y***z and **w**").iter().map(|r| r.0.as_str()).collect::<String>(), "*x y***z and **w");
+        assert_eq!(read("***both***"), [("both".to_string(), true, true)]);
+        assert_eq!(read("*a***b*"), [("a***b".to_string(), false, true)]);
     }
 
     #[test]
