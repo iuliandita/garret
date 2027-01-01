@@ -15,40 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
-      "source_sha256": "66dd6a93a7a2b68682993957e4b3ba71e3fd7397c1ac7f6a88bcc137c893eb04"
+      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
+      "source_sha256": "213d7a0edac0d9c3917f8c73cf5d4c9219fc7c058666a1fbd5acf3b33f328e11"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "de5c0b67760336e3ae2c4317046dbb5d71e02bb7dae8bf3877299cec6a786736"
+      "docs": {
+        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
+      "source_sha256": "168df78dbb484ed04c0729fa239aacd14b51caed43c788b6488943e2c83cbdfa"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
-      "source_sha256": "4853ba2cea85807c0fa3f22da82c91d3308d9d3bb1c3496d27e012a199715eb6"
+      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
+      "source_sha256": "3056a3c963ce51cb649575b082cc1a84d05307ed764aeb9e59819eb04d594d0f"
     },
     "native-packaging": {
       "breaking": "none",
@@ -61,20 +63,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
       },
-      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
-      "source_sha256": "5cb7404c509cee100267a7765f62feca1fcf6220f993d305090d37ff2b405679"
+      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
+      "source_sha256": "5639f43208bcbc74742ccddfa2aaf2543e7ee6539183f3168a2bea868dd245c9"
     },
     "schema": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "8d138fa10549addad29a1880a5066831baf2585be11e16ff57b95598dda40db0"
+      "docs": {
+        "docs/COMPATIBILITY.md": "61f3b6b5cc07348e5cc68939eb43da2a7cb3d5f58ebe97fe47d608365c4cabb4"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "the library keeps every book listed, counts honestly and keeps typed names, and the command line refuses what it would ignore",
+      "source_sha256": "3c03890ed1f3e1af637b6ef7c7212731c275cb650bcac6175a3425f39afee66c"
     }
   },
   "version": 1
