@@ -66,6 +66,9 @@ pub const ORNAMENT_ABOVE_CLASS: &str = "ornament-above";
 /// The classes a sunk chapter opening carries on its first block.
 pub const SINK_THIRD_CLASS: &str = "sink-third";
 pub const SINK_HALF_CLASS: &str = "sink-half";
+/// What stands where an untitled item's heading would.
+const UNTITLED_CLASS: &str = "untitled";
+
 /// A typed part or chapter heading that starts a new page within its document.
 /// The first heading of a spine document already begins on a new page.
 pub const START_CLASS: &str = "start";
@@ -384,6 +387,8 @@ pub fn render(epub: &Epub) -> Vec<u8> {
     render_checked(epub).unwrap_or_else(|error| panic!("EPUB identity: {error}"))
 }
 
+const UNTITLED_CSS: &str = ".untitled { margin: 2em 0 1em; }\n.untitled + p { text-indent: 0; }\n";
+
 const ATOM_CSS: &str = "figure { margin: 1.5em 0; break-inside: avoid; }\n\
     figure img { display: block; width: 100%; max-width: 100%; height: auto; margin: auto; }\n\
     figure.half img { max-width: 50%; }\n\
@@ -441,7 +446,7 @@ fn render_blocks(
             Some("figure") => {
                 let attrs = &block["attrs"];
                 let asset = &plan.assets[attrs["asset_id"].as_str().unwrap()];
-                out.push_str(&format!("<figure class=\"{}\"><img src=\"../{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n", attrs["width"].as_str().unwrap(), xml_escape(&asset.href), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap())));
+                out.push_str(&format!("<figure class=\"{}\"><img src=\"../{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n", attrs["width"].as_str().unwrap(), xml_escape(&asset.href), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap()).replace('\n', "<br/>")));
             }
             Some("scene_break") => out.push_str("<hr class=\"scene-break\"/>\n"),
             _ => unreachable!("validated publication block"),
@@ -505,7 +510,8 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
             if opens {
                 docs.push(Doc {
                     href: format!("{:04}.xhtml", docs.len() + 1),
-                    title: if scaffold_free { epub.book.name.to_string() } else { title.clone() },
+                    // A page needs a title even where the writer gave none.
+                    title: if scaffold_free || title.trim().is_empty() { epub.book.name.to_string() } else { title.clone() },
                     epub_type,
                     section_type: if run_index == 2 && is_references_title(title) {
                         BIBLIOGRAPHY_TYPE
@@ -522,6 +528,7 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     }
     let mut previous_run = None;
     let mut opening_pending = false;
+    let mut untitled = false;
     // The depth of a references page indented under another back page, while
     // its own section is open. One that opens a document needs no second one.
     let mut nested_references: Option<i64> = None;
@@ -586,7 +593,14 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         } else {
             heading_classes.splice(0..0, lead);
         }
-        if !scaffold_free {
+        if !scaffold_free && title.trim().is_empty() {
+            // The space a heading leaves, and the place links go to, without
+            // a heading that says nothing.
+            heading_classes.retain(|class| *class != "book-body-heading");
+            heading_classes.insert(0, UNTITLED_CLASS);
+            untitled = true;
+            doc.body.push_str(&format!("<div id=\"{fragment}\"{}></div>\n", class_attr(&heading_classes)));
+        } else if !scaffold_free {
             doc.body.push_str(&format!(
                 "<h{level} id=\"{fragment}\"{}>{}</h{level}>\n",
                 class_attr(&heading_classes),
@@ -671,7 +685,11 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     ));
     later.push(Entry::text(
         &format!("{OEBPS}/{CSS_HREF}"),
-        &if plan.has_new { format!("{}{}", stylesheet(epub.font, &epub.style), ATOM_CSS) } else { stylesheet(epub.font, &epub.style) },
+        &[
+            stylesheet(epub.font, &epub.style).as_str(),
+            if plan.has_new { ATOM_CSS } else { "" },
+            if untitled { UNTITLED_CSS } else { "" },
+        ].concat(),
     ));
 
     let mut emitted_assets = std::collections::HashSet::new();
@@ -1592,6 +1610,22 @@ mod tests {
         );
         assert!(doc.contains("<p>second</p>"), "{doc}");
         assert_eq!(doc.matches(OPENING_CLASS).count(), 1, "{doc}");
+    }
+
+    #[test]
+    fn an_untitled_page_has_a_title_and_no_empty_heading() {
+        let rows = chapters(&[("a", "", 0), ("b", " ", 1), ("c", "Named", 0)]);
+        let book = plain("The Book", &rows);
+        let out = render(&input(&book, &bodies(&[])));
+        let first = named(&out, &format!("{OEBPS}/{TEXT_DIR}/0001.xhtml"));
+        assert!(first.contains("<title>The Book</title>"), "{first}");
+        assert!(first.contains("<div id=\"h1\" class=\"untitled\"></div>"), "{first}");
+        assert!(first.contains("<div id=\"h2\" class=\"untitled\"></div>"), "{first}");
+        assert!(!first.contains("\"></h"), "{first}");
+        assert!(named(&out, &format!("{OEBPS}/{CSS_HREF}")).contains(UNTITLED_CSS));
+        let titled = chapters(&[("c", "Named", 0)]);
+        let out = render(&input(&plain("The Book", &titled), &bodies(&[])));
+        assert!(!named(&out, &format!("{OEBPS}/{CSS_HREF}")).contains("untitled"));
     }
 
     #[test]

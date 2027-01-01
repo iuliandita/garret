@@ -15,7 +15,7 @@ import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
     private val transferPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        TransferPlugin.pickerResult(it)
+        TransferPlugin.pickerResult(applicationContext, it)
     }
     private var writingView: WebView? = null
     private val appearance by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }

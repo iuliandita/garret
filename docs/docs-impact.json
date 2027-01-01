@@ -15,70 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "12f8546b50364c577bf641573ad2e42b15e2162730d00d267ba976dd0cedb6d2"
+      "note": "protect books from exports, swaps, interrupted moves and failed restores",
+      "source_sha256": "6591e3d770d1e93f39e88219b91711c810a9d4f5d445eb13b03dd43f3488151a"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "704f0631ae6ea14fdfdeb7ff46d9145f889c2313576fca0d6fae0884323739b9"
+      "note": "protect books from exports, swaps, interrupted moves and failed restores",
+      "source_sha256": "26fc03de8582a36af4fd230d5004c11a632fbbbf85207e167b26dcbc42add9c4"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
+      "note": "protect books from exports, swaps, interrupted moves and failed restores",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "cf74c5055e16f62a43c8c77738f5e4c2bc208857a65de1ba7a0742f06367d966"
+      "note": "protect books from exports, swaps, interrupted moves and failed restores",
+      "source_sha256": "7488e4d4a188a28bf8bf8328d45ea9cf09e4b9e1ff1f6ca2933b00497c62c894"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "syn is used only while compiling; the built application and its formats do not change.",
-      "note": "syn is used only while compiling; the built application and its formats do not change.",
-      "source_sha256": "57eb066da1fdcd500b8c3b14e8e39b7b6f49f45f0ed33ec3e36eacfcae7ad7e3"
+      "docs": {
+        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "protect books from exports, swaps, interrupted moves and failed restores",
+      "source_sha256": "b9b052ff89fc2b23a06e45158087cdd73bb4c0cd57e6f1f550922d3d0e2e68bc"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "c63c15845898c1e80a1b5282d479abb2644d487c2d0306dbd83168eb0345af67"
+      "note": "protect books from exports, swaps, interrupted moves and failed restores",
+      "source_sha256": "49f2542dff48181d874cc3f4ef1e25cb5b5e745b6551c049489e3241f7599435"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "fb8dffd27da2c236854f69650553e3211c05158f572557f83c89b7eb677590f3"
+        "docs/COMPATIBILITY.md": "5d696a5443bd98fb2f42ccc3fde666fdffd1018dbcbe0d58314009ac817b2108"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "timeline scales save on leaving, write-protected and missing books are named, newer settings are kept",
-      "source_sha256": "74ca2b576cdf1a9c50cf8f0ac04533411db9ef52d829497a9380d62e91589f02"
+      "note": "protect books from exports, swaps, interrupted moves and failed restores",
+      "source_sha256": "1d928a68d6b3ed2a84facc1f95f610f8af6074ef9fa34e1168f92fbc759b9657"
     }
   },
   "version": 1

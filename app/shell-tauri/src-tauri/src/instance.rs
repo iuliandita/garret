@@ -236,6 +236,59 @@ fn claim_in_with(
     }
 }
 
+/// What a launch found when it asked for the library itself.
+pub(crate) enum Hold {
+    /// Ours for as long as the file stays open.
+    Held(std::fs::File),
+    /// Another process has it and has been asked to come forward.
+    Forwarded,
+    /// Nobody can say, or its window cannot be reached; run unguarded.
+    Unavailable(String),
+}
+
+/// Two launches can look for the socket in different places: a shell without
+/// `XDG_RUNTIME_DIR` uses the system's temporary folder. The library is the one
+/// place both know, so a lock in it decides, and the file names the socket.
+pub(crate) fn hold(data_home: &Path, socket: Option<&Path>) -> Hold {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let dir = data_home.join(crate::APP_DIR);
+    let path = dir.join("window.lock");
+    let failed = |error: io::Error| Hold::Unavailable(format!("{}: {error}", path.display()));
+    let opened = crate::private_fs::create_dir_all(&dir).and_then(|()| {
+        crate::private_fs::file_options().read(true).write(true).create(true).truncate(false).open(&path)
+    });
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(error) => return failed(error),
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let name = socket.map(|socket| socket.as_os_str().as_bytes()).unwrap_or_default();
+            match file.set_len(0).and_then(|()| file.write_all(name)) {
+                Ok(()) => Hold::Held(file),
+                Err(error) => failed(error),
+            }
+        }
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let mut name = Vec::new();
+            if let Err(error) = file.take(SOCKET_PATH_MAX as u64 + 1).read_to_end(&mut name) {
+                return failed(error);
+            }
+            let asked = UnixStream::connect(PathBuf::from(std::ffi::OsString::from_vec(name))).and_then(|mut stream| {
+                if peer_uid(&stream)? != rustix::process::geteuid().as_raw() {
+                    return Err(io::Error::other("instance peer belongs to another user"));
+                }
+                stream.write_all(b"focus\n")
+            });
+            match asked {
+                Ok(()) => Hold::Forwarded,
+                Err(error) => Hold::Unavailable(format!("it is already open, but its window cannot be reached: {error}")),
+            }
+        }
+        Err(std::fs::TryLockError::Error(error)) => failed(error),
+    }
+}
+
 /// Accepts forever on its own thread; every connection is one request to come
 /// forward. A bounded read drains the short request without waiting for EOF;
 /// idle connections time out so the listener can accept the next launch.
@@ -359,6 +412,22 @@ mod tests {
         assert!(matches!(claim_in(run.path(), home), Claim::Forwarded));
         rx.recv_timeout(Duration::from_secs(5))
             .expect("the owner must be asked to come forward");
+    }
+
+    #[test]
+    fn a_launch_with_another_runtime_folder_finds_the_open_window() {
+        let (home, run, other) = (tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap());
+        let (Claim::Owned(listener, path), Claim::Owned(_second, second_path)) = (claim_in(run.path(), home.path()), claim_in(other.path(), home.path())) else {
+            panic!("each folder has a free socket");
+        };
+        let Hold::Held(held) = hold(home.path(), Some(&path)) else { panic!("the first launch holds the library") };
+        let (tx, rx) = mpsc::channel();
+        serve(listener, move || tx.send(()).unwrap());
+        assert!(matches!(hold(home.path(), Some(&second_path)), Hold::Forwarded));
+        rx.recv_timeout(Duration::from_secs(5)).expect("the owner must be asked to come forward");
+        drop(held);
+        let Hold::Held(_held) = hold(home.path(), None) else { panic!("a closed library is free again") };
+        assert!(matches!(hold(home.path(), Some(&path)), Hold::Unavailable(_)));
     }
 
     #[test]

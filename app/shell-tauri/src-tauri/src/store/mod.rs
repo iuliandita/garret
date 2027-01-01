@@ -414,6 +414,20 @@ pub(crate) fn now_ms() -> i64 {
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    /// Which file this is, as long as it is open. A path can come to name
+    /// another one.
+    file: Option<(u64, u64)>,
+}
+
+impl Store {
+    fn of(conn: Connection) -> Store {
+        let file = conn.path().and_then(|path| crate::private_fs::file_id(Path::new(path)));
+        Store { conn, file }
+    }
+
+    pub(crate) fn file(&self) -> Option<(u64, u64)> {
+        self.file
+    }
 }
 
 /// The collation the cast list sorts names with. Registered on EVERY connection
@@ -546,7 +560,7 @@ impl Store {
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
-        let store = Store { conn };
+        let store = Store::of(conn);
         store.migrate_to(ceiling)?;
         store.book_id()?;
         Ok(store)
@@ -659,7 +673,7 @@ impl Store {
     fn readonly_connection(conn: Connection) -> Result<Store> {
         conn.pragma_update(None, "busy_timeout", 5000)?;
         register_collations(&conn)?;
-        let store = Store { conn };
+        let store = Store::of(conn);
         // Not a migration, just a refusal: a project written by a newer build
         // must not be listed as though this build understood it.
         let version = store.user_version()?;
@@ -2749,7 +2763,7 @@ pub(crate) fn historical_test_store(path: &Path, version: i64) -> Store {
     }
     conn.pragma_update(None, "user_version", version).unwrap();
     conn.execute_batch("COMMIT").unwrap();
-    Store { conn }
+    Store::of(conn)
 }
 
 #[cfg(test)]
@@ -3575,9 +3589,7 @@ mod tests {
             .unwrap();
         }
         let seeded = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             store
                 .flush(&[FlushEntry {
@@ -3620,9 +3632,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3637,9 +3647,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3676,9 +3684,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3696,9 +3702,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3738,9 +3742,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3761,9 +3763,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3805,9 +3805,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3829,9 +3827,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3876,9 +3872,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3903,9 +3897,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3966,9 +3958,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, member, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -4014,9 +4004,7 @@ mod tests {
             (created.id, made.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -4077,7 +4065,7 @@ mod tests {
             // connection this crate opens carries: the cast list sorts with it.
             let conn = rusqlite::Connection::open(&path).unwrap();
             register_collations(&conn).unwrap();
-            let store = Store { conn };
+            let store = Store::of(conn);
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -4123,9 +4111,7 @@ mod tests {
             (created.id, made.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -4188,7 +4174,7 @@ mod tests {
         let (seeded, member, body) = {
             let conn = rusqlite::Connection::open(&path).unwrap();
             register_collations(&conn).unwrap();
-            let store = Store { conn };
+            let store = Store::of(conn);
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -4243,9 +4229,7 @@ mod tests {
             (created.id, made.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -4307,7 +4291,7 @@ mod tests {
                 "BEGIN; {SCHEMA_V1} PRAGMA user_version = 1; COMMIT;"
             ))
             .unwrap();
-            let store = Store { conn };
+            let store = Store::of(conn);
             store.item_create(None, "scene", "Only").unwrap();
         }
 
@@ -4492,7 +4476,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let conn = rusqlite::Connection::open(&path).unwrap();
                     conn.pragma_update(None, "busy_timeout", 5000).unwrap();
-                    let store = Store { conn };
+                    let store = Store::of(conn);
                     barrier.wait();
                     store.migrate()
                 })

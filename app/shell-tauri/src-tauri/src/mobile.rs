@@ -1241,7 +1241,9 @@ async fn pick_write(
         return Err(provider_error(code));
     }
     write_state(&app.state::<MobileHost>(), token, false)?;
-    transfer::write_verified(&stage)?;
+    // The copy is out and verified. A marker left behind goes with the stage,
+    // and removing that reports its own failure.
+    let _ = transfer::write_verified(&stage);
     phase(app, token, "preparing")?;
     Ok(())
 }

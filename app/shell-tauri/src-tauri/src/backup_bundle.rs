@@ -887,7 +887,13 @@ pub fn copy_assets_with_gaps(bundle: &Path, dest_db: &Path) -> Result<Vec<String
         let dest_research = research::dir_for(dest_db);
         if !real_directory(&dest_research) { return Err("restored research destination is not a directory".into()); }
         let sizes = research_expectations(&db_path(bundle))?;
+        let readable = real_directory(&bundle.join(RESEARCH_NAME));
+        if !readable { gaps.push("research directory missing or unsafe".into()); }
         for name in &inventory.research_expected {
+            if !readable {
+                gaps.push(format!("{name}: research original unavailable"));
+                continue;
+            }
             let Some(asset) = inventory.research_assets.iter().find(|asset| &asset.name == name) else {
                 gaps.push(format!("{name}: research original unavailable"));
                 continue;
@@ -1341,5 +1347,18 @@ mod tests {
         assert!(!pictures::dir_for(&restored).join("face.png").exists());
         assert_eq!(fs::read(research::path_for(&restored, &resource.sha256).unwrap()).unwrap(), b"original field notes");
         assert!(!gaps.iter().any(|gap| gap.contains(&resource.sha256)));
+
+        // Through a link the folder is somebody else's, whatever is in it.
+        #[cfg(unix)]
+        {
+            let outside = root.path().join("outside");
+            fs::rename(bundle.join(RESEARCH_NAME), &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, bundle.join(RESEARCH_NAME)).unwrap();
+            let original = research::path_for(&restored, &resource.sha256).unwrap();
+            fs::remove_file(&original).unwrap();
+            let gaps = copy_assets_with_gaps(&bundle, &restored).unwrap();
+            assert!(gaps.iter().any(|gap| gap == "research directory missing or unsafe"));
+            assert!(!original.exists());
+        }
     }
 }

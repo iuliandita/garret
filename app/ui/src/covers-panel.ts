@@ -136,10 +136,23 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     // first one a writer meets. A cross-column condition is not something CSS
     // can ask, so the panel answers it here and the stylesheet keys on it.
     sides.dataset.anyPicture = String(view.sides.some((s) => s.view.data_uri !== null));
+    const held = heldControl();
     sides.replaceChildren();
     for (const side of view.sides) {
-      sides.append(buildSide(side));
+      const block = buildSide(side);
+      sides.append(block);
+      if (held === null || held.side !== side.side) continue;
+      const same = [...block.querySelectorAll<HTMLElement>("[data-cover-fit-side], [data-cover-action]")].find((el) => el.dataset.coverAction === held.action);
+      // A cover that is gone has no Remove; its Choose is what is left.
+      (same ?? block.querySelector("button"))?.focus();
     }
+  }
+
+  /** The control with the focus, which a repaint replaces. */
+  function heldControl(): { side: string | undefined; action: string | undefined } | null {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || !sides.contains(el)) return null;
+    return { side: el.dataset.coverSide ?? el.dataset.coverFitSide, action: el.dataset.coverAction };
   }
 
   /** One side's whole block, rebuilt per state rather than shown and hidden.
@@ -152,6 +165,8 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     const block = document.createElement("div");
     block.className = "cover-side";
     block.dataset.coverSide = side.side;
+    block.setAttribute("role", "group");
+    block.setAttribute("aria-label", sideName(side.side));
 
     const legend = document.createElement("span");
     legend.className = "cover-legend";
@@ -299,6 +314,9 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
       deps.onDone(t(done, { side: sideName(side) }));
     } catch (error: unknown) {
       if (destroyed || mine !== generation) return;
+      // Back to what the book holds: a list still showing the refused choice
+      // would claim it was taken.
+      paint();
       deps.onNotice(t("covers.error.change", { error: messageOf(error) }));
     } finally {
       waiting -= 1;

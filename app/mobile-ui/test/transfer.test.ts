@@ -62,6 +62,34 @@ test("cancellation waits for a late native result before offering Close", async 
   press(mount, "Close"); await done;
   expect(calls.indexOf("mobile_transfer_finish")).toBeGreaterThan(calls.indexOf("mobile_transfer_cancel")); mount.remove();
 });
+test("a transfer that is still running leaves the focus on its button", async () => {
+  const mount = document.createElement("section"); document.body.append(mount);
+  let phase = "writing"; let asked = 0; let fail = false;
+  const done = showTransfer(mount, { locale: "en", theme: "dark", generation: 3, direction: "export", existing: { token: "job", phase },
+    invoke: async <T>(command: string) => {
+      if (command !== "mobile_transfer_status") return undefined as T;
+      asked += 1; if (fail) throw new Error("busy");
+      return { token: "job", phase } as T;
+    },
+  });
+  const turn = async () => { const before = asked; while (asked === before) await new Promise(resolve => setTimeout(resolve, 50)); await settled(); };
+  const cancel = () => Array.from(mount.querySelectorAll("button")).find(node => node.textContent === "Cancel")!;
+  const held = cancel(); held.focus();
+  await turn(); await turn();
+  expect([held.isConnected, document.activeElement === held]).toEqual([true, true]);
+  const status = () => mount.querySelector('[role="status"]')!.textContent;
+  const writing = status();
+  fail = true; await turn(); expect(status()).not.toBe(writing);
+  fail = false; await turn(); expect(status()).toBe(writing);
+  phase = "reading"; await turn();
+  expect(document.activeElement).toBe(cancel());
+  phase = "cancelled"; await turn();
+  press(mount, "Close"); await done; mount.remove();
+});
+test("German speaks to the writer formally, as the desktop does", () => {
+  const informal = /(?<!\p{L})(du|dich|dir|dein\p{L}*)(?!\p{L})/iu;
+  expect(Object.values(mobileMessages("de")).filter(text => informal.test(text))).toEqual([]);
+});
 test("export explicitly saves a new key first and passes only opaque operation data", async () => {
   const mount = document.createElement("section"); document.body.append(mount);
   const commands: string[] = [];

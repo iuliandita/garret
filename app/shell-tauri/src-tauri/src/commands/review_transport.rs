@@ -555,6 +555,7 @@ fn finish_copy(
     still_owned: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     still_owned()?;
+    super::export::refuse_book_file(dest)?;
     fs::rename(stage, dest).map_err(|e| e.to_string())
 }
 fn cleanup_failed<T>(stage: &Path, result: Result<T, String>) -> Result<T, String> {
@@ -977,6 +978,21 @@ mod tests {
                 "{changed}"
             );
         }
+    }
+    #[test]
+    fn review_transport_export_never_replaces_a_book() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["another.docx", "another.db"] {
+            let book = dir.path().join(name);
+            crate::store::Store::open(&book).unwrap().checkpoint().unwrap();
+            let before = fs::read(&book).unwrap();
+            let stage = stage_copy(&book, b"review").unwrap();
+            assert!(finish_copy(&stage, &book, || Ok(())).unwrap_err().contains("book's own file"));
+            assert_eq!(fs::read(&book).unwrap(), before);
+        }
+        let dest = dir.path().join("review.docx");
+        finish_copy(&stage_copy(&dest, b"review").unwrap(), &dest, || Ok(())).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"review");
     }
     #[test]
     fn review_transport_export_refuses_an_unreadable_vault() {

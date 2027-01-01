@@ -253,7 +253,35 @@ pub(crate) fn export_scope_into_with(
 /// on its own so the statistics export (whose bytes the page composed) lands
 /// with the same crash safety as a manuscript and not a second, weaker write.
 pub(crate) fn replace_file(dest: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    refuse_book_file(dest)?;
     stage(dest, bytes)?.persist(dest).map_err(|e| format!("{}: {}", dest.display(), e.error))?;
+    Ok(())
+}
+
+/// The writer may name any file to replace, except a manuscript: what an export
+/// put there would be all that is left of the book.
+pub(crate) fn refuse_book_file(dest: &Path) -> std::result::Result<(), String> {
+    use std::io::Read;
+    const SQLITE: &[u8] = b"SQLite format 3\0";
+    let log = dest.extension().and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "db-wal" | "db-shm" | "db-journal"));
+    let refused = || Err(format!("{}: this is a book's own file and cannot be replaced by an export; choose another name", dest.display()));
+    // Known by its name, and not opened: closing a file again gives up the
+    // locks this process holds on it, and it may be the book that is open.
+    let named = dest.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("db"));
+    if log || named && crate::projects::occupied(dest) {
+        return refused();
+    }
+    let mut head = Vec::new();
+    match fs::File::open(dest) {
+        Ok(file) => { file.take(SQLITE.len() as u64).read_to_end(&mut head).map_err(|e| format!("{}: {e}", dest.display()))?; }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        // Something is there and nobody can say what.
+        Err(e) => return Err(format!("{}: {e}", dest.display())),
+    }
+    if head == SQLITE {
+        return refused();
+    }
     Ok(())
 }
 
@@ -406,6 +434,10 @@ fn render_scope_with(
     // slice: this function opens the store READ-ONLY and cannot record one.
     let planning = if crate::identity::has_needles(vault, pin.as_ref()) {
         let mut texts = planning_texts(&store)?;
+        if let Some(story) = story_id {
+            // A note on another story is not about this file.
+            texts.retain(|text| text.item_id.as_deref().is_none_or(|id| id == story || items.iter().any(|(item, _, _)| item == id)));
+        }
         texts.extend(story_author_texts(&publication));
         texts.extend(metadata_texts(format, export_pin.as_ref()));
         texts
@@ -1131,6 +1163,7 @@ pub(crate) fn export_open_project(
     let (path, name) = {
         let guard = locked(state);
         let project = open_project(&guard)?;
+        crate::book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
         (project.path.clone(), project.name.clone())
     };
 
@@ -1173,6 +1206,7 @@ pub(crate) fn epub_preview(
     let (path, name) = {
         let guard = locked(&state);
         let project = open_project(&guard)?;
+        crate::book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
         (project.path.clone(), project.name.clone())
     };
     preview_of(
@@ -1230,6 +1264,7 @@ pub(crate) async fn pdf_preview(
     let (path, name) = {
         let guard = locked(&state);
         let project = open_project(&guard)?;
+        crate::book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
         (project.path.clone(), project.name.clone())
     };
     let vault = vault_for(&data_home.0)?;
@@ -2012,6 +2047,26 @@ mod tests {
             std::fs::read_to_string(&dest).unwrap(),
             "the writer's manuscript"
         );
+    }
+
+    #[test]
+    fn an_export_never_replaces_a_book_or_its_logs() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        crate::test_support::seeded_project(&db);
+        let other = dir.path().join("other.epub");
+        std::fs::copy(&db, &other).unwrap();
+        let log = dir.path().join("book.db-wal");
+        std::fs::write(&log, b"pending").unwrap();
+        for dest in [&db, &other, &log] {
+            let before = std::fs::read(dest).unwrap();
+            let error = export_into(&db, "N", dest, Dest::Replace, crate::export::Format::Epub).err().unwrap();
+            assert!(error.contains("book's own file"), "{error}");
+            assert_eq!(std::fs::read(dest).unwrap(), before);
+        }
+        let old = dir.path().join("old.epub");
+        std::fs::write(&old, b"short").unwrap();
+        export_into(&db, "N", &old, Dest::Replace, crate::export::Format::Epub).unwrap();
     }
 
     #[test]
@@ -3495,6 +3550,31 @@ mod project_presets_tests {
         assert!(whole.findings.iter().any(|f| f.surface == "story_author" && f.item_id.as_deref() == Some(story.id.as_str())), "{whole:?}");
         let (_, _, _, scoped, _, _) = render_scope_with(path, "Collected tales", format, &vault, crate::strings::Strings::english(), None, Some(&story.id)).unwrap();
         assert!(scoped.findings.iter().any(|f| f.surface == "story_author" && f.matched == "Bram Kell"), "{scoped:?}");
+    }
+
+    #[test]
+    fn a_note_on_another_story_does_not_block_this_ones_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = crate::projects::create_in_preset(dir.path(), "Collected tales", &crate::strings::Strings::english(), Some("collection")).unwrap();
+        let path = Path::new(&made.path);
+        let store = store::Store::open(path).unwrap();
+        let first = store.items().unwrap().into_iter().find(|item| item.item_type == "chapter").unwrap();
+        let scene = store.items().unwrap().into_iter().find(|item| item.parent_id.as_deref() == Some(&first.id)).unwrap();
+        let second = store.item_create(None, "chapter", "The Weir").unwrap();
+        let other = store.item_create(Some(&second.id), "scene", "Water").unwrap();
+        let pen = |id: &str, name: &str| crate::identity::Identity {
+            id: id.into(), public: crate::identity::Public { name: name.into(), ..Default::default() }, ..Default::default()
+        };
+        let vault = crate::identity::Vault { version: crate::identity::VAULT_VERSION, identities: vec![pen("ada", "Ada Vane"), pen("bram", "Bram Kell")] };
+        crate::identity::set_pin(&store, Some(&crate::identity::pin_of(&vault.identities[0], 1))).unwrap();
+        let render = |story: Option<&str>| render_scope_with(path, "Collected tales", crate::export::Format::Markdown, &vault, crate::strings::Strings::english(), None, story).map(|_| ());
+        for (item, blocked) in [(Some(other.id.as_str()), false), (Some(scene.id.as_str()), true), (Some(first.id.as_str()), true), (None, true)] {
+            let task = store.revision_task_create("Ask Bram Kell", item, None).unwrap();
+            assert_eq!(render(Some(&first.id)).is_err(), blocked, "{item:?}");
+            assert!(render(None).is_err());
+            store.revision_task_delete(task).unwrap();
+        }
+        render(Some(&first.id)).unwrap();
     }
 
     #[test]

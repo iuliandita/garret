@@ -512,6 +512,20 @@ describe("the book design panel", () => {
     ]);
   });
 
+  test("a write that fails after the panel is closed is still said", async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const rig = mount({ write: () => new Promise((_, reject) => { refuse = reject; }) });
+    await rig.panel.open();
+    const field = rig.field("inner");
+    field.value = "30";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    rig.panel.close();
+    refuse(new Error("the disk is full"));
+    await settle();
+    expect(rig.notices()).toEqual([(EN["design.error.save"] ?? "").replace("{error}", "the disk is full")]);
+  });
+
   test("a host that cannot answer is said, not painted as a book with no design", async () => {
     // The recorded `renderImports([])` defect: a catch that renders the designed
     // empty state reports a failure as an answer.

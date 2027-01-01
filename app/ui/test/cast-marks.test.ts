@@ -88,6 +88,24 @@ describe("castNamesFor", () => {
     ]);
   });
 
+  test("a name spelled two ways is still shared, and still somebody's alias", () => {
+    const shared = castNamesFor([
+      { id: "b", name: "Ada O\u2019Neil", aliases: [] },
+      { id: "a", name: "Sam O'Neil", aliases: [] },
+      { id: "c", name: "Zoe\u0301 Vale", aliases: [] },
+      { id: "d", name: "Zo\u00e9 Kell", aliases: [] },
+    ]);
+    expect(matchesInText("O\u2019Neil and O'Neil met Zo\u00e9.", shared)).toEqual([]);
+    for (const [surname, alias, mark] of [["a", "z", "'"], ["z", "a", "\u2019"]] as const) {
+      const names = castNamesFor([
+        { id: surname, name: `Sam O${mark}Neil`, aliases: [] },
+        { id: alias, name: "Tessa Vale", aliases: [mark === "'" ? "O\u2019Neil" : "O'Neil"] },
+      ]);
+      expect(names.filter((name) => name.memberId === surname).map((name) => name.text)).toEqual([`Sam O${mark}Neil`, "Sam"]);
+      expect(matchesInText("O'Neil arrived.", names)).toEqual([{ from: 0, to: 6, memberId: alias }]);
+    }
+  });
+
   test("splits trimmed Unicode whitespace names, keeps hyphenated and non-Latin parts, and skips middle names", () => {
     const names = castNamesFor([
       { id: "maria", name: "  Мария\u2003Иванова-Петрова  ", aliases: [] },
@@ -116,6 +134,7 @@ describe("matchesInText: the pure matcher", () => {
     const names: CastNamePair[] = [{ text: "Kell", memberId: "m1" }];
     // MUTATION TARGET 1. "Kellner" contains "Kell" but is not it.
     expect(matchesInText("Kellner arrived", names)).toEqual([]);
+    expect(matchesInText("McKell arrived", names)).toEqual([]);
     expect(matchesInText("Kell arrived", names)).toEqual([
       { from: 0, to: 4, memberId: "m1" },
     ]);
@@ -347,4 +366,22 @@ describe("one name, spelled two ways", () => {
   test("a second character does not make a short name long enough", () => {
     expect(found("Ne\u0301 ran", "Ne\u0301")).toEqual([]);
   });
+});
+
+test("looking for thousands of names costs little more than looking for a few", () => {
+  const cast = (count: number) => Array.from({ length: count }, (_, i) => ({ text: `Thomas ${i} Smith`, memberId: `m${i}` }));
+  const text = "The tide turned and Thomas 7 Smith told them that the town was there. ".repeat(3000);
+  const time = (count: number): number => {
+    const names = cast(count);
+    const runs = [0, 1, 2].map(() => {
+      const from = performance.now();
+      expect(matchesInText(text, names)).toHaveLength(3000);
+      return performance.now() - from;
+    });
+    return Math.min(...runs);
+  };
+  time(10);
+  // Building the lookup grows with the cast, so the bound is loose; trying
+  // every name at every T took a hundred times as long.
+  expect(time(5000)).toBeLessThan(time(10) * 10 + 60);
 });

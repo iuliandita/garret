@@ -46,6 +46,7 @@ interface Rig {
   clears: string[];
   fits: Array<{ side: string; fit: string }>;
   full: CoverPicture | "fail";
+  failFit: boolean;
   fulls: string[];
   shown: Array<{ dataUri: string; label: string }>;
   notices: string[];
@@ -77,6 +78,7 @@ function rig(answer: CoversView = view()): Rig {
     dones: [],
     dismissals: 0,
     failRead: false,
+    failFit: false,
     hold: null,
     holdPick: null,
   };
@@ -101,6 +103,7 @@ function rig(answer: CoversView = view()): Rig {
     },
     setFit: async (side, fit) => {
       r.fits.push({ side, fit });
+      if (r.failFit) throw new Error("the disk is full");
       r.answer = view({ fit: side === "front" ? fit as "fill" | "contain" : "contain" }, { fit: side === "back" ? fit as "fill" | "contain" : "contain" });
       return r.answer;
     },
@@ -160,6 +163,39 @@ describe("the covers panel", () => {
     const line = document.getElementById("covers-page")?.textContent ?? "";
     expect(line).toContain("152.4");
     expect(line).toContain("228.6");
+  });
+
+  test("each side is a named group", async () => {
+    const r = rig();
+    await r.panel.open();
+    const groups = [...r.container.querySelectorAll("[role='group']")].map((el) => el.getAttribute("aria-label"));
+    expect(groups).toEqual([EN["covers.side.front"], EN["covers.side.back"]]);
+  });
+
+  test("a refused fit goes back to the stored one, and the focus stays where it was", async () => {
+    const r = rig(view({ view: { state: "present", data_uri: THUMB }, check: ok() }));
+    await r.panel.open();
+    const fit = () => r.container.querySelector<HTMLSelectElement>("[data-cover-fit-side='front']")!;
+    const choose = async (value: string) => {
+      fit().focus();
+      fit().value = value;
+      fit().dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    r.failFit = true;
+    await choose("fill");
+    expect([fit().value, r.notices.length, document.activeElement === fit()]).toEqual(["contain", 1, true]);
+    r.failFit = false;
+    await choose("fill");
+    expect([fit().value, document.activeElement === fit()]).toEqual(["fill", true]);
+
+    r.answer = view({ view: { state: "present", data_uri: THUMB }, check: ok() });
+    await r.panel.open();
+    const remove = r.container.querySelector<HTMLButtonElement>("[data-cover-action='clear']")!;
+    remove.focus();
+    remove.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((document.activeElement as HTMLElement).dataset).toMatchObject({ coverAction: "pick", coverSide: "front" });
   });
 
   test("the PDF fit choice belongs to each side and lands before repaint", async () => {
