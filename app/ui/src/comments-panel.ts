@@ -105,6 +105,8 @@ export interface CommentsDeps {
    *  against an unflushed keystroke would be anchored to positions the store has
    *  not seen. */
   drain(): Promise<void>;
+  /** Whether saving has failed, so that `drain` left typing unsaved. */
+  failed(): boolean;
   activeDocId(): string;
   list(itemId: string): Promise<CommentRow[]>;
   create(
@@ -250,7 +252,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
    *  refresh, and a field inside a row would be destroyed mid-edit with whatever
    *  was typed in it - the recorded reason rename is a bar field and not an
    *  inline one. */
-  let editing: number | null = null;
+  let editing: { id: number; itemId: string; body: string; createdAt: number } | null = null;
   /** The range a new note will land on, captured when compose opened. Captured
    *  rather than read at press time because focus moves into the textarea and
    *  the writer may click a row in between; the quote above the field is the
@@ -289,7 +291,21 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     return { from: row.anchor_from, to: row.anchor_to };
   }
 
+  /** Repaint without losing the keyboard: the same control of the same note,
+   *  the note that took its place, or the panel. */
   function renderRows(): void {
+    const focused = document.activeElement;
+    const control = focused instanceof HTMLElement && list.contains(focused) ? focused : null;
+    const index = control === null ? -1 : [...list.children].indexOf(control.closest(".comment-row")!);
+    paintRows();
+    if (control === null) return;
+    const rowOf = [...list.querySelectorAll<HTMLElement>(".comment-row")];
+    const row = rowOf.find((el) => el.dataset.commentId === control.dataset.commentId) ?? rowOf[Math.min(index, rowOf.length - 1)];
+    const buttons = [...(row?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    (buttons.find((button) => button.className === control.className) ?? buttons[0] ?? panel).focus();
+  }
+
+  function paintRows(): void {
     const at = now();
     const shown = rows.filter((row) => resolvedVisible || !row.resolved);
     if (shown.length === 0) {
@@ -328,10 +344,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       // quotation and not as a link into prose that no longer holds it.
       quote.textContent = passage === "" ? t("comments.quote.empty") : passage;
       quote.disabled = orphaned;
-      // aria-hidden: the row's own name already carries the passage, and a
-      // screen reader reading the button would say it twice.
-      quote.setAttribute("aria-hidden", "true");
-      quote.tabIndex = -1;
+      quote.setAttribute("aria-label", t("comments.row.quote.label", { passage: quote.textContent }));
 
       const body = document.createElement("div");
       body.className = "comment-body";
@@ -381,11 +394,9 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
 
   function paintCompose(): void {
     if (editing !== null) {
-      const row = rows.find((r) => r.id === editing);
-      composeQuote.textContent =
-        row === undefined
-          ? ""
-          : t("comments.compose.editing", { when: formatWhen(row.created_at, now()) });
+      composeQuote.textContent = editing.itemId === deps.activeDocId()
+        ? t("comments.compose.editing", { when: formatWhen(editing.createdAt, now()) })
+        : t("comments.compose.other-scene");
       composeAdd.textContent = t("comments.compose.save");
       composeCancel.hidden = false;
       return;
@@ -413,12 +424,13 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     try {
       listed = await deps.list(itemId);
     } catch (err) {
-      if (destroyed || mine !== generation) return;
+      if (destroyed || mine !== generation || itemId !== deps.activeDocId()) return;
       status.textContent = "";
       deps.onNotice(t("comments.error.read", { error: String(err) }));
       return;
     }
-    if (destroyed || mine !== generation) return;
+    // Another scene may be open before this panel has heard of it.
+    if (destroyed || mine !== generation || itemId !== deps.activeDocId()) return;
     rows = listed;
     // The editor's marks come from the same read as the panel's rows, so the
     // two cannot describe different sets of notes.
@@ -451,15 +463,25 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       return;
     }
     if (editing !== null) {
-      const id = editing;
+      const edited = editing;
+      // The list beside it shows other notes now, and nothing on screen says
+      // which one this would replace.
+      if (edited.itemId !== deps.activeDocId()) {
+        deps.onNotice(t("comments.compose.other-scene"));
+        return;
+      }
       try {
-        await deps.setBody(id, body);
+        await deps.setBody(edited.id, body);
         if (destroyed) return;
         // ONLY WHAT WAS SAVED. The writer may be on the next note by now, or
         // further into this one.
-        if (editing === id && composeField.value === typed) {
-          editing = null;
-          composeField.value = "";
+        if (editing === edited) {
+          if (composeField.value === typed) {
+            editing = null;
+            composeField.value = "";
+          } else {
+            editing = { ...edited, body };
+          }
         }
         await refresh();
         deps.onDone(t("comments.done.rewritten"));
@@ -489,6 +511,10 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     // documents.
     await deps.drain();
     if (destroyed) return;
+    if (deps.failed()) {
+      deps.onNotice(t("comments.error.unsaved"));
+      return;
+    }
     // This note was sent, also when the writer has started another one since.
     const sent = targetRange(target);
     if (sent === null) {
@@ -534,7 +560,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
   function beginEdit(id: number): void {
     const row = rows.find((r) => r.id === id);
     if (row === undefined) return;
-    editing = id;
+    editing = { id, itemId: row.item_id, body: row.body, createdAt: row.created_at };
     composeField.value = row.body;
     paintCompose();
     composeField.focus();
@@ -639,13 +665,19 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       }
     },
     documentChanged(): void {
-      if (!destroyed && !panel.hidden) void refresh();
+      if (destroyed) return;
+      // Also while closed: a list still on its way is for the scene left.
+      generation += 1;
+      rows = [];
+      renderRows();
+      if (editing !== null && editing.itemId !== deps.activeDocId() && composeField.value === editing.body) cancelEdit();
+      if (!panel.hidden) void refresh();
     },
     isOpen(): boolean {
       return !panel.hidden;
     },
     hasUnsaved: () => composeField.value.trim() !== "" &&
-      (editing === null || rows.find((row) => row.id === editing)?.body !== composeField.value),
+      editing?.body !== composeField.value,
     destroy(): void {
       destroyed = true;
       setTarget(null);

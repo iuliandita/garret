@@ -701,6 +701,9 @@ export const EN = {
   "comments.orphan": "The passage this was on was deleted.",
   "comments.capped": "This scene has more comments than can be followed while you type, so their positions have stopped moving with your edits. Resolve some, or reopen the scene to see them where they last were.",
   "comments.no-selection": "Select the passage you want to comment on first, then add the note.",
+  "comments.compose.other-scene": "This comment belongs to another scene. Open that scene again to save your changes, or press Cancel to drop them.",
+  "comments.error.unsaved": "The comment was not added, because this scene could not be saved. Your text stays here.",
+  "comments.row.quote.label": "go to this passage: {passage}",
   "comments.target-gone": "The words this comment is about are no longer in the open scene. Select a passage and choose Add comment again; your text stays here.",
   "comments.empty-body": "Write the note first, then add it.",
   "comments.status.none": "No comments on this scene yet.",
@@ -2662,6 +2665,8 @@ export const EN = {
   "banner.details": "Details",
   "project.error.persist": "Not saved: {message} Automatic saving has stopped. Your latest changes are only in this window.",
   "project.error.format-refused": "Scene {scene} uses a document format this version cannot save. Automatic saving has stopped. Keep this book open and copy your text before restarting.",
+  "project.all-in-trash": "Every scene of this book is in the trash. The one shown here is too; restore it from the outline, or create a new scene.",
+  "open.in-trash": "{title} is no longer in the book, so it was not opened. If you deleted it, it is in the trash in the outline.",
   "project.error.open-document": "Could not open that document: {error}",
   // A body written by a NEWER build of the application: it carries a mark or a
   // node this schema has no type for. Named rather than described in

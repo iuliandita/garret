@@ -696,6 +696,9 @@ export const DE = {
   "comments.orphan": "Die Stelle, an der dies hing, wurde gelöscht.",
   "comments.capped": "Diese Szene hat mehr Notizen, als sich beim Tippen mitführen lassen, ihre Positionen wandern deshalb nicht mehr mit Ihren Änderungen. Erledigen Sie einige, oder öffnen Sie die Szene erneut, um sie dort zu sehen, wo sie zuletzt standen.",
   "comments.no-selection": "Markieren Sie zuerst die Stelle, die Sie kommentieren wollen, und legen Sie dann die Notiz an.",
+  "comments.compose.other-scene": "Diese Notiz gehört zu einer anderen Szene. Öffnen Sie diese Szene wieder, um Ihre Änderungen zu sichern, oder verwerfen Sie sie mit Abbrechen.",
+  "comments.error.unsaved": "Die Notiz wurde nicht angelegt, weil diese Szene nicht gesichert werden konnte. Ihr Text bleibt hier stehen.",
+  "comments.row.quote.label": "zu dieser Stelle gehen: {passage}",
   "comments.target-gone": "Die Stelle, zu der diese Notiz gehört, ist in der geöffneten Szene nicht mehr vorhanden. Markieren Sie eine Stelle und legen Sie die Notiz erneut an; Ihr Text bleibt hier stehen.",
   "comments.empty-body": "Schreiben Sie zuerst die Notiz, und fügen Sie sie dann hinzu.",
   "comments.status.none": "Noch keine Notizen zu dieser Szene.",
@@ -2252,6 +2255,8 @@ export const DE = {
   "banner.details": "Details",
   "project.error.persist": "Nicht gesichert: {message} Das automatische Speichern wurde angehalten. Ihre letzten Änderungen gibt es nur in diesem Fenster.",
   "project.error.format-refused": "Szene {scene} verwendet ein Dokumentformat, das diese Version nicht speichern kann. Das automatische Speichern wurde angehalten. Lassen Sie dieses Buch geöffnet und kopieren Sie Ihren Text vor einem Neustart.",
+  "project.all-in-trash": "Alle Szenen dieses Buchs liegen im Papierkorb, auch die hier gezeigte. Stellen Sie sie in der Gliederung wieder her oder legen Sie eine neue Szene an.",
+  "open.in-trash": "{title} gehört nicht mehr zum Buch und wurde deshalb nicht geöffnet. Falls Sie es gelöscht haben, liegt es in der Gliederung im Papierkorb.",
   "project.error.open-document": "Dieses Dokument konnte nicht geöffnet werden: {error}",
   "project.error.unreadable-body":
     "{item} wurde von einem anderen Build der Anwendung geschrieben und konnte nicht geöffnet werden. Ihre Arbeit steckt weiterhin in der Datei.",

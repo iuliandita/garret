@@ -111,6 +111,39 @@ const status = (): HTMLElement => el("synopsis-status");
 const panelEl = (): HTMLElement => el("synopsis-panel");
 const mode = (): string | undefined => panelEl().dataset.mode;
 
+describe("typing that was not saved", () => {
+  test("is kept when the panel closes or moves to another row, until Save or Cancel", async () => {
+    const r = rig(); r.stored.set("i1", "stored");
+    await r.panel.open("i1", "One"); edit().click(); field().value = "draft one";
+    r.panel.close();
+    expect(r.panel.unsavedItem()).toBe("i1");
+    await r.panel.open("i2", "Two"); field().value = "draft two";
+    await r.panel.open("i1", "One");
+    expect([mode(), field().value]).toEqual(["edit", "draft one"]);
+    cancel().click();
+    expect([mode(), text().textContent, r.panel.unsavedItem()]).toEqual(["read", "stored", "i2"]);
+    await r.panel.open("i2", "Two"); save().click(); await Promise.resolve(); await Promise.resolve();
+    r.panel.close();
+    expect(r.panel.unsavedItem()).toBeNull();
+    expect(r.writes).toEqual([{ itemId: "i2", body: "draft two" }]);
+  });
+
+  test("Cancel on a row with nothing stored gives the draft up", async () => {
+    const r = rig();
+    await r.panel.open("i1", "One"); field().value = "draft"; cancel().click();
+    expect(r.panel.unsavedItem()).toBeNull();
+  });
+
+  for (const failed of [false, true]) {
+    test(`a save that ${failed ? "fails" : "lands"} after the panel closed ${failed ? "keeps" : "ends"} the draft`, async () => {
+      const r = rig(); holdWrite(r); r.fail.write = failed;
+      await r.panel.open("i1", "One"); field().value = "draft"; save().click(); r.panel.close();
+      r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+      expect(r.panel.unsavedItem()).toBe(failed ? "i1" : null);
+    });
+  }
+});
+
 describe("opening", () => {
   test("a row with a synopsis opens in READ, painted as a paragraph", async () => {
     const r = rig();

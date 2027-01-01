@@ -16,7 +16,7 @@ import { countWords } from "./words";
 import { locateFirstMatch } from "./find-locate";
 import { nextMatchAfter, planReplacements, planSelected } from "./replace";
 import { focusPlugin, typewriterScrollTop } from "./writing-modes";
-import { type CommentAnchor, commentsKey, commentsPlugin } from "./comments";
+import { type CommentAnchor, commentsKey, commentsPlugin, type UnreadEdits } from "./comments";
 import { type CastNamePair, CAST_MARK_CLASS, castMarksKey, castMarksPlugin } from "./cast-marks";
 import { isOneWord, wordAround, type WordRange } from "./word-at";
 import { numericSpellingPlugin, spellRedrawKey, spellRedrawPlugin } from "./spell-redraw";
@@ -488,6 +488,12 @@ export interface Editor {
   /** Whether mapping was refused for this document. The flush must then send
    *  nothing rather than the positions it stopped maintaining. */
   commentsCapped(): boolean;
+  /** The edits made since this document opened while its notes are still
+   *  unread, or null once `setCommentAnchors` has been called. */
+  commentsUnread(): UnreadEdits | null;
+  /** Count edits from the last time this document was open as made before the
+   *  ones since. No effect once the notes are read. */
+  resumeUnreadComments(earlier: UnreadEdits): void;
   /** The plain text of a range, for quoting a passage a note is on. Empty for a
    *  range outside the document, which is what an orphan's collapsed pair is. */
   textIn(from: number, to: number): string;
@@ -988,6 +994,8 @@ export function createEditor(
       };
     },
     commentsCapped: () => commentsKey.getState(view.state)?.capped ?? false,
+    commentsUnread: () => commentsKey.getState(view.state)?.unread ?? null,
+    resumeUnreadComments(earlier) { view.dispatch(view.state.tr.setMeta(commentsKey, { earlier })); },
     setCastNames(names: readonly CastNamePair[]): void {
       view.dispatch(view.state.tr.setMeta(castMarksKey, { names }));
     },

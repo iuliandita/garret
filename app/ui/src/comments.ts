@@ -195,20 +195,30 @@ export interface CommentPluginState {
 
 /** Newest first, so recording an edit costs the same however many came before
  *  it: a read that never answers must not slow typing down. */
-interface UnreadEdits {
+export interface UnreadEdits {
   readonly mapping: Mapping | null;
   readonly earlier: UnreadEdits | null;
 }
 
-function unreadMapping(edits: UnreadEdits): Mapping {
+/** Oldest first. */
+function unreadSteps(edits: UnreadEdits): Mapping[] {
   const steps: Mapping[] = [];
   for (let at: UnreadEdits | null = edits; at !== null; at = at.earlier) {
     if (at.mapping !== null) steps.push(at.mapping);
   }
+  return steps.reverse();
+}
+
+function unreadMapping(edits: UnreadEdits): Mapping {
   const all = new Mapping();
-  for (const mapping of steps.reverse()) all.appendMapping(mapping);
+  for (const mapping of unreadSteps(edits)) all.appendMapping(mapping);
   return all;
 }
+
+/** Edits made to a scene while its notes could not be read, carried over to the
+ *  next time it is open. They were saved without the notes' new places, so the
+ *  store's positions are from before them. */
+export interface EarlierEdits { readonly earlier: UnreadEdits }
 
 /** Fit a list read from the store to the document as it now is.
  *
@@ -274,7 +284,13 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
         unread: { mapping: null, earlier: null },
       }),
       apply(tr, value, _old, next) {
-        const replacement = tr.getMeta(commentsKey) as readonly CommentAnchor[] | undefined;
+        const replacement = tr.getMeta(commentsKey) as readonly CommentAnchor[] | EarlierEdits | undefined;
+        if (replacement !== undefined && "earlier" in replacement) {
+          if (value.unread === null) return value;
+          let unread = replacement.earlier;
+          for (const mapping of unreadSteps(value.unread)) unread = { mapping, earlier: unread };
+          return { ...value, unread };
+        }
         if (replacement !== undefined) {
           // A fresh list from the store, so the cap starts clean.
           const placed = placeListed(replacement, value);

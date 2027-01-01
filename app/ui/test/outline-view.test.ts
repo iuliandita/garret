@@ -391,6 +391,24 @@ describe("outline view: the pure rules", () => {
     expect(outlineRowKey(k("x"), 0, 3, true)).toBeNull();
   });
 
+  test("a drop never crosses or moves front and back matter", () => {
+    const book = [item("f", "front"), item("x", "chapter"), item("y", "chapter"), item("b", "back"), item("z", "chapter")];
+    expect(planDrop(book, "y", "f", "before")).toEqual({ kind: "refused" });
+    expect(planDrop(book, "x", "b", "after")).toEqual({ kind: "refused" });
+    expect(planDrop(book, "f", "y", "after")).toEqual({ kind: "refused" });
+    expect(planDrop(book, "y", "x", "before")).toMatchObject({ kind: "reorder", steps: ["up"] });
+  });
+
+  test("a saved synopsis is read again", async () => {
+    const editor = document.createElement("main"); document.body.append(editor);
+    let body = "old";
+    const view = createOutlineView({ ...noDeps(), editor, items: [item("s0")], readSynopses: async () => [{ item_id: "s0", body }] });
+    view.show("table"); await tick();
+    body = "new"; view.synopsisChanged("s0"); await tick();
+    expect(view.element.querySelector("[data-synopsis-id]")?.textContent).toBe("new");
+    view.destroy(); editor.remove();
+  });
+
   test("a drop is a run of up or down steps among siblings, snapped to a sibling's block, refused across parents", () => {
     expect(planDrop(tree, "a", "c", "after")).toEqual({ kind: "reorder", steps: ["down", "down"], line: { id: "c", edge: "after" } });
     expect(planDrop(tree, "d", "b", "before")).toEqual({ kind: "reorder", steps: ["up", "up"], line: { id: "b", edge: "before" } });

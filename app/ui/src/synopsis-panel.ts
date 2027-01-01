@@ -62,9 +62,11 @@ export interface SynopsisPanel {
    *  for the same reason: this unit holds no walk, and the caller that knows
    *  which row it is about is the one that knows what it is called. */
   open(itemId: string, title: string): Promise<void>;
-  /** Put it away without saving. */
+  /** Put it away without saving. Typing is kept for the next open. */
   close(): void;
   isOpen(): boolean;
+  /** A row with typing the store has not taken, or null. */
+  unsavedItem(): string | null;
   destroy(): void;
 }
 
@@ -180,6 +182,9 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
    *  return to at all; it is never the field's own live, unsaved text. */
   let stored: string | null = null;
   let destroyed = false;
+  /** Typing put away unsaved, by row. Only Save and Cancel end one: another
+   *  panel opening in this one's place is not the writer giving it up. */
+  const drafts = new Map<string, string>();
   /** An answer that resolves after a newer open, or after the panel closed,
    *  must not repaint or report: the writer would be told about a row they are
    *  no longer looking at. */
@@ -256,7 +261,18 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     field.scrollTop = 0;
   }
 
+  function unsaved(): boolean {
+    return editing !== null && panel.dataset.mode === "edit" && !field.readOnly && !field.disabled &&
+      field.value.trim() !== (stored ?? "").trim();
+  }
+
+  /** Before the field is handed to another row, or put away. */
+  function stash(): void {
+    if (editing !== null && unsaved()) drafts.set(editing.id, field.value);
+  }
+
   function close(): void {
+    stash();
     // BUMPED HERE TOO, the appearances map's own rule (`appearances-map.ts`'s
     // `close`): a write started before this close resolves after it and must
     // not repaint a panel the writer already dismissed. Escape and Cancel on
@@ -287,7 +303,13 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     void deps
       .write(row.id, body)
       .then(() => {
-        if (destroyed || mine !== generation) return;
+        if (drafts.get(row.id) === body) drafts.delete(row.id);
+        if (destroyed) return;
+        if (mine !== generation) {
+          // Closed and opened again on the same row: what it shows is saved now.
+          if (editing?.id === row.id && !field.readOnly) stored = trimmed === "" ? null : trimmed;
+          return;
+        }
         // Typing that arrived while the save was on its way is newer than it,
         // so the field and its mode are left alone.
         if (field.value !== body) {
@@ -362,6 +384,7 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     const row = editing;
     if (row === null) return;
     if (stored === null) {
+      field.value = "";
       close();
       deps.onDismiss();
       return;
@@ -402,6 +425,7 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
 
   return {
     async open(itemId: string, title: string): Promise<void> {
+      stash();
       editing = { id: itemId, title };
       stored = null;
       generation += 1;
@@ -444,6 +468,15 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
       // Read on every open, never held: the panel outlives any number of opens
       // and a prefill from a held value would show whatever was edited first
       // for the rest of the session.
+      const draft = drafts.get(itemId);
+      if (draft !== undefined) {
+        drafts.delete(itemId);
+        stored = held;
+        paintRead(held ?? "");
+        fillField(draft);
+        autosize();
+        return;
+      }
       if (held === null) {
         // AN EMPTY SYNOPSIS OPENS IN EDIT DIRECTLY (decision 1) -- there is
         // nothing to read, so Read would be an empty paragraph and an Edit
@@ -463,6 +496,7 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     isOpen(): boolean {
       return !panel.hidden;
     },
+    unsavedItem: () => editing !== null && unsaved() ? editing.id : drafts.keys().next().value ?? null,
     destroy(): void {
       if (destroyed) return;
       destroyed = true;

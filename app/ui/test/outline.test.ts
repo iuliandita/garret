@@ -2062,6 +2062,67 @@ describe("createOutline: undo", () => {
     item("p2", null, 0, 1, "p2", "part"),
   ];
 
+  describe("a change that landed while the re-read after it failed", () => {
+    for (const [what, act] of [
+      ["create", (r: Rig) => r.outline.create("scene")],
+      ["rename", (r: Rig) => r.outline.rename("s1", "New")],
+      ["state", (r: Rig) => r.outline.setState("s1", "draft")],
+      ["move", (r: Rig) => r.outline.move("s1", "down")],
+      ["matter", (r: Rig) => r.outline.createMatter("dedication")],
+    ] as const) {
+      test(`${what}: undo takes it back and not the change before it`, async () => {
+        const reject: string[] = [];
+        const book = [...walk(), item("f", null, 0, 1, "f", "front")];
+        const r = await seeded({ walks: [book], selected: "s2", rejectOn: reject, initialItems: book });
+        expect(await r.outline.rename("p2", "Before")).toBe("applied");
+        const before = r.outline.undoLabel();
+        reject.push("project_items");
+        expect(await act(r)).toBe("failed");
+        reject.length = 0;
+        expect(r.outline.undoLabel()).not.toBe(before);
+      });
+    }
+
+    test("an undo that landed can be redone", async () => {
+      const reject: string[] = [];
+      const r = await seeded({ walks: [walk(), afterMove(), walk(), afterMove()], rejectOn: reject });
+      await r.outline.move("s1", "down");
+      reject.push("project_items");
+      expect(await r.outline.undo()).toBe("failed");
+      reject.length = 0;
+      expect(r.outline.canUndo()).toBe(false);
+      expect(await r.outline.redo()).toBe("applied");
+      expect(movesOf(r)).toHaveLength(3);
+      expect(r.outline.canUndo()).toBe(true);
+    });
+
+    test("a part whose first chapter was moved in comes apart again in two undos", async () => {
+      const reject: string[] = [];
+      const bin = item("bin", null, 0, 1, "Bin", "trash");
+      const loose = (): ProjectItem[] => [bin, item("c1", null, 0, 1, "c1", "chapter"), item("c2", null, 0, 1, "c2", "chapter")];
+      const withPart = (): ProjectItem[] => [item("made-1", null, 0, 1, "Part 1", "part"), ...loose()];
+      const moved = (): ProjectItem[] => [item("made-1", null, 0, 1, "Part 1", "part"),
+        item("c1", "made-1", 1, 2, "c1", "chapter"), item("c2", "made-1", 1, 2, "c2", "chapter"), bin];
+      const r = await seeded({ walks: [loose(), withPart(), moved(), moved(), moved()], selected: null, rejectOn: reject });
+      expect(await r.outline.create("part")).toBe("applied");
+      const sent = movesOf(r).length;
+      reject.push("project_items");
+      expect(await r.outline.undo()).toBe("failed");
+      reject.length = 0;
+      expect(movesOf(r)).toHaveLength(sent + 1);
+      expect(r.outline.canUndo()).toBe(true);
+      expect(r.outline.canRedo()).toBe(true);
+      expect(await r.outline.undo()).toBe("applied");
+      expect(r.outline.canUndo()).toBe(false);
+      // The binned part comes back before the chapters go into it.
+      const again = movesOf(r).length;
+      await r.outline.redo();
+      expect(movesOf(r)[again]?.args?.["id"]).toBe("made-1");
+      await r.outline.redo();
+      expect(movesOf(r).at(-1)?.args?.["id"]).toBe("c1");
+    });
+  });
+
   describe("move", () => {
     test("undoLabel names the row, and undo replays the inverse against the LIVE walk", async () => {
       const r = await seeded({ walks: [walk(), afterMove(), walk()] });

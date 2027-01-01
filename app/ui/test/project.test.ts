@@ -694,6 +694,155 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); }
   });
 
+  const binned = (...ids: string[]): ProjectItem[] => [
+    ...walk().filter((row) => !ids.includes(row.id)),
+    { id: "bin", parent_id: null, type: "trash", title: "Bin", position: "0009", rev: 1, state: null, depth: 0 },
+    ...walk().filter((row) => ids.includes(row.id)).map((row) => ({ ...row, parent_id: "bin", depth: 1 })),
+  ];
+  const selected = (mounted: MountedProject): string | undefined => mounted.navigator.rows()[mounted.navigator.activeIndex()]?.id;
+  const notice = (): string => [...document.querySelectorAll(".app-banner")].map((el) => el.textContent).join(" ");
+
+  for (const [what, items, opened, warned] of [
+    ["a scene of the book before one in the trash", [binned("scene-0").at(-2)!, binned("scene-0").at(-1)!, ...binned("scene-0").slice(0, -2)], "scene-1", false],
+    ["a scene in the trash when there is no other, and says so", binned("scene-0", "scene-1"), "scene-0", true],
+  ] as const) {
+    test(`a book opens on ${what}`, async () => {
+      shell(); const mounted = await mountProject(deps({ invoke: host({ items: [...items] }).invoke }));
+      try {
+        expect(mounted.session!.activeDocId()).toBe(opened);
+        expect(notice().includes("trash")).toBe(warned);
+      } finally { mounted.destroy(); document.querySelectorAll(".app-banner").forEach((el) => el.remove()); }
+    });
+  }
+
+  test("the outline table marks the row that Delete acts on", async () => {
+    shell(); const mounted = await mountProject(deps({ invoke: host().invoke }));
+    try {
+      mounted.menuActions.showOutlineTable(); await settle(); await settle();
+      mounted.navigator.selectById("scene-1");
+      expect(one('.outline-view-row[data-selected="true"]').dataset.itemId).toBe(selected(mounted)!);
+      expect(selected(mounted)).toBe("scene-1");
+    } finally { mounted.destroy(); }
+  });
+
+  const withNew = (): ProjectItem[] => [...walk(), { ...walk()[3]!, id: "scene-2", title: "New", position: "0002" }];
+
+  test("a scene made in a collapsed chapter is the one selected", async () => {
+    shell(); const mounted = await mountProject(deps({ invoke: host({ walks: [walk(), withNew()] }).invoke }));
+    try {
+      mounted.navigator.selectById("chapter-0"); mounted.navigator.handleKey("ArrowLeft");
+      expect(mounted.navigator.rows().some((row) => row.id === "scene-0")).toBe(false);
+      mounted.menuActions.create("scene"); await settle(); await settle();
+      expect(selected(mounted)).toBe("scene-2");
+    } finally { mounted.destroy(); }
+  });
+
+  for (const left of [false, true]) {
+    test(`a slow new scene ${left ? "leaves the writer where they went" : "opens"}`, async () => {
+      shell(); const h = host({ walks: [walk(), withNew()] }); const held = gate();
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+        if (cmd === "item_create") await held.wait;
+        return h.invoke(cmd, args);
+      } }));
+      try {
+        mounted.menuActions.create("scene"); await settle();
+        if (left) await openScene(mounted, "scene-1");
+        held.open(); await settle(); await settle();
+        const at = left ? "scene-1" : "scene-2";
+        expect([mounted.session!.activeDocId(), selected(mounted)]).toEqual([at, at]);
+      } finally { mounted.destroy(); }
+    });
+  }
+
+  test("a place named in an older list is not opened once it is in the trash", async () => {
+    shell(); const h = host({ walks: [walk(), binned("scene-1")], cast: [], appearances: {} }); const held = gate(); let hold = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_load" && hold) await held.wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      // Found while it was still there, deleted while it loads.
+      hold = true; mounted.menuActions.openQuickOpen(); await settle();
+      const query = one<HTMLInputElement>("#quick-open-query"); query.value = "Departure"; query.dispatchEvent(new Event("input"));
+      query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await settle();
+      mounted.navigator.selectById("scene-1"); mounted.menuActions.removeOrRestore(); await settle(); await settle();
+      held.open(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      expect(notice()).toContain("Departure is no longer in the book");
+    } finally { mounted.destroy(); document.querySelectorAll(".app-banner").forEach((el) => el.remove()); }
+  });
+
+  for (const route of ["switching away", "the next save"] as const) {
+    test(`notes that could not be read keep their places through ${route}`, async () => {
+      shell(); let fail = true; const stored = { ...comment(42, "note") };
+      const docs: Record<string, string> = { "scene-0": body("alpha"), "scene-1": body("other") };
+      const h = host(); const sent: number[] = [];
+      const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+        if (cmd === "comment_list" && args?.itemId === "scene-0") { if (fail) throw new Error("busy"); return [{ ...stored }]; }
+        if (cmd === "doc_load") return { body: docs[String(args?.itemId)], rev: 7 };
+        if (cmd === "doc_flush") for (const entry of args!.entries as (FlushEntry & { comments?: { from: number }[] })[]) {
+          docs[entry.item_id] = entry.body;
+          for (const note of entry.comments ?? []) sent.push(note.from);
+        }
+        return h.invoke(cmd, args);
+      } }));
+      try {
+        await settle(); mounted.editor.restoreSelection(1, 1); mounted.editor.typeChar("before ");
+        if (route === "switching away") {
+          await openScene(mounted, "scene-1"); fail = false; await openScene(mounted, "scene-0");
+        } else { fail = false; await mounted.session!.flushPending(); await settle(); }
+        await mounted.session!.flushPending(); await settle();
+        expect(mounted.editor.commentAnchors()).toEqual([{ id: 42, from: 8, to: 13, resolved: false }]);
+        expect(sent.at(-1)).toBe(8);
+      } finally { mounted.destroy(); document.querySelectorAll(".app-banner").forEach((el) => el.remove()); }
+    });
+  }
+
+  test("an unsaved synopsis outlives another panel and holds the book open", async () => {
+    shell(); const mounted = await mountProject(deps({ invoke: host().invoke }));
+    try {
+      mounted.menuActions.openSynopsis(); await settle(); type("#synopsis-field", "She leaves.");
+      mounted.menuActions.openComments(); await settle();
+      expect(one("#synopsis-panel").hidden).toBe(true);
+      expect(mounted.reviewPending()).toBe(true);
+      mounted.navigator.selectById("scene-0"); mounted.menuActions.openSynopsis(); await settle();
+      expect(one<HTMLTextAreaElement>("#synopsis-field").value).toBe("She leaves.");
+    } finally { mounted.destroy(); }
+  });
+
+  test("a cast change that lands after the panel closed still reaches the page", async () => {
+    shell(); const h = host({ cast: [{ id: "m1", kind: "character", name: "Mara", summary: "", fields: [], aliases: [], picture: "none" }] }); const held = gate();
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "cast_set") { await held.wait; return { id: "m1", ...args, picture: "none" }; }
+      if (cmd === "cast_picture_view") return { state: "none", data_uri: null };
+      if (cmd === "cast_deleted") return [];
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.menuActions.openCast(); await settle(); one(".cast-entry").click(); await settle();
+      one("#cast-edit").click(); type("#cast-name", "Maren"); one("#cast-save").click(); await settle();
+      one("#cast-panel .panel-close").click(); await settle();
+      const reads = h.of("cast_list").length; const marks = h.of("appearances_list").length;
+      held.open(); await settle();
+      expect(h.of("cast_list").length).toBeGreaterThan(reads);
+      expect(h.of("appearances_list").length).toBeGreaterThan(marks);
+    } finally { mounted.destroy(); }
+  });
+
+  test("focus mode leaves a header panel that has the keyboard on screen", async () => {
+    shell(); const bar = document.createElement("div"); bar.id = "project-bar"; document.body.append(bar);
+    bar.append(one("#quick-open-controls"));
+    const mounted = await mountProject(deps({ invoke: host().invoke }));
+    try {
+      mounted.menuActions.openQuickOpen(); await settle(); one("#quick-open-query").focus();
+      document.documentElement.setAttribute("data-focus", "paragraph"); await settle();
+      expect(document.body.classList.contains("chrome-hidden")).toBe(false);
+      document.documentElement.removeAttribute("data-focus"); await settle();
+      mounted.editor.focus(); document.documentElement.setAttribute("data-focus", "paragraph"); await settle();
+      expect(document.body.classList.contains("chrome-hidden")).toBe(true);
+    } finally { document.documentElement.removeAttribute("data-focus"); mounted.destroy(); bar.remove(); }
+  });
+
   test("the watchlist cannot be changed before it has been read", async () => {
     shell(); const h = host(); const held = gate(); let terms = [{ text: "saved term", mode: "literal" }];
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
