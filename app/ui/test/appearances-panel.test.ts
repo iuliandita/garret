@@ -243,6 +243,38 @@ describe("saving", () => {
     expect(r.dones[0]).toContain("Chapter One");
   });
 
+  test("a box ticked while a save runs stays for the next one, which waits its turn", async () => {
+    const r = rig();
+    await r.panel.open("ch1", "Chapter One");
+    r.holdWrite = { release: () => undefined };
+    boxFor("m-ada").checked = true; save().click();
+    boxFor("m-harbour").checked = true; save().click();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(r.writes).toHaveLength(1);
+    const first = r.holdWrite!; r.holdWrite = null; first.release();
+    await new Promise((done) => setTimeout(done, 0));
+    expect(r.writes.at(-1)).toEqual({ itemId: "ch1", memberIds: ["m-ada", "m-harbour"] });
+    expect(r.panel.isOpen()).toBe(false);
+
+    await r.panel.open("ch1", "Chapter One");
+    r.holdWrite = { release: () => undefined };
+    save().click(); boxFor("m-ada").checked = false;
+    r.holdWrite!.release(); r.holdWrite = null;
+    await new Promise((done) => setTimeout(done, 0));
+    expect([r.panel.isOpen(), boxFor("m-ada").checked]).toEqual([true, false]);
+  });
+
+  test("a renamed row is named anew, with the boxes as they were", async () => {
+    const r = rig();
+    await r.panel.open("ch1", "Chapter One");
+    boxFor("m-ada").checked = true;
+    r.panel.itemsChanged(() => "The Landing");
+    expect(status().textContent).toContain("The Landing");
+    save().click(); await new Promise((done) => setTimeout(done, 0));
+    expect(r.dones[0]).toContain("The Landing");
+    expect(r.writes[0]!.memberIds).toEqual(["m-ada"]);
+  });
+
   test("untagging everybody sends an EMPTY list and says a different sentence", async () => {
     // Two acts, two sentences: a writer who cleared the list deliberately
     // should be told it took, and an empty list is the only way back from

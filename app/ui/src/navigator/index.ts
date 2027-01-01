@@ -59,6 +59,9 @@ export function nextIndex(key: NavKey, current: number, count: number, page: num
   }
 }
 
+/** How long a letter typed in the outline waits for the next one. */
+const TYPE_AHEAD_MS = 700;
+
 // Searches forward from the row AFTER the current one and wraps, so repeating a
 // prefix walks through matches instead of sticking on the first.
 export function typeAheadIndex(
@@ -766,7 +769,24 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     return index;
   }
 
+  let typed = "";
+  let typedAt = 0;
+  /** Letters in quick succession are one prefix. The same letter again walks
+   *  through the titles that start with it. */
+  function typeAhead(key: string): number {
+    const now = performance.now();
+    typed = now - typedAt < TYPE_AHEAD_MS ? typed + key : key;
+    typedAt = now;
+    const repeated = typed === key.repeat(typed.length / key.length);
+    const titleAt = (i: number): string => visible[i]?.title ?? "";
+    // A longer prefix may still be the row the first letters found.
+    if (!repeated && titleAt(active).toLowerCase().startsWith(typed.toLowerCase())) return active;
+    return typeAheadIndex(repeated ? key : typed, active, visible.length, titleAt);
+  }
+
   function handleKeyInternal(key: string): void {
+    const letter = [...key].length === 1 && key !== " ";
+    if (!letter) typed = "";
     const row = visible[active];
     if (key === "ArrowRight" && row) {
       if (row.hasChildren && !row.expanded) {
@@ -789,8 +809,8 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       return;
     }
     const target =
-      key.length === 1 && key !== " "
-        ? typeAheadIndex(key, active, visible.length, (i) => visible[i]?.title ?? "")
+      letter
+        ? typeAhead(key)
         : nextIndex(key, active, visible.length, pageSize());
     if (target !== active) setActive(target);
   }

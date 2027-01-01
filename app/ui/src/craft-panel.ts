@@ -587,9 +587,10 @@ export function createCraftPanel(deps: {
       if (links.some((link) => link.anchor?.item_id === id && !link.anchor_stale)) {
         links = links.map((link) => link.anchor?.item_id === id ? { ...link, anchor_stale: true } : link);
         // Row by row: the form beside them may hold typing and the keyboard.
+        const rows = new Map([...linksList.children].map((el) => [(el as HTMLElement).dataset.linkId, el as HTMLElement]));
         for (const link of links) {
           if (link.anchor?.item_id !== id) continue;
-          const row = [...linksList.children].find((el) => el instanceof HTMLElement && el.dataset.linkId === String(link.id));
+          const row = rows.get(String(link.id));
           if (row !== undefined) paintLinkDetail(row, link);
         }
         renderRelationships();

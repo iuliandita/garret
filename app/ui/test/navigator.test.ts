@@ -1,5 +1,5 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
 
 // The index arithmetic needs no DOM; the tree rendering, the ARIA contract and
 // the collapse behaviour do.
@@ -144,6 +144,37 @@ describe("nextIndex", () => {
 
   test("an unhandled key returns the current index unchanged", () => {
     expect(nextIndex("F5", 42, COUNT, PAGE)).toBe(42);
+  });
+});
+
+describe("type-ahead in the outline", () => {
+  const titled = (...titles: string[]) => {
+    const items = titles.map((title, at) => ({ id: `s-${at}`, parent_id: null, type: "scene", title, position: String(at), rev: 1, state: null, depth: 0 }));
+    return { items, count: items.length, seed: "titles", titleAt: (i: number) => items[i]!.title, idAt: (i: number) => items[i]!.id, depthAt: () => 0 };
+  };
+  const typing = (titles: string[], keys: string[]): string => {
+    const container = makeContainer();
+    const nav = createNavigator({ container, source: titled(...titles), rowHeight: 24, overscan: 4, mode: "virtual" });
+    try {
+      for (const key of keys) container.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      return nav.activeTitle();
+    } finally { nav.destroy(); container.remove(); }
+  };
+  const TITLES = ["Start", "Ant", "Apple", "Apricot", "Pear", "\u{20000}end"];
+  test.each([
+    [["A", "p"], "Apple"], [["a", "p", "r"], "Apricot"], [["a", "a"], "Apple"], [["a", "x"], "Ant"],
+    [["a", "ArrowDown", "p"], "Pear"], [["\u{20000}"], "\u{20000}end"],
+  ])("%j finds %s", (keys, title) => { expect(typing(TITLES, keys)).toBe(title); });
+
+  test("a letter after a pause starts again", () => {
+    const now = jest.spyOn(performance, "now"); let at = 1_000; now.mockImplementation(() => at);
+    try {
+      const container = makeContainer();
+      const nav = createNavigator({ container, source: titled(...TITLES), rowHeight: 24, overscan: 4, mode: "virtual" });
+      nav.handleKey("a"); at += 2_000; nav.handleKey("p");
+      expect(nav.activeTitle()).toBe("Pear");
+      nav.destroy(); container.remove();
+    } finally { now.mockRestore(); }
   });
 });
 

@@ -341,11 +341,14 @@ export function createCraftReport(input: ReportOptions): {
       report.metrics.sentence_words.push(...sentenceCounts(metricText));
       const dialogue = dialogueRanges(metricText, options.quote_convention);
       report.metrics.unmatched_quotes += dialogue.unmatched;
+      // Both are in the order of the text, and no quotation overlaps another.
+      let quotation = 0;
       for (const token of metricTokens) {
         syllableTotal += syllables(token.text);
         const localStart = token.from - block.from;
         const localEnd = token.to - block.from;
-        if (dialogue.ranges.some(([from, to]) => localStart >= from && localEnd <= to)) report.metrics.dialogue_words++;
+        while (quotation < dialogue.ranges.length && dialogue.ranges[quotation]![1] < localEnd) quotation++;
+        if (quotation < dialogue.ranges.length && localStart >= dialogue.ranges[quotation]![0]) report.metrics.dialogue_words++;
       }
       for (let i = 1; i < tokens.length; i++) {
         const previous = tokens[i - 1]!;

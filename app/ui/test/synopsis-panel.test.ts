@@ -128,6 +128,13 @@ describe("typing that was not saved", () => {
     expect(r.writes).toEqual([{ itemId: "i2", body: "draft two" }]);
   });
 
+  test("a renamed row is named anew and keeps what was typed", async () => {
+    const r = rig();
+    await r.panel.open("i1", "Arrival"); field().value = "draft";
+    r.panel.itemsChanged((id) => id === "i1" ? "Unfamiliar" : "");
+    expect([status().textContent?.includes("Unfamiliar"), field().value]).toEqual([true, "draft"]);
+  });
+
   test("typed back to the stored text while a save is on its way is still a draft", async () => {
     const r = rig(); r.stored.set("i1", "one"); holdWrite(r);
     await r.panel.open("i1", "One"); edit().click(); field().value = "two"; save().click(); field().value = "one";

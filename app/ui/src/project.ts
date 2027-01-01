@@ -1679,6 +1679,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         navigator.reload(storeSourceFrom(readingOrderItems(items), deps.seed, preset));
         outlineView?.setItems(items);
         if (treeSelection() !== selected) outlineView?.selectById(treeSelection());
+        synopsisPanel?.itemsChanged(shownTitle);
+        appearancesPanel?.itemsChanged(shownTitle);
+        revisionPanel?.itemsChanged();
         // The ONE place the header follows a rename. Every route to one - the
         // rename panel from the menu or the row's context menu - ends in the
         // unit's rename, and the unit re-reads on both of its outcomes, so a
@@ -3014,13 +3017,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       container: stateEl,
       // READ LIVE, at every paint. Both halves matter: the selection moves while
       // the panel is open (an arrow key still reaches the navigator), and the
-      // state moves when the panel itself sets it. The walk is the outline
-      // unit's own, for the same reason quick open and the count refresh read
-      // it - a row marked a moment ago is current there and nowhere else.
+      // state moves when the panel itself sets it, or an undo takes it back. The
+      // page's own walk: a fresh one reaches it before the outline unit keeps it.
       selected: () => {
         const id = selectedId();
         if (id === null) return null;
-        const row = (outline?.items() ?? latestItems).find((item) => item.id === id);
+        const row = latestItems.find((item) => item.id === id);
         if (row === undefined) return null;
         return { id: row.id, title: row.title, state: row.state, type: row.type };
       },
@@ -3688,8 +3690,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       write: async (itemId, memberIds) => {
         await invoke("appearances_set", { itemId, memberIds });
         void refreshAppearanceMarks();
+        craftPanel?.invalidateAll();
       },
-      onDone: (message) => { announce(message); craftPanel?.invalidateAll(); },
+      onDone: announce,
       onNotice: raiseNotice,
       onDismiss: focusText,
     });

@@ -60,6 +60,8 @@ export interface AppearancesPanel {
   open(itemId: string, title: string): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** The outline was read again: the row may have been renamed. */
+  itemsChanged(titleOf: (itemId: string) => string): void;
   destroy(): void;
 }
 
@@ -111,6 +113,8 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
    *  must not repaint or report: the writer would be told about a row they are
    *  no longer looking at. */
   let generation = 0;
+  /** One save at a time: two on their way at once could land in the other order. */
+  let writing: Promise<void> | null = null;
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
@@ -222,11 +226,12 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     const chosen = ticked();
     generation += 1;
     const mine = generation;
-    void deps
-      .write(row.id, chosen)
+    const send = (): Promise<void> => deps.write(row.id, chosen);
+    const run = (writing === null ? send() : writing.then(send))
       .then(() => {
         if (destroyed || mine !== generation) return;
-        close();
+        // Ticked while it was being saved: still there for the next Save.
+        if (ticked().join() === chosen.join()) close();
         deps.onDone(
           chosen.length === 0
             ? t("appears.done.cleared", { title: row.title })
@@ -239,7 +244,9 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
         // their unsaved choice off the screen at the moment they are told the
         // save did not land.
         deps.onNotice(t("appears.error.write", { error: String(err) }));
-      });
+      })
+      .finally(() => { if (writing === run) writing = null; });
+    writing = run;
   }
 
   const onSaveClick = (): void => commit();
@@ -308,6 +315,11 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    itemsChanged(titleOf): void {
+      if (editing === null) return;
+      editing.title = titleOf(editing.id);
+      status.textContent = t("appears.about", { title: editing.title });
     },
     destroy(): void {
       if (destroyed) return;

@@ -112,6 +112,11 @@ describe("outline view", () => {
     expect(menu.hidden).toBe(false);
     move.click();
     expect(menu.hidden).toBe(true);
+    // And when the keyboard goes to something opened over it.
+    move.click();
+    const over = document.createElement("input"); document.body.append(over); over.focus();
+    expect(menu.hidden).toBe(true);
+    over.remove();
     view.destroy(); editor.remove();
   });
 

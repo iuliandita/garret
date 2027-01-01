@@ -665,6 +665,20 @@ export interface EditorOptions {
   onBlur?: (event: FocusEvent) => void;
 }
 
+/** The marked name on both sides of a place between two elements: bold or
+ *  italic inside a name cuts its mark in pieces. */
+function markAround(parent: Node, offset: number): HTMLElement | null {
+  const reach = (start: Node | undefined, inner: "firstChild" | "lastChild"): HTMLElement | null => {
+    for (let node: Node | null = start ?? null; node !== null; node = node[inner]) {
+      if (node instanceof HTMLElement && node.classList.contains(CAST_MARK_CLASS)) return node;
+    }
+    return null;
+  };
+  const before = reach(parent.childNodes[offset - 1], "lastChild");
+  const after = reach(parent.childNodes[offset], "firstChild");
+  return before !== null && before.dataset.memberId === after?.dataset.memberId ? before : null;
+}
+
 export function createEditor(
   mount: HTMLElement,
   input: DocInput,
@@ -1058,13 +1072,14 @@ export function createEditor(
     },
     castMarkAtCaret(): { element: HTMLElement; memberId: string } | null {
       let dom: Node;
+      let offset: number;
       try {
-        ({ node: dom } = view.domAtPos(view.state.selection.from));
+        ({ node: dom, offset } = view.domAtPos(view.state.selection.from));
       } catch {
         return null;
       }
       const el = dom instanceof HTMLElement ? dom : dom.parentElement;
-      const mark = el?.closest<HTMLElement>(`.${CAST_MARK_CLASS}`) ?? null;
+      const mark = el?.closest<HTMLElement>(`.${CAST_MARK_CLASS}`) ?? markAround(dom, offset);
       if (mark === null) return null;
       const memberId = mark.dataset.memberId;
       if (memberId === undefined) return null;
