@@ -138,6 +138,8 @@ pub enum StoreError {
         found: i64,
         supported: i64,
     },
+    /// The file or its disk refuses writing, so no edit could ever be saved.
+    ReadOnly,
     Conflict {
         item_id: String,
     },
@@ -276,6 +278,11 @@ impl std::fmt::Display for StoreError {
                 f,
                 "project schema v{found} is newer than supported v{supported}; \
                  refusing to open rather than risk data loss"
+            ),
+            StoreError::ReadOnly => write!(
+                f,
+                "this book is write-protected, so nothing written in it could be saved; \
+                 allow writing to the file, then open it again"
             ),
             StoreError::Conflict { item_id } => {
                 write!(f, "conflict: {item_id} changed underneath this flush")
@@ -474,6 +481,10 @@ pub(crate) fn open_connection(
     Ok(conn)
 }
 
+fn refuse_read_only(conn: &Connection) -> Result<()> {
+    if conn.is_readonly(rusqlite::MAIN_DB)? { Err(StoreError::ReadOnly) } else { Ok(()) }
+}
+
 fn connection_version(conn: &Connection) -> Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 0 {
@@ -510,7 +521,14 @@ impl Store {
         Self::prepare_writable_to(conn, 17)
     }
 
+    /// SQLite opens a file it may not write without saying so, and refuses the
+    /// first save instead.
+    pub(crate) fn require_writable(path: &Path) -> Result<()> {
+        refuse_read_only(&open_connection(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?)
+    }
+
     fn prepare_writable_to(conn: Connection, ceiling: i64) -> Result<Store> {
+        refuse_read_only(&conn)?;
         let version = connection_version(&conn)?;
         if version > READ_SCHEMA_VERSION {
             return Err(StoreError::NewerSchema { found: version, supported: READ_SCHEMA_VERSION });
@@ -2756,6 +2774,18 @@ mod tests {
         store.conn.pragma_update(None, "schema_version", before + 1).unwrap();
         let after: i64 = store.conn.pragma_query_value(None, "schema_version", |row| row.get(0)).unwrap();
         assert_eq!(after, before, "defensive mode must ignore schema-version writes");
+    }
+
+    #[test]
+    fn a_book_that_cannot_be_written_is_refused_instead_of_opened() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("book.db");
+        drop(Store::open(&path).unwrap());
+        Store::require_writable(&path).unwrap();
+        let conn = open_connection(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let error = Store::prepare_writable(conn).err().unwrap();
+        assert!(matches!(error, StoreError::ReadOnly), "{error}");
+        assert!(error.to_string().contains("write-protected"));
     }
 
     #[test]

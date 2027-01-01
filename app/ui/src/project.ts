@@ -1890,7 +1890,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     void wordCount.refreshProject();
     // Yesterday's words must not be shown as today's to a writer who left the
     // book open and has not typed yet.
-    stopDayWatch = watchDay(() => void wordCount?.refreshProject());
+    stopDayWatch = watchDay(() => {
+      void wordCount?.refreshProject();
+      statistics?.dayChanged();
+    });
     // THE OPEN DOCUMENT'S BASELINE, at mount. `refreshCounts` deliberately skips
     // it, and `createWordCount` reads `sceneWords()` in its initializer rather
     // than through the painting path, so without this line the open scene has no
@@ -2087,13 +2090,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // FIRST, unconditionally, exactly as the prose branch does after its own
     // read succeeds: this is the fix for that half, not an afterthought.
     if (typeOf(itemId) === TIMELINE_TYPE) {
-      if (strict) {
-        const parsed = parseTimeline(doc.body);
-        if ("invalid" in parsed || "newer" in parsed) throw new Error(t("project.error.unreadable-body", { item: itemId }));
+      // One the operation left alone may be a newer version's: it was not
+      // readable before either, and the rest of the book still is.
+      if (flusher.revOf(itemId) !== doc.rev) {
+        if (strict) {
+          const parsed = parseTimeline(doc.body);
+          if ("invalid" in parsed || "newer" in parsed) throw new Error(t("project.error.unreadable-body", { item: itemId }));
+        }
+        flusher.register(itemId, doc.rev);
+        timelineMount?.setBody(doc.body);
       }
-      if (flusher.revOf(itemId) === doc.rev) return;
-      flusher.register(itemId, doc.rev);
-      timelineMount?.setBody(doc.body);
+      wordCount?.refreshProject();
+      await refreshCounts();
       return;
     }
     // Same question as the mount asks, and a REPORT rather than a throw: this

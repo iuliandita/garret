@@ -223,6 +223,10 @@ describe("createTimelineCard", () => {
 
     sceneField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(sceneField.value).toBe("Chapter Three");
+    // The list is gone, so there is nothing left for Enter to pick from.
+    sceneField.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    sceneField.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(sceneField.value).toBe("Chapter Three");
 
     // Save carries the ACTIVE row's id (it-3), not the first match (it-1).
     const saveBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Save")!;

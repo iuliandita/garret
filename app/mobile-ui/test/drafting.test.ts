@@ -57,6 +57,17 @@ async function finish(f: ReturnType<typeof fixture>) {
   f.workspace.back(); await task(); expect(await f.workspace.close()).toBe(true); f.mount.remove();
 }
 
+test("a scene inside a front matter page can be moved within it", async () => {
+  const page = { id: "page", parent_id: null, type: "matter", title: "Dedication", rev: 1, depth: 0 };
+  const other = { ...page, id: "other", title: "Epigraph" };
+  const f = fixture({ structure: async () => [page, other, ...scenes.map(scene => ({ ...scene, parent_id: "page", type: "scene", rev: 4 }))] });
+  const move = await open(f, f.m.move);
+  const [parent, after] = move.querySelectorAll("select");
+  expect([parent!.value, [...parent!.options].map(option => option.value), [...after!.options].map(option => option.value)])
+    .toEqual(["page", ["", "page", "b"], ["", "b"]]);
+  await finish(f);
+});
+
 test("mobile rename and move use the selected scene and fresh item revision, then reload the acknowledged outline", async () => {
   const calls: unknown[] = [];
   const f = fixture({

@@ -4077,8 +4077,8 @@ enum Choice {
 }
 
 /// Which project a launch with no APP_PROJECT opens. Deliberately does NOT
-/// consult the filesystem: the caller checks existence and passes only paths
-/// that exist, which is what makes this testable without a fixture on disk.
+/// consult the filesystem, which is what makes this testable without a fixture
+/// on disk. A remembered book that is not there is still the one to open.
 ///
 /// `library_db_files` must arrive NEWEST FIRST. With no record of a last
 /// project, the most recently modified manuscript is the best available guess
@@ -4222,11 +4222,7 @@ fn open_from_library(
     library: &Path,
     strings: &strings::Strings,
 ) -> (PathBuf, Option<store::Store>) {
-    let last = projects::read_settings(data_home)
-        .last_project
-        .map(PathBuf::from)
-        // startup_choice consults no filesystem, so existence is decided here.
-        .filter(|p| p.exists());
+    let last = projects::read_settings(data_home).last_project.map(PathBuf::from);
     // Newest first, and only the ones that actually open. `list` deliberately
     // INCLUDES unreadable projects so the switcher can show them, but launching
     // straight into one would be a window with no manuscript and no explanation.
@@ -4240,12 +4236,10 @@ fn open_from_library(
         if startup_needs_choice(&path, data_home) {
             return (path, None);
         }
-        if let Some(store) = try_open(&path, strings, false) {
-            return (path, Some(store));
-        }
-        // Recorded but unopenable. Falling through to the library beats
-        // refusing to launch over a stale preference.
-        eprintln!("{}: falling back to the library", path.display());
+        // Gone with its drive, or unopenable: the page says so and offers the
+        // Library. Opening another book here would replace the remembered one.
+        let store = try_open(&path, strings, false);
+        return (path, store);
     }
 
     let choice = startup_choice(None, &db_files);
@@ -5442,6 +5436,25 @@ mod tests {
         assert!(startup_needs_choice(&copy, home.path()));
         assert!(!startup_needs_choice(&original, home.path()));
         assert_eq!(before, std::fs::read(&copy).unwrap());
+    }
+
+    #[test]
+    fn a_remembered_book_whose_drive_is_away_is_not_replaced_by_another() {
+        let home = tempfile::tempdir().unwrap();
+        let library = projects::library_dir(home.path());
+        std::fs::create_dir_all(&library).unwrap();
+        drop(store::Store::open(&library.join("other.db")).unwrap());
+        let away = home.path().join("drive").join("novel.db");
+        let remembered = away.to_string_lossy().into_owned();
+        projects::update_settings(home.path(), |settings| {
+            settings.books.push(remembered.clone());
+            settings.last_project = Some(remembered.clone());
+        }).unwrap();
+        let (path, store) = super::open_from_library(home.path(), &library, &super::strings::Strings::english());
+        assert_eq!((path, store.is_none()), (away.clone(), true));
+        assert!(!away.exists());
+        assert_eq!(projects::read_settings(home.path()).last_project, Some(remembered));
+        assert!(super::may_open(&library, None, &projects::known(home.path()), &away));
     }
 
     #[test]
@@ -8214,6 +8227,7 @@ mod tests {
             start: crate::projects::Start::Blank,
             recent: Vec::new(),
             home_identity: None,
+            unknown: serde_json::Map::new(),
         };
         let js = preferences_js(&settings);
         assert!(js.contains("window.__appZoom='150'"), "{js}");

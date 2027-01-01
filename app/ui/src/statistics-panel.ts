@@ -65,6 +65,8 @@ export interface StatisticsPanelDeps {
 export interface StatisticsPanel {
   open(): Promise<void>;
   isOpen(): boolean;
+  /** Today is another day now, and every figure by day is about the old one. */
+  dayChanged(): void;
   destroy(): void;
 }
 
@@ -417,6 +419,15 @@ export function createStatisticsPanel(deps: StatisticsPanelDeps): StatisticsPane
     },
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    dayChanged(): void {
+      // A command still running reads everything again when it ends.
+      if (panel.hidden || running) return;
+      const focused = document.activeElement as HTMLElement | null;
+      const inside = focused !== null && panel.contains(focused);
+      void refresh().then(() => {
+        if (inside) refocus(focused);
+      });
     },
     destroy(): void {
       destroyed = true;

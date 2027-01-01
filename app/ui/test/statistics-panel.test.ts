@@ -105,6 +105,27 @@ describe("opening and closing", () => {
     }
   });
 
+  test("a new day measures an open panel again and keeps the focus in it", async () => {
+    let minutes = 12;
+    const rig = mount({ today: async () => ({ writingMinutes: minutes, tracking: "on" as const }) });
+    try {
+      rig.panel.dayChanged();
+      expect(rig.calls.counts).toBe(0);
+      await rig.panel.open();
+      const button = [...rig.el().querySelectorAll<HTMLButtonElement>("button")].find((b) => !b.hidden && b.id.startsWith("stats-export"))!;
+      button?.focus();
+      const before = rig.el().textContent;
+      minutes = 0;
+      rig.panel.dayChanged();
+      for (let n = 0; n < 5; n++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(rig.calls.counts).toBe(2);
+      expect(rig.el().textContent).not.toBe(before);
+      expect(rig.el().contains(document.activeElement)).toBe(true);
+    } finally {
+      teardown(rig);
+    }
+  });
+
   test("open shows it, takes focus, and measures", async () => {
     const rig = mount();
     try {

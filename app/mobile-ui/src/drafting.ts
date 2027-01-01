@@ -112,7 +112,7 @@ export function createDraftingTools(opts: Options) {
     const option = (value: string, text: string) => { const result = node("option", text); result.value = value; return result; };
     const title = (row: StructureItem) => row.title || (row.type === "part" ? m.untitledPart : row.type === "chapter" ? m.untitledChapter : m.untitled);
     parent.append(option("", m.manuscript));
-    for (const row of items) if (!descendants.has(row.id) && row.type !== "matter") parent.append(option(row.id, `${"\u00a0".repeat(Math.min(row.depth, 6) * 2)}${title(row)}`));
+    for (const row of items) if (!descendants.has(row.id) && (row.type !== "matter" || row.id === item.parent_id)) parent.append(option(row.id, `${"\u00a0".repeat(Math.min(row.depth, 6) * 2)}${title(row)}`));
     parent.value = item.parent_id ?? "";
     function neighbors() {
       after.replaceChildren(option("", m.first));
