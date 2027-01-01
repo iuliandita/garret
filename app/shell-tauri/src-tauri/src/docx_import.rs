@@ -2027,8 +2027,8 @@ mod tests {
     #[test]
     fn a_comment_at_a_point_and_one_over_a_range_each_count_once() {
         let bytes = package(&doc(r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Here.</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
-            <w:r><w:commentReference w:id="1"/></w:r></w:p>"#), None);
-        assert_eq!(parse(&bytes, "stem").unwrap().losses, Losses { comments: 2, ..Losses::default() });
+            <w:r><w:commentReference w:id="1"/></w:r><w:r><w:commentReference w:id="2"/></w:r></w:p>"#), None);
+        assert_eq!(parse(&bytes, "stem").unwrap().losses, Losses { comments: 3, ..Losses::default() });
     }
 
     #[test]
