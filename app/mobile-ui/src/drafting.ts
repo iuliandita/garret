@@ -2,6 +2,7 @@ import { element as node } from "./element";
 import { schema, type Editor } from "../../ui/src/editor";
 import { locateFieldMatches, trimQuery, wholeCharacters, type FieldLocator } from "../../ui/src/find-locate";
 import { t } from "../../ui/src/i18n";
+import { MATTER_ROOT_TYPES } from "../../ui/src/item-types";
 import { mobileMessages } from "./messages";
 import type { MobileScene } from "./workspace";
 
@@ -114,12 +115,16 @@ export function createDraftingTools(opts: Options) {
     parent.append(option("", m.manuscript));
     for (const row of items) if (!descendants.has(row.id) && (["part", "chapter", "scene", "front", "back"].includes(row.type) || row.id === item.parent_id)) parent.append(option(row.id, `${"\u00a0".repeat(Math.min(row.depth, 6) * 2)}${title(row)}`));
     parent.value = item.parent_id ?? "";
+    // At the top, front and back matter keep their own places in the book
+    // whatever is moved past them, so a scene cannot be put after one.
+    const inside = (parentId: string | null) => items.filter(row => row.parent_id === parentId
+      && (parentId !== null || !MATTER_ROOT_TYPES.includes(row.type)));
     function neighbors() {
       after.replaceChildren(option("", m.first));
-      for (const row of items) if (row.id !== id && row.parent_id === (parent.value || null)) after.append(option(row.id, title(row)));
+      for (const row of inside(parent.value || null)) if (row.id !== id) after.append(option(row.id, title(row)));
     }
     neighbors();
-    const siblings = items.filter(row => row.parent_id === item.parent_id); const index = siblings.findIndex(row => row.id === id);
+    const siblings = inside(item.parent_id); const index = siblings.findIndex(row => row.id === id);
     after.value = siblings[index - 1]?.id ?? "";
     parent.addEventListener("change", neighbors);
     const form = node("form"); const submit = node("button", m.move); submit.type = "submit";

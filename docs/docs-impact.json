@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "paste, comment, outline keyboard, cast, appearances, revision, synopsis and craft report corrections; documented steps and controls are unchanged",
-      "note": "paste, comment, outline keyboard, cast, appearances, revision, synopsis and craft report corrections; documented steps and controls are unchanged",
-      "source_sha256": "67c3f28d1438090add0dbc125fcf8c17ec5051fba9671bd374dda928dc11e538"
+      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "source_sha256": "afbfad425035191764ae16095072f10de944f9ba59e6a11068bcb6551c38333f"
     },
     "encryption": {
       "breaking": "none",
@@ -42,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
-      "source_sha256": "6cb791f35b4f072cfcad4ec87ab9b3a14d72e65fec7eeb6da8f84f62a6961406"
+      "docs": {},
+      "migration": "",
+      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "source_sha256": "108040c06e2f64c1cf0cb39e8e533b95f9ca326e35bc5e57f1eceaa8a5fd716d"
     },
     "native-packaging": {
       "breaking": "none",
@@ -62,21 +60,19 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
-      "source_sha256": "e930849c60f285a903b20ad8fd1dd023c69f497e88aee1ed42a4f3f128457586"
+      "docs": {},
+      "migration": "",
+      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "source_sha256": "bc782ab34266ee203978689f7f8a1df8834001424c585c2f9927692ef13cb64e"
     },
     "schema": {
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "open panels follow the book and give way to the text; no documented workflow changes",
-      "note": "open panels follow the book and give way to the text; no documented workflow changes",
-      "source_sha256": "2369eac4db5a28a20191d2238c8ee38b9a8470f31a971be2ec939805b5ac910a"
+      "no_impact": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "note": "reports read one view of the book, session figures keep shared minutes and local days, and new stories and scenes land where the collection text already says",
+      "source_sha256": "587dbd8a5b5dfffba918c34686b88a082f5e606b28749f9e8892cb1367c04dde"
     }
   },
   "version": 1

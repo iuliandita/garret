@@ -749,6 +749,29 @@ mod tests {
     }
 
     #[test]
+    fn a_minute_two_activities_wrote_in_counts_for_both() {
+        let (_dir, store, item) = setup();
+        let first = store.analytics_enable(&drafting(), None).unwrap();
+        let second = Category { id: "revision".into(), name: "Revision".into() };
+        let movement = source_words::DatedMovement { source: WordSource::Typing, added: 1, deleted: 0, day: None };
+        let wrote = [(item.clone(), movement)];
+        let save = |runtime: &Runtime, utc_ms: i64| {
+            let stamp = Stamp { utc_ms, utc_minute: utc_ms / 60_000, offset_min: 0, local_day: *b"2026-09-25" };
+            capture(&store.conn, runtime, &[(item.clone(), 1, 0)], &wrote, stamp).unwrap();
+        };
+        save(&first, 120_000);
+        let second = store.analytics_change_category(&first, &second).unwrap();
+        for at in [130_000, 190_000, 191_000] {
+            save(&second, at);
+        }
+        let report = store.analytics_report(None).unwrap();
+        let minutes = report.sessions[0].segments.iter()
+            .map(|segment| segment.minutes.iter().map(|minute| minute.utc_minute).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        assert_eq!(minutes, [vec![2], vec![2, 3]]);
+    }
+
+    #[test]
     fn clock_reversal_and_ended_session_never_add_minutes() {
         let (_dir, store, item) = setup();
         let runtime = store.analytics_enable(&drafting(), None).unwrap();
@@ -1468,30 +1491,39 @@ impl Store {
                 "analytics forecast goal is too large".into(),
             ));
         }
-        let total: i64 =
+        // A book from before recording has no sessions, which is an answer.
+        let recorded = self.user_version()? >= 15;
+        let total: i64 = if recorded {
             self.conn
                 .query_row("SELECT count(*) FROM analytics_session", [], |row| {
                     row.get(0)
-                })?;
+                })?
+        } else {
+            0
+        };
         let bound = limit.unwrap_or(usize::MAX).min(i64::MAX as usize) as i64;
         let mut sessions = Vec::new();
-        let mut stmt = self.conn.prepare(
-            "SELECT id,started_ms,ended_ms,start_day,start_offset_min,metric_version,gap
-            FROM analytics_session ORDER BY started_ms DESC,id DESC LIMIT ?1",
-        )?;
-        let rows = stmt.query_map([bound], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Option<i64>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, i64>(6)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, started_ms, ended_ms, start_day, start_offset_min, metric_version, gap) = row?;
+        let rows = if recorded {
+            let mut stmt = self.conn.prepare(
+                "SELECT id,started_ms,ended_ms,start_day,start_offset_min,metric_version,gap
+                FROM analytics_session ORDER BY started_ms DESC,id DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map([bound], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        for (id, started_ms, ended_ms, start_day, start_offset_min, metric_version, gap) in rows {
             if metric_version != METRIC_VERSION
                 || !matches!(gap, 0 | 1)
                 || start_day.len() != 10
@@ -1591,6 +1623,16 @@ impl Store {
                             "analytics movement is malformed".into(),
                         ));
                     }
+                    // The table keeps a minute once for the whole session, under
+                    // the activity that came first. Words saved in it are
+                    // evidence that this activity was under way in it too.
+                    if !minutes.iter().any(|minute| minute.utc_minute == utc_minute) {
+                        minutes.push(Minute {
+                            utc_minute,
+                            local_day: local_day.clone(),
+                            offset_min,
+                        });
+                    }
                     movements.push(Movement {
                         item_id,
                         utc_ms,
@@ -1602,6 +1644,7 @@ impl Store {
                         deleted: deleted as u64,
                     });
                 }
+                minutes.sort_by_key(|minute| minute.utc_minute);
                 segments.push(Segment {
                     id: segment_id.clone(),
                     category,

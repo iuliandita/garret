@@ -399,12 +399,15 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     const reports = scope === "book" ? [report] : libraryReports;
     const moreSessions = reports.reduce((total, entry) => total + entry.more_sessions, 0);
     const summary = summarize(reports, { from, through }, categoryFilter, view.session_id);
+    // What was recorded, and the pace now, do not depend on what is filtered.
+    const recorded = summarize(reports, { from: "", through: "" }, null, view.session_id);
     const metrics = node("section", "analytics-metrics");
     metrics.append(heading("analytics.summary", "summary", t("analytics.summary.definition", { version: report.metric_version })));
     const coverage = node("p", "analytics-muted");
-    coverage.textContent = summary.coverageStart === null ? t("analytics.no-history")
-      : t("analytics.since", { date: dayLabel(summary.coverageStart) });
+    coverage.textContent = recorded.coverageStart === null ? t("analytics.no-history")
+      : t("analytics.since", { date: dayLabel(recorded.coverageStart) });
     metrics.append(coverage);
+    if (recorded.sessions > 0 && summary.sessions === 0) metrics.append(node("p", "analytics-muted", "analytics.no-match"));
     const figures = node("div", "analytics-figures");
     const figure = (key: string, value: number, definition?: string): void => {
       const el = node("div", "analytics-figure");
@@ -426,7 +429,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       metrics.append(unreadable);
     }
     for (const [key, count] of [["analytics.gaps.sessions", summary.gaps],
-      ["analytics.gaps.corrections", summary.undatedCorrections], ["analytics.gaps.more", moreSessions]] as const) {
+      ["analytics.gaps.corrections", summary.undatedCorrections], ["analytics.gaps.omitted", summary.omittedCorrections], ["analytics.gaps.more", moreSessions]] as const) {
       if (count === 0) continue;
       const gap = node("p", "analytics-muted");
       gap.textContent = plural(key, count, { count: formatNumber(count) });
@@ -497,7 +500,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       const today = localDate(new Date());
       const baselineDay = report.motivation_since_ms === null ? null
         : report.motivation_since_day ?? localDate(new Date(report.motivation_since_ms));
-      const motivationDays = baselineDay === null ? summary.days : summary.days.filter((day) => day.day >= baselineDay);
+      const motivationDays = baselineDay === null ? recorded.days : recorded.days.filter((day) => day.day >= baselineDay);
       const value = streak(motivationDays, today);
       const streakLine = node("p"); streakLine.textContent = t("analytics.streak", {
         current: plural("analytics.days", value.current, { count: formatNumber(value.current) }),
@@ -507,7 +510,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         const baseline = node("p", "analytics-muted"); baseline.textContent = t("analytics.motivation.since", { date: dayLabel(baselineDay) }); motivation.append(baseline);
       }
       if (report.forecast_goal_words !== null && scope === "book") {
-        const days = forecast(summary.days, Math.max(0, report.forecast_goal_words - bookWords), today);
+        const days = forecast(recorded.days, Math.max(0, report.forecast_goal_words - bookWords), today);
         const forecastLine = node("p");
         forecastLine.textContent = days === null ? t("analytics.forecast.unavailable") : plural("analytics.forecast", days, { count: formatNumber(days) });
         motivation.append(forecastLine);

@@ -219,7 +219,9 @@ export function planMove(
     [...RESERVED_ROOT_TYPES, ...NON_MANUSCRIPT_ROOT_TYPES].includes(candidate.type) &&
     (MATTER_ROOT_TYPES.includes(candidate.type) ||
       items.find((item) => item.parent_id === null && item.type === candidate.type)?.id === candidate.id);
-  const isSection = firstReserved(row) && MATTER_ROOT_TYPES.includes(row.type);
+  // Every one of these has a fixed place in the outline, so moving it would only
+  // change where the store keeps it.
+  const isSection = firstReserved(row);
 
   switch (direction) {
     case "up": {

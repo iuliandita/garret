@@ -30,6 +30,8 @@ export interface Summary {
   gaps: number;
   corrections: number;
   undatedCorrections: number;
+  /** Corrected figures left out because they cannot be split by date. */
+  omittedCorrections: number;
   coverageStart: string | null;
 }
 
@@ -68,11 +70,13 @@ function distinctSessions(reports: readonly Report[]): Session[] {
   return [...held.values()].map((entry) => entry.session);
 }
 
-/** The local day a segment began on, by the clock its session started under. */
+/** The local day a segment began on, by the clock its first save was made under:
+ * the writer may have travelled, or the clocks changed, since the session began. */
 function segmentDay(session: Session, segment: Segment): string {
   // The first one begins with its session, whose day is on record.
   if (segment === session.segments[0]) return session.start_day;
-  const at = new Date(segment.started_ms + session.start_offset_min * 60_000);
+  const offset = (segment.minutes[0] ?? segment.movements[0])?.offset_min ?? session.start_offset_min;
+  const at = new Date(segment.started_ms + offset * 60_000);
   return Number.isNaN(at.getTime()) ? "" : at.toISOString().slice(0, 10);
 }
 
@@ -87,6 +91,7 @@ export function summarize(reports: readonly Report[], range: DateRange, category
   let gaps = 0;
   let corrections = 0;
   let undatedCorrections = 0;
+  let omittedCorrections = 0;
   let coverageStart: string | null = null;
   const inRange = (day: string): boolean => (range.from === "" || day >= range.from) && (range.through === "" || day <= range.through);
   for (const session of distinctSessions(reports)) {
@@ -105,11 +110,12 @@ export function summarize(reports: readonly Report[], range: DateRange, category
       const category = correction?.category ?? segment.category;
       if (categoryId !== null && category.id !== categoryId) continue;
       const included = !correction?.excluded;
+      const figures = included && correction !== null && (correction.source_totals !== null || correction.minutes !== null);
       const minutes = segment.minutes.filter((minute) => inRange(minute.local_day));
       const movements = segment.movements.filter((movement) => inRange(movement.local_day));
       if (minutes.length === 0 && movements.length === 0 && (range.from !== "" || range.through !== "")) {
         // One whose every observation is on another day belongs to that day.
-        if (correction !== null && segment.minutes.length + segment.movements.length === 0) undatedCorrections++;
+        if (figures && segment.minutes.length + segment.movements.length === 0) omittedCorrections++;
         continue;
       }
       // One correction replaces this whole segment's minutes. They leave the
@@ -142,7 +148,7 @@ export function summarize(reports: readonly Report[], range: DateRange, category
         corrections++;
         // A segment correction has no individual event dates. Apply it to a
         // filtered total only when that segment is wholly in the date range.
-        if (!allInRange) { undatedCorrections++; continue; }
+        if (!allInRange) { if (figures) omittedCorrections++; continue; }
         if (included && correction.source_totals !== null) {
           for (const movement of segment.movements) {
             adjusted[movement.source].added -= movement.added;
@@ -153,14 +159,14 @@ export function summarize(reports: readonly Report[], range: DateRange, category
         if (included && correction.minutes !== null) {
           manualMinutes += correction.minutes;
         }
-        if (included && (correction.source_totals !== null || correction.minutes !== null)) undatedCorrections++;
+        if (figures) undatedCorrections++;
       }
     }
   }
   return {
     observed, adjusted, observedMinutes: observedMinutes.size, adjustedMinutes: adjustedMinutes.size + manualMinutes,
     days: [...days].map(([day, value]) => ({ day, minutes: value.minutes.size, typingNet: value.typingNet })).sort((a, b) => a.day.localeCompare(b.day)),
-    sessions, gaps, corrections, undatedCorrections, coverageStart,
+    sessions, gaps, corrections, undatedCorrections, omittedCorrections, coverageStart,
   };
 }
 

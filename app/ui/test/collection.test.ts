@@ -72,6 +72,20 @@ test("an empty collection part creates its own story regardless of preceding sto
   });
 });
 
+test("a collection scene goes beside the scene it was asked for from", () => {
+  const items = [item("story", null, "chapter", 0), item("a", "story", "scene", 1), item("b", "a", "scene", 2), item("c", "a", "scene", 2)];
+  expect(planPlacement(items, "b", "scene", "collection")).toEqual({ holders: [], parentId: "a", afterId: "b" });
+});
+
+test("nothing chosen in front or back matter takes a new story out of the book", () => {
+  for (const type of ["front", "back"]) {
+    const items = [item("body", null, "chapter", 0), item("matter", null, type, 0), item("part", "matter", "part", 1)];
+    expect(planPlacement(items, "part", "chapter", "collection")).toEqual({ holders: [], parentId: null, afterId: "body" });
+    expect(planPlacement(items, "part", "scene", "collection")).toEqual({ holders: [], parentId: "body", afterId: null });
+    expect(planPlacement(items.slice(1), "part", "scene", "collection")).toEqual({ holders: ["chapter"], parentId: null, afterId: null });
+  }
+});
+
 test("a collection part with only loose scenes keeps the no-story fallback", () => {
   const story = item("story", null, "chapter", 0);
   const part = item("part", null, "part", 0);

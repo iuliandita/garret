@@ -246,29 +246,35 @@ export function planPlacement(
   if (preset === "collection" && (itemType === "chapter" || itemType === "scene")) {
     const stories = storyIds(chapterItemsIn(items));
     const story = chain.find((row) => stories.has(row.id));
+    const top = chain.at(-1);
+    // A chapter in front or back matter is not a story.
+    const outside = top !== undefined && isReservedRoot(top);
+    if (itemType === "chapter" && outside) return rootAnswer();
+    const at = chain[0];
+    if (itemType === "scene" && story !== undefined && at?.type === "scene") {
+      return { holders: [], parentId: at.parent_id, afterId: at.id };
+    }
     if (itemType === "chapter" && story !== undefined) {
       return { holders: [], parentId: story.parent_id, afterId: story.id };
     }
     if (itemType === "scene" && story === undefined) {
       const selectedIndex = items.findIndex((row) => row.id === selectedId);
-      const selected = chain[0];
-      if (selected?.type === "part") {
+      if (at?.type === "part" && !outside) {
         const next = items[selectedIndex + 1];
-        if (next === undefined || next.depth <= selected.depth) {
-          return { holders: ["chapter"], parentId: selected.id, afterId: null };
+        if (next === undefined || next.depth <= at.depth) {
+          return { holders: ["chapter"], parentId: at.id, afterId: null };
         }
         let lastStory: ProjectItem | undefined;
         for (let index = selectedIndex + 1; index < items.length; index++) {
           const row = items[index]!;
-          if (row.depth <= selected.depth) break;
+          if (row.depth <= at.depth) break;
           if (stories.has(row.id)) lastStory = row;
         }
         if (lastStory !== undefined) return { holders: [], parentId: lastStory.id, afterId: null };
       }
       const preceding = items.slice(0, selectedIndex < 0 ? items.length : selectedIndex).reverse().find((row) => stories.has(row.id));
       if (preceding !== undefined) return { holders: [], parentId: preceding.id, afterId: null };
-      const top = chain.at(-1);
-      const part = top !== undefined && !isReservedRoot(top) ? chain.find((row) => row.type === "part") : undefined;
+      const part = !outside ? chain.find((row) => row.type === "part") : undefined;
       return { holders: ["chapter"], parentId: part?.id ?? null, afterId: part === undefined ? rootAppendPoint(items) : null };
     }
   }

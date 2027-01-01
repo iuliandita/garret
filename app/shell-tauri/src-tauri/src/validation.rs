@@ -10,7 +10,8 @@ use std::path::Path;
 /// A SEPARATE CONNECTION rather than a `conn()` accessor on `Store`, because the
 /// store keeps its connection private deliberately and widening it for a
 /// reporting command would put every future caller one field access away from a
-/// write. The no-migration rule belongs here, at the shared validator's open.
+/// write. A report that also asks the store uses `Store::read_view` instead, so
+/// that both see the same moment. The no-migration rule belongs here, at the shared validator's open.
 pub(crate) fn readonly_conn(path: &Path) -> Result<rusqlite::Connection, String> {
     let conn = crate::store::open_connection(
         path,
@@ -95,8 +96,10 @@ pub(crate) const KIND_INVALID_REVISION_PASS: &str = "invalid_revision_pass";
 
 pub fn validate(path: &Path) -> Result<Validation, String> {
     let store = store::Store::open_readonly(path).map_err(|e| e.to_string())?;
+    // One view for the whole report: a book being written meanwhile would
+    // otherwise look damaged where two reads disagree.
+    let conn = store.read_view().map_err(|e| e.to_string())?;
     let schema_version = store.user_version().map_err(|e| e.to_string())?;
-    let conn = readonly_conn(path)?;
     let mut findings = Vec::new();
 
     // 1. The walk. Only `Corrupt` is a FINDING: every other error means the

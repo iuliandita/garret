@@ -37,6 +37,15 @@ const walk: ProjectItem[] = [
 ];
 
 describe("planMove: up", () => {
+  test("the trash and the bible keep their place", () => {
+    for (const roots of [["c", "bible", "trash"], ["bible", "c", "trash"], ["trash", "bible", "c"]]) {
+      const items = roots.map((id) => item(id, null, 0, id === "c" ? "chapter" : id));
+      for (const id of ["bible", "trash"]) for (const direction of ["up", "down"] as const) {
+        expect(planMove(items, id, direction)).toEqual({ kind: "inert" });
+      }
+    }
+  });
+
   test("a middle item lands first in its group, so it follows nothing", () => {
     expect(planMove(walk, "s2", "up")).toEqual(moved({ newParentId: "c1", afterId: null }));
   });
