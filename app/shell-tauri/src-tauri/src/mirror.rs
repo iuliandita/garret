@@ -508,7 +508,7 @@ fn pass_inner(
             && !paused.contains(&old.id)
             && holds(dir, &old.path, &old.hash)
             && (same_file(dir, &old.path, target) || vacant(dir, target).unwrap_or(false))
-            && journal(dir, Written { id: old.id.clone(), path: target.clone(), hash: old.hash.clone(), copy: false })
+            && journal(dir, Written { id: old.id.clone(), path: target.clone(), hash: old.hash.clone(), copy: false, stuck: false })
                 .and_then(|()| io::rename(dir, &old.path, target))
                 .is_ok()
         {
@@ -528,7 +528,7 @@ fn pass_inner(
     // Whether the text landed. Not when the file is no longer what was `found`:
     // somebody saved it in the meantime.
     let replace = |id: &str, path: &str, content: &str, hash: &str, found: &OnDisk, copy: bool| {
-        journal(dir, Written { id: id.into(), path: path.into(), hash: hash.into(), copy })
+        journal(dir, Written { id: id.into(), path: path.into(), hash: hash.into(), copy, stuck: false })
             .map_err(|e| format!("{}: {e}", dir.join(JOURNAL_NAME).display()))?;
         io::write_if(dir, path, content.as_bytes(), || {
             #[cfg(test)]
@@ -702,7 +702,7 @@ fn pass_inner(
         // application's own writes as edits made outside.
         let rows = rows_after_failure(&previous, entries);
         // Nothing would say whose they are once it is written.
-        remove_stale(dir, &previous, &leftovers, &rows);
+        let (_, stuck) = remove_stale(dir, &previous, &leftovers, &rows);
         let completeness = crate::recovery::Completeness {
             items_total: items.len() as u64,
             entries_written: rows.len() as u64,
@@ -711,7 +711,7 @@ fn pass_inner(
             pictures: 0,
             covers: 0,
         };
-        let _ = write_manifest(dir, &crate::recovery::Manifest::mirror(project(), now_ms, completeness, rows));
+        let _ = write_manifest(dir, &crate::recovery::Manifest::mirror(project(), now_ms, completeness, rows), &stuck);
         if !newly_paused.is_empty() { let _ = persist_pauses(dir, &paused); }
         return Err(error);
     }
@@ -722,7 +722,7 @@ fn pass_inner(
     //
     // ONLY WHAT THE APPLICATION WROTE. A file edited outside is the writer's
     // draft even when its scene has left the book, and it stays.
-    let removed = remove_stale(dir, &previous, &leftovers, &entries);
+    let (removed, stuck) = remove_stale(dir, &previous, &leftovers, &entries);
     prune_empty_dirs(dir);
 
     let manifest = crate::recovery::Manifest::mirror(
@@ -747,7 +747,7 @@ fn pass_inner(
         },
         entries.clone(),
     );
-    write_manifest(dir, &manifest)?;
+    write_manifest(dir, &manifest, &stuck)?;
     if !newly_paused.is_empty() { persist_pauses(dir, &paused)?; }
     let wordlist_hash = dictionary.as_ref().ok()
         .and_then(|words| crate::mirror_wordlist::render(words).ok())
@@ -766,31 +766,38 @@ fn pass_inner(
 }
 
 /// Remove the files of `previous` and `leftovers` that no row describes now.
+/// What could not be removed is returned, for the next pass to try again.
 fn remove_stale(
     dir: &std::path::Path,
     previous: &[MirrorEntry],
     leftovers: &[(String, String)],
     rows: &[MirrorEntry],
-) -> u64 {
+) -> (u64, Vec<(String, String)>) {
     let kept = standing(dir, rows);
     let mut removed = 0u64;
-    let old = previous.iter().map(|old| (&old.path, &old.hash));
-    for (path, hash) in old.chain(leftovers.iter().map(|(path, hash)| (path, hash))) {
-        if kept(path) {
+    let mut stuck = Vec::new();
+    let files = previous.iter().map(|old| (old.path.clone(), old.hash.clone()));
+    // BY RECORD, NEVER BY NAME, also for the book's side of a conflict that is
+    // over: the writer may own a file of that name, or have worked in the copy.
+    let copies = previous
+        .iter()
+        .filter_map(|old| old.copy_hash.clone().map(|hash| (from_project_path(&old.path), hash)));
+    for (path, hash) in files.chain(copies).chain(leftovers.iter().cloned()) {
+        if kept(&path) {
             continue;
         }
-        match remove_unedited(dir, path, hash) {
-            Ok(gone) => removed += u64::from(gone),
-            // Recorded, never fatal, for `take_point`'s reason: a file that
-            // could not be removed is a directory with one stale scene in it,
-            // which is a better outcome than a manifest that stops describing
-            // the files that are there.
+        match remove_unedited(dir, &path, &hash) {
+            Ok(gone) => removed += u64::from(gone && !path.ends_with(FROM_PROJECT_SUFFIX)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => eprintln!("mirror: could not remove {}: {e}", dir.join(path).display()),
+            // Recorded, never fatal: a folder with one stale scene in it is
+            // better than one that stops describing the files that are there.
+            Err(e) => {
+                eprintln!("mirror: could not remove {}: {e}", dir.join(&path).display());
+                stuck.push((path, hash));
+            }
         }
     }
-    reap_copies(dir, previous, rows);
-    removed
+    (removed, stuck)
 }
 
 /// The application's own files a row stands for.
@@ -950,6 +957,9 @@ struct Written {
     /// The book's side of a conflict, beside the scene's own file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     copy: bool,
+    /// No scene's file any more, and still to be removed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stuck: bool,
 }
 
 /// Said before the file is written, because nothing can be said after a crash.
@@ -991,11 +1001,28 @@ fn with_journal(dir: &std::path::Path, mut rows: Vec<MirrorEntry>) -> Result<Vec
     for line in &said {
         if matches!(look(&line.path)?, OnDisk::Hash(found) if found == line.hash) { landed.push(line); }
     }
+    // A file the writer went on in after the pass wrote it has neither hash.
+    // Whose it is, it says itself.
+    let mut claimed: std::collections::HashMap<String, MirrorEntry> = Default::default();
+    for line in said.iter().rev().filter(|line| !line.copy && !line.stuck) {
+        let place = fold(&line.path);
+        if claimed.contains_key(&place)
+            || landed.iter().any(|other| fold(&other.path) == place)
+            || rows.iter().any(|old| fold(&old.path) == place && (old.id == line.id || holds(dir, &old.path, &old.hash)))
+            || claimed.values().any(|row| row.id == line.id)
+        {
+            continue;
+        }
+        let Ok(text) = io::read_text(dir, &line.path) else { continue };
+        if read_file(&text).ok().and_then(|file| file.id).as_ref() != Some(&line.id) { continue; }
+        claimed.extend(unfinished_row(dir, line.id.clone(), line.path.clone(), line.hash.clone()).map(|row| (place, row)));
+    }
     // ALL OF THEM AT ONCE: two scenes that changed places each sit where the
     // other one was, and neither is an edit of the writer's.
     let mut kept = Vec::with_capacity(rows.len());
-    let mut edited = std::collections::HashSet::new();
+    let mut edited: std::collections::HashSet<String> = claimed.values().map(|row| row.id.clone()).collect();
     for old in rows.drain(..) {
+        if claimed.contains_key(&fold(&old.path)) || claimed.values().any(|row| row.id == old.id) { continue; }
         let place = fold(&old.path);
         let found = look(&old.path)?;
         let now = match &found {
@@ -1012,7 +1039,8 @@ fn with_journal(dir: &std::path::Path, mut rows: Vec<MirrorEntry>) -> Result<Vec
         }
         kept.push(old);
     }
-    for line in landed.iter().filter(|line| !line.copy && !edited.contains(&line.id)) {
+    kept.extend(claimed.into_values());
+    for line in landed.iter().filter(|line| !line.copy && !line.stuck && !edited.contains(&line.id)) {
         let old = kept.iter().position(|old| old.id == line.id);
         if old.is_some_and(|at| kept[at].path == line.path && kept[at].hash == line.hash) { continue; }
         let Some(mut new) = unfinished_row(dir, line.id.clone(), line.path.clone(), line.hash.clone()) else { continue };
@@ -1764,28 +1792,6 @@ pub fn from_project_path(path: &str) -> String {
     format!("{stem}{FROM_PROJECT_SUFFIX}")
 }
 
-/// Remove every preserved copy the mirror is no longer holding.
-///
-/// A sidecar describes a STATE -- both sides moved and neither is stale -- so it
-/// must not outlive it. One left behind is a stale second draft in the writer's
-/// manuscript folder that they cannot tell from the one they are working in.
-///
-/// BY RECORD, NEVER BY NAME. A walk that removed everything ending in the suffix
-/// took the writer's own files with it, and a copy they had worked in. The
-/// previous rows name each copy, wherever its entry has since moved.
-fn reap_copies(dir: &std::path::Path, previous: &[MirrorEntry], entries: &[MirrorEntry]) {
-    let wanted: std::collections::HashSet<&str> = entries
-        .iter()
-        .filter(|entry| entry.copy_hash.is_some())
-        .map(|entry| entry.path.as_str())
-        .collect();
-    for old in previous {
-        if let Some(hash) = old.copy_hash.as_deref().filter(|_| !wanted.contains(old.path.as_str())) {
-            let _ = remove_unedited(dir, &from_project_path(&old.path), hash);
-        }
-    }
-}
-
 /// A front-matter VALUE, flattened to one line.
 ///
 /// `item_type` is a String out of the store and an imported project can carry
@@ -2271,18 +2277,14 @@ pub fn settle_accepted(
     }
     manifest.generated_at = now_ms;
     // Writing the manifest ends the record of a stopped pass, and only that
-    // says these are the application's.
-    for (path, hash) in leftovers(dir, &manifest.entries) {
-        let _ = remove_unedited(dir, &path, &hash);
+    // says its leftovers are the application's.
+    let leftovers = leftovers(dir, &manifest.entries);
+    let before = manifest.entries.clone();
+    for entry in manifest.entries.iter_mut().filter(|entry| resolved.contains(&entry.id)) {
+        entry.copy_hash = None;
     }
-    for entry in &mut manifest.entries {
-        if resolved.contains(&entry.id) {
-            if let Some(hash) = entry.copy_hash.take() {
-                let _ = remove_unedited(dir, &from_project_path(&entry.path), &hash);
-            }
-        }
-    }
-    write_manifest(dir, &manifest)?;
+    let (_, stuck) = remove_stale(dir, &before, &leftovers, &manifest.entries);
+    write_manifest(dir, &manifest, &stuck)?;
     Ok(resolved)
 }
 
@@ -2495,12 +2497,26 @@ pub(crate) fn read_manifest(dir: &std::path::Path) -> Result<Option<crate::recov
     Ok(Some(manifest))
 }
 
-fn write_manifest(dir: &std::path::Path, manifest: &crate::recovery::Manifest<MirrorEntry>) -> Result<(), String> {
+/// The journal ends here, but for the files that are still to be removed.
+fn write_manifest(
+    dir: &std::path::Path,
+    manifest: &crate::recovery::Manifest<MirrorEntry>,
+    stuck: &[(String, String)],
+) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(manifest).map_err(|error| error.to_string())?;
     // A crash can leave the last one behind, and its name is this application's.
     io::discard(dir, crate::recovery::MANIFEST_TMP_NAME)
         .and_then(|()| io::atomic(dir, crate::recovery::MANIFEST_NAME, crate::recovery::MANIFEST_TMP_NAME, &bytes))
-        .and_then(|()| io::discard(dir, JOURNAL_NAME))
+        .and_then(|()| {
+            if stuck.is_empty() { return io::discard(dir, JOURNAL_NAME); }
+            let mut lines = String::new();
+            for (path, hash) in stuck {
+                let line = Written { id: String::new(), path: path.clone(), hash: hash.clone(), copy: false, stuck: true };
+                lines.push_str(&serde_json::to_string(&line)?);
+                lines.push('\n');
+            }
+            io::write(dir, JOURNAL_NAME, lines.as_bytes())
+        })
         .map_err(|error| format!("readable-folder manifest: {error}"))
 }
 
@@ -2711,7 +2727,7 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(watch_dirs(&root), vec![root.clone()]);
         assert_eq!(scan(&root, &[]).unmatched, vec!["stray.md"]);
-        reap_copies(&root, &[], &[]);
+        remove_stale(&root, &[], &[], &[]);
         prune_empty_dirs(&root);
         assert_eq!(std::fs::read_to_string(preserved).unwrap(), "outside writing");
         assert!(outside.join("empty").is_dir());
@@ -5449,7 +5465,7 @@ mod tests {
     }
 
     fn said(id: &str, path: &str, text: &str) -> Written {
-        Written { id: id.into(), path: path.into(), hash: format!("{:016x}", hash64(text.as_bytes())), copy: false }
+        Written { id: id.into(), path: path.into(), hash: format!("{:016x}", hash64(text.as_bytes())), copy: false, stuck: false }
     }
 
     fn files(m: &Mirrored) -> Vec<String> {
@@ -5584,6 +5600,21 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_after_a_stopped_swap_is_of_the_scene_the_file_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let [a, b] = two(&m);
+        land(&m, &a.id, &b.path);
+        land(&m, &b.id, &a.path);
+        let text = std::fs::read_to_string(m.out.join(&a.path)).unwrap();
+        std::fs::write(m.out.join(&a.path), text.replace("the second scene", "the writer's own")).unwrap();
+        assert_eq!(detect_with_paused(&m.out, &HashSet::new()).changed, [b.id.clone()]);
+        let report = again(&m).unwrap();
+        assert_eq!(report.newly_paused, [b.id]);
+        assert!(files(&m).iter().any(|path| std::fs::read_to_string(m.out.join(path)).unwrap().contains("the writer's own")));
+    }
+
+    #[test]
     fn a_name_changed_only_in_case_keeps_its_file_all_along() {
         let tmp = tempfile::tempdir().unwrap();
         let m = mirrored(tmp.path());
@@ -5668,6 +5699,39 @@ mod tests {
         assert!(!again(&m).unwrap().paused);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_removed_goes_with_a_later_pass() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        let folder = m.out.join(&entry.path).parent().unwrap().to_path_buf();
+        // To another chapter, so that nothing is left to write in this one.
+        {
+            let store = crate::store::Store::open(&m.src).unwrap();
+            let chapter = store.item_create(None, "part", "Elsewhere").unwrap();
+            let item = store.items().unwrap().into_iter().find(|item| item.id == entry.id).unwrap();
+            store.item_move(&entry.id, Some(&chapter.id), None, item.rev).unwrap();
+        }
+        again(&m).unwrap();
+        let text = "a file of an earlier pass";
+        std::fs::write(m.out.join(&entry.path), text).unwrap();
+        journal(&m.out, Written { stuck: true, ..said("", &entry.path, text) }).unwrap();
+        let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        for _ in 0..2 {
+            mode(0o555);
+            again(&m).unwrap();
+            mode(0o755);
+            // Root removes it all the same.
+            if !m.out.join(&entry.path).exists() { return; }
+            assert!(detect_with_paused(&m.out, &HashSet::new()).unmatched.is_empty());
+        }
+        again(&m).unwrap();
+        assert!(!m.out.join(&entry.path).exists());
+        assert!(!m.out.join(JOURNAL_NAME).exists());
+    }
+
     #[test]
     fn taking_an_edit_leaves_no_copy_from_a_stopped_pass() {
         let tmp = tempfile::tempdir().unwrap();
@@ -5706,7 +5770,7 @@ mod tests {
         let m = mirrored(tmp.path());
         let entry = prose_entry(&m);
         std::fs::remove_file(m.out.join(crate::recovery::MANIFEST_NAME)).unwrap();
-        journal(&m.out, Written { id: entry.id.clone(), path: entry.path.clone(), hash: entry.hash.clone(), copy: false }).unwrap();
+        journal(&m.out, Written { id: entry.id.clone(), path: entry.path.clone(), hash: entry.hash.clone(), copy: false, stuck: false }).unwrap();
         replace_body_without_revision(&m.src, &entry.id, "what was typed after it");
         pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new()).unwrap();
         assert!(!io::walk(&m.out).unwrap().iter().any(|(path, _)| path.contains("outside")));
