@@ -1064,6 +1064,44 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
+  test("a timeline says nothing about the scene that was open before it", async () => {
+    shell(); const r = noted(bible); r.ctl.fail = false; const mounted = await mountProject(deps({ invoke: r.invoke }));
+    try {
+      await settle(); mounted.menuActions.openComments(); await settle();
+      const words = (): string => `${one("#word-count").getAttribute("aria-label")}|${one("#word-count-scene").hidden}`;
+      expect(document.querySelectorAll(".comment-row")).toHaveLength(1);
+      expect(words()).toContain("3 words in this scene");
+      await openScene(mounted, "timeline-0"); await settle();
+      expect(document.querySelectorAll(".comment-row")).toHaveLength(0);
+      expect(words()).not.toContain("in this scene"); expect(words()).toEndWith("|true");
+      await openScene(mounted, "scene-0"); await settle();
+      expect(document.querySelectorAll(".comment-row")).toHaveLength(1);
+      expect(words()).toContain("3 words in this scene"); expect(words()).toEndWith("|false");
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  for (const panel of ["openComments", "openHistory"] as const) test(`a book-wide replace shows in an open panel (${panel})`, async () => {
+    shell(); const r = noted(); r.ctl.fail = false; let done = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "snapshot_list") return done ? [{ id: 1, label: "Before replacing", created_at: 0, documents: 2 }] : [];
+      if (cmd === "project_replace") {
+        done = true; r.docs["scene-0"] = { body: body("omega beta gamma"), rev: 8 };
+        Object.assign(r.notes["scene-0"]![0]!, { anchor_from: 1, anchor_to: 1 });
+        return { replaced: 1, spanning: 0, documents: 1, snapshot: { label: "Before replacing" } };
+      }
+      return r.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); mounted.menuActions[panel](); await settle(); await settle();
+      const shown = (): number => document.querySelectorAll(panel === "openComments" ? ".comment-row[data-orphaned]" : ".snapshot-row").length;
+      expect(shown()).toBe(0);
+      mounted.menuActions.openFind();
+      one<HTMLInputElement>("#find-query").value = "alpha"; one<HTMLInputElement>("#find-replace").value = "omega";
+      one("#find-replace-book").click(); one("#find-replace-book").click(); await settle(); await settle(); await settle();
+      expect(shown()).toBe(1);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
   test("a comment draft sent over a timeline leaves the scene behind it alone", async () => {
     shell(); const r = noted(bible); const mounted = await mountProject(deps({ invoke: r.invoke }));
     try {
@@ -1334,6 +1372,17 @@ describe("captured review integration", () => {
       await new Promise((done) => setTimeout(done, 3100));
       expect(h.of("epub_preview")).toHaveLength(2);
     } finally { mounted.destroy(); localStorage.removeItem(RAIL_AUTO_KEY); clearBanners(); }
+  });
+
+  test("an automatic preview is made again when endnotes are numbered another way", async () => {
+    shell(); localStorage.setItem(RAIL_AUTO_KEY, "1"); const h = host();
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => cmd === "endnote_numbering_set" ? null : h.invoke(cmd, args) })); let timers: ReturnType<typeof jest.spyOn> | undefined;
+    try {
+      await settle(); mounted.menuActions.openEpubPreview(); await settle(); await settle();
+      timers = jest.spyOn(globalThis, "setTimeout");
+      mounted.menuActions.setEndnoteNumbering("chapter"); await settle();
+      expect(timers.mock.calls.filter((call: unknown[]) => call[1] === IDLE_REFRESH_MS)).not.toHaveLength(0);
+    } finally { timers?.mockRestore(); mounted.destroy(); localStorage.removeItem(RAIL_AUTO_KEY); clearBanners(); }
   });
 
   test("a list that fails after another scene opened says nothing about that one", async () => {
@@ -1804,6 +1853,10 @@ describe("mountProject store path", () => {
       mounted.menuActions.openCreation();
       expect(document.body.textContent).toContain(creationLabel);
       expect(document.querySelector(".creation-destination")?.textContent).toContain(displayed);
+      // Renaming starts from the name on the row, and keeping it changes nothing.
+      mounted.navigator.selectById("reference"); mounted.menuActions.beginRename();
+      expect(document.querySelector<HTMLInputElement>("#rename-field")!.value).toBe(displayed);
+      document.getElementById("rename-commit")!.click(); await settle();
       expect(h.of("item_rename")).toEqual([]);
       expect(items.at(-1)?.title).toBe(title);
     } finally { mounted.destroy(); }
@@ -1975,6 +2028,10 @@ describe("mountProject store path", () => {
         rangeCount: 1, getRangeAt: () => range,
       } as unknown as Selection);
       try {
+      // The menu acts on the editor's own selection, which is not this one.
+      const before = mounted.editor.serialize();
+      for (const run of ["insertSceneBreak", "deleteSelectedAtom", "editEndnote", "editFigure"] as const) mounted.menuActions[run]();
+      expect([mounted.editor.serialize(), mounted.editor.atomDraftPending()]).toEqual([before, false]);
       const cut = new Event("cut", { bubbles: true, cancelable: true });
       editor.dispatchEvent(cut);
       expect(cut.defaultPrevented).toBe(true);
@@ -6384,6 +6441,35 @@ describe("find and replace act on what the writer sees", () => {
     } finally { mounted.destroy(); }
   });
 
+  test("replacing under a panel that covers the scene changes nothing and says why", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      const before = mounted.editor.serialize();
+      reportSide("inspector", 2000);
+      for (const id of ["find-replace-all", "find-replace-one"]) {
+        press(id);
+        expect(document.getElementById("find-status")!.textContent).toContain("A panel covers the scene");
+      }
+      expect(mounted.editor.serialize()).toBe(before);
+      reportSide("inspector", null); press("find-replace-all");
+      expect(mounted.editor.serialize()).not.toBe(before);
+    } finally { reportSide("inspector", null); mounted.destroy(); }
+  });
+
+  test("replace says when the only match is in an endnote", async () => {
+    const note = { type: "endnote", attrs: { id: crypto.randomUUID(), fmt: "text", body: "see alpha" } };
+    const text = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "plain" }, note] }] });
+    const mounted = await searched((cmd) => cmd === "doc_load" ? { body: text, rev: 7 } : undefined);
+    try {
+      for (const id of ["find-replace-all", "find-replace-one"]) {
+        press(id);
+        expect(document.getElementById("find-status")!.textContent).toContain("only in an endnote");
+      }
+      value("find-query", "absent"); press("find-replace-all");
+      expect(document.getElementById("find-status")!.textContent).toContain("No occurrences");
+    } finally { mounted.destroy(); }
+  });
+
   test("a result no longer in its scene leaves nothing selected to replace", async () => {
     const mounted = await searched((cmd) => cmd === "doc_load" ? { body: body("omega omega"), rev: 7 } : undefined);
     try {
@@ -7218,6 +7304,21 @@ describe("mountProject: outline changes reach what is on screen", () => {
       document.querySelector<HTMLButtonElement>("#nav-context-story")!.click(); await settle();
     } };
   }
+
+  test("open story fields take over a title changed in the outline and can still be saved", async () => {
+    const { m, state, field, open } = await collection();
+    try {
+      await open();
+      field("author").value = "Ada";
+      await m.outline!.rename("chapter-0", "Two"); await settle();
+      expect([field("title").value, field("author").value]).toEqual(["Two", "Ada"]);
+      field("title").value = "Mine";
+      await m.outline!.rename("chapter-0", "Three"); await settle();
+      expect(field("title").value).toBe("Mine");
+      field("save").click(); await settle();
+      expect([state.rows[1]!.title, state.author]).toEqual(["Mine", "Ada"]);
+    } finally { m.destroy(); }
+  });
 
   test("a title saved in the story fields is a step of its own", async () => {
     const { m, state, field, open } = await collection();

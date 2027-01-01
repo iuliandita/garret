@@ -101,6 +101,7 @@ function inertEditor(): Editor {
     selection: () => ({ from: 0, to: 0 }),
     selectionRect: (): SelectionBox | null => null,
     replaceMatch: () => null,
+    matchesOutsideText: () => false,
     replaceAll: () => ({ replaced: 0, spanning: 0, unchanged: 0 }),
     undo: () => undefined,
     redo: () => undefined,

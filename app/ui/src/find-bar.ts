@@ -89,6 +89,11 @@ export interface FindBarDeps {
   /** False while another view covers the open scene: replacing would change
    *  text the writer cannot see. */
   sceneVisible?: () => boolean;
+  /** Whether a panel lies over the open scene, which hides it the same way. */
+  sceneCovered?: () => boolean;
+  /** Whether the open scene holds the query only where Replace does not reach:
+   *  in an endnote, a caption or an image description. */
+  outsideText?: (query: string) => boolean;
   /** Why the open scene takes no edits right now, or null when it does. */
   heldBecause?: () => string | null;
   /** Rewrite the term across the WHOLE manuscript, in the host, having first
@@ -445,7 +450,8 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   };
 
   const refuseHeld = (): boolean => {
-    const why = deps.sceneVisible?.() === false ? t("find.replaced.off-screen") : deps.heldBecause?.() ?? null;
+    const why = deps.sceneVisible?.() === false ? t("find.replaced.off-screen")
+      : deps.sceneCovered?.() === true ? t("find.replaced.covered") : deps.heldBecause?.() ?? null;
     if (why === null) return false;
     status.textContent = why;
     return true;
@@ -464,7 +470,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // leaves a truncated list on screen with nothing saying it is truncated -
     // which is the failure the cap message exists to prevent.
     const said = changed === null
-      ? t("find.replaced.none-left")
+      ? t(deps.outsideText?.(query) === true ? "find.replaced.outside-text" : "find.replaced.none-left", { query })
       : changed ? t("find.replaced.single") : t("find.replaced.none");
     status.textContent =
       shownSummary === "" ? said : t("find.replaced.appended", { said, summary: shownSummary });
@@ -491,7 +497,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     if (replaced === 0) {
       status.textContent =
         spanning === 0 && unchanged === 0
-          ? t("find.replaced.no-occurrences", { query })
+          ? t(deps.outsideText?.(query) === true ? "find.replaced.outside-text" : "find.replaced.no-occurrences", { query })
           : replaceReport(0, spanning);
       return;
     }

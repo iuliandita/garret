@@ -597,6 +597,11 @@ A comment moves with text that is dragged. When its whole passage is deleted or
 replaced, the comment is kept and marked as having lost its passage, and undoing
 the change puts it back.
 
+Book-wide replacement rewrites scenes outside the editor, so every comment in a scene
+it changes loses its passage, also where other words were replaced. The comment and
+the words it was about are kept. Restoring the automatic snapshot brings the text
+back, not the comments' places in it.
+
 Restoring a version with the same text as the scene keeps comment positions and
 pending proposals. Each save says which places the editor changed, so a pending
 proposal follows its own text and conflicts when that text was edited or removed.

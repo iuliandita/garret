@@ -210,6 +210,8 @@ export interface History {
   documentChanged(): void;
   /** The open document was edited: a comparison with its text is out of date. */
   textChanged(): void;
+  /** Saved text was rewritten from outside this panel, which left a snapshot. */
+  savedTextChanged(): void;
   destroy(): void;
 }
 
@@ -623,8 +625,8 @@ export function createHistory(deps: HistoryDeps): History {
       "aria-label",
       t("history.diff.region.label.totals", {
         version: versionLabel(row, previous, at),
-        added: formatNumber(totals.added),
-        removed: formatNumber(totals.removed),
+        added: plural("history.diff.added", totals.added, { count: formatNumber(totals.added) }),
+        removed: t("history.diff.removed.short", { count: formatNumber(totals.removed) }),
       }),
     );
     // The legend explains two marks. With neither on screen it is a caption for
@@ -853,6 +855,11 @@ export function createHistory(deps: HistoryDeps): History {
     },
     textChanged(): void {
       if (comparing !== null) closeDiff();
+    },
+    savedTextChanged(): void {
+      if (destroyed || panel.hidden) return;
+      closeDiff();
+      void refresh();
     },
     destroy(): void {
       destroyed = true;

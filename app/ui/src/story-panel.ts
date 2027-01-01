@@ -17,7 +17,11 @@ export function createStoryPanel(deps: {
   export(id: string, format: ExportFormat): void;
   notice(message: string): void;
   returnFocus(id: string): void;
-}): { open(id: string): Promise<void>; hasUnsaved(): boolean; focus(): void; destroy(): void } {
+}): { open(id: string): Promise<void>;
+  /** The outline was read again: a title or status changed elsewhere is taken
+   *  over, except in a field the writer has changed. */
+  itemsChanged(items: readonly { id: string; title: string; state: string | null; rev: number }[]): void;
+  hasUnsaved(): boolean; focus(): void; destroy(): void } {
   const panel = document.createElement("div");
   panel.id = "story-panel";
   panel.hidden = true;
@@ -153,6 +157,13 @@ export function createStoryPanel(deps: {
       } catch (error) {
         if (!destroyed && request === epoch) deps.notice(t("collection.error", { error: String(error) }));
       }
+    },
+    itemsChanged(items): void {
+      const row = items.find((item) => item.id === story?.id);
+      if (story === null || row === undefined || row.rev === story.rev) return;
+      if (title.value === story.title) title.value = row.title;
+      if (status.value === (story.state ?? "")) status.value = row.state ?? "";
+      story = { ...story, title: row.title, state: row.state, rev: row.rev };
     },
     hasUnsaved,
     focus: () => title.focus(),

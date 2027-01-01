@@ -6,14 +6,14 @@ import { atomSignature, holdsAtom, mayChangeAtoms, preserveAtoms, readerViews, r
 // Holding it out keeps the navigator the only thing that differs between the
 // control and the test.
 import { baseKeymap, toggleMark as toggleMarkCommand } from "prosemirror-commands";
-import { history, isHistoryTransaction, redo, undo, undoDepth } from "prosemirror-history";
+import { closeHistory, history, isHistoryTransaction, redo, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { DOMParser, DOMSerializer, type Mark, type MarkType, type Node as PmNode, Schema } from "prosemirror-model";
 import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import type { CorpusBlock } from "./fixture/source";
 import { countWords } from "./words";
-import { locateFirstMatch } from "./find-locate";
+import { locateFieldMatches, locateFirstMatch } from "./find-locate";
 import { nextMatchAfter, planReplacements, planSelected } from "./replace";
 import { focusPlugin, typewriterScrollTop } from "./writing-modes";
 import { type CommentAnchor, commentsKey, commentsPlugin, type FollowedPassage, followPassage, type UnreadEdits } from "./comments";
@@ -564,6 +564,9 @@ export interface Editor {
    *  The open document only. See replace.ts for why that is a safety decision
    *  rather than an unfinished one. */
   replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number };
+  /** Whether the query occurs in this document only in endnotes, captions or
+   *  image descriptions, which neither replace touches. */
+  matchesOutsideText(query: string): boolean;
   /** Exposed for tests and for the Edit menu. The keymap already binds both, so
    *  these are a SECOND caller of the same command and not a second binding:
    *  the menu must not own a keystroke, or the shortcut it advertises and the
@@ -612,6 +615,14 @@ export interface ActiveMarks {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+}
+
+/** A stored position can be from other text, and fall inside an emoji there is
+ *  now. Formatting from there would cut it in half. */
+function wholeCharacter(doc: PmNode, position: number): number {
+  const at = doc.resolve(position);
+  const text = at.textOffset === 0 ? undefined : at.parent.child(at.index()).text;
+  return (text?.codePointAt(at.textOffset - 1) ?? 0) > 0xffff ? position - 1 : position;
 }
 
 /** One textblock holding nothing: what a new scene is. A scene break, a figure
@@ -961,6 +972,8 @@ export function createEditor(
       }
       const same = state.doc.textBetween(hit.from, hit.to) === replacement;
       const tr = state.tr;
+      // Each press is undone on its own, also when two matches touch.
+      if (!same) closeHistory(tr);
       // Rewriting text with itself would only cost it its marks and comments.
       if (!same) tr.replaceWith(
         hit.from,
@@ -988,7 +1001,7 @@ export function createEditor(
       // through this interface, which a mutation confirmed. What it buys is not
       // building and dispatching a transaction to do nothing.
       if (plan.length === 0) return { replaced: 0, spanning, unchanged: 0 };
-      const tr = state.tr.setMeta("wordSource", "unattributed");
+      const tr = closeHistory(state.tr).setMeta("wordSource", "unattributed");
       // BACK TO FRONT. Applied left to right, every replacement shifts the
       // positions of the ones after it by the length difference, and a
       // replacement longer than its query lands progressively further into the
@@ -1009,6 +1022,10 @@ export function createEditor(
       }
       view.dispatch(tr);
       return { replaced: plan.length - unchanged, spanning, unchanged };
+    },
+    matchesOutsideText(query: string): boolean {
+      const found = locateFieldMatches(view.state.doc, query);
+      return found.length > 0 && found.every((match) => match.locator.field !== "prose");
     },
     setCommentAnchors(anchors: readonly CommentAnchor[]): void {
       view.dispatch(view.state.tr.setMeta(commentsKey, anchors));
@@ -1092,7 +1109,7 @@ export function createEditor(
       const { state } = view;
       const size = state.doc.content.size;
       const clamp = (position: number): number =>
-        Number.isFinite(position) ? Math.max(0, Math.min(size, Math.trunc(position))) : 0;
+        Number.isFinite(position) ? wholeCharacter(state.doc, Math.max(0, Math.min(size, Math.trunc(position)))) : 0;
       view.dispatch(state.tr
         .setSelection(TextSelection.between(state.doc.resolve(clamp(from)), state.doc.resolve(clamp(to))))
         .setMeta("restoreSelection", true));

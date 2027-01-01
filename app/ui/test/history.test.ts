@@ -797,7 +797,7 @@ describe("the panel", () => {
         "in that version, not now",
       );
       expect(region?.getAttribute("aria-label")).toContain("as it is now");
-      expect(region?.getAttribute("aria-label")).toContain("removed since that version");
+      expect(region?.getAttribute("aria-label")).toContain("now, 3 words added and 3 removed since that version");
       // And the control says which way round it runs BEFORE it is pressed.
       expect(
         rig.container.querySelector(".history-compare")?.getAttribute("aria-label"),
