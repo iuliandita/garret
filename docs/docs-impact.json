@@ -15,45 +15,41 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "fa9321d387fa0c59fc26ff55f0ec11d1373d6422cc2c8fc9080eeb6c88b47dcf"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "comments follow dragged text, are marked when their passage is replaced and return to their exact place on undo; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
       "source_sha256": "f3caae385b96b492d161e2f90d8b16832477a9fb2fd10b5b0a0d381e96cc663d"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "fa9321d387fa0c59fc26ff55f0ec11d1373d6422cc2c8fc9080eeb6c88b47dcf"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
-      "source_sha256": "0f9d72ca2c09fa7b650e13c77f21e30d2baaff7c5c777203f63fede0d66cd149"
+      "note": "comments follow dragged text, are marked when their passage is replaced and return to their exact place on undo; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "source_sha256": "c8f4794f49cb624e7ca8be874a1932fe4d522327bc1c06bba1128ecf271045ed"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "fa9321d387fa0c59fc26ff55f0ec11d1373d6422cc2c8fc9080eeb6c88b47dcf"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "comments follow dragged text, are marked when their passage is replaced and return to their exact place on undo; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "fa9321d387fa0c59fc26ff55f0ec11d1373d6422cc2c8fc9080eeb6c88b47dcf"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "comments follow dragged text, are marked when their passage is replaced and return to their exact place on undo; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
       "source_sha256": "7718ecdcf7c9a9b255ec3b3644e835fcc3d86cef3f37bac54ddf077c54d3158b"
     },
     "native-packaging": {
@@ -67,23 +63,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "fa9321d387fa0c59fc26ff55f0ec11d1373d6422cc2c8fc9080eeb6c88b47dcf"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "comments follow dragged text, are marked when their passage is replaced and return to their exact place on undo; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
       "source_sha256": "d1f99d2316161aac98d18cd05997bc07c5ffaddf2253325a1994145b4a62fb51"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "e7ecbe468090b0610e89e5f823b477ac11700f003a7768095137cb261b2f6a63",
-        "docs/MAINTENANCE.md": "cc641cc2878b0943e56fbfd5499bcce6e741a605094241cdecc3708513c87afb"
+        "docs/COMPATIBILITY.md": "fa9321d387fa0c59fc26ff55f0ec11d1373d6422cc2c8fc9080eeb6c88b47dcf"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "comments follow dragged text, are marked when their passage is replaced and return to their exact place on undo; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
       "source_sha256": "aed8820cef9139a6052133b19f6bd2584febb27403c600ec48aa67dddca14cfc"
     }
   },
