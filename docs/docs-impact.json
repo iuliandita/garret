@@ -15,12 +15,12 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
+        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
-      "source_sha256": "cbe68479d9d48d927e9e822aafa9c607686a1d2729cbb3e894162d7a7feb20dc"
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "66dd6a93a7a2b68682993957e4b3ba71e3fd7397c1ac7f6a88bcc137c893eb04"
     },
     "editor": {
       "breaking": "none",
@@ -33,20 +33,22 @@
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "30090105fa30247c35f857c8ed11175830a7e7eb4a923d2f38c17be038b3ff9f"
+        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
       },
-      "migration": "no migration or conversion: book files and archives keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "the phone opens books with damaged synopses, names why it cannot import a book with no scene, and keeps long review text",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "92506ef49d974272d3385d5f2bcc0b5bdc125c4ee2841e4117983819c7761cb2"
+      "docs": {
+        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+      },
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "4853ba2cea85807c0fa3f22da82c91d3308d9d3bb1c3496d27e012a199715eb6"
     },
     "native-packaging": {
       "breaking": "none",
@@ -58,11 +60,13 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "note": "front and back matter always print in their place, text typed in knowledge and story fields is asked about on leaving, and undo knows titles saved in story fields",
-      "source_sha256": "0dcf5f78f337fce1e7355a5d23e2ccc30d0fd24d389b5b537659ef0676cc007e"
+      "docs": {
+        "docs/COMPATIBILITY.md": "a45549c5e2c1ce1253539871610e317e9287939e236b424b0a61b8ab1988f261"
+      },
+      "migration": "no migration or conversion: book files keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "salvage recovers text with damaged bytes, tables hidden by a wrong version number and timelines in snapshots, and names damaged logs and missing text",
+      "source_sha256": "5cb7404c509cee100267a7765f62feca1fcf6220f993d305090d37ff2b405679"
     },
     "schema": {
       "breaking": "none",
