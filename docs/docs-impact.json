@@ -20,7 +20,7 @@
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
       "source_sha256": "f3caae385b96b492d161e2f90d8b16832477a9fb2fd10b5b0a0d381e96cc663d"
     },
     "editor": {
@@ -31,8 +31,8 @@
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
-      "source_sha256": "0f9d72ca2c09fa7b650e13c77f21e30d2baaff7c5c777203f63fede0d66cd149"
+      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "source_sha256": "587781fdab60076b1c17de41afcb09681d0ef34a4a7f15a679b40c1183ac6e17"
     },
     "encryption": {
       "breaking": "none",
@@ -42,7 +42,7 @@
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
       "source_sha256": "88df8dc16ba2fd99e5f06a13b64bc2fc6dbbeadcbe93f5544dc75ee1379498af"
     },
     "maintenance": {
@@ -53,8 +53,8 @@
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
-      "source_sha256": "7718ecdcf7c9a9b255ec3b3644e835fcc3d86cef3f37bac54ddf077c54d3158b"
+      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "source_sha256": "80b092e484ee6ea7bd7ee740ebc68919414c85209e48097fdd5d7d977cf3a92e"
     },
     "native-packaging": {
       "breaking": "none",
@@ -72,8 +72,8 @@
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
-      "source_sha256": "d1f99d2316161aac98d18cd05997bc07c5ffaddf2253325a1994145b4a62fb51"
+      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
+      "source_sha256": "3e501eb93189f0e6bb68f14aacdf818a776c7015069d3c0e1153f4c819c033bf"
     },
     "schema": {
       "breaking": "none",
@@ -83,7 +83,7 @@
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "comments follow dragged text and are marked when their passage is replaced; the bible stays out of book-wide replace after it was moved; craft reports keep to their limits; the library says when its list could not be read and a forgotten book is not reopened",
+      "note": "switching books no longer shows the last book's copies, folder status or recovery points; ages, streaks and help tips follow the clock and the page; help and compatibility text describe endnotes, figures and readable folders as they work now",
       "source_sha256": "aed8820cef9139a6052133b19f6bd2584febb27403c600ec48aa67dddca14cfc"
     }
   },
