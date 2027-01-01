@@ -44,6 +44,8 @@ export interface TimelineCardDeps {
   onDelete(eventId: string): void;
   onOpenScene(sceneId: string): void;
   onDismiss(): void;
+  /** Saved from the form itself: the event it was opened for. */
+  onSaved(eventId: string): void;
 }
 
 export interface TimelineCard {
@@ -196,10 +198,12 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       if (armed) {
         deps.onDelete(ev.id);
         close();
+        deps.onDismiss();
         return;
       }
       armed = true;
       renderRead(anchor, pane);
+      panel.querySelector<HTMLElement>("[data-armed]")?.focus();
     });
     buttons.append(deleteBtn);
 
@@ -229,7 +233,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       if (isCompositionKey(e)) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        save();
+        saveForm();
       }
     });
     titleLabel.append(titleInput);
@@ -427,7 +431,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.textContent = t("timeline.card.save");
-    saveBtn.addEventListener("click", () => save());
+    saveBtn.addEventListener("click", () => saveForm());
     buttons.append(saveBtn);
     formEl.append(buttons);
 
@@ -437,6 +441,11 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     place(anchor, pane);
     titleInput.focus();
     titleInput.select();
+
+    function saveForm(): void {
+      const { id } = ev;
+      if (save()) deps.onSaved(id);
+    }
 
     function values(): Omit<TimelineEvent, "id"> {
       const tracks = trackBoxes.filter((b) => b.checked).map((b) => b.dataset.trackId!);

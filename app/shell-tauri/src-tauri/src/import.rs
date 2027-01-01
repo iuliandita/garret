@@ -1337,6 +1337,34 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_never_binds_between_a_letter_and_punctuation() {
+        let run = |text: &str, mark: Option<&str>| match mark {
+            Some(mark) => serde_json::json!({"type": "text", "text": text, "marks": [{"type": mark}]}),
+            None => serde_json::json!({"type": "text", "text": text}),
+        };
+        for (before, marked, after, written) in [
+            ("She", "\u{2014}or so she thought\u{2014}", "was", "She\u{2014}*or so she thought*\u{2014}was"),
+            ("", "stop\u{2026}", "he said", "*stop*\u{2026}he said"),
+            ("a", "\u{2014} \u{ab}Hi\u{bb}", " b", "a\u{2014} *\u{ab}Hi\u{bb}* b"),
+            ("a", "\u{2014}", "b", "a\u{2014}b"),
+            // Beside a space or another mark it reads as it is.
+            ("She ", "\u{2014}or so\u{2014}", ", yes", "She *\u{2014}or so\u{2014}*, yes"),
+            // An accent typed as its own character is part of its letter.
+            ("x", "caf\u{65}\u{301}", "s", "x*caf\u{65}\u{301}*s"),
+        ] {
+            let content: Vec<_> = [(before, None), (marked, Some("em")), (after, None)].into_iter()
+                .filter(|(text, _)| !text.is_empty()).map(|(text, mark)| run(text, mark)).collect();
+            let doc = serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": content}]}).to_string();
+            let out = crate::export::document_markdown(&doc).unwrap();
+            assert_eq!(out.trim_end(), written);
+            let read = parse(&format!("# Book\n\n## One\n\n{out}\n"), "stem");
+            let body: serde_json::Value = serde_json::from_str(read.items[0].body.as_ref().unwrap()).unwrap();
+            let text: String = body["content"][0]["content"].as_array().unwrap().iter().map(|node| node["text"].as_str().unwrap()).collect();
+            assert_eq!(text, format!("{before}{marked}{after}"));
+        }
+    }
+
+    #[test]
     fn emphasis_does_not_run_across_an_empty_line() {
         let run = |text: &str, marks: &[&str]| serde_json::json!({"type": "text", "text": text,
             "marks": marks.iter().map(|m| serde_json::json!({"type": m})).collect::<Vec<_>>()});

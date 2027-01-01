@@ -268,8 +268,49 @@ impl InlineMarkdown {
         out
     }
 
+    /// Nor does a delimiter bind between a letter and a punctuation mark: a
+    /// reader shows the asterisks of `She*-or so-*was`. The mark goes outside,
+    /// where it looks much the same.
+    fn edges_outside(self) -> Self {
+        let plain = |piece: Option<&Piece>| match piece {
+            Some(Piece::Text { text, strong: false, em: false }) => Some(text.clone()),
+            _ => None,
+        };
+        let binds = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && !is_punctuation(c));
+        let mut out = Self::default();
+        for (at, piece) in self.pieces.iter().enumerate() {
+            let (text, strong, em) = match piece {
+                Piece::Raw(markup) => {
+                    out.raw(markup.clone());
+                    continue;
+                }
+                Piece::Text { text, strong, em } => (text.as_str(), *strong, *em),
+            };
+            if !strong && !em {
+                out.text(text, false, false);
+                continue;
+            }
+            let mut core = text;
+            let mut outside = at.checked_sub(1).and_then(|at| plain(self.pieces.get(at))).and_then(|text| text.chars().next_back());
+            while let Some(first) = core.chars().next().filter(|c| c.is_whitespace() || is_punctuation(*c) && binds(outside)) {
+                core = &core[first.len_utf8()..];
+                outside = Some(first);
+            }
+            let mut kept = core;
+            let mut outside = plain(self.pieces.get(at + 1)).and_then(|text| text.chars().next());
+            while let Some(last) = kept.chars().next_back().filter(|c| c.is_whitespace() || is_punctuation(*c) && binds(outside)) {
+                kept = &kept[..kept.len() - last.len_utf8()];
+                outside = Some(last);
+            }
+            out.text(&text[..text.len() - core.len()], false, false);
+            out.text(kept, strong, em);
+            out.text(&core[kept.len()..], false, false);
+        }
+        out
+    }
+
     pub(crate) fn finish(self) -> String {
-        let pieces = self.spaces_outside().pieces;
+        let pieces = self.spaces_outside().edges_outside().pieces;
         let marked = |piece: Option<&Piece>| matches!(piece, Some(Piece::Text { strong, em, .. }) if *strong || *em);
         let mut out = String::new();
         let (mut joint, mut turn) = (None, 0);
@@ -320,6 +361,16 @@ impl InlineMarkdown {
         }
         out
     }
+}
+
+/// Punctuation as a Markdown reader counts it, as far as prose uses it.
+fn is_punctuation(c: char) -> bool {
+    c.is_ascii_punctuation()
+        || matches!(c, '\u{a1}'..='\u{a9}' | '\u{ab}' | '\u{ac}' | '\u{ae}'..='\u{b1}' | '\u{b4}' | '\u{b6}'..='\u{b8}'
+            | '\u{bb}' | '\u{bf}' | '\u{d7}' | '\u{f7}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205e}'
+            | '\u{20a0}'..='\u{20c0}' | '\u{2190}'..='\u{23ff}' | '\u{2500}'..='\u{2bff}'
+            | '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301f}'
+            | '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}' | '\u{ff5b}'..='\u{ff65}')
 }
 
 const ASTERISK: &str = "*";

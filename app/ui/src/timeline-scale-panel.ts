@@ -290,7 +290,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.textContent = t("timeline.scale.save");
-    saveBtn.addEventListener("click", () => void save());
+    saveBtn.addEventListener("click", () => { if (save()) deps.onDismiss(); });
     const cancelBtn = document.createElement("button");
     cancelBtn.type = "button";
     cancelBtn.textContent = t("timeline.scale.cancel");
@@ -346,6 +346,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
     const refuse = (message: string): false => {
       error = message;
       render(anchor!, pane!);
+      panel.querySelector<HTMLElement>(".timeline-scale-buttons button")?.focus();
       return false;
     };
     // Months, years and eras all count in whole numbers.

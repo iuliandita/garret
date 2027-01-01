@@ -15,56 +15,62 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
+        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "says what a book-wide replace does to comments",
+      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
       "source_sha256": "d24bca4eaa5a17ee30e494689dfc90adbf30dc68e754ff553f35284cce971451"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "open panels follow the book and give way to the text; no documented workflow changes",
-      "note": "open panels follow the book and give way to the text; no documented workflow changes",
-      "source_sha256": "b008509c15e844e7ffa33731f793905549896249b409ff44e923d69a3b4d1e7a"
+      "docs": {
+        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
+      "source_sha256": "bfb2c5cd4dc78bbf244ceb022a77ebc01f4d964ef4e824e889bc4fb6d69a6a02"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
+        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "says what a book-wide replace does to comments",
+      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
       "source_sha256": "7d4f76e3dcc23e2d96752fcb04915c93de90962cc6e2ce92850021a492186e6c"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "open panels follow the book and give way to the text; no documented workflow changes",
-      "note": "open panels follow the book and give way to the text; no documented workflow changes",
-      "source_sha256": "a073e79382314dbb1a9a392227fe29c2bf7a3b622a2271dea86dad9faf2fa10e"
+      "docs": {
+        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
+      "source_sha256": "6cb791f35b4f072cfcad4ec87ab9b3a14d72e65fec7eeb6da8f84f62a6961406"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
+        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "says what a book-wide replace does to comments",
+      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
       "source_sha256": "0d30d5cabc8b887b877e90e13f99fa4c7c1b767cdcd72d7c241d249beb68751e"
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "open panels follow the book and give way to the text; no documented workflow changes",
-      "note": "open panels follow the book and give way to the text; no documented workflow changes",
-      "source_sha256": "d7b2dcfa34bc8385b19013e26c1a655cea260f576654d285e9f1c2ca5350a667"
+      "docs": {
+        "docs/COMPATIBILITY.md": "53c62f849a2ccc76298e247f300e1c3d99919c74a39d62a33dec1f5662854d2f"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "timeline confirmations, focus, review and history refresh, cover checks, markdown emphasis and pdf line breaks corrected; documented controls are unchanged and the compatibility note covers figure captions",
+      "source_sha256": "e930849c60f285a903b20ad8fd1dd023c69f497e88aee1ed42a4f3f128457586"
     },
     "schema": {
       "breaking": "none",

@@ -37,6 +37,7 @@ import { percentiles } from "./measure/stats";
 import {
   applyStep,
   bandLevel,
+  branchAt,
   branchTracks,
   calendarDate,
   collapse,
@@ -351,6 +352,10 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     onDismiss() {
       lanes.focus();
     },
+    onSaved(eventId) {
+      const control = eventControl(eventId);
+      if (control === undefined) lanes.focus(); else focusRovingItem(control);
+    },
   };
   const card = createTimelineCard(cardDeps);
 
@@ -612,8 +617,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     // track-changed check above -- a drag confined to one track but crossing
     // from a branch's own lane back onto that SAME track's main lane must
     // still clear `branch`, with no `tracks` step at all.
-    if (session.targetBranchId !== session.originBranchId) {
-      steps.push({ kind: "set", entity: "event", id: session.event.id, field: "branch", value: session.targetBranchId });
+    // An event of the writing branch is on the main lanes already, and stays
+    // its branch's while it only moves between them.
+    const onMain = session.targetBranchId === null && session.originBranchId === null;
+    if ((session.targetBranchId !== session.originBranchId || session.targetTrack !== session.originTrack)
+      && !(onMain && ev.branch !== null)) {
+      const branch = branchAt(timeline!, session.targetTrack, session.targetBranchId, ev.at + by);
+      if (branch !== ev.branch) steps.push({ kind: "set", entity: "event", id: ev.id, field: "branch", value: branch });
     }
     // The whole event moves: an end left behind would change its length, or
     // land before its start.
@@ -1087,6 +1097,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
       const deleteBtn = document.createElement("button");
       deleteBtn.type = "button";
+      deleteBtn.className = "timeline-branch-delete";
+      deleteBtn.dataset.branchId = b.id;
       deleteBtn.textContent = armedBranchDeleteId === b.id ? t("timeline.branch.delete.confirm") : t("timeline.branch.delete");
       if (armedBranchDeleteId === b.id) deleteBtn.setAttribute("data-armed", "true");
       deleteBtn.addEventListener("click", () => deleteBranch(b.id));
@@ -1119,6 +1131,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       value: b.id === branchId,
     }));
     doEntry(steps);
+    lanes.focus();
   }
 
   function deleteBranch(branchId: string): void {
@@ -1134,6 +1147,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         deps.onDone(plural("timeline.branch.delete.count", orphans.length));
       }
       render();
+      // The button was made again; the second press needs it under the keyboard.
+      [...lanes.querySelectorAll<HTMLElement>(".timeline-branch-delete")].find((el) => el.dataset.branchId === branchId)?.focus();
       return;
     }
     armedBranchDeleteId = null;
@@ -1142,6 +1157,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       ...orphans.map((e): TimelineStep => ({ kind: "remove", entity: "event", id: e.id })),
     ];
     doEntry(steps);
+    lanes.focus();
     if (orphans.length > 0) {
       deps.onDone(plural("timeline.branch.delete.count", orphans.length));
     }
@@ -1174,14 +1190,19 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       at,
       until: null,
       tracks: [trackId],
-      branch: branchId,
+      branch: branchAt(timeline, trackId, branchId, at),
       scene: null,
       cast: [],
       note: "",
     };
     doEntry([{ kind: "add", entity: "event", value }]);
-    const btn = lanes.querySelector<HTMLButtonElement>(`[data-event-id="${id}"]`);
-    if (btn !== null) openCard(value, "edit", btn);
+    openCard(value, "edit", eventControl(id) ?? lanes);
+  }
+
+  /** What stands for an event: its own button, or the dot it shares. */
+  function eventControl(id: string): HTMLButtonElement | undefined {
+    return [...lanes.querySelectorAll<HTMLButtonElement>(".tl-event, .tl-dot")]
+      .find((el) => rovingAddress(el).eventIds.includes(id));
   }
 
   // ----------------------------------------------------- track kind & rename
@@ -1961,6 +1982,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       toolbar.hidden = false;
       undoStack = [];
       redoStack = [];
+      // Agreed to for what was there before.
+      armedDeleteId = null;
+      armedBranchDeleteId = null;
       render();
       view = fitView(timeline.events, widthPx(), EVENT_MAX_WIDTH_PX);
       render();

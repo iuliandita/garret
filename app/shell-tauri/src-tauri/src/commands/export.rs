@@ -679,6 +679,9 @@ fn publication_media(
     let mut copy = |side: &'static str| -> Result<_, String> {
         let Some(stored) = crate::covers::cover_of(store, side)? else { return Ok(None) };
         let clean = crate::pictures::original(&crate::pictures::dir_for(path), &stored)
+            // A PDF shows what it can of a partly damaged picture. An e-book hands
+            // the file to the reader, which may show nothing and say nothing.
+            .filter(|(_, bytes)| !matches!(format, crate::export::Format::Epub) || crate::pictures::inspect_original(bytes).is_ok())
             .and_then(|(format, bytes)| Some((format, crate::publication_plan::image_metadata::sanitize(&bytes).ok()?)));
         if clean.is_none() { covers.missing.push(side); }
         Ok(clean)
@@ -3140,6 +3143,14 @@ mod tests {
         assert_eq!(html.matches("data:image/").count(), 1, "the back cover stays, and the damaged bytes do not go out");
         assert_eq!(export(Epub).0, ["front"]);
         assert!(export(Docx).0.is_empty(), "a Word file has no cover to miss");
+        // Every chunk is there and the pixels in them are not.
+        let half = std::fs::read(pictures.join(&front)).unwrap();
+        let mut broken = whole.to_vec();
+        let pixels = broken.windows(4).position(|kind| kind == b"IDAT").unwrap() + 4;
+        broken[pixels] ^= 0xff;
+        std::fs::write(pictures.join(&front), &broken).unwrap();
+        assert_eq!(export(Epub).0, ["front"]);
+        std::fs::write(pictures.join(&front), half).unwrap();
         std::fs::remove_file(pictures.join(&back)).unwrap();
         assert_eq!(export(Pdf).0, ["front", "back"]);
         assert!(super::preflight_of(&db, "N", Pdf, &Default::default()).is_ok());

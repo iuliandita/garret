@@ -31,6 +31,9 @@ export interface ReviewPanel {
   busy(): boolean;
   setLeaving(leaving: boolean): void;
   invalidateTransport(): void;
+  /** Saved text was rewritten elsewhere, in one document or anywhere: what is
+   *  shown was worked out against the old one. */
+  sourceChanged(itemId?: string): void;
   destroy(): void;
 }
 
@@ -187,7 +190,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   /** The proposal the writer picked, its details loaded or not. */
   let chosen: number | null = null;
   let authorId: number | null = null, cursor: number | null = null;
-  let epoch = 0, reading = 0, selecting = 0, mutating = false, destroyed = false, leaving = false;
+  let epoch = 0, reading = 0, selecting = 0, stale = false, mutating = false, destroyed = false, leaving = false;
   let editor: Editor | null = null, baseline: ReviewState["document"] | null = null, draftDirty = false;
   // The earliest place the draft was edited. Nothing before it has moved.
   let firstEdit = Infinity;
@@ -220,8 +223,8 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     const selectedHunks = selected?.hunks.filter((hunk) => checked.has(hunk.id)) ?? [];
     const accept = detail.querySelector<HTMLButtonElement>("[data-decision=accept]");
     const reject = detail.querySelector<HTMLButtonElement>("[data-decision=reject]");
-    if (accept) accept.disabled = reviewBlocked || !authorId || !selectedHunks.length || selectedHunks.some((hunk) => hunk.state !== "pending");
-    if (reject) reject.disabled = reviewBlocked || !authorId || !selectedHunks.length || selectedHunks.some((hunk) => !["pending", "conflicted"].includes(hunk.state));
+    if (accept) accept.disabled = reviewBlocked || stale || !authorId || !selectedHunks.length || selectedHunks.some((hunk) => hunk.state !== "pending");
+    if (reject) reject.disabled = reviewBlocked || stale || !authorId || !selectedHunks.length || selectedHunks.some((hunk) => !["pending", "conflicted"].includes(hunk.state));
     for (const input of detail.querySelectorAll<HTMLInputElement>("input[data-hunk]")) {
       input.disabled = reviewBlocked || !selected?.hunks.some((hunk) => hunk.id === Number(input.dataset.hunk) && ["pending", "conflicted"].includes(hunk.state));
     }
@@ -354,7 +357,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
       const loaded = await deps.load(item, cursor, !history.checked);
       if (destroyed || session !== epoch || mine !== reading) return;
       if (loaded.document.item_id !== item || loaded.page.groups.length > 50) throw new Error("Wrong review snapshot");
-      state = loaded; paintAuthors(); paintList(); status.textContent = ""; update();
+      state = loaded; stale = false; paintAuthors(); paintList(); status.textContent = ""; update();
       if (!draft.hidden && !draftDirty && outdated()) showDraft(true);
       // What is chosen now, not when the page was asked for.
       if (chosen !== null) await selectGroup(chosen);
@@ -423,6 +426,11 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     requestClose, confirmLeave, hasUnsaved, busy: () => mutating || (transport?.busy() ?? false),
     setLeaving(value) { leaving = value; update(); },
     invalidateTransport() { void transport?.discard(); },
+    sourceChanged(itemId) {
+      // A decision made here reads everything again itself.
+      if (destroyed || panel.hidden || mutating || target === null || (itemId !== undefined && itemId !== target)) return;
+      stale = true; update(); void reload();
+    },
     destroy() {
       if (mutating || transport?.busy() || hasUnsaved()) return;
       destroyed = true; ++epoch; finishLeave(false); clearDraft(); shell.destroy(); panel.remove();

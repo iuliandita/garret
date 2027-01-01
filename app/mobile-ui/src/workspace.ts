@@ -413,7 +413,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
   sceneChanged();
   mount.append(root);
   const position = opts.initialPosition;
-  if (position?.sceneId === opts.initial.item_id) editor.restoreSelection(position.from, position.to);
+  if (position?.sceneId === opts.initial.item_id) editor.restoreSelection(position.from, position.to, position.atom);
   restoreFrame = requestAnimationFrame(() => {
     restoreFrame = undefined;
     if (closed) return;

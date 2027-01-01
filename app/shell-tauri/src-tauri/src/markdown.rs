@@ -28,7 +28,17 @@ struct Figure {
     alt: String,
 }
 
+fn line_of(caption: &str) -> String {
+    caption.replace(['\n', '\r'], " ")
+}
+
 fn figure_text(figure: &Figure) -> String {
+    // Emphasis beside a space is two literal asterisks. The exact caption is in
+    // the metadata.
+    figure_with(figure, crate::export::escape(&line_of(&figure.caption), false).trim())
+}
+
+fn figure_with(figure: &Figure, caption: &str) -> String {
     let metadata = serde_json::to_string(figure)
         .expect("figure strings")
         .replace('<', "\\u003c")
@@ -38,8 +48,7 @@ fn figure_text(figure: &Figure) -> String {
         crate::export::escape(&figure.alt.replace(['\n', '\r'], " "), false),
         figure.path
     );
-    let caption = crate::export::escape(&figure.caption.replace(['\n', '\r'], " "), false);
-    // Emphasis around nothing is two literal asterisks.
+    // And so is emphasis around nothing.
     if caption.trim().is_empty() { return format!("{FIGURE}{metadata} -->\n{image}"); }
     format!("{FIGURE}{metadata} -->\n{image}\n*{caption}*")
 }
@@ -175,12 +184,15 @@ pub(crate) fn parse(
             let mut visible = format!("{line}\n{}", lines.next().ok_or("missing figure image")?);
             if figure.caption.trim().is_empty() {
                 // Packages from before the empty line was left out still have it.
-                let old = format!("*{}*", figure.caption.replace(['\n', '\r'], " "));
+                let old = format!("*{}*", line_of(&figure.caption));
                 lines.next_if(|next| **next == old);
             } else {
                 visible = format!("{visible}\n{}", lines.next().ok_or("missing figure caption")?);
             }
-            if visible != figure_text(&figure) {
+            // Packages from before the outer spaces were left out still have them.
+            if visible != figure_text(&figure)
+                && visible != figure_with(&figure, &crate::export::escape(&line_of(&figure.caption), false))
+            {
                 return Err("figure metadata and readable caption or image disagree".into());
             }
             let id = if let Some(asset) = inspected_assets.get(&figure.path) {
@@ -412,6 +424,16 @@ mod tests {
             assert_eq!(doc["content"][0]["attrs"]["caption"], "");
             assert_eq!(doc["content"][1]["content"][0]["text"], "After");
             assert_eq!(doc["content"].as_array().unwrap().len(), 2);
+        }
+        // The visible caption leaves its outer spaces out; the metadata keeps them,
+        // and a package from before still has them on the line.
+        let spaced = Figure { path: "assets/image.png".into(), width: "half".into(), caption: " a cove ".into(), alt: "View".into() };
+        let shown = format!("{MARKER}# Book\n\n## Scene\n\n{}\n", figure_text(&spaced));
+        assert!(shown.contains("\n*a cove*\n"), "{shown}");
+        for source in [shown.clone(), shown.replace("*a cove*", "* a cove *")] {
+            let parsed = read(&source).unwrap();
+            let doc: Value = serde_json::from_str(parsed.imported.items[0].body.as_ref().unwrap()).unwrap();
+            assert_eq!(doc["content"][0]["attrs"]["caption"], " a cove ");
         }
         let oversized = format!("{MARKER}# Book\n\n## Scene\n\n{}", (0..=MAX_PACKAGE_ASSETS)
             .map(|i| figure_text(&Figure { path: format!("assets/{i}.png"), width: "half".into(), caption: "".into(), alt: "View".into() }))

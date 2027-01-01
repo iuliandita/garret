@@ -567,6 +567,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  the count refresh below. */
   const sessionWords: SessionWords = createSessionWords();
 
+  /** Back to what the page shows: an outline view, a timeline or the prose. The
+   *  editor stays alive behind the other two, where its caret is not seen. */
+  function focusText(): void {
+    if ((outlineView?.mode() ?? "manuscript") !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
+    else if (timelineMount !== null) timelineMount.focus();
+    else editor.focus();
+  }
+
   /** The host rewrote saved text, in one document or anywhere: everything that
    *  shows saved text is out of date. Typing does not come through here. */
   function savedTextChanged(itemId?: string): void {
@@ -580,6 +588,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     continuousChapter?.sourceChanged(itemId);
     outlineView?.sourceChanged();
     previewRail?.sourceChanged();
+    reviewPanel?.sourceChanged(itemId);
   }
 
   /** Read the per-document counts, roll them up the tree, and hand them to the
@@ -1594,9 +1603,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     matter: (kind) => { void outline?.createMatter(kind).catch(() => undefined); },
     returnFocus: () => {
       if (navEl.getClientRects().length > 0) navEl.focus();
-      else if ((outlineView?.mode() ?? "manuscript") !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
-      else if (timelineMount !== null) timelineMount.focus();
-      else editor.focus();
+      else focusText();
     },
     referenceTitle: preset === "nonfiction" ? () => referenceTitle(preset, latestItems.find((item) => item.parent_id === null && item.type === BIBLE_TYPE)?.title) : undefined,
     bible: () => {
@@ -2180,7 +2187,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // beside it; with that button retired there is nowhere in the bar to go,
       // and <body> is not an answer - a writer who pressed Escape wants to
       // write, not to be nowhere.
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
       // Straight onto the editor, so a replacement is an ordinary transaction:
       // it lands in the undo history that is already there and the flush
       // scheduler persists it by the same path as typing. The scope is the open
@@ -2220,8 +2227,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           };
           if (report.documents > 0) {
             savedTextChanged();
-            history?.savedTextChanged();
           }
+          // The snapshot is there even when nothing matched.
+          history?.savedTextChanged();
           try {
             // Only for a scene that was rewritten: reloading one that was not
             // would cost the writer its undo history.
@@ -2343,7 +2351,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         else if (timelineMount !== null) timelineMount.focus();
         else editor.focus();
       },
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2514,6 +2522,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         wordCount?.refreshProject();
         void refreshCounts();
       }
+      history?.savedTextChanged();
       announce(
         plural("mirror.changes.accepted", outcome.report.documents.length, {
           count: formatNumber(outcome.report.documents.length),
@@ -2574,6 +2583,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             }
           }
         }
+        history?.savedTextChanged();
         void wordCount?.refreshProject();
         void refreshCounts();
       } finally {
@@ -2584,7 +2594,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         undoInFlight = false;
       }
     },
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
     onNotice: raiseNotice,
   });
 
@@ -2696,7 +2706,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       },
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => timelineMount !== null ? timelineMount.focus() : editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2809,7 +2819,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       },
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2942,7 +2952,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         sourceWordsCommand("project_source_words_collecting", { collecting }),
       resetSources: () => sourceWordsCommand("project_source_words_reset", {}),
       exportFile: invoke === undefined ? undefined : (kind) => statisticsExport?.run(kind),
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
   {
@@ -2952,7 +2962,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       drain: () => theFlusher.drain(),
       bookWords: async () => (await invoke("project_word_count")) as number,
       openStatistics: () => void statistics?.open(),
-      onDismiss: () => (timelineMount !== null ? timelineMount.focus() : editor.focus()),
+      onDismiss: focusText,
     });
   }
   // The same figures as a file. Same deps as the panel, read the same way, so
@@ -3031,7 +3041,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         deleteTask: (id) => invoke("revision_task_delete", { id }),
       },
       openTarget: openFromPanel,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -3225,7 +3235,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     isLocked: () => deps.privacyLocked?.() ?? false,
     onDone: () => announce(t("review.saved")),
     onNotice: raiseNotice,
-    onDismiss: () => { if (!projectLeaving && !projectDestroyed) editor.focus(); },
+    onDismiss: () => { if (!projectLeaving && !projectDestroyed) focusText(); },
   });
 
   // The synopsis. A row in a table of its own, keyed on the item -- not a second
@@ -3257,7 +3267,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       },
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -3318,7 +3328,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       showFullSize: (dataUri, label) => pictureViewer?.show(dataUri, label),
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -3337,7 +3347,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   }
   pictureViewer = createPictureViewer({
     container: viewerEl,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
 
   // HOW THE BOOK IS SET WHEN IT LEAVES: the body font, the page and the four
@@ -3381,7 +3391,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       onSaved: () => previewRail?.designChanged(),
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -3401,20 +3411,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   if (coversEl === null) {
     throw new Error("page shell is missing #covers-controls: index.html and project.ts disagree");
   }
+  const coverChanged = <T>(view: T): T => { if (view !== null) previewRail?.sourceChanged(); return view; };
   coversPanel = createCoversPanel({
     container: coversEl,
     // READ ON EVERY OPEN, for the design panel's reason and one of its own: the
     // findings are computed against the page size, which the writer can have
     // changed in the other panel since this one last looked.
     read: async () => (await invoke("covers_get")) as CoversView,
-    pick: async (side) => (await invoke("covers_pick", { side })) as CoversView | null,
-    clear: async (side) => (await invoke("covers_clear", { side })) as CoversView,
-    setFit: async (side, fit) => (await invoke("covers_fit_set", { side, fit })) as CoversView,
+    pick: async (side) => coverChanged((await invoke("covers_pick", { side })) as CoversView | null),
+    clear: async (side) => coverChanged((await invoke("covers_clear", { side })) as CoversView),
+    setFit: async (side, fit) => coverChanged((await invoke("covers_fit_set", { side, fit })) as CoversView),
     full: async (side) => (await invoke("cover_full", { side })) as CoverPicture,
     showFullSize: (dataUri, label) => pictureViewer?.show(dataUri, label),
     onDone: announce,
     onNotice: raiseNotice,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
 
   // PEN NAMES, AND THE REPORT THE EXPORT CHECKS PRODUCE. Two panels and
@@ -3452,7 +3463,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       })) as Preflight;
     },
     onNotice: raiseNotice,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
   const identityEl = document.getElementById("identity-controls");
   if (identityEl === null) {
@@ -3481,7 +3492,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     onDone: announce,
     onNotice: raiseNotice,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
 
   // THE EPUB RAIL. NOT A PANEL, and mounted here rather than beside them for
@@ -3530,7 +3541,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // happened to the writer's file.
       saveAs: (format) => exportBar?.runAs(format),
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -3548,11 +3559,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (pageCovered()) referenceRail?.close();
         void jumpTo(id);
       },
-      onDismiss: () => {
-        if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
-        else if (timelineMount !== null) timelineMount.focus();
-        else editor.focus();
-      },
+      onDismiss: focusText,
       onNotice: raiseNotice,
     });
     referenceRail.setItems(liveItemsIn(latestItems));
@@ -3565,7 +3572,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       previewRail?.close();
       referenceRail?.close();
     },
-    focusProse: () => editor.focus(),
+    focusProse: focusText,
   });
 
   /** Open a place recorded in saved text and select it, unless the scene has
@@ -3647,11 +3654,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         anchor !== null && !anchor_stale && await selectSaved(anchor, anchor.doc_rev, anchor.quote),
       openFinding: (finding) => selectSaved(finding, finding.rev, finding.matched),
       onNotice: raiseNotice,
-      onDismiss: () => {
-        if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
-        else if (timelineMount !== null) timelineMount.focus();
-        else editor.focus();
-      },
+      onDismiss: focusText,
     });
   }
 
@@ -3688,7 +3691,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       },
       onDone: (message) => { announce(message); craftPanel?.invalidateAll(); },
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
     appearancesMap = createAppearancesMap({
       container: appearsMapEl,
@@ -3700,7 +3703,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       read: readAll,
       onNotice: raiseNotice,
       openItem: openFromPanel,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 

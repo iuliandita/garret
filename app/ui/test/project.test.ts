@@ -1091,6 +1091,30 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); clearBanners(); }
   });
 
+  for (const documents of [0, 1]) test(`a book-wide replace is read again by open proposals, and its snapshot by History (${documents} changed)`, async () => {
+    shell(); const r = reviewHost(); let reads = 0; let done = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "review_state") reads++;
+      if (cmd === "snapshot_list") return done ? [{ id: 1, label: "Before replacing", created_at: 0, documents: 2 }] : [];
+      if (cmd === "project_replace") { done = true; return { replaced: documents, spanning: 0, documents, snapshot: { label: "Before replacing" } }; }
+      return r.invoke(cmd, args);
+    } }));
+    const replace = async (): Promise<void> => {
+      mounted.menuActions.openFind();
+      one<HTMLInputElement>("#find-query").value = "alpha"; one<HTMLInputElement>("#find-replace").value = "omega";
+      one("#find-replace-book").click(); one("#find-replace-book").click(); await settle(); await settle(); await settle();
+    };
+    try {
+      await settle(); mounted.menuActions.openReviewProposals(); await settle(); await settle();
+      const before = reads; await replace();
+      expect(reads > before).toBe(documents > 0);
+      done = false; mounted.menuActions.openHistory(); await settle(); await settle();
+      expect(document.querySelectorAll(".snapshot-row")).toHaveLength(0);
+      await replace();
+      expect(document.querySelectorAll(".snapshot-row")).toHaveLength(1);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
   for (const panel of ["openComments", "openHistory"] as const) test(`a book-wide replace shows in an open panel (${panel})`, async () => {
     shell(); const r = noted(); r.ctl.fail = false; let done = false;
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
@@ -1110,6 +1134,20 @@ describe("captured review integration", () => {
       one<HTMLInputElement>("#find-query").value = "alpha"; one<HTMLInputElement>("#find-replace").value = "omega";
       one("#find-replace-book").click(); one("#find-replace-book").click(); await settle(); await settle(); await settle();
       expect(shown()).toBe(1);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("panels closed over a timeline hand the keyboard to the timeline", async () => {
+    shell(); const r = noted(bible); r.ctl.fail = false; const mounted = await mountProject(deps({ invoke: r.invoke }));
+    try {
+      await settle(); await openScene(mounted, "timeline-0"); await settle();
+      const away = (): boolean => document.querySelector("#timeline-view")!.contains(document.activeElement);
+      for (const [open, panel, key] of [["openComments", "#comments-panel", "Escape"], ["openHistory", "#history-panel", "F6"]] as const) {
+        mounted.menuActions[open](); await settle(); one(panel).focus();
+        expect(away()).toBe(false);
+        one(panel).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+        expect(away()).toBe(true);
+      }
     } finally { mounted.destroy(); clearBanners(); }
   });
 
@@ -4483,6 +4521,31 @@ describe("comments reach the editor and the flush", () => {
     mounted.destroy();
   });
 
+  test("taking folder words and undoing it both reach an open History panel", async () => {
+    shell();
+    const h = host({
+      mirrorRows: [{ id: "scene-0", path: "a.md", was_path: null, state: "prose", title: "Arrival", file_title: null, store_body: body("book"), file_body: body("file"), error: null, can_accept: true, store_underlined: 0, blocked: null, seen: "h1" }],
+    });
+    // Both panels are inspectors, so the answer is held until History is the open one.
+    let release = (): void => undefined; let wait = Promise.resolve();
+    const hold = (): void => { wait = new Promise<void>((resolve) => { release = resolve; }); };
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "mirror_accept" || cmd === "mirror_undo_accept") await wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); mounted.menuActions.openMirrorChanges(); await settle();
+      for (const press of [".mirror-change-accept", ".mirror-change-undo"]) {
+        hold(); document.querySelector<HTMLButtonElement>(press)!.click(); await settle();
+        mounted.menuActions.openHistory(); await settle(); await settle();
+        const reads = h.of("snapshot_list").length;
+        release(); await settle(); await settle(); await settle();
+        expect(h.of("snapshot_list").length).toBeGreaterThan(reads);
+        if (press.endsWith("accept")) { mounted.menuActions.openMirrorChanges(); await settle(); }
+      }
+    } finally { release(); mounted.destroy(); }
+  });
+
   test("an opener already in flight refuses mirror undo before drain or IPC", async () => {
     shell();
     let releaseOpen = (): void => undefined;
@@ -6407,7 +6470,7 @@ describe("find and replace act on what the writer sees", () => {
         if (cmd === "project_find") return found("scene-1");
         const answer = extra(cmd);
         if (answer instanceof Error) throw answer;
-        return answer ?? h.invoke(cmd, args);
+        return answer === undefined ? h.invoke(cmd, args) : answer;
       },
     }));
     await settle();
@@ -6679,6 +6742,29 @@ describe("find and replace act on what the writer sees", () => {
       const armed = () => timers.mock.calls.filter(([, ms]) => ms === IDLE_REFRESH_MS).length;
       expect(armed()).toBe(0);
       press("find-replace-book"); press("find-replace-book"); await settle(); await settle();
+      expect(armed()).toBeGreaterThan(0);
+    } finally { timers.mockRestore(); mounted.destroy(); }
+  });
+
+  test("an automatic preview refreshes after a cover changes, not after a cancelled choice", async () => {
+    const sides = ["front", "back"].map((side) => ({ side, view: { state: "none", data_uri: null }, check: null, fit: "contain" }));
+    const mounted = await searched((cmd) => {
+      if (cmd === "epub_preview") return { documents: [], css: "", cover_data_uri: null, figure_keys: [], items: 1, words: 1 };
+      if (cmd === "covers_get" || cmd === "covers_fit_set") return { page: { width: 6, height: 9, unit: "in" }, sides };
+      if (cmd === "covers_pick") return null;
+      return undefined;
+    });
+    const timers = jest.spyOn(globalThis, "setTimeout");
+    try {
+      mounted.menuActions.openEpubPreview(); await settle(); await settle();
+      // Kept on this device, so an earlier test may have left it on.
+      if (document.getElementById("preview-auto-toggle")!.getAttribute("aria-pressed") !== "true") press("preview-auto-toggle");
+      mounted.menuActions.openCovers(); await settle(); await settle();
+      const armed = () => timers.mock.calls.filter(([, ms]) => ms === IDLE_REFRESH_MS).length;
+      document.querySelector<HTMLButtonElement>('[data-cover-action="pick"]')!.click(); await settle(); await settle();
+      expect(armed()).toBe(0);
+      const fit = document.querySelector<HTMLSelectElement>("[data-cover-fit-side]")!;
+      fit.value = "fill"; fit.dispatchEvent(new Event("change", { bubbles: true })); await settle(); await settle();
       expect(armed()).toBeGreaterThan(0);
     } finally { timers.mockRestore(); mounted.destroy(); }
   });

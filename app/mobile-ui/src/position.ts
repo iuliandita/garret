@@ -2,6 +2,8 @@ export interface WritingPosition {
   sceneId: string;
   from: number;
   to: number;
+  /** The figure or note that was selected, rather than text. */
+  atom?: string;
   scrollTop: number;
 }
 
@@ -18,7 +20,7 @@ export function readWritingPosition(storage: Pick<Storage, "getItem">, bookId: s
       || typeof p.from !== "number" || !Number.isSafeInteger(p.from) || p.from < 0
       || typeof p.to !== "number" || !Number.isSafeInteger(p.to) || p.to < 0 || p.from > p.to
       || typeof p.scrollTop !== "number" || !Number.isFinite(p.scrollTop) || p.scrollTop < 0) return;
-    return { sceneId: p.sceneId, from: p.from, to: p.to, scrollTop: p.scrollTop };
+    return { sceneId: p.sceneId, from: p.from, to: p.to, ...(typeof p.atom === "string" ? { atom: p.atom } : {}), scrollTop: p.scrollTop };
   } catch { return; }
 }
 
