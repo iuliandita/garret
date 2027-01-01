@@ -26,7 +26,8 @@
 // layout.
 import { isCompositionKey } from "./composition-key";
 import type { Node as PmNode } from "prosemirror-model";
-import { Plugin, PluginKey } from "prosemirror-state";
+import { isHistoryTransaction, redoDepth, undoDepth } from "prosemirror-history";
+import { Plugin, PluginKey, type EditorState, type Transaction } from "prosemirror-state";
 import { Mapping } from "prosemirror-transform";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
@@ -96,6 +97,25 @@ export const MAX_MAPPED_COMMENTS = 500;
  *  the content after. */
 export interface PositionMapping {
   map(pos: number, assoc?: number): number;
+  /** The single steps, when the mapping is made of more than one change. */
+  readonly maps?: readonly StepMapping[];
+}
+
+interface StepMapping extends PositionMapping {
+  forEach?(f: (oldStart: number, oldEnd: number, newStart: number, newEnd: number) => void): void;
+}
+
+/** A passage that left the document, so the other half of a drag can bring the
+ *  note with it. */
+interface LostPassage {
+  readonly id: number;
+  /** Which step took it, and where it was in the document before that step. */
+  readonly step: number;
+  readonly from: number;
+  readonly to: number;
+  /** How far into the removed range it began, and how long that range was. */
+  readonly offset: number;
+  readonly size: number;
 }
 
 export interface MapResult {
@@ -103,6 +123,7 @@ export interface MapResult {
   /** False when the ceiling refused the job. The anchors are then the ones that
    *  went in, untouched. */
   readonly mapped: boolean;
+  readonly lost: readonly LostPassage[];
 }
 
 /** Move every anchor through one transaction's mapping.
@@ -129,23 +150,115 @@ export interface MapResult {
  *  is the single worst thing this feature could do -- the writer would read a
  *  note about prose that is gone as though it were about the prose that is
  *  there, and nothing on screen would tell them otherwise.
+ *
+ *  REPLACING THE WHOLE PASSAGE is the same loss. Mapping alone would set the
+ *  note on whatever was put in its place, so each step is asked whether it took
+ *  everything the note was about.
  */
 export function mapAnchors(
   anchors: readonly CommentAnchor[],
   mapping: PositionMapping,
   ceiling: number = MAX_MAPPED_COMMENTS,
 ): MapResult {
-  if (anchors.length > ceiling) return { anchors, mapped: false };
-  const out: CommentAnchor[] = [];
-  for (const anchor of anchors) {
-    out.push({
-      id: anchor.id,
-      from: mapping.map(anchor.from, 1),
-      to: mapping.map(anchor.to, -1),
-      resolved: anchor.resolved,
-    });
+  if (anchors.length > ceiling) return { anchors, mapped: false, lost: [] };
+  const steps: readonly StepMapping[] = mapping.maps ?? [mapping];
+  const lost: LostPassage[] = [];
+  const out = anchors.map((anchor) => {
+    let { from, to } = anchor;
+    for (const [step, map] of steps.entries()) {
+      let taken = false;
+      if (from < to) map.forEach?.((start, end) => {
+        if (start > from || end < to) return;
+        taken = true;
+        lost.push({ id: anchor.id, step, from, to, offset: from - start, size: end - start });
+      });
+      const end = map.map(to, -1);
+      from = taken ? end : map.map(from, 1);
+      to = end;
+    }
+    return { id: anchor.id, from, to, resolved: anchor.resolved };
+  });
+  return { anchors: out, mapped: true, lost };
+}
+
+const passageText = (doc: PmNode, from: number, to: number): string => doc.textBetween(from, to, "\n", "\ufffc");
+
+/** Put a note back on a passage that this drop took out and set down again. */
+function followDropped(tr: Transaction, result: MapResult): readonly CommentAnchor[] {
+  const back = new Map<number, { from: number; to: number }>();
+  for (const passage of result.lost) {
+    const text = passageText(tr.docs[passage.step]!, passage.from, passage.to);
+    for (const [step, map] of tr.mapping.maps.entries()) {
+      if (step <= passage.step) continue;
+      map.forEach((_start, _end, start, end) => {
+        const from = start + passage.offset;
+        const to = from + passage.to - passage.from;
+        if (end - start !== passage.size) return;
+        if (passageText(tr.docs[step + 1] ?? tr.doc, from, to) !== text) return;
+        const placed = mapAnchors([{ id: passage.id, from, to, resolved: false }], new Mapping(tr.mapping.maps.slice(step + 1))).anchors[0]!;
+        if (!isOrphaned(placed)) back.set(passage.id, { from: placed.from, to: placed.to });
+      });
+    }
   }
-  return { anchors: out, mapped: true };
+  return result.anchors.map((anchor) => ({ ...anchor, ...back.get(anchor.id) }));
+}
+
+/** Where the notes were in one version of the document. */
+interface NotedVersion {
+  readonly doc: PmNode;
+  readonly anchors: readonly CommentAnchor[];
+}
+
+/** The versions behind the editor's undo and redo steps, newest last. Steps
+ *  taken while the scene had no notes are left out.
+ *
+ *  Kept because mapping cannot run backwards: an undo puts words back, and
+ *  nothing in it says which note they belonged to. Looking for the same words
+ *  would set a note on another copy of them. */
+interface NotedHistory {
+  readonly undo: readonly NotedVersion[];
+  readonly redo: readonly NotedVersion[];
+}
+
+const newest = <T>(list: readonly T[], count: number): readonly T[] => list.slice(Math.max(0, list.length - count));
+
+/** Keep the versions in step with `tr`, and name the one it returned to. */
+function followHistory(
+  tr: Transaction,
+  value: CommentPluginState,
+  old: EditorState,
+  next: EditorState,
+): { history: NotedHistory; returned: NotedVersion | undefined } {
+  const now: NotedVersion = { doc: old.doc, anchors: value.anchors };
+  const undoes = undoDepth(next) as number;
+  const redoes = redoDepth(next) as number;
+  let { undo, redo } = value.history;
+  let returned: NotedVersion | undefined;
+  if (!isHistoryTransaction(tr)) {
+    // Typing joined to the previous step leaves the depth, and the version, as they were.
+    if (undoes !== undoDepth(old)) undo = [...undo, now];
+  } else if (undoes < (undoDepth(old) as number)) {
+    returned = undo.at(-1);
+    undo = undo.slice(0, -1);
+    redo = [...redo, now];
+  } else {
+    returned = redo.at(-1);
+    redo = redo.slice(0, -1);
+    undo = [...undo, now];
+  }
+  return {
+    history: { undo: newest(undo, undoes), redo: newest(redo, redoes) },
+    // An edit kept out of the history makes this another document.
+    returned: returned?.doc.eq(next.doc) ? returned : undefined,
+  };
+}
+
+function restoreNoted(anchors: readonly CommentAnchor[], version: NotedVersion): readonly CommentAnchor[] {
+  const were = new Map(version.anchors.map((anchor) => [anchor.id, anchor]));
+  return anchors.map((anchor) => {
+    const was = were.get(anchor.id);
+    return was === undefined ? anchor : { ...anchor, from: was.from, to: was.to };
+  });
 }
 
 /** Whether an anchor still points at a passage. Stated once, here, because the
@@ -191,6 +304,7 @@ export interface CommentPluginState {
   /** Every edit made since this document opened, until its first list arrives.
    *  Null from then on: the anchors themselves carry later edits. */
   readonly unread: UnreadEdits | null;
+  readonly history: NotedHistory;
 }
 
 /** Newest first, so recording an edit costs the same however many came before
@@ -243,10 +357,10 @@ function placeListed(
   value: CommentPluginState,
 ): MapResult {
   if (value.unread !== null) {
-    if (value.unread.mapping === null) return { anchors: listed, mapped: true };
+    if (value.unread.mapping === null) return { anchors: listed, mapped: true, lost: [] };
     return mapAnchors(listed, unreadMapping(value.unread));
   }
-  if (value.capped) return { anchors: listed, mapped: true };
+  if (value.capped) return { anchors: listed, mapped: true, lost: [] };
   const live = new Map(value.anchors.map((anchor) => [anchor.id, anchor]));
   return {
     anchors: listed.map((anchor) => {
@@ -254,6 +368,7 @@ function placeListed(
       return known === undefined ? anchor : { ...anchor, from: known.from, to: known.to };
     }),
     mapped: true,
+    lost: [],
   };
 }
 
@@ -293,8 +408,9 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
         capped: false,
         decorations: buildDecorations(state.doc, []),
         unread: { mapping: null, earlier: null },
+        history: { undo: [], redo: [] },
       }),
-      apply(tr, value, _old, next) {
+      apply(tr, value, old, next) {
         const replacement = tr.getMeta(commentsKey) as readonly CommentAnchor[] | EarlierEdits | undefined;
         if (replacement !== undefined && "earlier" in replacement) {
           if (value.unread === null) return value;
@@ -310,6 +426,7 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
             capped: !placed.mapped,
             decorations: placed.mapped ? buildDecorations(next.doc, placed.anchors) : DecorationSet.empty,
             unread: null,
+            history: value.history,
           };
         }
         if (!tr.docChanged) return value;
@@ -335,13 +452,18 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
             capped: true,
             decorations: DecorationSet.empty,
             unread: null,
+            history: { undo: [], redo: [] },
           };
         }
+        const { history, returned } = followHistory(tr, value, old, next);
+        const moved = tr.getMeta("uiEvent") === "drop" ? followDropped(tr, result) : result.anchors;
+        const anchors = returned === undefined ? moved : restoreNoted(moved, returned);
         return {
-          anchors: result.anchors,
+          anchors,
           capped: false,
-          decorations: buildDecorations(next.doc, result.anchors),
+          decorations: buildDecorations(next.doc, anchors),
           unread: null,
+          history,
         };
       },
     },

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { groupsOf, selectSummary } from "../src/library-summary";
+import { groupLabel, groupsOf, selectSummary } from "../src/library-summary";
 import type { LibraryBook } from "../src/library";
 
 function book(path: string, extras: Partial<LibraryBook> = {}): LibraryBook {
@@ -52,4 +52,10 @@ test("a damaged membership does not turn into an ungrouped book", () => {
   const selected = selectSummary([book("bad", { membership_error: "version unsupported" })], all, new Map());
   expect(selected.candidates).toEqual([]);
   expect(selected.membershipUnknown).toBe(1);
+});
+
+test("groups of one name made at the same moment get different labels", () => {
+  const made = (end: string) => ({ id: `01940f5e-7c00-7abc-8def-0123${end}`, labels: ["Tides"], sameNameId: true });
+  expect(groupLabel(made("aaaa1111"))).not.toBe(groupLabel(made("aaaa2222")));
+  expect(groupLabel({ id: "x", labels: ["Tides"], sameNameId: false })).toBe("Tides");
 });

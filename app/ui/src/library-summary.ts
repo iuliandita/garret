@@ -1,4 +1,4 @@
-import { compareText } from "./i18n";
+import { compareText, t } from "./i18n";
 import type { LibraryBook } from "./library";
 
 export interface LibraryGroup { id: string; name: string }
@@ -65,6 +65,15 @@ export function groupsOf(books: readonly LibraryBook[], kind: "series" | "univer
   return [...byId].map(([id, labels]) => ({
     id, labels: [...labels].sort(compareText), sameNameId: [...labels].some((label) => (nameCount.get(label) ?? 0) > 1),
   })).sort((a, b) => compareText(a.labels[0]!, b.labels[0]!));
+}
+
+/** A group by name, and by the end of its id when the name is not enough. The
+ *  start of an id is its creation time, which groups made together share. */
+export function groupLabel(group: { id: string; labels: string[]; sameNameId: boolean }): string {
+  const labels = group.labels.join(t("library.group-conflict-separator"));
+  return group.sameNameId || group.labels.length > 1
+    ? t("library.group-disambiguated", { name: labels, id: group.id.slice(-8) })
+    : labels;
 }
 
 export interface SummarySelection {

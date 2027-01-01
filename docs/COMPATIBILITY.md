@@ -551,6 +551,10 @@ only the matches Find reports; one that crosses a formatting edge is left alone 
 counted, and so is any text overlapping it. The open scene keeps its undo history
 when it was not rewritten.
 
+A comment moves with text that is dragged. When its whole passage is deleted or
+replaced, the comment is kept and marked as having lost its passage, and undoing
+the change puts it back.
+
 Restoring a version with the same text as the scene keeps comment positions and
 pending proposals. Each save says which places the editor changed, so a pending
 proposal follows its own text and conflicts when that text was edited or removed.

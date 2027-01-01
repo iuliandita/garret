@@ -2,7 +2,7 @@ import { formatNumber, formatShortDate, plural, t } from "./i18n";
 import { createHelpTip } from "./help-tip";
 import { HostCommandError } from "./command-error";
 import type { LibraryBook, LibraryOverview } from "./library";
-import { duplicateCopies, groupsOf, type LibraryScope } from "./library-summary";
+import { duplicateCopies, groupLabel, groupsOf, type LibraryScope } from "./library-summary";
 import type { BookStats } from "./library-summary";
 import { localDate } from "./goals";
 import {
@@ -334,8 +334,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         filters.append(label(key, select));
       };
       selector("analytics.identity", library.identities, scopeFilter.identity, (value) => { scopeFilter.identity = value; });
-      selector("analytics.series", groupsOf(library.books, "series").map((entry) => ({ id: entry.id, name: entry.labels.join(" / ") })), scopeFilter.series, (value) => { scopeFilter.series = value; });
-      selector("analytics.universe", groupsOf(library.books, "universe").map((entry) => ({ id: entry.id, name: entry.labels.join(" / ") })), scopeFilter.universe, (value) => { scopeFilter.universe = value; });
+      selector("analytics.series", groupsOf(library.books, "series").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.series, (value) => { scopeFilter.series = value; });
+      selector("analytics.universe", groupsOf(library.books, "universe").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.universe, (value) => { scopeFilter.universe = value; });
       const chosen = selectLibraryBooks(library.books, scopeFilter, representatives, library.more);
       for (const copies of duplicateCopies(library.books).values()) {
         const select = node("select");

@@ -1109,7 +1109,17 @@ fn move_within(
     // LEFT, which means the moved item was in the set. Because the set is the
     // UNION, both sections are covered by the same two reads. A plain reorder within the manuscript is neither, and
     // that is the case a writer performs constantly.
-    let entered = new_parent_id.is_some_and(|p| project.excluded.contains(p));
+    //
+    // The bin and the bible themselves go by their type: nested in the
+    // manuscript they are not in the set, and back at the root they belong in
+    // it again.
+    let entered = match new_parent_id {
+        Some(parent) => project.excluded.contains(parent),
+        None => matches!(
+            project.store.item_type(id).map_err(|e| e.to_string())?.as_deref(),
+            Some(store::TRASH_TYPE | store::BIBLE_TYPE)
+        ),
+    };
     let left = project.excluded.contains(id);
     if entered || left {
         project.refresh_excluded();
@@ -6685,6 +6695,29 @@ mod tests {
         move_within(&mut project, &notes.id, Some(&bible.id), None, 1).unwrap();
 
         assert_eq!(project.word_count().words, 0, "moved out of the book");
+    }
+
+    /// Nested in the manuscript the bible leaves the excluded set, so its way
+    /// back to the root has to return it there.
+    #[test]
+    fn a_bible_moved_back_to_the_root_is_out_of_the_book_again() {
+        let dir = tempdir().unwrap();
+        let mut project = opened(&dir.path().join("counted.db"));
+        let scene = create_into(&mut project, None, "scene", "Scene").unwrap();
+        let bible = create_into(&mut project, None, store::BIBLE_TYPE, "Bible").unwrap();
+        let note = create_into(&mut project, Some(&bible.id), "scene", "Note").unwrap();
+        flush_into(&mut project, &[FlushEntry {
+            item_id: note.id.clone(),
+            body: body("the harbour was built twice"),
+            base_rev: note.doc_rev.unwrap(),
+            comments: None,
+        }], 1).unwrap();
+        assert_eq!(project.word_count().words, 0);
+        let moved = move_within(&mut project, &bible.id, Some(&scene.id), None, 1).unwrap();
+        move_within(&mut project, &bible.id, None, None, moved.rev).unwrap();
+        assert!(project.excluded.contains(&note.id));
+        assert_eq!(project.word_count().words, 0);
+        assert_eq!(replace_across(&mut project, "harbour", "wharf").unwrap().replaced, 0);
     }
 
     /// THE SECOND DEFECT. A manuscript-wide replace would rewrite the writer's

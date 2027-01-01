@@ -126,7 +126,8 @@ interface Token {
   to: number;
 }
 
-const TOKEN = /[\p{L}\p{N}][\p{L}\p{M}\p{N}\x27’-]*/gu;
+/** An apostrophe or a hyphen is part of a word only between its letters. */
+const TOKEN = /[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}]|[\x27’-](?=[\p{L}\p{N}]))*/gu;
 
 function boundedInteger(value: number, max: number, name: string): number {
   if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${name} must be between 1 and ${max}`);
@@ -178,8 +179,11 @@ function tokensOf(block: Block): Token[] {
 }
 
 function excerpt(block: Block, from: number, to: number): string {
-  const start = Math.max(0, from - block.from - 35);
-  const end = Math.min(block.text.length, to - block.from + 35);
+  let start = Math.max(0, from - block.from - 35);
+  let end = Math.min(block.text.length, to - block.from + 35);
+  // Half a character is refused on its way to the host.
+  if ((block.text.codePointAt(start - 1) ?? 0) > 0xffff) start--;
+  if ((block.text.codePointAt(end - 1) ?? 0) > 0xffff) end++;
   return block.text.slice(start, end);
 }
 
@@ -244,6 +248,9 @@ function foldedProjection(text: string): { text: string; starts: number[]; ends:
 }
 
 export function createCraftReport(input: ReportOptions): {
+  /** Whether the document limit leaves room for another. Asked before one is
+   *  read; an unreadable document took its place too. */
+  room(): boolean;
   add(source: ReportSource): boolean;
   finish(): CraftReport;
 } {
@@ -276,12 +283,16 @@ export function createCraftReport(input: ReportOptions): {
     report.findings.push(value);
   };
 
-  function add(source: ReportSource): boolean {
-    if (report.coverage.truncated_by !== null) return false;
-    if (report.coverage.documents >= options.max_documents) {
+  function room(): boolean {
+    if (report.coverage.truncated_by === null &&
+        report.coverage.documents + report.coverage.unreadable_documents.length >= options.max_documents) {
       report.coverage.truncated_by = "documents";
-      return false;
     }
+    return report.coverage.truncated_by === null;
+  }
+
+  function add(source: ReportSource): boolean {
+    if (!room()) return false;
     let blocks: Block[];
     try { blocks = blocksOf(source.body); }
     catch {
@@ -372,7 +383,7 @@ export function createCraftReport(input: ReportOptions): {
     return report;
   }
 
-  return { add, finish };
+  return { room, add, finish };
 }
 
 function csvCell(value: unknown, text: boolean): string {
