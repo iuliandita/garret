@@ -5569,6 +5569,54 @@ describe("find and replace act on what the writer sees", () => {
     } finally { mounted.destroy(); }
   });
 
+  const draftButton = (label: string): void =>
+    [...document.querySelectorAll<HTMLButtonElement>("#endnote-editor button")].find((button) => button.textContent === label)!.click();
+
+  test("saving a draft to open a result that will not load leaves nothing selected to replace", async () => {
+    let refuse = false;
+    const mounted = await searched((cmd) => refuse && cmd === "doc_load" ? new Error("unreadable") : undefined);
+    try {
+      press("find-run"); await settle(); await settle();
+      refuse = true;
+      mounted.editor.selectRange(1, 6);
+      mounted.menuActions.editEndnote();
+      document.querySelector<HTMLElement>("#find-results [role=option]")!.click(); await settle();
+      draftButton("Save"); await settle(); await settle();
+      expect(mounted.editor.atomDraftPending()).toBe(false);
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      const { from, to } = mounted.editor.selection();
+      expect(to).toBe(from);
+    } finally { mounted.destroy(); }
+  });
+
+  test("an endnote opened while the save runs is settled before the view covers it", async () => {
+    let hold = true; let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const mounted = await searched((cmd) => cmd === "doc_flush" && hold ? held.then(() => [{ item_id: "scene-0", rev: 8 }]) : undefined);
+    try {
+      mounted.editor.typeChar("x");
+      mounted.menuActions.showReadThrough(); await settle();
+      mounted.menuActions.editEndnote();
+      hold = false; release(); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).toBeNull();
+      draftButton("Discard"); await settle(); await settle();
+      expect(document.querySelector(".reading-document")).not.toBeNull();
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("a scene picked after an outline view was asked for is the one shown", async () => {
+    const mounted = await searched(() => undefined);
+    try {
+      mounted.menuActions.editEndnote();
+      mounted.menuActions.showReadThrough(); await settle();
+      mounted.navigator.selectById("scene-1"); mounted.navigator.activate(); await settle();
+      draftButton("Discard"); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(document.querySelector(".reading-document")).toBeNull();
+      expect(document.getElementById("editor")!.hidden).toBe(false);
+    } finally { mounted.destroy(); }
+  });
+
   test("the comment shortcut is refused behind an outline view", async () => {
     const mounted = await searched(() => undefined);
     try {

@@ -88,6 +88,19 @@ describe("saved reference", () => {
     rail.destroy(); container.remove();
   });
 
+  test("a source deleted and restored during a slow save is still read", async () => {
+    const container = document.createElement("div"); document.body.append(container);
+    let saved: () => void = () => undefined;
+    const rail = createReferenceRail({ container, drain: () => new Promise((resolve) => { const before = saved; saved = () => { before(); resolve(); }; }), failed: () => false,
+      load: async () => ({ body: rich, rev: 1 }), openSource: () => undefined, onDismiss: () => undefined, onNotice: () => undefined });
+    rail.setItems([item("s1")]);
+    const pending = rail.open(item("s1")); await tick();
+    rail.setItems([]); rail.setItems([item("s1")]);
+    saved(); await pending; await tick(); await tick();
+    expect(container.querySelector(".reference-body")!.textContent).toBe("bold italic under");
+    rail.destroy(); container.remove();
+  });
+
   test("late read cannot repaint after close, and timeline is explicitly refused", async () => {
     const container = document.createElement("div"); document.body.append(container);
     let resolveRead: (value: { body: string; rev: number }) => void = () => undefined;

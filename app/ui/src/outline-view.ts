@@ -808,7 +808,9 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     }
     if (projection.total === 0) surface.textContent = t("outline-view.empty");
     readRows();
+    const onHeading = element.contains(document.activeElement) && document.activeElement?.tagName === "H1";
     element.replaceChildren(heading, scope, nav, surface);
+    if (onHeading) { heading.tabIndex = -1; heading.focus(); }
     if (focusAction !== undefined) {
       const same = [...element.querySelectorAll<HTMLButtonElement>("button[data-action]")]
         .find((control) => control.dataset.action === focusAction && control.dataset.itemId === focusItemId && !control.disabled);
@@ -838,7 +840,9 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       // Several documents taken at once are one reread.
       if (rereadQueued) return;
       rereadQueued = true;
-      queueMicrotask(() => { rereadQueued = false; if (currentMode === "reading") readRows(); });
+      const shown = readGeneration;
+      // A page painted since then was read after the change.
+      queueMicrotask(() => { rereadQueued = false; if (currentMode === "reading" && shown === readGeneration) readRows(); });
     },
     selectById,
     focusItem(id) {

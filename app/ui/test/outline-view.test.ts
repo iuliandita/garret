@@ -311,7 +311,16 @@ describe("outline view", () => {
     expect([...view.element.querySelectorAll(".saved-prose")].map((node) => node.textContent)).toEqual(["after", "after"]);
     expect(view.element.querySelector(".reading-document") === first).toBe(true);
     expect(document.activeElement === heading).toBe(true);
-    view.destroy(); editor.remove();
+    // A page painted before the reread runs has already read the new text.
+    reads.length = 0;
+    view.sourceChanged(); view.setItems([item("s0"), item("s1"), item("s2")]);
+    await tick();
+    expect(reads).toEqual(["s0", "s1", "s2"]);
+    expect(document.activeElement === view.element.querySelector("h1")).toBe(true);
+    reads.length = 0;
+    view.sourceChanged(); view.destroy(); await tick();
+    expect(reads).toEqual([]);
+    editor.remove();
   });
 
   test("read-through loads at most 20 prose documents in canonical order and opens the selected source", async () => {

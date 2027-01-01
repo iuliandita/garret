@@ -155,7 +155,8 @@ export function createReferenceRail(deps: {
       if (refresh.disabled) {
         refresh.disabled = false;
         openSource.disabled = false;
-        revision.textContent = pin.rev === null ? t("reference.loading") : t("reference.stale", { revision: formatNumber(pin.rev) });
+        if (pin.rev === null) { revision.textContent = t("reference.loading"); void reload(); }
+        else revision.textContent = t("reference.stale", { revision: formatNumber(pin.rev) });
       }
     },
     destroy() {

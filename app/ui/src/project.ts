@@ -1332,6 +1332,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       onFailure: (message) => raiseNotice(t("project.error.open-document", { error: message })),
     });
     openDocument = async (itemId: string): Promise<void> => {
+      // An outline view still waiting to open would cover this scene.
+      if (isOpenableType(typeOf(itemId) ?? "")) outlineViewTransitions?.cancel();
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return;
       if (undoInFlight || sourceCommandInFlight || historyOperationInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || projectLeaving) return;
       if (timelineMount?.commit() === false) return;
@@ -1619,8 +1621,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     mode: () => outlineView?.mode() ?? "manuscript",
     drain: async () => {
       // An endnote or figure left open would be saved into a scene out of sight.
-      if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error("draft kept");
-      await flusher.drain();
+      // One may also be opened while the save runs.
+      do {
+        if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error("draft kept");
+        await flusher.drain();
+      } while (editor.atomDraftPending());
     },
     failed: () => flusher.failed() || persistError !== null || projectDestroyed,
     show: (mode) => { continuousChapter?.exit(); editorPane.hidden = true; outlineView?.show(mode); },
@@ -1979,9 +1984,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // order in session.switchTo, the undo scope, the word-count refresh --
       // stays true and is not restated here.
       openItem: (itemId, query, locator) => {
-        const asked = { scene: session?.activeDocId(), ...editor.selection() };
-        const jump = jumpTo(itemId);
         const pick = ++resultPicks;
+        // Settling an open endnote or figure moves the selection, so what was
+        // selected is only known once that is done.
+        const settled = editor.atomDraftPending() ? editor.confirmAtomDraft() : null;
+        let asked = { scene: session?.activeDocId(), ...editor.selection() };
+        const jump = settled === null ? jumpTo(itemId) : settled.then((left) => {
+          asked = { scene: session?.activeDocId(), ...editor.selection() };
+          return left && pick === resultPicks && !projectDestroyed ? jumpTo(itemId) : false;
+        });
         void jump
           .then((opened) => {
             // A later pick answers for the selection now.
