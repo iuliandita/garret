@@ -319,6 +319,11 @@ describe("createTimelineCard", () => {
   });
 
   test("a day that is not a whole number is refused and the form stays", () => {
+    typeNote("");
+    panel().querySelector<HTMLInputElement>("input[type=number]")!.value = "372.5";
+    clickAway();
+    expect(card.isOpen()).toBe(true);
+    card.close();
     for (const field of [0, 1]) for (const typed of ["120.5", "1000000000000000000", ...(field === 0 ? [""] : [])]) {
       typeNote("late");
       const input = panel().querySelectorAll<HTMLInputElement>("input[type=number]")[field]!;
