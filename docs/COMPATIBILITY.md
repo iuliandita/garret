@@ -495,6 +495,11 @@ Figure originals in the folder keep what is stored inside them, such as where a
 photo was taken. When both the book and a file changed, the file's words can be
 taken only while the copy beside it holds the book's current text.
 
+A file in the folder is replaced whole, so a stop in the middle of an update
+leaves the old text or the new one. `.readable-mirror-written` notes what the
+running update has written and goes when it ends; the next update uses it to know
+its own files again. Older versions ignore it.
+
 On Windows, file and folder names in the readable folder leave out the
 characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a
 title. The next update renames files written under an older name. A title with a
@@ -600,7 +605,7 @@ Before recovery cleanup deletes a verified point, it checks the newest verified 
 again. If that one was damaged since, it is listed as incomplete and the next intact
 point is kept instead. Verifying an encrypted archive also checks that this version
 can restore it, and says so when the archive is intact but holds a document that
-restore refuses. A recovery point with such a document is not counted as verified
+restore refuses. An archive or a recovery point with such a document is not counted as verified
 and never pushes out an older point that can be restored; the recovery status names
 the document. The point stays on disk for salvage, and its manifest entry gains an
 optional `unrestorable` field, which older versions ignore. Restoring a named
