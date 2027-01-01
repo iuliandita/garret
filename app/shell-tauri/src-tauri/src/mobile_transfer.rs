@@ -191,6 +191,16 @@ pub(crate) fn read_budget(stage: &Path) -> Result<u64, String> {
     Ok(ARCHIVE_LIMIT.min(budget))
 }
 
+/// A file over the budget is only an oversized book when the budget is the cap.
+/// Below that, free space set it.
+pub(crate) fn read_refusal(code: String, limit: u64) -> String {
+    if code == "transfer_too_large" && limit < ARCHIVE_LIMIT {
+        "transfer_storage".into()
+    } else {
+        code
+    }
+}
+
 fn file_bytes(path: &Path) -> Result<u64, String> {
     let meta = fs::symlink_metadata(path).map_err(|_| "transfer_invalid")?;
     if !meta.is_file() || meta.file_type().is_symlink() {
@@ -948,6 +958,9 @@ pub(crate) mod tests {
             "transfer_too_large"
         );
         assert!(admit(u64::MAX, u64::MAX, 4).is_err());
+        let refused = |limit| read_refusal("transfer_too_large".into(), limit);
+        assert_eq!(refused(ARCHIVE_LIMIT - 1), "transfer_storage");
+        assert_eq!(refused(ARCHIVE_LIMIT), "transfer_too_large");
         let root = tempfile::tempdir().unwrap();
         let transfer_root = root.path().join("transfer");
         let token = uuid::Uuid::now_v7().to_string();

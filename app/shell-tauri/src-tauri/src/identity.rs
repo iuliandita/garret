@@ -670,7 +670,7 @@ fn needles_for(vault: &Vault, pin: Option<&Pin>, xml: bool) -> Vec<String> {
                 .into_iter()
                 .chain(identity.aliases.iter())
         })
-        .map(|name| crate::find::fold_with_offsets(&clean(name)).0)
+        .map(|name| fold_name(&clean(name)).0)
         .collect();
     let mut seen = std::collections::HashSet::new();
     for identity in &vault.identities {
@@ -686,7 +686,7 @@ fn needles_for(vault: &Vault, pin: Option<&Pin>, xml: bool) -> Vec<String> {
             // A one-character name would match half the manuscript. Two is the
             // shortest thing a person is called; below it the check would be
             // noise a writer learns to ignore, which is worse than no check.
-            let folded = crate::find::fold_with_offsets(trimmed).0;
+            let folded = fold_name(trimmed).0;
             if trimmed.chars().count() >= 2 && !owned.contains(&folded) && seen.insert(folded) {
                 out.push(trimmed.to_string());
             }
@@ -705,7 +705,7 @@ pub fn normalize_aliases(aliases: Vec<String>) -> Result<Vec<String>, String> {
         if trimmed.chars().count() < 2 || trimmed.chars().any(char::is_control) {
             return Err(format!("alias {alias:?} needs at least two visible characters on one line"));
         }
-        let folded = crate::find::fold_with_offsets(trimmed).0;
+        let folded = fold_name(trimmed).0;
         if seen.insert(folded) {
             out.push(trimmed.to_string());
         }
@@ -724,18 +724,50 @@ pub fn has_needles(vault: &Vault, pin: Option<&Pin>) -> bool {
     !needles(vault, pin).is_empty()
 }
 
+/// `find::fold_with_offsets` with accents composed first, so a name typed as
+/// letter-plus-accent and the same name typed with one accented letter match.
+/// Two spellings that look the same on the page disclose the same person.
+///
+/// `map[i]` is the start of the original letter, accents included, that
+/// produced byte `i`; one extra entry holds `original.len()`.
+fn fold_name(original: &str) -> (String, Vec<usize>) {
+    use unicode_normalization::{
+        char::canonical_combining_class, is_nfc_quick, IsNormalized, UnicodeNormalization,
+    };
+    let joins = |ch: char| {
+        !ch.is_ascii()
+            && (canonical_combining_class(ch) != 0
+                || is_nfc_quick(std::iter::once(ch)) == IsNormalized::Maybe)
+    };
+    let mut folded = String::with_capacity(original.len());
+    let mut map = Vec::with_capacity(original.len() + 1);
+    let mut chars = original.char_indices().peekable();
+    while let Some((start, first)) = chars.next() {
+        let mut end = start + first.len_utf8();
+        while let Some((at, ch)) = chars.next_if(|(_, ch)| joins(*ch)) {
+            end = at + ch.len_utf8();
+        }
+        if end - start == 1 {
+            folded.push(first.to_ascii_lowercase());
+        } else {
+            folded.extend(original[start..end].nfc().flat_map(char::to_lowercase));
+        }
+        map.resize(folded.len(), start);
+    }
+    map.push(original.len());
+    (folded, map)
+}
+
 /// Every occurrence of `needle` in `text`, as `(offset in text, matched text)`.
 ///
-/// FOLDED WITH `find::fold_with_offsets`, SHARED AND NOT RESTATED, for that
-/// function's own recorded reason: a check folding differently from the search
-/// would report a match at an offset the writer cannot find, and slicing the
-/// original at an offset the folding does not have is a PANIC that poisons the
-/// store mutex and closes the window.
+/// FOLDED WITH `fold_name`, whose map holds only character boundaries of the
+/// original: slicing at any other offset is a PANIC that poisons the store
+/// mutex and closes the window.
 fn occurrences(text: &str, needle_folded: &str) -> Vec<(usize, String)> {
     if needle_folded.is_empty() {
         return Vec::new();
     }
-    let (folded, map) = crate::find::fold_with_offsets(text);
+    let (folded, map) = fold_name(text);
     let mut out = Vec::new();
     let mut from = 0usize;
     while let Some(at) = folded[from..].find(needle_folded) {
@@ -840,7 +872,7 @@ pub fn check(subject: &Subject<'_>) -> Preflight {
             FINDING_CROSS_IDENTITY_UNPINNED
         };
         for needle in &needles {
-            let folded = crate::find::fold_with_offsets(needle).0;
+            let folded = fold_name(needle).0;
             for (offset, matched) in occurrences(subject.project_name, &folded) {
                 findings.push(Finding {
                     kind,
@@ -1550,6 +1582,27 @@ mod tests {
         assert_eq!(f.item_id.as_deref(), Some("s2"));
         assert_eq!(f.offset, Some(9));
         assert_eq!(f.matched, "Bram Kell");
+    }
+
+    #[test]
+    fn an_accent_typed_as_its_own_character_is_the_same_name() {
+        let pin = full_pin();
+        for (stored, written, matched) in [
+            ("Ren\u{e9} Blok", "met Rene\u{301} Blok there", "Rene\u{301} Blok"),
+            ("Rene\u{301} Blok", "met Ren\u{e9} Blok there", "Ren\u{e9} Blok"),
+            ("REN\u{c9} BLOK", "met Rene\u{301} Blok there", "Rene\u{301} Blok"),
+        ] {
+            let vault = Vault { version: VAULT_VERSION, identities: vec![identity("i2", stored)] };
+            let bodies = vec![("s2", written.to_string())];
+            let report = check(&subject(Some(&pin), &vault, &[], &bodies));
+            assert_eq!(report.blockers, 1, "{stored:?} in {written:?}");
+            assert_eq!(report.findings[0].offset, Some(4));
+            assert_eq!(report.findings[0].matched, matched);
+        }
+        // A letter without its accent is a different name.
+        let vault = Vault { version: VAULT_VERSION, identities: vec![identity("i2", "Rene")] };
+        let bodies = vec![("s2", "met Rene\u{301} there".to_string())];
+        assert_eq!(check(&subject(Some(&pin), &vault, &[], &bodies)).blockers, 0);
     }
 
     #[test]

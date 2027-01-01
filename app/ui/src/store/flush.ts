@@ -157,6 +157,9 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     /** The last claimed count lets a same-source edit during an in-flight write
      * start at the exact checkpoint it follows. */
     claimed?: { source: WordSource; words: number };
+    /** The local day this batch of typing began. Read at the edit, because the
+     * save that reports it can run after midnight. */
+    day?: string;
   }
 
   interface DirtyDocument {
@@ -201,13 +204,14 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       current: ledger.current && { ...ledger.current },
       segments: ledger.segments,
       claimed: ledger.claimed && { ...ledger.claimed },
+      day: ledger.day,
     };
   }
 
   function mergeLedger(before: SourceLedger | undefined, after: SourceLedger | undefined): SourceLedger | undefined {
     if (!before) return cloneLedger(after);
     if (!after) return cloneLedger(before);
-    const merged: SourceLedger = { changes: before.changes.map((change) => ({ ...change })), segments: before.segments + after.segments };
+    const merged: SourceLedger = { changes: before.changes.map((change) => ({ ...change })), segments: before.segments + after.segments, day: before.day };
     for (const change of after.changes) appendMovement(merged, change.source, 0, change.added), appendMovement(merged, change.source, change.deleted, 0);
     merged.current = after.current && { ...after.current };
     merged.claimed = after.claimed && { ...after.claimed };
@@ -272,18 +276,27 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     ledger.segments++;
   }
 
+  /** A day that cannot be read leaves the batch unattributed. */
+  function stampDay(document: DirtyDocument): void {
+    if (!document.ledger || document.ledger.day !== undefined || !localDay) return;
+    try {
+      document.ledger.day = localDay();
+    } catch {
+      document.ledger = undefined;
+    }
+  }
+
   function claimAttribution(itemId: string, document: DirtyDocument): FlushAttribution | undefined {
     const ledger = document.ledger;
-    if (!ledger || !ledger.current || !wordCountOf || !localDay || ledger.segments > MAX_SOURCE_SEGMENTS) return undefined;
+    if (!ledger || !ledger.current || !wordCountOf || !ledger.day || ledger.segments > MAX_SOURCE_SEGMENTS) return undefined;
+    const day = ledger.day;
     let finalWords: number;
-    let day: string;
     try {
       finalWords = wordCountOf(document.body);
-      day = localDay();
     } catch {
       return undefined;
     }
-    if (!usableCount(finalWords) || !day) return undefined;
+    if (!usableCount(finalWords)) return undefined;
     appendMovement(ledger, ledger.current.source, ledger.current.beforeWords, finalWords);
     ledger.claimed = { source: ledger.current.source, words: finalWords };
     claimedBaselines.set(itemId, ledger.claimed);
@@ -404,12 +417,14 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
         const document = dirty.get(itemId) ?? { body };
         document.body = body;
         recordChange(itemId, document, change);
+        stampDay(document);
         dirty.set(itemId, document);
         return;
       }
       const document = dirty.get(itemId) ?? { body };
       document.body = body;
       recordChange(itemId, document, change);
+      stampDay(document);
       dirty.set(itemId, document);
       // Armed by the FIRST unflushed edit and never re-armed by later ones.
       if (timer === null) timer = setTimer(fire, debounceMs);

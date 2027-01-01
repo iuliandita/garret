@@ -78,6 +78,10 @@ pub const KIND_ENUMERATION: &str = "enumeration_stopped";
 /// megabyte gets `enumeration_stopped` for each table the cut ran through and
 /// this once, saying why.
 pub const KIND_TRUNCATED: &str = "file_truncated";
+/// A `-wal` or `-journal` beside the file could not be copied.
+pub const KIND_UNREADABLE_LOG: &str = "unreadable_log";
+/// A body reads as a document but carries parts this build cannot write out.
+pub const KIND_UNKNOWN_CONTENT: &str = "unknown_content";
 /// One `item` row could not be read.
 pub const KIND_ITEM_ROW: &str = "unreadable_item_row";
 /// One `doc` row could not be read.
@@ -658,6 +662,9 @@ struct Working {
     _dir: tempfile::TempDir,
     db: PathBuf,
     sidecars: Vec<String>,
+    /// A log that is there and could not be copied, with the reason. The newest
+    /// writing may be in it and nowhere else.
+    lost_logs: Vec<String>,
     /// What the header claimed and what the file holds, when the copy's header
     /// had to be distrusted. None on every undamaged file.
     truncated: Option<(u32, u32)>,
@@ -678,10 +685,19 @@ impl Working {
         let db = dir.path().join(base);
         std::fs::copy(source, &db).map_err(|e| format!("{}: {e}", source.display()))?;
         let mut sidecars = Vec::new();
+        let mut lost_logs = Vec::new();
         for suffix in SIDECARS {
             let from = sidecar_path(source, suffix);
-            if from.exists() && std::fs::copy(&from, sidecar_path(&db, suffix)).is_ok() {
-                sidecars.push(suffix.trim_start_matches('-').to_string());
+            match std::fs::copy(&from, sidecar_path(&db, suffix)) {
+                Ok(_) => sidecars.push(suffix.trim_start_matches('-').to_string()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    // Half a log is worse than none: SQLite would read it.
+                    let _ = std::fs::remove_file(sidecar_path(&db, suffix));
+                    // The shared-memory file is an index of the log and holds
+                    // no writing. SQLite builds it again.
+                    if suffix != "-shm" { lost_logs.push(format!("{}: {error}", from.display())); }
+                }
             }
         }
         // THE HEADER REPAIR, on the copy.
@@ -703,6 +719,7 @@ impl Working {
             _dir: dir,
             db,
             sidecars,
+            lost_logs,
             truncated,
         })
     }
@@ -726,6 +743,22 @@ fn repair_copied_header(db: &Path) -> Option<(u32, u32)> {
     file.write_all(&header).ok()?;
     file.flush().ok()?;
     Some(found)
+}
+
+/// The node types in a body that the Markdown writer passes over in silence.
+fn unknown_parts(body: &str) -> std::collections::BTreeSet<String> {
+    fn walk(node: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+        let kind = node.get("type").and_then(serde_json::Value::as_str).unwrap_or("untyped");
+        if !matches!(kind, "doc" | "paragraph" | "text" | "scene_break" | "figure" | "endnote") {
+            out.insert(kind.chars().take(40).collect());
+        }
+        for child in node.get("content").and_then(serde_json::Value::as_array).into_iter().flatten() {
+            walk(child, out);
+        }
+    }
+    let mut out = Default::default();
+    if let Ok(node) = serde_json::from_str(body) { walk(&node, &mut out); }
+    out
 }
 
 /// A row read individually, or the loss that reading it cost.
@@ -950,6 +983,17 @@ fn extract(
                  present: the end of the file is gone. Everything the pages that survived still \
                  held was recovered; anything that lived past page {actual} was never in this \
                  file to read"
+            ),
+            item_id: None,
+        });
+    }
+
+    for detail in &work.lost_logs {
+        losses.push(Loss {
+            kind: KIND_UNREADABLE_LOG.into(),
+            detail: format!(
+                "the log beside this file could not be read ({detail}). Writing that was saved \
+                 only there is missing from this recovery; make the log readable and run it again"
             ),
             item_id: None,
         });
@@ -1539,6 +1583,14 @@ fn extract(
     let mut names = FileNames::default();
     let mut renamed = BTreeMap::new();
     let mut bodies: HashMap<String, String> = HashMap::new();
+    // Scenes with figures or notes are Markdown already when the manuscript is
+    // assembled. Rendering them again would escape their links, so each goes in
+    // as a word no recovered document holds and is put back afterwards.
+    let mut stand_in = String::from("salvagedscene");
+    while docs.iter().any(|(_, body)| body.contains(&stand_in)) {
+        stand_in.push('x');
+    }
+    let mut rendered: Vec<(String, String)> = Vec::new();
     let mut index = store::WordIndex::default();
     let mut raw_bodies = Vec::new();
     let mut documents_recovered = 0u64;
@@ -1563,9 +1615,32 @@ fn extract(
                     std::fs::write(out_dir.join(DOCUMENTS_DIR).join(raw), body)
                         .map_err(|e| e.to_string())?;
                 }
+                let unknown = unknown_parts(body);
+                if !unknown.is_empty() {
+                    let raw = names.pick(id, RAW_EXT);
+                    std::fs::write(out_dir.join(DOCUMENTS_DIR).join(&raw), body)
+                        .map_err(|e| e.to_string())?;
+                    losses.push(Loss {
+                        kind: KIND_UNKNOWN_CONTENT.into(),
+                        detail: format!(
+                            "{id} holds content this build cannot write as text ({}); its bytes \
+                             were written verbatim to {DOCUMENTS_DIR}/{raw}",
+                            unknown.into_iter().collect::<Vec<_>>().join(", ")
+                        ),
+                        item_id: Some(id.clone()),
+                    });
+                }
                 index.record(id, body);
                 let projected = if crate::figure_salvage::has_new_nodes(body) {
-                    serde_json::json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":markdown.replace("../pictures/", "pictures/")}]}]}).to_string()
+                    // The losses are the ones the document above reported.
+                    let beside = crate::figure_salvage::document_markdown(
+                        &figure_assets, body, id, ".", strings, &mut Vec::new(),
+                    ).unwrap_or(markdown);
+                    let word = format!("{stand_in}{}end", rendered.len());
+                    let body = serde_json::json!({"type":"doc","content":[{"type":"paragraph",
+                        "content":[{"type":"text","text":word}]}]}).to_string();
+                    rendered.push((word, beside));
+                    body
                 } else { body.clone() };
                 bodies.insert(id.clone(), projected);
                 documents_recovered += 1;
@@ -1653,7 +1728,11 @@ fn extract(
                 },
                 &bodies,
             );
-            std::fs::write(out_dir.join(MANUSCRIPT_NAME), written.bytes)
+            let mut manuscript = String::from_utf8(written.bytes).map_err(|e| e.to_string())?;
+            for (word, markdown) in &rendered {
+                manuscript = manuscript.replacen(word, markdown, 1);
+            }
+            std::fs::write(out_dir.join(MANUSCRIPT_NAME), manuscript)
                 .map_err(|e| e.to_string())?;
             (Some(MANUSCRIPT_NAME.to_string()), None)
         }
@@ -1819,7 +1898,7 @@ fn loss_report(losses: &[Loss], strings: crate::strings::Strings) -> String {
     if losses.is_empty() { report.push_str(&format!("\n{}\n", strings.t("salvage.loss-report.none"))); }
     for (index, loss) in losses.iter().enumerate() {
         let key = match loss.kind.as_str() {
-            "corrupt_figure_original" | "unreadable_figure_directory" | "document_structure_flattened" | "missing_figure_original" | "unreadable_figure_registry" | "unregistered_figure_original" | "enumeration_stopped" | "file_truncated" | "missing_blob" | "missing_cover" | "missing_picture" | "orphan_appearance" | "orphan_cast_alias" | "orphan_cast_field" | "orphan_comment" | "orphan_doc" | "orphan_item" | "orphan_synopsis" | "orphan_version" | "structure" | "table_unreadable" | "unreadable_appearance_row" | "unreadable_blob_row" | "unreadable_body" | "unreadable_cast_alias_row" | "unreadable_cast_field_row" | "unreadable_cast_member_row" | "unreadable_comment_row" | "unreadable_cover" | "unreadable_design_row" | "unreadable_doc_row" | "unreadable_item_row" | "unreadable_meta_row" | "unreadable_picture" | "unreadable_revision_pass_row" | "unreadable_revision_task_row" | "unreadable_snapshot_row" | "unreadable_synopsis_row" | "unreadable_version_body" | "unreadable_version_row" | "unreadable_wordlist_row" | "unreadable_analytics_row" | "unreadable_research_row" | "unreadable_knowledge_link_row" | "missing_research_original" | "corrupt_research_original" | "orphan_research_original" | "orphan_knowledge_link" | "invalid_review_record" | "unreadable_review_record" => format!("salvage.loss.{}", loss.kind),
+            "corrupt_figure_original" | "unreadable_figure_directory" | "document_structure_flattened" | "missing_figure_original" | "unreadable_figure_registry" | "unregistered_figure_original" | "enumeration_stopped" | "file_truncated" | "missing_blob" | "missing_cover" | "missing_picture" | "orphan_appearance" | "orphan_cast_alias" | "orphan_cast_field" | "orphan_comment" | "orphan_doc" | "orphan_item" | "orphan_synopsis" | "orphan_version" | "structure" | "table_unreadable" | "unreadable_appearance_row" | "unreadable_blob_row" | "unreadable_body" | "unreadable_log" | "unknown_content" | "unreadable_cast_alias_row" | "unreadable_cast_field_row" | "unreadable_cast_member_row" | "unreadable_comment_row" | "unreadable_cover" | "unreadable_design_row" | "unreadable_doc_row" | "unreadable_item_row" | "unreadable_meta_row" | "unreadable_picture" | "unreadable_revision_pass_row" | "unreadable_revision_task_row" | "unreadable_snapshot_row" | "unreadable_synopsis_row" | "unreadable_version_body" | "unreadable_version_row" | "unreadable_wordlist_row" | "unreadable_analytics_row" | "unreadable_research_row" | "unreadable_knowledge_link_row" | "missing_research_original" | "corrupt_research_original" | "orphan_research_original" | "orphan_knowledge_link" | "invalid_review_record" | "unreadable_review_record" => format!("salvage.loss.{}", loss.kind),
             _ => "salvage.loss.unknown".into(),
         };
         report.push_str(&format!("\n{}. {} [{}; {}]\n", index + 1, strings.t(&key), loss.kind, serde_json::to_string(&loss.item_id).expect("optional string serializes")));
@@ -3534,6 +3613,42 @@ pub(crate) mod tests {
         // copying the PAIR buys.
         let file = read(&out.join(DOCUMENTS_DIR).join(format!("{}.md", s.id)));
         assert!(file.contains("prose that lives only in the wal"), "{file}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_cannot_be_read_is_reported_as_a_loss() {
+        // A directory under the log's name cannot be copied by anyone, root
+        // included, so the test means the same in every environment.
+        for (suffix, reported) in [("-wal", true), ("-journal", true), ("-shm", false)] {
+            let dir = tempdir().unwrap();
+            let db = dir.path().join("book.db");
+            fixture(&db);
+            let _ = std::fs::remove_file(sidecar_path(&db, suffix));
+            std::fs::create_dir(sidecar_path(&db, suffix)).unwrap();
+            let v = salvage(&db, &dir.path().join("recovered")).unwrap();
+            assert_eq!(kinds(&v).contains(&KIND_UNREADABLE_LOG), reported, "{suffix}: {:?}", kinds(&v));
+            assert_eq!(v.complete, !reported, "{suffix}");
+        }
+    }
+
+    #[test]
+    fn a_body_with_an_unknown_part_keeps_its_raw_bytes_and_says_so() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("book.db");
+        let ids = fixture(&db);
+        let damaged = body("words under a damaged type").replacen("\"paragraph\"", "\"paragraqh\"", 1);
+        assert!(damaged.contains("paragraqh"));
+        let connection = rusqlite::Connection::open(&db).unwrap();
+        connection.execute("UPDATE doc SET body=?1 WHERE item_id=?2", [&damaged, &ids[0]]).unwrap();
+        drop(connection);
+        let out = dir.path().join("recovered");
+        let v = salvage(&db, &out).unwrap();
+        let loss = v.losses.iter().find(|loss| loss.kind == KIND_UNKNOWN_CONTENT).unwrap();
+        assert_eq!(loss.item_id.as_deref(), Some(ids[0].as_str()));
+        assert!(loss.detail.contains("paragraqh"));
+        assert!(!v.complete);
+        assert_eq!(read(&out.join(DOCUMENTS_DIR).join(format!("{}.{RAW_EXT}", ids[0]))), damaged);
     }
 
     // ------------------------------------------------- the truncated file

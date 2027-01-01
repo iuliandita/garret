@@ -41,7 +41,10 @@ describe("createTimelineCard", () => {
     const deps: TimelineCardDeps = {
       container,
       cast: () => [],
-      items: () => [{ id: "it-1", title: "Chapter One", type: "scene" }],
+      items: () => [
+        { id: "ch-1", title: "Chapter", type: "chapter" },
+        { id: "it-1", title: "Chapter One", type: "scene" },
+      ],
       sceneTitle: (id) => (id === "it-1" ? "Chapter One" : undefined),
       calendar: () => null,
       branches: () => [],
@@ -99,6 +102,36 @@ describe("createTimelineCard", () => {
     expect(el.textContent).toContain("This scene is missing or in the bin.");
     const btn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Open scene")!;
     expect(btn.disabled).toBe(true);
+  });
+
+  test("an event cannot be saved without a track", () => {
+    card.open(event(), tracks, rect, rect, "edit");
+    const el = container.querySelector<HTMLElement>("#timeline-card")!;
+    const save = [...el.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
+    const box = el.querySelector<HTMLInputElement>("[data-track-id]")!;
+    box.checked = false;
+    save.click();
+    expect(saved).toEqual([]);
+    expect(card.isOpen()).toBe(true);
+    expect(el.querySelector<HTMLElement>("[role=alert]")!.hidden).toBe(false);
+    box.checked = true;
+    save.click();
+    expect(saved[0]!.patch.tracks).toEqual(["t1"]);
+  });
+
+  test("saving keeps the link to a character who is not on offer", () => {
+    card.open(event({ cast: ["deleted"] }), tracks, rect, rect, "edit");
+    const el = container.querySelector<HTMLElement>("#timeline-card")!;
+    [...el.querySelectorAll("button")].find((b) => b.textContent === "Save")!.click();
+    expect(saved[0]!.patch.cast).toEqual(["deleted"]);
+  });
+
+  test("the scene field offers only what can be opened", () => {
+    card.open(event(), tracks, rect, rect, "edit");
+    const input = container.querySelector<HTMLInputElement>("[role=combobox]")!;
+    input.value = "Chapter";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect([...container.querySelectorAll<HTMLElement>("[role=option]")].map((o) => o.dataset.itemId)).toEqual(["it-1"]);
   });
 
   // Mutation target 5's own shape, restated for the card: Delete arms first.

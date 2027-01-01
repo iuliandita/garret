@@ -495,6 +495,25 @@ describe("source attribution and serialized writes", () => {
     ]);
   });
 
+  test("words count for the day they were typed, not the day they were saved", async () => {
+    let day = "2026-12-30";
+    const days: (string | undefined)[] = [];
+    const f = createFlushScheduler({
+      invoke: async (entries, attribution) => {
+        days.push(attribution?.[0]?.day);
+        return entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }));
+      },
+      wordCountOf: (body) => (body ? body.split(" ").length : 0),
+      localDay: () => day,
+    });
+    f.markDirty("scene-0", "one two", { source: "typing", beforeWords: 1 });
+    day = "2026-12-31";
+    await f.drain();
+    f.markDirty("scene-0", "one two three", { source: "typing" });
+    await f.drain();
+    expect(days).toEqual(["2026-12-30", "2026-12-31"]);
+  });
+
   test("a registered reload starts from its own source baseline", async () => {
     const sent: (readonly { item_id: string; day: string; changes: unknown[] }[] | undefined)[] = [];
     const f = createFlushScheduler({

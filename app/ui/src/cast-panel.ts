@@ -767,6 +767,27 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     };
   }
 
+  /** Whether two drafts hold the same text. The form always carries a blank row
+   *  to type into, so blank rows do not count. */
+  function sameDraft(a: Draft, b: Draft): boolean {
+    const text = (draft: Draft): string => JSON.stringify([
+      draft.kind, draft.name, draft.summary,
+      draft.fields.filter((field) => field.label !== "" || field.value !== "").map((field) => [field.label, field.value]),
+      draft.aliases.filter((alias) => alias !== ""),
+    ]);
+    return text(a) === text(b);
+  }
+
+  /** The unsaved text for one member, wherever it is. A form in Read shows a
+   *  held draft after coming back to a member, and stored text after Cancel. */
+  function unsavedDraft(id: string): Draft | undefined {
+    const held = drafts.get(id);
+    if (editing !== id) return held;
+    const shown = readForm();
+    if (mode === "edit") return shown;
+    return held !== undefined && sameDraft(held, shown) ? held : undefined;
+  }
+
   /** Hold what the form currently says, so selecting away does not discard it. */
   function stash(): void {
     if (editing === null) return;
@@ -1072,9 +1093,22 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         // The draft is dropped only once the store has it. A draft that outlived
         // its save would show the writer their own stale typing over what the
         // store actually holds.
-        drafts.delete(id);
+        // Typing that arrived while the save was on its way is newer than it.
+        // The writer may be on another member by now, with it held as a draft.
+        const typedSince = (): boolean => {
+          const draft = unsavedDraft(id);
+          return draft !== undefined && !sameDraft(draft, form);
+        };
+        if (!typedSince()) drafts.delete(id);
+        else if (editing === id) stash();
         deps.onDone(t("cast.done.saved", { name: saved.name }));
         if (!(await reload(mine))) return;
+        if (editing !== id) return;
+        if (typedSince()) {
+          stash();
+          paintSheet(saved);
+          return;
+        }
         if (editing === id) {
           paintForm(draftOf(saved));
           paintSheet(saved);

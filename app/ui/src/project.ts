@@ -257,6 +257,8 @@ export interface MountedProject {
   menuActions: MenuProjectActions;
   reviewPending(): boolean;
   reviewPrivacyChanged(): void;
+  /** Ask again for the figures the host refuses while locked. */
+  refreshProgress(): void;
   prepareToLeave(): Promise<boolean>;
   cancelLeave(): void;
   destroy(): void;
@@ -531,8 +533,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let countsDestroyed = false;
   /** Words gained and lost since this window opened. PER MOUNT, so a project
    *  switch starts a new session - which is what a writer means by one. Fed from
-   *  the two places that already hold a word count off the keystroke path: the
-   *  scene figure's throttle, and the count refresh below. */
+   *  places off the keystroke path: each save, the scene figure's throttle, and
+   *  the count refresh below. */
   const sessionWords: SessionWords = createSessionWords();
 
   /** Read the per-document counts, roll them up the tree, and hand them to the
@@ -548,10 +550,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     try {
       const perDoc = (await invoke("project_word_counts")) as DocumentCounts;
       if (countsDestroyed) return;
-      // THE OPEN DOCUMENT IS SKIPPED. This map is what the STORE holds; the open
-      // scene's live count runs ahead of it by up to a flush debounce, and the
-      // scene throttle above has already reported that. Observing both would
-      // read the lag as words deleted and then written again.
+      // THE OPEN DOCUMENT IS SKIPPED. Its saves have already been observed, and
+      // this answer may be older than the last of them.
       sessionWords.observeAll(perDoc, session?.activeDocId() ?? null);
       // The LIVE walk, for the same reason quick open reads it: a scene created
       // a moment ago exists there and nowhere else.
@@ -725,7 +725,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (projectDestroyed || itemId !== (session?.activeDocId() ?? activeDocId)) return { state: "missing", data_uri: null };
       return await invoke("figure_preview", { itemId, instanceId, assetId }) as PictureView;
     },
-    onAtomEditRefused: () => raiseNotice(t("document.atoms-read-only")),
+    onAtomEditRefused: () => raiseNotice(t(persistMode === "write" ? "document.atoms-protected" : "document.atoms-read-only")),
     onClipboardRefused: reason => raiseNotice(t(reason === "picture" ? "document.picture-refused" : "document.clipboard-refused")),
     onChange: (change) => {
       // Once per document-changing transaction, same as the word count
@@ -746,11 +746,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // runs and back to 1 with this. refreshScene books a repaint; it does not
       // take one. It did NOT move the 40-100 ms frame tail - that belongs to
       // the project scan below, see word-count.ts.
-      wordCount?.refreshScene();
+      //
+      // AFTER the edit is queued: the count it may take at once is a session
+      // figure only while nothing is unsaved.
       if (persistMode === "write") {
         session?.noteChange(change);
         writingTime.touch();
       }
+      wordCount?.refreshScene();
     },
     // EVERY transaction, a caret move included: a writer who clicks into an
     // underlined word must see the control pressed, and that transaction
@@ -976,8 +979,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let referenceRail: ReferenceRail | null = null;
   let previewRail: PreviewRail | null = null;
   let craftPanel: CraftPanel | null = null;
+  // A save asks twice for the same text: once for the writing record and once,
+  // when it lands, for this session.
+  let counted = { body: "", words: 0 };
+  const savedWords = (body: string): number => {
+    if (counted.body !== body) counted = { body, words: countWords(bodyText(body)) };
+    return counted.words;
+  };
   const flusher = createFlushScheduler({
-    wordCountOf: (body) => countWords(bodyText(body)),
+    wordCountOf: savedWords,
     localDay: () => localDate(new Date()),
     // The generation the page believed it was writing to. The host refuses
     // a flush that does not match, which is what makes a swap safe even
@@ -989,6 +999,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         item_id: string;
         rev: number;
       }[];
+      for (const entry of entries) {
+        // A timeline is saved the same way and holds no prose to count.
+        if (typeOf(entry.item_id) !== TIMELINE_TYPE) sessionWords.observe(entry.item_id, savedWords(entry.body));
+      }
       // The scheduler reports failures and nothing else - it has no
       // success hook, and adding one would put a display concern inside
       // the unit that owns the save path. Here is the least invasive
@@ -1236,6 +1250,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // Not awaited, for the same reason the count refresh above is not: the
         // prose is what the writer is waiting for.
         void loadComments(itemId);
+        comments?.documentChanged();
         // `replaceDoc` builds a fresh EditorState, so the cast-marks plugin
         // re-inits with an empty names list too - the same defect as the
         // comment anchors above, and without this line every scene switch
@@ -1488,7 +1503,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // as words written into the outgoing one.
       onSceneWords: (count) => {
         const id = session?.activeDocId();
-        if (id !== undefined) sessionWords.observe(id, count);
+        if (id === undefined) return;
+        // Unsaved edits are not session words until they are saved.
+        if (flusher.saveState() === "saved") sessionWords.observe(id, count);
+        else sessionWords.seed(id, count);
       },
       dailyTarget: deps.dailyTarget?.() ?? DEFAULT_DAILY_TARGET,
       // The DATE IS THE PAGE'S, computed per call rather than at mount: a
@@ -1554,7 +1572,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       container: recoveryEl,
       onState: (state) => statusDot.report("recovery", state),
       status: async () => (await invoke("recovery_status")) as RecoveryReport,
-      backup: () => invoke("project_backup_now"),
+      backup: async () => {
+        // The point copies the saved book, so what was just typed goes in first.
+        await session?.flushPending();
+        if (flusher?.failed() === true || persistError !== null) throw new Error(t("recovery.error.unsaved"));
+        return invoke("project_backup_now");
+      },
       // The host emits on both outcomes of every attempt, scheduled or manual.
       // No payload: the files are the source of truth and the page re-reads
       // them, rather than trusting a payload that can disagree with them.
@@ -1746,7 +1769,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // it lands in the undo history that is already there and the flush
       // scheduler persists it by the same path as typing. The scope is the open
       // scene and nothing wider -- see replace.ts.
-      replaceMatch: (query, replacement) => timelineMount === null && editor.replaceMatch(query, replacement),
+      replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
         ? editor.replaceAll(query, replacement)
         : { replaced: 0, spanning: 0 },
@@ -1989,12 +2012,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         }
       }
     },
-    // IDS AND NOTHING ELSE cross this boundary. No body, no path and no
+    // IDS AND THE HASHES SHOWN cross this boundary. No body, no path and no
     // revision is sent, so nothing the page holds can decide what is written --
     // only which of the rows the host itself derived is taken. The host rebuilds
-    // the change set and refuses any id whose row is not applicable.
-    accept: async (ids) =>
-      (await invoke("mirror_accept", { ids: [...ids] })) as MirrorAcceptOutcome,
+    // the change set, and refuses any id whose row is not applicable or whose
+    // file is no longer the one the writer read.
+    accept: async (ids, seen) =>
+      (await invoke("mirror_accept", { ids: [...ids], seen: { ...seen } })) as MirrorAcceptOutcome,
     // THE FOURTH `replaceDoc` PATH, and an earlier plan's write-back names it before
     // it existed: "THERE ARE NOW THREE `replaceDoc` PATHS. A
     // fourth is where this comes back." `reloadOpenDocument` is the third and
@@ -2077,6 +2101,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             }
           }
         }
+        void wordCount?.refreshProject();
         void refreshCounts();
       } finally {
         if (!projectDestroyed && !historyOperationInFlight && !historyReconcileFailed && proseTarget) editor.setEditable(true);
@@ -2175,6 +2200,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           referenceRail?.sourceChanged(itemId);
           craftPanel?.sourceChanged(itemId);
           continuousChapter?.sourceChanged(itemId);
+          void wordCount?.refreshProject();
           void refreshCounts();
         } catch (error) {
           // The host changed the body; an unreconciled editor must not save over it.
@@ -2233,6 +2259,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       anchorOf: (id) => editor.commentAnchors().find((a) => a.id === id),
       quoteAt: (from, to) => editor.textIn(from, to),
       selectionRange: () => editor.selection(),
+      track: (from, to) => editor.trackRange(from, to),
+      adopt: (id, sent, now) => {
+        editor.setCommentAnchors([...editor.commentAnchors(), { id, ...now, resolved: false }]);
+        // The store has the note where it was sent. Positions travel with the
+        // scene, so a note that has moved since makes the scene owe a save.
+        if (sent.from !== now.from || sent.to !== now.to) {
+          theSession.noteChange({ source: "typing", beforeWords: editor.wordCount() });
+        }
+      },
       reveal: (from, to) => {
         const landed = editor.selectRange(from, to);
         // Focus follows the selection: a selection nobody can see the caret in
@@ -2582,7 +2617,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         (await invoke("review_export_save", { token })) as boolean),
       returnPreview: (itemId) => withReviewTransport(itemId, async () =>
         (await invoke("review_return_preview", { generation: deps.generation, itemId })) as ReviewReturnPreview | null),
-      returnApply: (request: ReviewReturnRequest, itemId) => withReviewTransport(itemId, async () => {
+      returnApply: async (request: ReviewReturnRequest, itemId) => {
+       // An open draft belongs to the text this is about to replace. Saving it
+       // moves the revision, and the host then asks for a fresh preview.
+       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new ReviewBusyError(t("history.error.busy"));
+       return withReviewTransport(itemId, async () => {
         const activeTarget = session?.activeDocId() === itemId;
         const result = (await invoke("review_return_apply", { request })) as { item_id: string; doc_rev: number; body: string | null };
         if (projectDestroyed) return;
@@ -2609,7 +2648,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           reviewReconcileFailed = true;
           throw new ReviewAppliedViewError(String(error));
         }
-      }),
+       });
+      },
       cancel: async (token) => { await invoke("review_transport_cancel", { token }); },
       isLocked: () => deps.privacyLocked?.() ?? false,
       onNotice: raiseNotice,
@@ -3169,8 +3209,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
-    reviewPending: () => historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false),
+    reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false),
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
+    refreshProgress: () => {
+      void wordCount?.refreshProject();
+      scheduleCountRefresh();
+    },
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) return false;

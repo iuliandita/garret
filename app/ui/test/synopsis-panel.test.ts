@@ -171,6 +171,39 @@ describe("opening", () => {
     expect(field().value).toBe("");
   });
 
+  test("nothing can be typed or saved until the stored text is known", async () => {
+    const r = rig();
+    r.stored.set("i1", "about the first");
+    const opening = r.panel.open("i1", "Chapter One");
+    expect(document.activeElement).toBe(field());
+    expect(field().readOnly).toBe(true);
+    save().click();
+    await opening;
+    expect(r.writes).toEqual([]);
+    expect(r.stored.get("i1")).toBe("about the first");
+    expect(field().readOnly).toBe(false);
+    expect(save().disabled).toBe(false);
+  });
+
+  test("typing that arrives during a save stays in the field", async () => {
+    for (const first of ["draft", ""]) {
+      const r = rig();
+      await r.panel.open("i1", "Chapter One");
+      field().value = first;
+      holdWrite(r);
+      save().click();
+      field().value = "draft and more";
+      r.releaseWrite!();
+      await Bun.sleep(0);
+      expect(r.dones).toHaveLength(1);
+      expect(mode()).toBe("edit");
+      expect(field().value).toBe("draft and more");
+      r.panel.destroy();
+      r.container.remove();
+      rigs.length = 0;
+    }
+  });
+
   test("a read that fails says so and does not paint an empty field as an answer", async () => {
     // THE RECORDED `catch` DEFECT: a failure path that renders the designed
     // empty state reports a store it could not read as a row nobody has written
@@ -414,14 +447,13 @@ describe("saving", () => {
     expect(r.writes).toEqual([]);
   });
 
-  test("the row is captured SYNCHRONOUSLY, before the read answers", async () => {
-    // A capture taken after the await is a capture the writer can outrun: the
-    // menu press opens the panel and the field takes focus immediately, so a
-    // Save landing before the store answers would go to whichever row the
-    // PREVIOUS open captured.
+  test("a save goes to the row opened last, and not before its text is known", async () => {
     const r = rig();
     await r.panel.open("i1", "Chapter One");
-    void r.panel.open("i2", "Chapter Two");
+    const opening = r.panel.open("i2", "Chapter Two");
+    save().click();
+    await opening;
+    expect(r.writes).toEqual([]);
     field().value = "belongs to chapter two";
 
     save().click();

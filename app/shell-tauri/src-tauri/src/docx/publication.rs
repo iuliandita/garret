@@ -1,5 +1,6 @@
 use super::*;
 use crate::publication_plan::Plan;
+use sha2::Digest;
 
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -27,13 +28,47 @@ fn endnotes(plan: &Plan) -> String {
     out
 }
 
-fn figure(node: &serde_json::Value, plan: &Plan, drawing: usize) -> Result<String, String> {
+/// Longest side of a photo that had to be turned: a full page at over 300 dpi.
+const TURNED_MAX: u32 = 2400;
+
+/// One picture as Word gets it. Word ignores a photo's rotation note, so a
+/// turned photo goes in upright.
+struct Media<'a> {
+    name: String,
+    mime: &'a str,
+    bytes: std::borrow::Cow<'a, [u8]>,
+    width: u32,
+    height: u32,
+}
+
+type MediaSet<'a> = std::collections::BTreeMap<&'a str, Media<'a>>;
+
+fn media_of(plan: &Plan) -> Result<MediaSet<'_>, String> {
+    let mut out = MediaSet::new();
+    for (id, asset) in &plan.assets {
+        let name = asset.href.strip_prefix("assets/").unwrap();
+        let (format, width, height) =
+            crate::pictures::inspect_original(&asset.bytes).map_err(|e| e.to_string())?;
+        let orientation = crate::figures::orientation(&asset.bytes, format)?;
+        let media = if format == crate::pictures::Format::Jpeg && orientation != 1 {
+            let (bytes, width, height) =
+                crate::pictures::upright_png_of_jpeg(&asset.bytes, orientation, TURNED_MAX)
+                    .map_err(|e| e.to_string())?;
+            let name = format!("{}.png", crate::hex::encode(sha2::Sha256::digest(&bytes)));
+            Media { name, mime: "image/png", bytes: bytes.into(), width, height }
+        } else {
+            Media { name: name.into(), mime: &asset.mime, bytes: asset.bytes.as_slice().into(), width, height }
+        };
+        out.insert(id, media);
+    }
+    Ok(out)
+}
+
+fn figure(node: &serde_json::Value, media: &MediaSet, drawing: usize) -> String {
     let attrs = &node["attrs"];
     let asset_id = attrs["asset_id"].as_str().unwrap();
-    let asset = &plan.assets[asset_id];
-    let media = plan.assets.keys().position(|id| id == asset_id).unwrap() + 2;
-    let (_, width, height) =
-        crate::pictures::inspect_original(&asset.bytes).map_err(|e| e.to_string())?;
+    let Media { width, height, .. } = media[asset_id];
+    let media = media.keys().position(|id| *id == asset_id).unwrap() + 2;
     let page = attrs["width"] == "page";
     let available_width = if attrs["width"] == "half" {
         2_971_800u64
@@ -49,10 +84,10 @@ fn figure(node: &serde_json::Value, plan: &Plan, drawing: usize) -> Result<Strin
     if page {
         out.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
     }
-    Ok(out)
+    out
 }
 
-fn blocks(id: &str, plan: &Plan, drawing: &mut usize, custom: bool) -> Result<String, String> {
+fn blocks(id: &str, plan: &Plan, media: &MediaSet, drawing: &mut usize, custom: bool) -> String {
     let mut out = String::new();
     for node in plan.documents[id]["content"].as_array().unwrap() {
         match node["type"].as_str().unwrap() {
@@ -75,13 +110,13 @@ fn blocks(id: &str, plan: &Plan, drawing: &mut usize, custom: bool) -> Result<St
             }
             "figure" => {
                 *drawing += 1;
-                out.push_str(&figure(node, plan, *drawing)?);
+                out.push_str(&figure(node, media, *drawing));
             }
             "scene_break" => out.push_str("<w:p><w:pPr><w:ind w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:t>* * *</w:t></w:r></w:p>"),
             _ => unreachable!("validated publication blocks"),
         }
     }
-    Ok(out)
+    out
 }
 
 pub(super) fn render(
@@ -90,6 +125,7 @@ pub(super) fn render(
     lang: &str,
     plan: &Plan,
 ) -> Result<Manuscript, String> {
+    let media = media_of(plan)?;
     let mut body = publication_preamble(book);
     let mut items = Vec::new();
     for (run_index, run) in [book.front, book.chapters, book.back]
@@ -114,7 +150,7 @@ pub(super) fn render(
             body.push_str(&byline_paragraph(author));
         }
         if plan.documents.contains_key(id) {
-            body.push_str(&blocks(id, plan, &mut drawing, custom)?);
+            body.push_str(&blocks(id, plan, &media, &mut drawing, custom));
         } else if let Some(paragraphs) = bodies.get(id).and_then(|b| document_paragraphs(b)) {
             for paragraph in paragraphs {
                 body.push_str(&paragraph);
@@ -144,22 +180,22 @@ pub(super) fn render(
     let mut entries = Vec::new();
     let mut media_names = std::collections::BTreeSet::new();
     let mut extensions = std::collections::BTreeSet::new();
-    for (index, asset) in plan.assets.values().enumerate() {
-        let name = asset.href.strip_prefix("assets/").unwrap();
+    for (index, media) in media.values().enumerate() {
+        let name = media.name.as_str();
         if extensions.insert(name.rsplit('.').next().unwrap()) {
             types = types.replace(
                 "</Types>",
                 &format!(
                     "<Default Extension=\"{}\" ContentType=\"{}\"/></Types>",
                     name.rsplit('.').next().unwrap(),
-                    asset.mime
+                    media.mime
                 ),
             );
         }
         if media_names.insert(name) {
             entries.push(Entry {
                 name: format!("word/media/{name}"),
-                bytes: asset.bytes.clone(),
+                bytes: media.bytes.to_vec(),
             });
         }
         rels = rels.replace("</Relationships>", &format!("<Relationship Id=\"rId{}\" Type=\"{R_NS}/image\" Target=\"media/{name}\"/></Relationships>", index + 2));

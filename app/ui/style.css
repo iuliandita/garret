@@ -5024,6 +5024,11 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   box-shadow: var(--shadow-panel);
 }
 
+.timeline-card-error {
+  margin: 4px 0 0;
+  color: var(--danger);
+}
+
 #timeline-card h2 {
   margin: 0 0 6px;
   font-size: var(--text-md);

@@ -15,66 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "466388b35dee513af7b1e6517f4902d1f21409309cd1e312b0f13783f50e2914"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "8ff2d8f4d2e5f3fbef7a57b358c133e64bdf901ad74a9d26789b35aa31892bdd"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "note": "Unsaved synopsis text and comment positions are now kept; no documented behavior or format changes.",
-      "source_sha256": "662d6aba67276217d6ebc2769818c81f7cf8a213be192f6d467e7595e55eb376"
+      "docs": {
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+      },
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "1f812fb33da6fe15dd03a3e6bde74787b2787a6dcbe88f53a1a70e61061f6aa8"
     },
     "encryption": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Test-only page policy probe; no shipped behavior or format changes.",
-      "note": "Test-only page policy probe; no shipped behavior or format changes.",
-      "source_sha256": "0963f69f37881488dcdf00b28c18d181e077920e52fd5f64b96770df80db23a1"
+      "docs": {
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+      },
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "ed5f5949003fa75d7ebb3faea0ce58777a8a074d2945fe80f35640517b8a20dd"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Android build input check only; nothing a writer sees changes.",
-      "note": "Android build input check only; nothing a writer sees changes.",
-      "source_sha256": "c9e34027764f27c4ec5dbd314b763b1fdd8df8e5773b18b9ad0db1c3a1a0e90a"
+      "docs": {
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+      },
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "d8a46eb26d8af0bf9414c5b66ba2fcaea5be36b0c6df8977d603653945c714d6"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "scripts/android/README.md": "d2c8eec2cda9eeab969ad3e8337bcfa621bb63bfefe5d478fda1dd831ca5a49b"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "The Android build now refuses Gradle downloads with unlisted checksums; the readme says how to refresh the list.",
-      "source_sha256": "c6db7a771e01be1ee382e9275d0b2105d0438b0eb8516abf9afd9b21017720da"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "8aa818cc0ccf8f31d17ff26dce36cea909fa2fe5a729cb1caf49a60b872af2c1"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "ab0252421f6d7df1139b476937dae4726f8ff87a21ff76c5cc3a4e73b0c4cae6"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "d8a9b972a36f91669fa0ef951e89555a8462fe762d9999a8b5c85e1c4340155c"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "11c808cd311456cacfc6360090a7e66ed3b57f3a66ac457ab4cf6b01bb8b4d57"
+        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
       },
-      "migration": "Older Markdown files and books stay compatible. Back up before an upgrade as usual; no migration runs, and rollback to the previous package needs no conversion.",
+      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Import and export keep emphasis, line breaks and titles; the note records which markdown output changes.",
-      "source_sha256": "095f529ec240d747bf34053d4b0155b5d69e996152aa7d2805c084777fd097ca"
+      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "source_sha256": "792985586dffa03f8c476389db45b5216d397a992584271a753deb0dbff26c5b"
     }
   },
   "version": 1

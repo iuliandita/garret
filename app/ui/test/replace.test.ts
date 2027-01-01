@@ -180,6 +180,13 @@ describe("nextMatchAfter", () => {
     expect(nextMatchAfter(d, "storm", hits[1]!.to)!.from).toBe(hits[0]!.from);
   });
 
+  test("passes over a match across a paragraph break", () => {
+    const d = doc(["one cat"], ["sat then cat sat"]);
+    const hits = locateMatches(d, "cat sat");
+    expect(nextMatchAfter(d, "cat sat", 0)!.from).toBe(hits[1]!.from);
+    expect(nextMatchAfter(doc(["one cat"], ["sat"]), "cat sat", 0)).toBeNull();
+  });
+
   test("null only when the document holds no match at all", () => {
     // "nothing here" and "nothing more here" are different things to tell
     // someone, and the caller distinguishes them on this.

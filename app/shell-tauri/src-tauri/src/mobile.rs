@@ -1147,7 +1147,9 @@ async fn read_picked(app: &tauri::AppHandle, token: &str, kind: Kind) -> Result<
             code.as_str(),
             "transfer_too_large" | "transfer_key" | "transfer_storage" | "transfer_restart" | "transfer_lifecycle"
         ) {
-            if code == "transfer_key" { "transfer_wrong_key".into() } else { code }
+            if code == "transfer_key" { "transfer_wrong_key".into() }
+            else if kind == Kind::Archive { transfer::read_refusal(code, limit) }
+            else { code }
         } else {
             "transfer_provider".into()
         }

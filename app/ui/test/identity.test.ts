@@ -346,6 +346,16 @@ describe("what the report claims it compared", () => {
     expect(crossIdentityClaim(ran)).toContain("occurrence");
   });
 
+  test("next to a name it found, it does not say that none was found", () => {
+    for (const kind of ["cross_identity", "cross_identity_unpinned"]) {
+      const found = report({
+        checks: [{ name: "cross_identity", state: "ran" }],
+        findings: [{ kind, severity: "warning", surface: "document_body", item_id: "s1", offset: 3, matched: "Bram Kell" }],
+      });
+      expect(crossIdentityClaim(found)).toBe(EN["preflight.surfaces.found"]);
+    }
+  });
+
   test("with nothing to compare against, it says so and does not claim a pass", () => {
     // "I had nothing to compare against" and "there is nothing to find" are
     // different answers, and this is the difference.

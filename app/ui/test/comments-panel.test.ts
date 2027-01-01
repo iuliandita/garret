@@ -98,6 +98,8 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
     anchorOf: (id) => rig.anchors.get(id),
     quoteAt: (from, to) => (from < to ? rig.quote : ""),
     selectionRange: () => rig.selection,
+    track: (from, to) => ({ current: () => ({ from, to }), release: () => undefined }),
+    adopt: (id, _sent, now) => { rig.anchors.set(id, { id, ...now, resolved: false }); },
     reveal: (from, to) => {
       rig.revealed.push({ from, to });
       return from < to;
