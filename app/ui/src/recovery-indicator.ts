@@ -78,6 +78,9 @@ export interface RecoveryReport {
    *  which is why both cases say the same plain negative. */
   readonly newest_verified_ms: number | null;
   readonly verified_points: number;
+  /** The newest point whose manuscript can be restored without some of its
+   *  original files. Never counted as verified. */
+  readonly newest_partial_ms?: number | null;
 }
 
 /** The host event that means "the files changed". No payload, deliberately: the
@@ -141,6 +144,15 @@ export function formatWhen(atMs: number, now: number): string {
  *  `main.ts` sentence's defect with a new mechanism behind it. */
 export function describe(report: RecoveryReport, now: number): RecoveryView {
   const verified = report.newest_verified_ms;
+  const partial = report.newest_partial_ms ?? null;
+  if (report.slug !== null && verified === null && partial !== null) {
+    const when = formatWhen(partial, now);
+    return {
+      state: (report.status?.consecutive_failures ?? 0) >= ESCALATE_AFTER ? "stale" : "attempt-failed",
+      text: t("recovery.text.partial", { when }),
+      label: t("recovery.name.partial", { when }),
+    };
+  }
   if (report.slug === null || verified === null) {
     return {
       state: "none",
@@ -197,14 +209,18 @@ export async function readRecoveryReport(
 
 /** The one extra sentence on the startup-failure screen.
  *
- *  It may name a point ONLY when one is verified. `newest_verified_ms` is null
- *  both when nothing was ever taken and when the newest point failed its
- *  read-back, so both get the same negative that promises nothing -- and an
+ *  It promises a whole book ONLY when a point is verified. One that holds the
+ *  manuscript but not every original file says so, and anything less gets the
+ *  negative that promises nothing -- and an
  *  absent report (no host, or a rejected call) gets no sentence at all rather
  *  than an error on the screen whose whole job is to explain an error. */
 export function startupRecoverySentence(report: RecoveryReport | null, now: number): string {
   if (report === null) return "";
-  if (report.newest_verified_ms === null) return t("recovery.startup.none");
+  if (report.newest_verified_ms === null) {
+    const partial = report.newest_partial_ms ?? null;
+    return partial === null ? t("recovery.startup.none")
+      : t("recovery.startup.partial", { when: formatWhen(partial, now) });
+  }
   return t("recovery.startup.point", { when: formatWhen(report.newest_verified_ms, now) });
 }
 

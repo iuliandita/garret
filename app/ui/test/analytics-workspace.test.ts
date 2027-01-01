@@ -163,6 +163,59 @@ test("library scope rejects a report whose pin changed after the overview", asyn
   workspace.destroy();
 });
 
+test("library statistics do not promise that one book's export holds every session", async () => {
+  const held = view(); held.report.more_sessions = 3;
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command) => {
+      if (command === "analytics_get") return held;
+      if (command === "library_overview") return { identities: [], selected_identity: null, vault_error: null, settings_error: null, more: 0, took_ms: 0,
+        books: [{ path: "a.db", name: "Book", modified_at: 0, opened_at: null, identity_id: null, identity_name: null, book_id: "one", series: null, universe: null,
+          membership_error: null, cover: { state: "none", data_uri: null }, error: null, missing: false }] };
+      if (command === "library_book_stats") return { book_id: "one", identity_id: null, membership: { version: 1, series: null, universe: null }, words: 4,
+        unreadable_documents: 0, documents: 1, activity: null, activity_interrupted: false, activity_warning: null, read_at_ms: 1, took_ms: 0 };
+      if (command === "analytics_book_report") return { book_id: "one", identity_id: null, membership: { version: 1, series: null, universe: null }, report: held.report };
+      throw new Error(command);
+    },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const text = () => document.getElementById("analytics-workspace")!.textContent;
+  const exportText = () => document.getElementById("analytics-export")!.textContent;
+  expect(text()).toContain(plural("analytics.gaps.more", 3));
+  expect(exportText()).toBe("Export session history");
+  const scope = document.getElementById("analytics-scope") as HTMLSelectElement;
+  scope.value = "library"; scope.dispatchEvent(new Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(text()).toContain(plural("analytics.gaps.more.library", 3));
+  expect(text()).not.toContain(plural("analytics.gaps.more", 3));
+  expect(exportText()).toBe("Export session history of the open book");
+  workspace.destroy();
+});
+
+test("text that is no number does not erase the word goal", async () => {
+  const sent: unknown[] = [];
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command, args) => {
+      if (command === "analytics_set_motivation") sent.push((args as { goalWords: number | null }).goalWords);
+      return view();
+    },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const goal = () => document.getElementById("analytics-goal") as HTMLInputElement;
+  const field = goal();
+  Object.defineProperty(field, "validity", { configurable: true, value: { badInput: true } });
+  field.value = ""; field.dispatchEvent(new Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent).toEqual([]);
+  expect(document.getElementById("analytics-status")!.textContent).toContain(t("analytics.error.number"));
+  Object.defineProperty(field, "validity", { value: { badInput: false } });
+  field.dispatchEvent(new Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent).toEqual([null]);
+  workspace.destroy();
+});
+
 test("a filter or a chosen copy that is gone stops leaving books out", async () => {
   const book = { path: "a.db", name: "Book", modified_at: 0, opened_at: null,
     identity_id: "pen", identity_name: "Name", book_id: "one", series: { id: "s", name: "Series", position: null }, universe: { id: "u", name: "World" },

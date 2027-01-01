@@ -208,7 +208,11 @@ export function createDraftingTools(opts: Options) {
     const newDay = () => {
       if (!form.isConnected) { clearInterval(timer); document.removeEventListener("visibilitychange", newDay); return; }
       if (pending || document.visibilityState === "hidden" || opts.localDay() === day) return;
-      void show(undefined, false).catch(() => undefined);
+      // The count on screen is the day before's. `day` stays, so the next look
+      // asks again.
+      void show(undefined, false).catch(() => {
+        if (!pending && form.isConnected && opts.localDay() !== day) status.textContent = m.goalUnavailable;
+      });
     };
     const timer = setInterval(newDay, 60_000);
     document.addEventListener("visibilitychange", newDay);

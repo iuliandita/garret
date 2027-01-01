@@ -1652,7 +1652,7 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 if !point.is_dir() {
                     eprintln!("This older database-only point did not include original pictures, covers or research files.");
                 } else if !gaps.is_empty() {
-                    eprintln!("Restored without these original files: {}. The book still refers to them.", gaps.join(", "));
+                    eprintln!("Restored, but the point had problems: {}. A file named here was left out if it could not be verified; the book may still refer to it.", gaps.join(", "));
                 }
                 Ok(EXIT_OK)
             })

@@ -1580,6 +1580,32 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); }
   });
 
+  test("unsaved appearances outlive another panel and hold the book open until they land", async () => {
+    shell(); const h = host(); const held = gate();
+    const cast = [{ id: "m-ada", kind: "character", name: "Ada", summary: null, fields: [], aliases: [], picture_path: null, position: "0", rev: 1, deleted_at: null }];
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "cast_list") return cast;
+      if (cmd === "appearances_set") await held.wait;
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.menuActions.openAppearances(); await settle(); await settle();
+      one<HTMLInputElement>("#appears-list input").checked = true;
+      mounted.menuActions.openComments(); await settle();
+      expect(one("#appears-panel").hidden).toBe(true);
+      const asked = mounted.prepareToLeave(); await settle();
+      expect(one("dialog.upgrade-prompt p").textContent).toContain("Who appears here");
+      expect(one("#appears-panel").hasAttribute("inert")).toBe(true);
+      document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[0]!.click(); expect(await asked).toBe(false); await settle();
+      expect(one("#appears-panel").hidden).toBe(false);
+      expect(one<HTMLInputElement>("#appears-list input").checked).toBe(true);
+      one("#appears-save").click();
+      const leaving = mounted.prepareToLeave(); await settle(); held.open();
+      expect(await leaving).toBe(true);
+      expect(h.of("appearances_set")).toHaveLength(1);
+    } finally { held.open(); mounted.destroy(); clearBanners(); }
+  });
+
   test("a cast change that lands after the panel closed still reaches the page", async () => {
     shell(); const h = host({ cast: [{ id: "m1", kind: "character", name: "Mara", summary: "", fields: [], aliases: [], picture: "none" }] }); const held = gate();
     const mounted = await mountProject(deps({ invoke: async (cmd, args) => {

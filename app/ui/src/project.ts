@@ -3055,6 +3055,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     return [
       { name: t("planning.heading"), unsaved: revisionPanel?.hasUnsaved(), open: () => revisionPanel?.open() },
       { name: t("cast.heading"), unsaved: castPanel?.hasUnsaved(), open: () => void castPanel?.open().catch(() => undefined) },
+      { name: t("appears.heading"), unsaved: appearancesPanel?.hasUnsaved(), open: () => appearancesPanel?.reopen() },
       { name: t("craft.heading"), unsaved: craftPanel?.hasUnsaved(), open: () => void craftPanel?.open().catch(() => undefined) },
       { name: t("collection.fields"), unsaved: storyPanel?.hasUnsaved(), open: () => storyPanel?.focus() },
       { name: t("timeline.untitled"), unsaved: timelineMount?.hasUnsaved(), open: () => undefined },
@@ -3069,7 +3070,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Once the writer has answered, nothing more may be typed there: the last
    *  writes are still running and the answer covered only what was there. */
   function setPanelsInert(inert: boolean): void {
-    for (const id of ["state-panel", "synopsis-panel", "cast-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card"]) {
+    for (const id of ["state-panel", "synopsis-panel", "cast-panel", "appears-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card"]) {
       document.getElementById(id)?.toggleAttribute("inert", inert);
     }
   }
@@ -3857,6 +3858,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (designPanel?.saving()) await designPanel.settled();
         if (previewRail?.saving()) await previewRail.settled();
         if (synopsisPanel?.saving()) await synopsisPanel.settled();
+        if (appearancesPanel?.saving()) await appearancesPanel.settled();
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(
           t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),

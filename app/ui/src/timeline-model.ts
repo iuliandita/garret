@@ -288,7 +288,8 @@ export function mintId(t: Timeline, prefix: string): string {
 
 /** The view's pan/zoom state. Session-only, never saved in the body. */
 export interface TimelineViewState {
-  /** Pixels per unit, clamped to [0.02, 64] by every function that changes it. */
+  /** Pixels per unit, at most 64. Zooming stops at 0.02, or at the scale that
+   *  fits every event when that is smaller. */
   pxPerUnit: number;
   /** The unit at px position 0 of the lanes' scroll frame. */
   originUnit: number;
@@ -307,8 +308,8 @@ export const EVENT_MAX_WIDTH_PX = 220;
 export const MIN_PX_PER_UNIT = 0.02;
 export const MAX_PX_PER_UNIT = 64;
 
-function clampScale(pxPerUnit: number): number {
-  return Math.min(MAX_PX_PER_UNIT, Math.max(MIN_PX_PER_UNIT, pxPerUnit));
+function clampScale(pxPerUnit: number, floor: number): number {
+  return Math.min(MAX_PX_PER_UNIT, Math.max(floor, pxPerUnit));
 }
 
 export function unitToPx(at: number, view: TimelineViewState): number {
@@ -360,7 +361,8 @@ export function fitView(events: readonly TimelineEvent[], widthPx: number, reser
   const span = Math.max(1, hi - lo);
   const marginUnit = span * 0.05;
   const totalUnit = span + marginUnit * 2;
-  const pxPerUnit = clampScale(Math.max(1, widthPx - reservePx) / totalUnit);
+  // No floor but the smallest number: a Fit that stopped at one left events out.
+  const pxPerUnit = clampScale(Math.max(1, widthPx - reservePx) / totalUnit, Number.MIN_VALUE);
   const originUnit = lo - marginUnit;
   return { pxPerUnit, originUnit, widthPx };
 }
@@ -373,9 +375,10 @@ export function zoomAround(
   view: TimelineViewState,
   factor: number,
   pointerPx: number,
+  floor = MIN_PX_PER_UNIT,
 ): TimelineViewState {
   const unitAtPointer = pxToUnit(pointerPx, view);
-  const pxPerUnit = clampScale(view.pxPerUnit * factor);
+  const pxPerUnit = clampScale(view.pxPerUnit * factor, floor);
   const originUnit = unitAtPointer - pointerPx / pxPerUnit;
   return { pxPerUnit, originUnit, widthPx: view.widthPx };
 }
@@ -396,11 +399,11 @@ export function zoomToSeparate(
   factor: number,
 ): TimelineViewState {
   let v = view;
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 600; i++) {
     const items = collapse(events, v, minGapPx);
     if (items.length >= events.length) break;
     if (v.pxPerUnit >= MAX_PX_PER_UNIT) break;
-    v = zoomAround(v, factor, pointerPx);
+    v = zoomAround(v, factor, pointerPx, v.pxPerUnit);
   }
   return v;
 }
@@ -600,12 +603,20 @@ export function planTrackRemoval(
   };
 }
 
+/** The track a branch starts from. One whose track is gone starts from the first
+ *  lane, as an event does, so the branch keeps a lane to write on. */
+export function forkTrackOf(t: Timeline, branch: TimelineBranch): TimelineTrack | undefined {
+  return t.tracks.find((tr) => tr.id === branch.forkTrack) ?? t.tracks[0];
+}
+
 /** The tracks a branch's lane group draws: every track touched by one of its
  *  own events, plus `forkTrack` always. Order follows `tracks` (the
  *  document's own track order), so a group's lanes line up with the main
  *  lanes above them. */
 export function branchTracks(t: Timeline, branch: TimelineBranch): string[] {
-  const touched = new Set<string>([branch.forkTrack]);
+  const touched = new Set<string>();
+  const fork = forkTrackOf(t, branch);
+  if (fork !== undefined) touched.add(fork.id);
   const known = new Set(t.tracks.map((tr) => tr.id));
   for (const e of t.events) {
     if (e.branch !== branch.id) continue;

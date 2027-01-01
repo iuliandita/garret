@@ -5,6 +5,7 @@ import { createPresetChoice, type ProjectPreset } from "./project-preset";
 // a new dependency and a modal the Xvfb rig cannot drive, so every graded run
 // would have to skip the one surface a person actually uses to change projects.
 
+import { failureDetail } from "./command-error";
 import { isCompositionKey } from "./composition-key";
 import { plural, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
@@ -1203,14 +1204,16 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     const id = row.dataset.pointId;
     if (id === undefined || restoring) return;
     const partial = row.dataset.partialPoint === "true";
+    const offerWithGaps = (): void => {
+      if (row.querySelector("[data-restore-with-gaps]")) return;
+      const confirm = document.createElement("button");
+      confirm.type = "button";
+      confirm.dataset.restoreWithGaps = "true";
+      confirm.textContent = t("switcher.recovery.partial.confirm");
+      row.append(confirm);
+    };
     if (partial && !target.closest("[data-restore-with-gaps]")) {
-      if (!row.querySelector("[data-restore-with-gaps]")) {
-        const confirm = document.createElement("button");
-        confirm.type = "button";
-        confirm.dataset.restoreWithGaps = "true";
-        confirm.textContent = t("switcher.recovery.partial.confirm");
-        row.append(confirm);
-      }
+      offerWithGaps();
       deps.onNotice(t("switcher.recovery.partial.warning"));
       return;
     }
@@ -1223,7 +1226,16 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       try {
         restored = await deps.restorePoint(id, partial);
       } catch (error) {
-        if (await outcomeCurrent(path, opened)) deps.onNotice(messageOf(error));
+        if (!await outcomeCurrent(path, opened)) return;
+        // Damaged since it was verified. The host checks the manuscript again
+        // before it restores one without its originals.
+        if (!partial && /bundle cannot be restored: /.test(failureDetail(error))) {
+          row.dataset.partialPoint = "true";
+          offerWithGaps();
+          deps.onNotice([messageOf(error), t("switcher.recovery.partial.offer")].join(" "));
+          return;
+        }
+        deps.onNotice(messageOf(error));
         return;
       } finally {
         restoring = false;

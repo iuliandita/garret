@@ -1554,6 +1554,32 @@ describe("restoring from a recovery point", () => {
     teardown(rig);
   });
 
+  test("a point damaged since it was verified offers the manuscript without its originals", async () => {
+    const asked: [string, boolean | undefined][] = [];
+    const whole: RecoveryPoint = { ...POINTS[0]!, verified: true, bundle: true };
+    let reason = "bundle cannot be restored: face.png: hash mismatch";
+    const rig = mount({
+      listRecoveryPoints: () => Promise.resolve([whole]),
+      restorePoint: (id, allow) => {
+        asked.push([id, allow]);
+        return allow ? Promise.resolve({ path: "/r.db", name: "Restored", mtime_ms: 1 } as never) : Promise.reject(new Error(reason));
+      },
+    });
+    await open(rig);
+    reason = "disk full";
+    click(pointRow(rig.container, whole.id));
+    await settle();
+    expect(rig.container.querySelector("[data-restore-with-gaps]")).toBeNull();
+    reason = "bundle cannot be restored: face.png: hash mismatch";
+    click(pointRow(rig.container, whole.id));
+    await settle();
+    expect(rig.calls.notices.at(-1)).toContain("without the original files");
+    click(rig.container.querySelector<HTMLElement>("[data-restore-with-gaps]")!);
+    await settle();
+    expect(asked).toEqual([[whole.id, false], [whole.id, false], [whole.id, true]]);
+    teardown(rig);
+  });
+
   test("an asset-incomplete point needs a labeled second action", async () => {
     let allowed: boolean | undefined;
     const partial: RecoveryPoint = { ...POINTS[0]!, verified: false, database_verified: true, bundle: true };

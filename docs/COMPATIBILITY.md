@@ -484,11 +484,13 @@ is written or asked about. Quit from the Dock, logging out and shutting down
 still end the application without that question.
 
 Leaving a book asks before it discards text typed but not saved in the revision
-plan, the cast or the comment box, and accepts no more typing there while it
+plan, the cast, who appears in a scene or the comment box, and accepts no more typing there while it
 closes. A research import that is refused leaves no
 copy behind. Recovery reports damaged text or damaged document fields and keeps
 the original body beside what it could write. A recovery point is offered without
-its missing pictures only when its documents can be restored. Salvage also
+its missing pictures only when its documents can be restored, and the recovery
+status says when that is the best one there is. A point damaged after it was checked
+can be restored the same way. Salvage also
 writes out text whose scene it cannot tell, under a made-up name, and says so.
 
 Before the readable folder is turned on, its pen name check reads the same text

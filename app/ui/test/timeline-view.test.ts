@@ -270,6 +270,27 @@ describe("mountTimeline", () => {
   // CAPTURE-FOUND: "Kellstide 1, year 1 after Kell" ticks overlapped
   // their neighbours at every zoom; with a calendar a tick reads month and
   // day only (the band row names the year) and ticks stand 130px apart.
+  test("a long timeline shows every event after Fit, with a bounded number of bands", () => {
+    const calendar = { yearLabel: "Year {n}", epochYear: 1, months: [{ name: "Frost", days: 30, season: "Winter" }] };
+    const at = (id: string, day: number) => ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    for (const far of [3_000_000, 1e300]) {
+      const { mount: m } = mount(baseBody({ scale: { unit: "day", zero: "", calendar, eras: [] }, events: [at("v1", 0), at("v2", far)] }));
+      expect(container.querySelectorAll(".tl-event")).toHaveLength(2);
+      const bands = container.querySelectorAll(".timeline-calendar-band-item").length;
+      expect(bands).toBeGreaterThan(0);
+      expect(bands).toBeLessThan(60);
+      // Zooming goes on from there instead of jumping to the usual floor.
+      const fitted = m.view().pxPerUnit;
+      const root = container.querySelector<HTMLElement>("#timeline-view")!;
+      root.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+      expect(m.view().pxPerUnit / fitted).toBeCloseTo(1.15, 5);
+      root.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+      root.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+      expect(m.view().pxPerUnit / fitted).toBeCloseTo(1, 5);
+      m.destroy();
+    }
+  });
+
   test("calendar ticks read month and day, at least 130px apart", () => {
     const calendar = {
       months: Array.from({ length: 10 }, (_, i) => ({ name: `M${i + 1}`, days: 36, season: "S" })),
@@ -1033,6 +1054,20 @@ describe("mountTimeline", () => {
       m.destroy();
     });
 
+    test("the card and the branch header call a cast track by the member's name now", () => {
+      const body = JSON.parse(castTrackBody()) as Record<string, unknown>;
+      body.branches = [{ id: "b1", name: "What if", forkAt: 0, forkTrack: "t1", writing: false }];
+      body.events = [{ id: "v1", title: "Landing", at: 0, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" }];
+      const { mount: m } = mount(JSON.stringify(body), { cast: () => [{ id: "c1", name: "Threnody" } as CastMemberRow] });
+      expect(container.querySelector(".timeline-branch-header span")?.textContent).toContain("Threnody");
+      container.querySelector<HTMLButtonElement>('[data-event-id="v1"]')!.click();
+      const card = document.getElementById("timeline-card")!;
+      expect(card.textContent).toContain("Threnody");
+      [...card.querySelectorAll("button")].find((button) => button.textContent === "Edit")!.click();
+      expect(card.querySelector("[data-track-id='t1']")!.parentElement!.textContent).toBe("Threnody");
+      m.destroy();
+    });
+
     // Mutation target 5: a cast track with a gone member is deleted on paint.
     test("a cast track whose member is gone keeps its lane, in muted ink, and is not deleted", () => {
       const { mount: m } = mount(castTrackBody(), { cast: () => [] });
@@ -1735,7 +1770,7 @@ describe("mountTimeline", () => {
       const layer = container.querySelector<HTMLElement>(".timeline-lane-events")!;
       layer.getBoundingClientRect = () => rect(800, 32, 0, 0);
       const anchor = dot.closest<HTMLElement>(".tl-dot-anchor")!;
-      anchor.getBoundingClientRect = () => rect(20, 20, 100, 12);
+      anchor.getBoundingClientRect = () => rect(20, 20, Number.parseFloat(anchor.style.left), 12);
       const before = m.view().pxPerUnit;
       dot.focus();
       const root = container.querySelector<HTMLElement>("#timeline-view")!;

@@ -3237,7 +3237,7 @@ fn project_restore_point(
     let restored = if allow_picture_gaps {
         let (summary, gaps) = projects::restore_point_with_picture_gaps(&point, &dest, &slug, store::now_ms())?;
         if !gaps.is_empty() {
-            eprintln!("recovery: restored project without these original files: {}", gaps.join(", "));
+            eprintln!("recovery: restored project from a point with these problems: {}", gaps.join(", "));
         }
         summary
     } else {
