@@ -575,12 +575,14 @@ fn pass_inner(
             // is the final condition. And the file has to BE there: a file deleted
             // from the folder comes back, because the book still has the words.
             if let Some(old) = old {
-                let missing = || matches!(io::metadata(dir, &old.path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+                // Only a file that was seen counts: one that cannot be examined
+                // goes on to the read below, which reports why.
+                let present = || io::metadata(dir, &old.path).is_ok();
                 if old.rev == item.rev
                     && old.doc_rev == doc_rev
                     && old.path == *target
                     && old.hash == content_hash
-                    && !missing()
+                    && present()
                 {
                     // The scene's pictures are files of their own.
                     if let Some(copy) = &planned { retain_mirror_assets(dir, target, &copy.assets)?; }
@@ -3869,6 +3871,8 @@ mod tests {
         assert!(folder.is_dir());
         std::fs::rename(&folder, tmp.path().join("elsewhere")).unwrap();
         std::os::unix::fs::symlink(tmp.path().join("nowhere"), &folder).unwrap();
+        // Also while nothing in the book has changed.
+        assert!(pass(&src, "book", "Book", &out, NOW, &HashSet::new()).is_err());
         let store = crate::store::Store::open(&src).unwrap();
         let added = store.item_create(Some(&chapter.id), "scene", "Night").unwrap();
         store.item_move(&added.id, Some(&chapter.id), None, added.rev).unwrap();

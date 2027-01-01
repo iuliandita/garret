@@ -122,6 +122,10 @@ describe("both callers use it", () => {
     const drain = src.indexOf("await preferences?.drainDictionary();", prepare);
     const check = src.indexOf('await invoke("project_open_check", { path })', prepare);
     expect(prepare).toBeGreaterThan(-1);
+    // The caller compares this count once the switch has started, so it has to
+    // move before the first wait.
+    expect(src.indexOf("dictionarySwitch += 1;", prepare)).toBeLessThan(src.indexOf("await", prepare));
+    expect(src.match(/dictionarySwitch \+= 1;/g)).toHaveLength(1);
     expect(invalidate).toBeGreaterThan(prepare);
     expect(drain).toBeGreaterThan(invalidate);
     expect(check).toBeGreaterThan(drain);

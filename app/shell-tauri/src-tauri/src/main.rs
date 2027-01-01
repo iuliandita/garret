@@ -3505,6 +3505,31 @@ fn request_quit(window: tauri::Window) {
     let _ = window.close();
 }
 
+/// The system menu's own Quit ends the process without a close request, so the
+/// page never gets to flush or ask about unsaved work. This is the same menu
+/// with a Quit that closes the window instead.
+#[cfg(target_os = "macos")]
+fn menu_with_guarded_quit(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem};
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    let application = items.first().and_then(|item| item.as_submenu())
+        .ok_or_else(|| std::io::Error::other("the application menu is missing"))?;
+    let entries = application.items()?;
+    let quit = entries.last().and_then(|item| item.as_predefined_menuitem())
+        .ok_or_else(|| std::io::Error::other("the application menu has no Quit item"))?;
+    let label = quit.text()?;
+    if !label.contains("Quit") {
+        return Err(std::io::Error::other("the application menu does not end in Quit").into());
+    }
+    application.remove(quit)?;
+    application.append(&MenuItem::with_id(app, GUARDED_QUIT, label, true, Some("Cmd+Q"))?)?;
+    Ok(menu)
+}
+
+#[cfg(target_os = "macos")]
+const GUARDED_QUIT: &str = "guarded-quit";
+
 /// The writer declined the close at the unsaved-work prompt. The next request
 /// starts a new attempt and asks again.
 #[command_boundary::command]
@@ -4435,6 +4460,16 @@ fn main() {
                 ctx.app_handle().config().app.security.csp.as_ref(),
             )
         });
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu_with_guarded_quit).on_menu_event(|app, event| {
+        if event.id().as_ref() == GUARDED_QUIT {
+            // The question about unsaved work is asked in the window.
+            focus_main(app);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.close();
+            }
+        }
+    });
     #[cfg(windows)]
     let builder = builder.register_uri_scheme_protocol("proof", |ctx, request| {
         printer_windows::serve(ctx.webview_label(), request)

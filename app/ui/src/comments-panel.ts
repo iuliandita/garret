@@ -150,6 +150,8 @@ export interface CommentsPanel {
   isOpen(): boolean;
   /** Another scene is open. Nothing to do while the panel is closed. */
   documentChanged(): void;
+  /** Whether the note field holds typing the store has not taken. */
+  hasUnsaved(): boolean;
   destroy(): void;
 }
 
@@ -628,6 +630,8 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     isOpen(): boolean {
       return !panel.hidden;
     },
+    hasUnsaved: () => composeField.value.trim() !== "" &&
+      (editing === null || rows.find((row) => row.id === editing)?.body !== composeField.value),
     destroy(): void {
       destroyed = true;
       setTarget(null);

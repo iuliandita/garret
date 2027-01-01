@@ -377,12 +377,14 @@ async function main(): Promise<void> {
         },
         currentPath: () => currentPath,
         prepareOpen: async (path) => {
+          // Before the first wait, so a cancelled upgrade question also reloads
+          // the outgoing book's words.
+          dictionarySwitch += 1;
           upgradeConfirmed = false;
           if (await invoke("project_upgrade_check", { path })) {
             if (!await askUpgrade(t("format-upgrade.prompt"), t("book-copy.cancel"), t("format-upgrade.accept"))) return null;
             upgradeConfirmed = true;
           }
-          dictionarySwitch += 1;
           preferences?.invalidateDictionary();
           await preferences?.drainDictionary();
           const conflict = (await invoke("project_open_check", { path })) as BookCopyConflict | null;

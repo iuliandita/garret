@@ -375,7 +375,8 @@ export function createCraftPanel(deps: {
     summary.textContent = t("craft.coverage", {
       documents: plural("craft.count.documents", report.coverage.documents, { count: formatNumber(report.coverage.documents) }),
       words: plural("craft.count.words", report.coverage.words, { count: formatNumber(report.coverage.words) }),
-      findings: plural("craft.count.findings", report.findings.length, { count: formatNumber(report.findings.length) }),
+      findings: plural("craft.count.findings", report.findings.length + report.knowledge.length,
+        { count: formatNumber(report.findings.length + report.knowledge.length) }),
     });
     if (report.coverage.truncated_by !== null) summary.append(" ", t(`craft.truncated.${report.coverage.truncated_by}`));
     reportBody.append(summary);
@@ -454,9 +455,13 @@ export function createCraftPanel(deps: {
         deps.invoke("cast_list"), deps.invoke("appearances_list"),
       ]);
       if (ticket !== runGeneration || destroyed) return;
-      built.knowledge = knowledgeConsistency({ links: linkRows as Link[], resources: resourceRows as Resource[],
+      // One more than fits, so a report that leaves some out can say so.
+      const room = Math.max(0, options.max_findings - built.findings.length);
+      const knowledge = knowledgeConsistency({ links: linkRows as Link[], resources: resourceRows as Resource[],
         cast: castRows as Cast[], appearances: appearances as Record<string, string[]> },
-      Math.max(0, options.max_findings - built.findings.length));
+      room + 1);
+      built.knowledge = knowledge.slice(0, room);
+      if (knowledge.length > room) built.coverage.truncated_by ??= "findings";
       report = built; status.textContent = changed.size > 0 ? t("craft.stale") : t("craft.ready"); renderReport();
     } catch (reason) { if (ticket === runGeneration && !destroyed) error(reason); }
     finally { if (ticket === runGeneration && !destroyed) run.disabled = false; }

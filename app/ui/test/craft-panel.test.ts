@@ -16,6 +16,29 @@ const waitFor = async (ready: () => boolean): Promise<void> => {
 };
 
 describe("knowledge and craft panel", () => {
+  test.each([[1, true], [2, true], [3, false]])("a limit of %i says whether findings were left out: %s", async (limit, cut) => {
+    const container = document.createElement("span"); document.body.append(container);
+    const plain = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Quiet harbour." }] }] });
+    const resource = (id: string) => ({ id, title: id, original_name: id, media_type: "text/plain", bytes: 1, available: false, removed_at: null });
+    const panel = createCraftPanel({ container, generation: 1, items: () => [scene], selectedId: () => scene.id,
+      drain: async () => undefined, failed: () => false, anchor: () => null, openPassage: async () => false,
+      openFinding: async () => true, onNotice: () => undefined, onDismiss: () => undefined,
+      invoke: async (cmd) => cmd === "doc_load" ? { body: plain, rev: 1 } : cmd === "appearances_list" ? {}
+        : cmd === "research_list" ? [resource("a"), resource("b"), resource("c")] : [],
+    });
+    try {
+      await panel.open("reports");
+      const field = [...container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")].at(-1)!;
+      field.value = String(limit);
+      [...container.querySelectorAll<HTMLButtonElement>("#craft-reports button")]
+        .find((button) => button.textContent?.includes("Run"))!.click();
+      await waitFor(() => container.querySelector("#craft-status")?.textContent?.includes("Report ready") === true);
+      const text = container.querySelector("#craft-reports")!.textContent!;
+      expect(text.includes("Stopped at the findings limit.")).toBe(cut);
+      expect(text).toContain(`${limit} finding`);
+    } finally { panel.destroy(); container.remove(); }
+  });
+
   test("reads saved prose after draining and rejects a stale finding before navigation", async () => {
     const container = document.createElement("span"); document.body.append(container);
     const calls: string[] = [];

@@ -212,6 +212,7 @@ export const EN = {
   "review.submit": "Submit proposal",
   "review.one-block": "This draft becomes one change block. Edits in different places will be accepted or rejected together. Submit separate proposals for separate decisions.",
   "review.leave-question": "Discard unsubmitted drafts and messages?",
+  "leave.unsaved": "Unsaved text in: {panels}. Leaving this book discards it.",
   "review.keep": "Keep editing",
   "review.discard": "Discard drafts",
   "review.no-text": "No text",

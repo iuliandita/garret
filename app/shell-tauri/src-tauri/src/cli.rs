@@ -371,9 +371,12 @@ pub fn inspect(path: &Path) -> Result<Inspection, String> {
     // NO GUARD, deliberately -- see the field. `meta` is v1.
     let covers = crate::covers::covers_named(&store)?;
     let (revision_passes, revision_tasks_open, revision_tasks_done) = if schema_version >= 13 {
-        (count_of(&conn, "SELECT count(*) FROM revision_pass")?,
-         count_of(&conn, "SELECT count(*) FROM revision_task WHERE done_at IS NULL")?,
-         count_of(&conn, "SELECT count(*) FROM revision_task WHERE done_at IS NOT NULL")?)
+        // One statement: a task finished between two would be counted in both.
+        let (open, done) = conn.query_row(
+            "SELECT count(*) - count(done_at), count(done_at) FROM revision_task", [],
+            |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+        ).map_err(|e| e.to_string())?;
+        (count_of(&conn, "SELECT count(*) FROM revision_pass")?, open, done)
     } else { (0, 0, 0) };
 
     let membership = store.membership().map_err(|error| error.to_string())?;

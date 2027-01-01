@@ -1242,6 +1242,24 @@ describe("drafts across a close", () => {
     // Nothing reached the store: a draft is not a save.
     expect(r.saves).toHaveLength(0);
   });
+
+  test("opening the panel again over an edit keeps the typing, and says it is unsaved", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" }), member({ id: "b", name: "Zoya" })]);
+    await r.panel.open();
+    entryNamed("Zoya").click();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    expect(r.panel.hasUnsaved()).toBe(false);
+    type(el<HTMLInputElement>("cast-name"), "Ilse Vandermeer");
+    await r.panel.open("b");
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(true);
+    entryNamed("Ilse").click();
+    expect(el<HTMLInputElement>("cast-name").value).toBe("Ilse Vandermeer");
+    el<HTMLButtonElement>("cast-edit").click();
+    el<HTMLButtonElement>("cast-cancel").click();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
 });
 
 describe("the sheet is read, the form is Edit", () => {

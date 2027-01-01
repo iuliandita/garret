@@ -235,6 +235,57 @@ describe("revision planning", () => {
     } finally { teardown(p.rig); }
   });
 
+  test("typing counts as unsaved until the store takes it or the writer discards it", async () => {
+    const p = planningRig();
+    const press = (text: string): void => [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")]
+      .find((b) => b.textContent === text)!.click();
+    const type = (id: string, text: string): void => {
+      const field = p.rig.el().querySelector<HTMLInputElement>(id)!;
+      field.value = text;
+      field.dispatchEvent(new Event("input"));
+    };
+    try {
+      p.rig.panel.open();
+      await settle();
+      expect(p.rig.panel.hasUnsaved()).toBe(false);
+      type("#planning-task-body", "Strengthen the ending");
+      p.fail(true);
+      press("Save task");
+      expect(p.rig.panel.busy()).toBe(true);
+      await settle();
+      expect([p.rig.panel.busy(), p.rig.panel.hasUnsaved()]).toEqual([false, true]);
+      p.fail(false);
+      press("Save task");
+      await settle();
+      expect(p.rig.panel.hasUnsaved()).toBe(false);
+      type("#planning-pass-name", "Dialogue");
+      expect(p.rig.panel.hasUnsaved()).toBe(true);
+      press("Discard pass draft");
+      expect(p.rig.panel.hasUnsaved()).toBe(false);
+    } finally { teardown(p.rig); }
+  });
+
+  test("the panel follows the selection, and a press never marks a row it does not name", async () => {
+    let row: SelectedRow = { id: "one", title: "First scene", state: "draft" };
+    const marked: string[] = [];
+    const r = mount({ selected: () => row, setState: async (id) => { marked.push(id); return "applied"; } });
+    try {
+      r.panel.open();
+      row = { id: "two", title: "Second scene", state: "done" };
+      r.button("draft").click();
+      await settle();
+      expect(marked).toEqual([]);
+      expect(r.status()).toBe("Second scene");
+      r.button("draft").click();
+      await settle();
+      expect(marked).toEqual(["two"]);
+      row = { id: "three", title: "Third scene", state: "draft" };
+      r.panel.selectionChanged();
+      expect(r.status()).toBe("Third scene");
+      expect(r.button("draft").getAttribute("aria-pressed")).toBe("true");
+    } finally { teardown(r); }
+  });
+
   test("a live target opens its item; a binned or removed one says it cannot be opened", async () => {
     const opened: string[] = [];
     const p = planningRig({ openTarget: (id) => opened.push(id) });
