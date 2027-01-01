@@ -392,7 +392,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_in_a_scene_with_a_break_note_or_caption_is_found_and_matches_the_written_file() {
+    fn a_name_in_a_scene_with_a_scene_break_is_found_and_the_preview_matches_the_folder() {
         let temp = tempfile::tempdir().unwrap();
         let db = temp.path().join("book.db");
         let id = seeded(&db, temp.path());
