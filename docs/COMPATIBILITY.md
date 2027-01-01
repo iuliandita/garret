@@ -123,7 +123,7 @@ Cast and cover pictures are regular files in a real adjacent
 `<stem>.pictures` directory. The app refuses symlinked or non-regular originals
 and thumbnail entries, and a symlinked pictures directory; a missing thumbnail
 is regenerated, and so is one made before its original last changed. It names the size and date of that
-original, so a damaged one is reported. Hard-linked originals that the app shared between equal
+original, so a change in either is noticed. Hard-linked originals that the app shared between equal
 attachments stay readable. Existing books need no changes and no database
 migration runs. Salvage records unreadable cast pictures and covers as losses and keeps the
 other readable content. Keep the closed database, adjacent originals and

@@ -7,7 +7,7 @@
 // Timers and the clock are injected so this is testable without a GUI, without
 // a host, and without waiting in real time.
 import { percentiles } from "../measure/stats";
-import { addEdit, type EditSourceChange, type TextEdit, type WordSource } from "../edit-source";
+import { EditAccount, type EditSourceChange, type TextEdit, type WordSource } from "../edit-source";
 
 export const DEBOUNCE_MS = 1000;
 
@@ -170,19 +170,7 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
   interface DirtyDocument {
     body: string;
     ledger?: SourceLedger;
-    /** Everything done to the text since the last save, or null once any of it
-     *  is unknown. */
-    edits: TextEdit[] | null;
-  }
-
-  /** Past this many separate places the host compares the texts instead. */
-  const MAX_EDITS = 1000;
-
-  function recordEdits(document: DirtyDocument, edits: readonly TextEdit[] | undefined): void {
-    if (!document.edits) return;
-    if (!edits) { document.edits = null; return; }
-    for (const edit of edits) addEdit(document.edits, edit);
-    if (document.edits.length > MAX_EDITS) document.edits = null;
+    edits: EditAccount;
   }
 
   const MAX_SOURCE_SEGMENTS = 256;
@@ -372,8 +360,11 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
         const claimed = claimAttribution(itemId, document);
         return claimed ? [claimed] : [];
       });
-      const edits = Object.fromEntries([...captured].flatMap(([itemId, document]) =>
-        document.edits?.length ? [[itemId, [...document.edits]]] : []));
+      const edits: FlushEdits = {};
+      for (const [itemId, document] of captured) {
+        const sent = document.edits.toSend();
+        if (sent !== undefined) edits[itemId] = sent;
+      }
       startedAt = now();
       return invoke(entries, attribution.length > 0 ? attribution : undefined, Object.keys(edits).length > 0 ? edits : undefined);
     };
@@ -434,17 +425,17 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       // describe.
       if (stopped) return;
       if (failedFlag) {
-        const document = dirty.get(itemId) ?? { body, edits: [] };
+        const document = dirty.get(itemId) ?? { body, edits: new EditAccount() };
         document.body = body;
-        recordEdits(document, change?.edits);
+        document.edits.add(change);
         recordChange(itemId, document, change);
         stampDay(document);
         dirty.set(itemId, document);
         return;
       }
-      const document = dirty.get(itemId) ?? { body, edits: [] };
+      const document = dirty.get(itemId) ?? { body, edits: new EditAccount() };
       document.body = body;
-      recordEdits(document, change?.edits);
+      document.edits.add(change);
       recordChange(itemId, document, change);
       stampDay(document);
       dirty.set(itemId, document);

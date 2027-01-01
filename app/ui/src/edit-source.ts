@@ -4,6 +4,7 @@ import {
   redoDepth,
   undoDepth,
 } from "prosemirror-history";
+import type { Node as PmNode } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
 
 export type WordSource = "typing" | "pasted" | "imported" | "restored" | "unattributed";
@@ -16,6 +17,11 @@ export interface EditSourceChange {
   beforeWords?: number;
   /** What changed, in order. Absent when the caller cannot say. */
   edits?: readonly TextEdit[];
+  /** The document these edits were made to. */
+  before?: object;
+  /** Set by an undo: whether it brought this earlier document back. Edits made
+   *  since then never happened, which their own inverses could not say. */
+  returnedTo?: (before: object) => boolean;
 }
 
 /** The edits `transactions` made, each in the document the one before it left. */
@@ -36,6 +42,16 @@ export function editsOf(transactions: readonly Transaction[]): TextEdit[] {
     else if (pos !== undefined) edits.push([pos, pos + 1, pos + 1]);
   });
   return edits;
+}
+
+/** The one edit that turns `before` into `after`, or none. */
+export function editBetween(before: PmNode, after: PmNode): TextEdit[] {
+  const from = before.content.findDiffStart(after.content);
+  const end = before.content.findDiffEnd(after.content);
+  if (from === null || end === null) return [];
+  // Repeated text lets the two scans meet past each other.
+  const overlap = Math.max(0, from - Math.min(end.a, end.b));
+  return [[from, end.a + overlap, end.b + overlap]];
 }
 
 /** Add one edit to a list. Typing on from the last one extends it. */
@@ -62,6 +78,57 @@ function directSource(tr: Transaction): WordSource {
 function align(labels: WordSource[], depth: number): void {
   if (labels.length > depth) labels.splice(0, labels.length - depth);
   while (labels.length < depth) labels.unshift("unattributed");
+}
+
+/** What one document has been through since its last save. */
+export class EditAccount {
+  private edits: TextEdit[] = [];
+  /** The document each edit was made to, for an undo to find its way back to. */
+  private before: (object | undefined)[] = [];
+  private known = true;
+
+  /** Past this many separate places the host compares the texts instead. */
+  static readonly LIMIT = 10_000;
+
+  add(change: EditSourceChange | undefined): void {
+    if (!this.known) return;
+    if (change?.returnedTo !== undefined) {
+      for (let at = this.edits.length - 1; at >= 0; at--) {
+        const document = this.before[at];
+        if (document !== undefined && change.returnedTo(document)) {
+          this.keep(at);
+          return;
+        }
+      }
+    }
+    if (change?.edits === undefined) { this.forget(); return; }
+    change.edits.forEach((edit, index) => this.push(edit, index === 0 ? change.before : undefined));
+  }
+
+  /** The edits to send: none when nothing moved or any of it is unknown. */
+  toSend(): TextEdit[] | undefined {
+    return this.known && this.edits.length > 0 ? [...this.edits] : undefined;
+  }
+
+  private push(edit: TextEdit, before: object | undefined): void {
+    if (!this.known) return;
+    addEdit(this.edits, edit);
+    if (this.edits.length > this.before.length) this.before.push(before);
+    // Typed and taken out again: nothing that was there has been touched.
+    const last = this.edits.at(-1);
+    if (last !== undefined && last[0] === last[1] && last[1] === last[2]) this.keep(this.edits.length - 1);
+    if (this.edits.length > EditAccount.LIMIT) this.forget();
+  }
+
+  private keep(count: number): void {
+    this.edits.length = count;
+    this.before.length = count;
+  }
+
+  private forget(): void {
+    this.known = false;
+    this.keep(0);
+  }
 }
 
 /** Keeps source labels beside ProseMirror's bounded history without reading its

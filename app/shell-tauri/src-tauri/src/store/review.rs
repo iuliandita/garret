@@ -1225,16 +1225,49 @@ impl Store {
             Ok(value) => value,
             Err(_) => return self.review_conflict_all(item_id, now),
         };
-        let Some(edit) = edit else { return Ok(()) };
+        let Some(edit) = edit else {
+            // The same words can still have moved: one of two copies cut and
+            // put back after the other. Edits that kept every length did not.
+            return match reported.filter(|edits| review_document::moves_text(edits)) {
+                Some(edits) => self.review_map_pending_known(item_id, new, edits, now, &HashSet::new()),
+                None => Ok(()),
+            };
+        };
         if let Some(edits) = reported.filter(|edits| review_document::account_agrees(edits, &edit)) {
             return self.review_map_pending_known(item_id, new, edits, now, &HashSet::new());
         }
         // Without an account from the editor, several changes read as one
-        // replacement, and the text kept beside it may be another copy.
-        if edit.old_end - edit.from > 1 && edit.new_end - edit.from > 1 {
-            return self.review_conflict_all(item_id, now);
+        // replacement, and the text kept beside it may be another copy. Only
+        // words the document holds once, before and after, are still themselves.
+        let mut doubtful = HashSet::new();
+        if edit.old_end > edit.from && edit.new_end > edit.from {
+            let mut stmt = self.conn.prepare(
+                "SELECT h.id, h.group_id, h.mapped_from, h.mapped_to
+                   FROM review_hunk h JOIN review_group g ON g.id = h.group_id
+                  WHERE g.item_id = ?1 AND h.state = 'pending'",
+            )?;
+            let rows: Vec<(i64, i64, i64, i64)> = stmt
+                .query_map([item_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<std::result::Result<_, _>>()?;
+            drop(stmt);
+            let old = review_document::Places::of(old).map_err(StoreError::InvalidReview)?;
+            let new = review_document::Places::of(new).map_err(StoreError::InvalidReview)?;
+            let mut groups = HashSet::new();
+            for (id, group_id, from, to) in rows {
+                let words = old.between(from as usize, to as usize);
+                if !words.is_empty() && old.hold_once(words) && new.hold_once(words) {
+                    continue;
+                }
+                self.conn.execute(
+                    "UPDATE review_hunk SET state = 'conflicted', conflicted_at = ?2 WHERE id = ?1",
+                    params![id, now],
+                )?;
+                doubtful.insert(id);
+                groups.insert(group_id);
+            }
+            self.review_bump_groups(&groups)?;
         }
-        self.review_map_pending_known(item_id, new, &[edit], now, &HashSet::new())
+        self.review_map_pending_known(item_id, new, &[edit], now, &doubtful)
     }
 
     fn review_map_pending_known(
@@ -1439,6 +1472,10 @@ mod tests {
             ("I saw Rose leave and Rose return.", "I saw Rose return.", vec![(7, 22, 7)], 3, "saw Rose", "conflicted"),
             // The bodies alone would call this one doubtful.
             (two, "Rose left. Rose left. Rose stayed.", vec![(12, 12, 23)], 1, "Rose", "pending"),
+            // Cut and put back after the other one: the same words, moved.
+            ("Rose Rose came.", "Rose Rose came.", vec![(1, 6, 1), (6, 6, 11)], 1, "Rose", "conflicted"),
+            // Written over in place and back again: nothing moved.
+            (two, two, vec![(1, 5, 5)], 1, "Rose", "pending"),
             // An account that does not fit the saved text is not believed.
             (two, "Rose stayed!", vec![(23, 24, 24)], 1, "Rose", "conflicted"),
             (two, "Rose stayed!", vec![], 1, "Rose", "conflicted"),
@@ -1454,6 +1491,18 @@ mod tests {
             let hunk = &store.review_group(group.id).unwrap().hunks[0];
             assert_eq!(hunk.state, state, "{before} -> {after} at {from}");
         }
+    }
+
+    #[test]
+    fn a_proposal_follows_its_word_when_an_identical_one_moves_past_it() {
+        let text = "Rose Rose came.";
+        let (_dir, store, id, rev, alice) = setup(text);
+        let group = store.review_group_create(&id, rev, alice, &[replace(6, "Rose", "Lily")]).unwrap();
+        let entry = FlushEntry { item_id: id.clone(), body: doc(text), base_rev: rev, comments: None };
+        let edits = std::collections::HashMap::from([(id.clone(), [(1, 6, 1), (6, 6, 11)].map(Edit::from).to_vec())]);
+        store.flush_edited(&[entry], &[], None, false, &edits).unwrap();
+        let hunk = &store.review_group(group.id).unwrap().hunks[0];
+        assert_eq!((hunk.state.as_str(), hunk.mapped_from), ("pending", 1));
     }
 
     #[test]
@@ -1483,7 +1532,9 @@ mod tests {
             // Past the edit wherever it happened.
             (two, one, 17, "stayed", "pending"),
             // An ordinary edit after the word, and one doubling its last letter.
-            (two, "Rose left! Rose stayed.", 1, "Rose", "pending"),
+            ("Rose left. She stayed.", "Rose left! She stayed.", 1, "Rose", "pending"),
+            // The same sentences cut and retouched leave this pair of bodies too.
+            (two, "Rose left! Rose stayed.", 1, "Rose", "conflicted"),
             (two, "Rosee left. Rose stayed.", 1, "Rose", "pending"),
         ] {
             let (_dir, store, id, rev, alice) = setup(before);

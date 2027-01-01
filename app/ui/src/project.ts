@@ -484,6 +484,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let openDocument: ((itemId: string) => Promise<void>) | null = null;
   let undoInFlight = false;
   let inflightOpens = 0;
+  let openRequest = 0;
+  let opening: Promise<void> = Promise.resolve();
+  /** Where the focus was when the document now opening was asked for. */
+  let openedFrom: Element | null = null;
+  /** The Back or Forward now loading. The trail moves when it lands. */
+  let historyStep: { id: string; direction: "back" | "forward" } | null = null;
   /** A saved-word pause, resume or reset is settling saves and updating the
    *  host. Scene opening and mirror undo wait it out. */
   let sourceCommandInFlight = false;
@@ -1224,6 +1230,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         //
         // A back or forward navigation also comes through here, and records
         // nothing: navHistory is already standing on the entry it just returned.
+        if (historyStep?.id === itemId) navHistory[historyStep.direction](openableIds());
         navHistory.record(itemId);
         // The new scene has no established note count until its own read
         // succeeds. Clearing before that read prevents the outgoing count from
@@ -1276,7 +1283,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // A timeline is its own pane's content, not the ProseMirror editor:
       // focus goes wherever the writer can actually type or press
       // something, which `timelineMount.focus()` puts on the first event.
-      focusEditor: () => (timelineMount !== null ? timelineMount.focus() : editor.focus()),
+      focusEditor: () => {
+        // A writer who went somewhere else while it loaded is typing there.
+        const at = document.activeElement;
+        if (at !== null && at !== document.body && at !== openedFrom) return;
+        if (timelineMount !== null) timelineMount.focus();
+        else editor.focus();
+      },
       onFailure: (message) => raiseNotice(t("project.error.open-document", { error: message })),
     });
     openDocument = async (itemId: string): Promise<void> => {
@@ -1285,9 +1298,24 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (outlineView?.mode() !== "manuscript" && isOpenableType(latestItems.find((item) => item.id === itemId)?.type ?? "")) {
         showManuscript();
       }
+      // THE LAST PICK WINS, whichever surface it came from. One still loading is
+      // dropped before it reaches the editor, and of several picked meanwhile
+      // only the newest is loaded. A part or chapter opens nothing and so
+      // overtakes nothing.
+      const mine = isOpenableType(typeOf(itemId) ?? "") ? ++openRequest : openRequest;
+      const wanted = (): boolean => mine === openRequest && !projectDestroyed;
+      const from = document.activeElement;
+      const before = inflightOpens > 0 ? opening : null;
       inflightOpens += 1;
+      const run = (async (): Promise<void> => {
+        if (before !== null) await before;
+        if (!wanted()) return;
+        openedFrom = from;
+        await open(itemId, wanted);
+      })();
+      opening = run.catch(() => undefined);
       try {
-        await open(itemId);
+        await run;
       } finally {
         inflightOpens -= 1;
       }
@@ -1472,25 +1500,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     else navigator.selectById(id);
   }
 
-  /** Open a document from outside the tree. The row it selects goes back to the
-   *  open document when the jump is refused, cancelled or overtaken, so the next
-   *  Delete acts on what the writer is looking at. A row the writer picked in
-   *  the meantime is theirs and stays. */
-  let jumpedTo: string | null = null;
-  async function jumpTo(id: string): Promise<void> {
-    showInOutline(id);
-    jumpedTo = id;
-    try {
+  /** Open a document from outside the tree, and answer whether it is now open.
+   *  The outline follows only once it is, so that Delete, a create and
+   *  Alt+Arrow always act on what the writer is looking at. A row the writer
+   *  picked in the meantime is theirs and stays. */
+  async function jumpTo(id: string): Promise<boolean> {
+    if (!isOpenableType(typeOf(id) ?? "")) {
+      showInOutline(id);
       await openDocument?.(id);
-    } finally {
-      const open = session?.activeDocId();
-      const selected = navigator.rows()[navigator.activeIndex()]?.id;
-      if (!projectDestroyed && open !== undefined && selected === jumpedTo && selected !== open &&
-        isOpenableType(typeOf(id) ?? "")) {
-        showInOutline(open);
-        jumpedTo = open;
-      }
+      return false;
     }
+    const selected = selectedId();
+    await openDocument?.(id);
+    if (projectDestroyed || session?.activeDocId() !== id) return false;
+    if (selectedId() === selected) showInOutline(id);
+    return true;
   }
 
   function showManuscript(): void {
@@ -1530,7 +1554,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     heading: sceneHeading, editor: pmElement, items: latestItems,
     activeId: () => session?.activeDocId() ?? "",
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-    activate: jumpTo,
+    activate: async (id) => { await jumpTo(id); },
     onReturn: showManuscript,
     onError: (error) => raiseNotice(t("continuous.error", { error: String(error) })),
   });
@@ -1873,15 +1897,17 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // order in session.switchTo, the undo scope, the word-count refresh --
       // stays true and is not restated here.
       openItem: (itemId, query, locator) => {
+        const asked = { scene: session?.activeDocId(), ...editor.selection() };
         void jumpTo(itemId)
-          .then(() => {
+          .then((opened) => {
             if (projectDestroyed || timelineMount !== null) return;
             // A refused or cancelled open leaves the previous scene in place.
             // An earlier match still selected there is not the one chosen, and
-            // the next Replace would change it.
-            if (session?.activeDocId() !== itemId) {
-              const { from } = editor.selection();
-              editor.restoreSelection(from, from);
+            // the next Replace would change it. A selection made since is the
+            // writer's own.
+            if (!opened) {
+              const { from, to } = editor.selection();
+              if (session?.activeDocId() === asked.scene && from === asked.from && to === asked.to) editor.restoreSelection(from, from);
               return;
             }
             // AFTER the open resolves, so the document being searched is the
@@ -1972,8 +1998,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   };
 
   function goHistory(direction: "back" | "forward"): void {
-    const live = openableIds();
-    const target = direction === "back" ? navHistory.back(live) : navHistory.forward(live);
+    const target = navHistory.peek(direction, openableIds());
     if (target === null) {
       // SAID, not silent. A chord and a menu item that both appear to work and
       // do nothing teach a writer the feature is broken; this is the honest
@@ -1981,13 +2006,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       inform(direction === "back" ? t("nav.history.no-back") : t("nav.history.no-forward"));
       return;
     }
-    // The selection moves first, for the reason quick open records: every
-    // selection-driven command - Delete, a create, Alt+Arrow - acts on the row
-    // the keyboard is on, so a jump that moved the open document and not the
-    // selection would leave them pointing at the scene the writer left.
-    void jumpTo(target).catch((err: unknown) => {
-      raiseNotice(t("project.error.open-document", { error: String(err) }));
-    });
+    const step = { id: target, direction };
+    historyStep = step;
+    void jumpTo(target)
+      .catch((err: unknown) => {
+        raiseNotice(t("project.error.open-document", { error: String(err) }));
+      })
+      .finally(() => { if (historyStep === step) historyStep = null; });
   }
 
   /** Alt+Left / Alt+Right, on the DOCUMENT.
@@ -2326,7 +2351,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // The store has the note where it was sent. Positions travel with the
         // scene, so a note that has moved since makes the scene owe a save.
         if (sent.from !== now.from || sent.to !== now.to) {
-          theSession.noteChange({ source: "typing", beforeWords: editor.wordCount() });
+          theSession.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
         }
       },
       reveal: (from, to) => {

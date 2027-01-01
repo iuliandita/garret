@@ -5405,3 +5405,169 @@ test("outline work excludes departure and accepted departure excludes new outlin
     expect(h.of("item_create").every((call) => call.args?.generation === 1)).toBe(true);
   } finally { release(); mounted.destroy(); }
 });
+
+describe("a slow scene, and what the writer does meanwhile", () => {
+  afterEach(() => { tearDownShell(); document.body.replaceChildren(); });
+  const one = <T extends HTMLElement = HTMLElement>(selector: string): T => {
+    const found = document.querySelector<T>(selector);
+    if (found === null) throw new Error(`nothing matches ${selector}`);
+    return found;
+  };
+  const trash: ProjectItem = { id: "trash", parent_id: null, type: "trash", title: "Trash", position: "9999", rev: 1, state: null, depth: 0 };
+  const chosen = (mounted: MountedProject) => mounted.navigator.rows()[mounted.navigator.activeIndex()]?.id;
+  const hit = (id: string) => ({ item_id: id, title: id, kind: "scene", snippet: "alpha", matches: 1, title_match: false, openable: true });
+
+  /** scene-1 answers only once `release` is called, or refuses. */
+  async function slow(refuse = false) {
+    shell();
+    const h = host({ items: [...walk(), { ...walk()[3]!, id: "scene-2", title: "Third", position: "0002" }, trash] });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "project_find") return { results: [hit("scene-1"), hit("scene-0"), hit("scene-2")], total: 3, truncated: false, scanned: 3, skipped: 0 };
+      if (cmd === "doc_load" && args?.itemId === "scene-1") { await held; if (refuse) throw new Error("unreadable"); }
+      return h.invoke(cmd, args);
+    } }));
+    await settle();
+    mounted.menuActions.openReplace();
+    one<HTMLTextAreaElement>("#find-query").value = "alpha";
+    one<HTMLTextAreaElement>("#find-replace").value = "beta";
+    one("#find-run").click();
+    await settle(); await settle();
+    const pick = async (id: string) => {
+      mounted.menuActions.openFind();
+      one(`#find-results [data-item-id="${id}"]`).click();
+      await settle();
+    };
+    return { h, mounted, release, pick };
+  }
+
+  for (const second of ["scene-0", "scene-2"]) {
+    test(`a second result (${second}) takes over from one still loading`, async () => {
+      const { h, mounted, release, pick } = await slow();
+      try {
+        await pick("scene-1");
+        await pick(second);
+        release();
+        await settle(); await settle();
+        expect(mounted.session!.activeDocId()).toBe(second);
+        expect(chosen(mounted)).toBe(second);
+        mounted.menuActions.openReplace();
+        one("#find-replace-one").click();
+        await mounted.session!.flushPending();
+        expect(h.flushed().map((entry) => entry.item_id)).toEqual([second]);
+      } finally { release(); mounted.destroy(); }
+    });
+  }
+
+  test("delete acts on the open scene while another is loading, and after it fails", async () => {
+    const { h, mounted, release, pick } = await slow(true);
+    try {
+      await pick("scene-1");
+      expect(chosen(mounted)).toBe("scene-0");
+      release();
+      await settle();
+      mounted.menuActions.selectedTrashed();
+      mounted.menuActions.removeOrRestore();
+      await settle();
+      expect(h.of("item_move")[0]?.args?.id).toBe("scene-0");
+    } finally { release(); mounted.destroy(); }
+  });
+
+  test("focus and a selection made meanwhile stay the writer's", async () => {
+    const { mounted, release, pick } = await slow(true);
+    try {
+      await pick("scene-1");
+      mounted.editor.selectRange(2, 5);
+      mounted.menuActions.openReplace();
+      const field = document.activeElement?.id;
+      release();
+      await settle();
+      expect(mounted.editor.selection()).toEqual({ from: 2, to: 5 });
+      expect(document.activeElement?.id).toBe(field!);
+    } finally { release(); mounted.destroy(); }
+    tearDownShell(); document.body.replaceChildren();
+
+    const landing = await slow();
+    try {
+      await landing.pick("scene-1");
+      landing.mounted.menuActions.openReplace();
+      const field = document.activeElement?.id;
+      landing.release();
+      await settle();
+      expect(landing.mounted.session!.activeDocId()).toBe("scene-1");
+      expect(document.activeElement?.id).toBe(field!);
+    } finally { landing.release(); landing.mounted.destroy(); }
+  });
+
+  test("a Back that is refused can be pressed again", async () => {
+    shell();
+    const h = host();
+    let refuse = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_load" && refuse) throw new Error("unreadable");
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      mounted.navigator.selectById("scene-1"); mounted.navigator.activate(); await settle();
+      refuse = true;
+      mounted.menuActions.navBack(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      refuse = false;
+      mounted.menuActions.navBack(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      expect(mounted.menuActions.canNavForward()).toBe(true);
+    } finally { mounted.destroy(); }
+  });
+});
+
+describe("the edits a save reports", () => {
+  afterEach(() => { tearDownShell(); document.body.replaceChildren(); });
+  async function edited(stored: string, act: (mounted: MountedProject) => void | Promise<void>, fail?: () => boolean) {
+    shell();
+    const h = host({ bodies: { "scene-0": stored } });
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      const answer = h.invoke(cmd, args);
+      if (cmd === "doc_flush" && fail?.()) throw new Error("disk");
+      return answer;
+    } }));
+    try {
+      await settle();
+      await act(mounted);
+      await mounted.session!.flushPending();
+      return h.of("doc_flush").map((call) => (call.args?.edits as Record<string, unknown> | undefined)?.["scene-0"]);
+    } finally { mounted.destroy(); }
+  }
+
+  test("leave out what was undone", async () => {
+    expect(await edited(body("Rose left."), ({ editor }) => {
+      editor.restoreSelection(3, 3); editor.typeChar("x"); editor.undo();
+      editor.restoreSelection(11, 11); editor.typeChar("!");
+    })).toEqual([[[11, 11, 12]]]);
+    // A word written over and brought back was never away.
+    expect(await edited(body("Rose left."), ({ editor }) => {
+      editor.selectRange(1, 5); editor.replaceMatch("Rose", "Lily"); editor.undo();
+      editor.restoreSelection(11, 11); editor.typeChar("!");
+    })).toEqual([[[11, 11, 12]]]);
+  });
+
+  test("keep a word that was cut and put back elsewhere", async () => {
+    expect(await edited(body("Rose Rose came."), ({ editor }) => {
+      editor.selectRange(1, 6); editor.replaceMatch("Rose ", "");
+      editor.restoreSelection(6, 6); editor.typeChar("Rose ");
+    })).toEqual([[[1, 6, 1], [6, 6, 11]]]);
+  });
+
+  test("mention the paragraph the page adds after a closing scene break", async () => {
+    const stored = JSON.parse(body("Rose left."));
+    stored.content.push({ type: "scene_break" });
+    expect(await edited(JSON.stringify(stored), ({ editor }) => {
+      editor.restoreSelection(1, 1); editor.typeChar("X");
+    })).toEqual([[[13, 13, 15], [1, 1, 2]]]);
+  });
+
+  test("survive a replace of more than a thousand words", async () => {
+    const [sent] = await edited(body("Rose " + "a ".repeat(1001)), ({ editor }) => { editor.replaceAll("a", "b"); });
+    expect(sent).toHaveLength(1001);
+  });
+});

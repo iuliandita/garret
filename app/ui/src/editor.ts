@@ -6,7 +6,7 @@ import { atomSignature, holdsAtom, mayChangeAtoms, preserveAtoms, readerViews, r
 // Holding it out keeps the navigator the only thing that differs between the
 // control and the test.
 import { baseKeymap, toggleMark as toggleMarkCommand } from "prosemirror-commands";
-import { history, redo, undo } from "prosemirror-history";
+import { history, isHistoryTransaction, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import { type MarkType, type Node as PmNode, Schema } from "prosemirror-model";
 import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
@@ -20,7 +20,7 @@ import { type CommentAnchor, commentsKey, commentsPlugin } from "./comments";
 import { type CastNamePair, CAST_MARK_CLASS, castMarksKey, castMarksPlugin } from "./cast-marks";
 import { isOneWord, wordAround, type WordRange } from "./word-at";
 import { numericSpellingPlugin, spellRedrawKey, spellRedrawPlugin } from "./spell-redraw";
-import { editsOf, EditSourceTracker, type EditSourceChange } from "./edit-source";
+import { editBetween, editsOf, EditSourceTracker, type EditSourceChange, type TextEdit } from "./edit-source";
 import { t } from "./i18n";
 import { validDocument, validDocumentShape } from "./document-format";
 import { clipboardPlaintext, positionalText, proseText, type PlaintextLabels } from "./document-projections";
@@ -680,10 +680,23 @@ export function createEditor(
 
   // Only the writer's editor keeps a textblock last. A read-only or review
   // body is shown and diffed as stored, so it gets neither plugin nor seeding.
-  const createState = (base: PmNode): EditorState => EditorState.create({
-    doc: opts.authoring ? withTrailingTextblock(base) : base,
-    plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(opts.authoring ? [trailingTextblockPlugin()] : [])],
-  });
+  // The textblock it adds is not in the stored document, so the first report of
+  // a change has to mention it too.
+  let seeded: TextEdit | null = null;
+  const takeSeeded = (): TextEdit[] => {
+    const edits = seeded === null ? [] : [seeded];
+    seeded = null;
+    return edits;
+  };
+  const createState = (base: PmNode): EditorState => {
+    const doc = opts.authoring ? withTrailingTextblock(base) : base;
+    const end = base.content.size;
+    seeded = doc.content.size === end ? null : [end, end, doc.content.size];
+    return EditorState.create({
+      doc,
+      plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(opts.authoring ? [trailingTextblockPlugin()] : [])],
+    });
+  };
   let editable = true;
   const tracked = new Set<{ from: number; to: number }>();
   let emptyHint: string | null = null;
@@ -773,7 +786,14 @@ export function createEditor(
       if (tr.docChanged) refreshNoteReferences(view, noteOffset, opts.authoring);
       if (tr.docChanged) {
         const change = editSources.record(tr, before, view.state, () => countWordsIn(before.doc));
-        opts.onChange?.({ ...change, edits: editsOf(transactions) });
+        const extra = takeSeeded();
+        opts.onChange?.({
+          ...change,
+          edits: [...extra, ...editsOf(transactions)],
+          // An edit that carries the seeded one is not undone with it.
+          ...(extra.length === 0 ? { before: before.doc } : {}),
+          ...(isHistoryTransaction(tr) ? { returnedTo: (doc: object) => view.state.doc.eq(doc as PmNode) } : {}),
+        });
       }
       // AFTER onChange, so a listener that reads the document sees the same
       // state this one does, and outside the docChanged guard because that is
@@ -798,7 +818,11 @@ export function createEditor(
       view.updateState(state);
       tracked.clear();
       refreshNoteReferences(view, noteOffset, opts.authoring);
-      opts.onChange?.(editSources.record(tr, before, state, () => countWordsIn(before.doc)));
+      opts.onChange?.({
+        ...editSources.record(tr, before, state, () => countWordsIn(before.doc)),
+        edits: [...takeSeeded(), ...editBetween(before.doc, state.doc)],
+        returnedTo: (doc) => state.doc.eq(doc as PmNode),
+      });
       opts.onStateChange?.();
     },
     pickFigure: opts.pickFigure, figureDetails: opts.figureDetails,

@@ -268,44 +268,91 @@ pub(crate) fn account_agrees(edits: &[Edit], between: &Edit) -> bool {
     })
 }
 
-pub(crate) fn edit_between(old: &str, new: &str) -> Result<Option<Edit>, String> {
-    #[derive(PartialEq, Eq)]
-    enum Unit {
-        Open,
-        Close,
-        Character(char, u8),
-        Atom(Value),
+#[derive(PartialEq, Eq)]
+pub(crate) enum Unit {
+    Open,
+    Close,
+    Character(char, u8),
+    Atom(Value),
+}
+fn units(body: &str) -> Result<Vec<Unit>, String> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err("document exceeds review limit".into());
     }
-    fn units(body: &str) -> Result<Vec<Unit>, String> {
-        if body.len() > MAX_BODY_BYTES {
-            return Err("document exceeds review limit".into());
-        }
-        let mut units = Vec::new();
-        for token in parse_document(body)? {
-            match token {
-                FragmentToken::Open => units.push(Unit::Open),
-                FragmentToken::Close => units.push(Unit::Close),
-                FragmentToken::Atom { node } => units.push(Unit::Atom(node)),
-                FragmentToken::Text { text, marks } => {
-                    let mask = marks.iter().fold(0u8, |mask, mark| {
-                        mask | match mark {
-                            Mark::Em => 1,
-                            Mark::Strong => 2,
-                            Mark::Underline => 4,
-                        }
-                    });
-                    units.extend(text.chars().map(|ch| Unit::Character(ch, mask)));
-                }
+    let mut units = Vec::new();
+    for token in parse_document(body)? {
+        match token {
+            FragmentToken::Open => units.push(Unit::Open),
+            FragmentToken::Close => units.push(Unit::Close),
+            FragmentToken::Atom { node } => units.push(Unit::Atom(node)),
+            FragmentToken::Text { text, marks } => {
+                let mask = marks.iter().fold(0u8, |mask, mark| {
+                    mask | match mark {
+                        Mark::Em => 1,
+                        Mark::Strong => 2,
+                        Mark::Underline => 4,
+                    }
+                });
+                units.extend(text.chars().map(|ch| Unit::Character(ch, mask)));
             }
         }
-        Ok(units)
     }
-    fn width(unit: &Unit) -> usize {
-        match unit {
-            Unit::Character(ch, _) => ch.len_utf16(),
-            _ => 1,
-        }
+    Ok(units)
+}
+fn width(unit: &Unit) -> usize {
+    match unit {
+        Unit::Character(ch, _) => ch.len_utf16(),
+        _ => 1,
     }
+}
+
+/// Whether any of `edits` could have moved text, rather than formatted it or
+/// written over it in place.
+pub(crate) fn moves_text(edits: &[Edit]) -> bool {
+    edits.iter().any(|edit| edit.old_end != edit.new_end)
+}
+
+/// A document's text, for asking whether some words occur in it once.
+pub(crate) struct Places {
+    units: Vec<Unit>,
+    starts: Vec<usize>,
+}
+
+impl Places {
+    pub(crate) fn of(body: &str) -> Result<Self, String> {
+        let units = units(body)?;
+        let mut at = 0;
+        let starts = units
+            .iter()
+            .map(|unit| {
+                let start = at;
+                at += width(unit);
+                start
+            })
+            .collect();
+        Ok(Self { units, starts })
+    }
+
+    pub(crate) fn between(&self, from: usize, to: usize) -> &[Unit] {
+        let at = |place: usize| self.starts.partition_point(|start| *start < place);
+        self.units.get(at(from)..at(to)).unwrap_or(&[])
+    }
+
+    /// Formatting is ignored: the same word in italics is still another copy.
+    pub(crate) fn hold_once(&self, words: &[Unit]) -> bool {
+        let same = |a: &Unit, b: &Unit| match (a, b) {
+            (Unit::Character(a, _), Unit::Character(b, _)) => a == b,
+            _ => a == b,
+        };
+        self.units
+            .windows(words.len().max(1))
+            .filter(|window| window.iter().zip(words).all(|(a, b)| same(a, b)))
+            .nth(1)
+            .is_none()
+    }
+}
+
+pub(crate) fn edit_between(old: &str, new: &str) -> Result<Option<Edit>, String> {
     let old = units(old)?;
     let new = units(new)?;
     let mut prefix = 0;
