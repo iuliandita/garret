@@ -199,7 +199,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     }
   }
 
-  const correctionFields = (form: HTMLElement): (HTMLInputElement | HTMLSelectElement)[] => [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select")];
+  const correctionFields = (form: HTMLElement): (HTMLInputElement | HTMLSelectElement)[] => [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement>(":is(input,select)")];
   const fieldValue = (field: HTMLInputElement | HTMLSelectElement): string => field.type === "checkbox" ? String((field as HTMLInputElement).checked) : field.value;
 
   function paintCorrection(segment: Segment, host: HTMLElement): void {
