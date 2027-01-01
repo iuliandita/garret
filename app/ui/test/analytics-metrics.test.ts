@@ -41,6 +41,16 @@ describe("session metrics", () => {
     expect(summarize([reading], { from: "", through: "" }, "drafting").observedMinutes).toBe(0);
   });
 
+  test("a minute two sessions share outlives a correction to one of them", () => {
+    const reading = report(); const other = structuredClone(reading.sessions[0]!);
+    other.id = "other"; other.segments[0]!.id = "other-segment"; other.segments[0]!.minutes.pop(); reading.sessions.push(other);
+    const correct = (at: number, minutes: number): number => {
+      reading.sessions[at]!.segments[0]!.adjustment = { category: null, minutes, source_totals: null, excluded: false, reason: null, changed_ms: 3 };
+      return summarize([reading], { from: "", through: "" }, null).adjustedMinutes;
+    };
+    expect([correct(0, 0), correct(0, 5), correct(1, 2)]).toEqual([1, 6, 7]);
+  });
+
   test("exclusion removes adjusted activity without deleting observations", () => {
     const reading = report();
     reading.sessions[0].segments[0].adjustment = { category: null, minutes: null, source_totals: null, excluded: true, reason: null, changed_ms: 3 };

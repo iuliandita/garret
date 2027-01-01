@@ -93,6 +93,7 @@ import { rollUpCounts, type DocumentCounts, type DocumentStatisticsCounts } from
 import { createStatusDot, type StatusDot } from "./status-dot";
 import { createTooltip } from "./tooltip";
 import { createWordCount, type WordCountView } from "./word-count";
+import { watchDay } from "./day-watch";
 import { DEFAULT_DAILY_TARGET, localDate, type DailyTarget } from "./goals";
 import { createStoryPanel, type StoryFields } from "./story-panel";
 import { storyIds } from "./collection";
@@ -846,6 +847,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // Built below, after the editor it reads and the flusher whose acks refresh
   // it. Null until then.
   let wordCount: WordCountView | null = null;
+  let stopDayWatch: (() => void) | null = null;
   // Built immediately after the editor, from the editor's own commands. Null
   // until then so the onStateChange below is correctly a no-op.
   let formatBubble: FormatBubble | null = null;
@@ -1620,6 +1622,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // deleted. Only the graded run could see that; every unit test passed.
         latestItems = items;
         craftPanel?.itemsChanged();
+        previewRail?.sourceChanged();
         continuousChapter?.setItems(items);
         referenceRail?.setItems(liveItemsIn(items));
         // Removing the open scene moves it under the bin without opening a
@@ -1855,6 +1858,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // Not awaited: the count is informational, and a mount that waited on it
     // would hold the page open on a scan of every document in the manuscript.
     void wordCount.refreshProject();
+    // Yesterday's words must not be shown as today's to a writer who left the
+    // book open and has not typed yet.
+    stopDayWatch = watchDay(() => void wordCount?.refreshProject());
     // THE OPEN DOCUMENT'S BASELINE, at mount. `refreshCounts` deliberately skips
     // it, and `createWordCount` reads `sceneWords()` in its initializer rather
     // than through the painting path, so without this line the open scene has no
@@ -2760,7 +2766,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     if (!(event.target instanceof Node) || !pmElement.contains(event.target) || !continuousChapter.crossBoundarySelection()) return;
     if (event instanceof KeyboardEvent) {
       const copy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c";
-      const navigation = event.key === "Tab" || event.altKey || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
+      const navigation = event.key === "Tab" || (event.altKey && !["Backspace", "Delete", "Enter"].includes(event.key)) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
       if (copy || navigation) return;
     }
     event.preventDefault();
@@ -2809,15 +2815,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
   };
 
+  /** A drain resolves also when the save failed, and the counts the host would
+   *  answer with are then older than the text on screen. */
+  const drainForFigures = async (): Promise<void> => {
+    await flusher.drain();
+    if (flusher.failed() || persistError !== null) throw new Error(t("stats.error.unsaved"));
+  };
+
   const statsEl = document.getElementById("stats-controls");
   if (statsEl === null) {
     throw new Error("page shell is missing #stats-controls: index.html and project.ts disagree");
   }
   {
-    const theFlusher = flusher;
     statistics = createStatisticsPanel({
       container: statsEl,
-      drain: () => theFlusher.drain(),
+      drain: drainForFigures,
       // The LIVE walk, for the same reason quick open and the count refresh read
       // it: a scene created a moment ago exists there and nowhere else.
       items: () => outline?.items() ?? latestItems,
@@ -2851,9 +2863,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // the file and the panel cannot disagree about what was measured.
   let statisticsExport: StatisticsExport | null = null;
   {
-    const theFlusher = flusher;
     statisticsExport = createStatisticsExport({
-      drain: () => theFlusher.drain(),
+      drain: drainForFigures,
       items: () => outline?.items() ?? latestItems,
       documentCounts,
       openItemId: () => session?.activeDocId() ?? null,
@@ -3454,18 +3465,34 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
 
   /** Open a place recorded in saved text and select it, unless the scene has
    *  changed since, was deleted, or is no longer the one open. */
+  let savedPicks = 0;
   async function selectSaved(place: { item_id: string; from: number; to: number }, rev: number, text: string): Promise<boolean> {
     if (projectDestroyed) return false;
+    const id = place.item_id;
+    // A caret placed, a scene picked or another passage asked for meanwhile is
+    // the newer wish. Giving way to it is no failure, so there is nothing to
+    // report.
+    const pick = ++savedPicks;
+    const where = (): string => {
+      const { from, to } = editor.selection();
+      return [session?.activeDocId(), from, to, outlinePicks + writerOpens].join(" ");
+    };
+    let asked = where();
+    const overtaken = (): boolean => pick !== savedPicks || where() !== asked;
     await flusher.drain();
     if (flusher.failed() || projectDestroyed) return false;
-    const id = place.item_id;
     const live = (): boolean => liveItemsIn(latestItems).some((item) => item.id === id);
     if (!live()) return false;
     const savedRev = async (): Promise<number> => (await invoke!("doc_load", { itemId: id }) as { rev: number }).rev;
     if (await savedRev() !== rev || projectDestroyed || !live()) return false;
+    if (overtaken()) return true;
     showManuscript();
     if (!(await jumpTo(id))) return false;
-    return await savedRev() === rev && !projectDestroyed && live() && session?.activeDocId() === id && flusher.saveState() === "saved"
+    if (pick !== savedPicks) return true;
+    asked = where();
+    const current = await savedRev() === rev;
+    if (overtaken()) return true;
+    return current && !projectDestroyed && live() && session?.activeDocId() === id && flusher.saveState() === "saved"
       && editor.textIn(place.from, place.to) === text
       && editor.selectRange(place.from, place.to);
   }
@@ -3479,6 +3506,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       generation: deps.generation,
       items: () => outline?.items() ?? latestItems,
       selectedId,
+      openItemId: () => session?.activeDocId() ?? null,
       drain: () => flusher.drain(),
       failed: () => flusher.failed() || persistError !== null || projectDestroyed,
       anchor: () => {
@@ -4063,6 +4091,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // Latches too: a project_word_count issued before this and answered after
       // it would otherwise paint a dead project's total into the element the
       // next mount has already taken over.
+      stopDayWatch?.();
       wordCount?.destroy();
       // Latches for the same reason: an export issued before this and answered
       // after it would re-enable and report through a dead project's callbacks,

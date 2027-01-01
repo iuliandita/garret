@@ -141,7 +141,7 @@ export function createReferenceRail(deps: {
     sourceChanged(id) {
       if (pin?.id !== id || rail.hidden) return;
       sourceVersion += 1;
-      if (pin.rev !== null) revision.textContent = t("reference.stale", { revision: formatNumber(pin.rev) });
+      if (pin.rev !== null && live()) revision.textContent = t("reference.stale", { revision: formatNumber(pin.rev) });
     },
     invalidateAll() {
       if (pin !== null) api.sourceChanged(pin.id);

@@ -345,7 +345,7 @@ describe("the states that are not a table", () => {
     });
     try {
       await rig.panel.open();
-      expect(rig.el().querySelector("#stats-status")?.textContent).toContain("Could not read");
+      expect(rig.el().querySelector("#stats-status")?.textContent).toContain("could not be saved");
       expect(rig.calls.counts).toBe(0);
     } finally {
       teardown(rig);

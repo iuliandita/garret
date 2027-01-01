@@ -253,7 +253,12 @@ export function createStatisticsPanel(deps: StatisticsPanelDeps): StatisticsPane
     let perDoc: DocumentStatisticsCounts;
     let today: TodayFigures;
     try {
-      await deps.drain();
+      try {
+        await deps.drain();
+      } catch {
+        if (!destroyed && mine === generation) status.textContent = t("stats.error.unsaved");
+        return;
+      }
       perDoc = await deps.documentCounts();
       today = await deps.today();
     } catch {

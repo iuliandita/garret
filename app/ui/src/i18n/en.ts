@@ -361,6 +361,7 @@ export const EN = {
   "craft.watch.literal": "Exact",
   "craft.watch.folded": "Any case",
   "craft.watch-add": "Add to watchlist",
+  "craft.watch-unread": "The watchlist could not be read, so the report would leave it out. Try again.",
   "craft.run": "Run on saved text",
   "craft.cancel": "Cancel reading",
   "craft.export-json": "Export as JSON…",
@@ -369,6 +370,7 @@ export const EN = {
   "craft.included": "kept in full backups",
   "craft.missing": "the copy is missing or has changed",
   "craft.removed": "removed, still kept in backups",
+  "craft.removed-missing": "removed, and the kept copy is missing or has changed",
   "craft.size.bytes.one": "{count} byte",
   "craft.size.bytes.other": "{count} bytes",
   "craft.size.kb": "{size} KB",
@@ -406,6 +408,7 @@ export const EN = {
   "craft.structural": "exact match",
   "craft.suggestion": "style suggestion",
   "craft.stale": "The text changed; run the report again before opening this.",
+  "craft.outdated": "The text or the book changed since this report. Run it again.",
   "craft.canceled": "Report reading canceled.",
   "craft.reading": "Reading {title}…",
   "craft.ready": "Report ready, from the saved text.",
@@ -690,6 +693,7 @@ export const EN = {
   "stats.panel.heading": "Statistics",
   "stats.panel.loading": "Measuring\u2026",
   "stats.panel.failed": "Could not read the word counts, so nothing here would be true. Nothing was changed.",
+  "stats.error.unsaved": "Your latest changes could not be saved, so these figures would be out of date.",
   "stats.panel.row.label": "{label}: {value}",
 
   // ---- comments-panel.ts --------------------------------------------------

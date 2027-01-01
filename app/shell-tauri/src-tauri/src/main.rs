@@ -1995,16 +1995,59 @@ fn progress_for(
     Ok(Progress { total, today: sources.today_typing, collecting: sources.collecting })
 }
 
+/// The minutes counted for one local day.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WritingDay {
+    day: String,
+    /// Counted by a version that kept a number and not which minutes they were.
+    earlier: u64,
+    /// Inclusive runs of epoch minutes, in order and not touching.
+    runs: Vec<(u64, u64)>,
+}
+
+impl WritingDay {
+    fn minutes(&self) -> u64 {
+        self.runs.iter().fold(self.earlier, |sum, (from, to)| {
+            sum.saturating_add(to.saturating_sub(*from).saturating_add(1))
+        })
+    }
+
+    fn add(&mut self, minute: u64) -> bool {
+        if self.runs.iter().any(|(from, to)| (*from..=*to).contains(&minute)) {
+            return false;
+        }
+        self.runs.push((minute, minute));
+        self.runs.sort_unstable();
+        let mut joined: Vec<(u64, u64)> = Vec::with_capacity(self.runs.len());
+        for (from, to) in self.runs.drain(..) {
+            match joined.last_mut() {
+                Some(last) if from <= last.1.saturating_add(1) => last.1 = last.1.max(to),
+                _ => joined.push((from, to)),
+            }
+        }
+        self.runs = joined;
+        true
+    }
+}
+
+/// How many days keep their minutes. Enough for a clock that was wrong by a
+/// few days to find the real one as it was left.
+const WRITING_DAYS_KEPT: usize = 8;
+
 /// Minutes of `today` in which the manuscript changed, counting this `minute`
 /// when `note` is set. `progress_for`'s discipline: a free function so the rule
-/// is testable, the day re-anchored on the first call that finds it turned, a
-/// row that is missing or unparseable rebuilt rather than trusted.
+/// is testable, a row that is missing or unparseable rebuilt rather than
+/// trusted.
 ///
 /// THE RULE IS ONE SENTENCE: a minute counts when an edit landed in it. Not a
 /// timer, not idle detection, no threshold anybody would have to be told. The
 /// page calls with `note` once per minute at most (and never when tracking is
-/// off), the host still refuses to count the same minute twice, so the write
-/// here is at most one `meta` row per minute of writing.
+/// off), and the host refuses to count the same minute twice, also one the
+/// clock was set back to, so the writes here are at most one per minute of
+/// writing.
+///
+/// A READ WRITES NOTHING. A date that is wrong for a moment must not end the
+/// day it was taken from.
 fn writing_time_for(
     store: &store::Store,
     today: &str,
@@ -2015,35 +2058,39 @@ fn writing_time_for(
         return Err(format!("{today:?} is not a date"));
     }
     let meta = |key: &str| store.get_meta(key).map_err(|e| e.to_string());
-    let stored_day = meta(projects::TIME_DAY_KEY)?;
-    let minutes = meta(projects::TIME_MINUTES_KEY)?.and_then(|v| v.parse::<u64>().ok());
-    let last = meta(projects::TIME_LAST_MINUTE_KEY)?.and_then(|v| v.parse::<u64>().ok());
-
-    let (mut minutes, mut last) = match (stored_day.as_deref(), minutes) {
-        (Some(day), Some(minutes)) if day == today => (minutes, last),
-        _ => {
-            // A new day, or nothing trustworthy: anchor today at zero. Only
-            // written when something is about to be counted or the row is
-            // absent, so a read on a quiet day does not write.
-            (0, None)
-        }
+    // Oldest writing first, so the day dropped is the one left longest ago.
+    let mut days: Vec<WritingDay> = meta(projects::TIME_COUNTED_KEY)?
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default();
+    let mut current = match days.iter().position(|day| day.day == today) {
+        Some(at) => days.remove(at),
+        None => WritingDay { day: today.to_string(), earlier: 0, runs: Vec::new() },
     };
-    let day_turned = stored_day.as_deref() != Some(today);
-    let counts = note && last != Some(minute);
-    if counts {
-        minutes += 1;
-        last = Some(minute);
+    // Counted by an older version, before this row existed or after going back
+    // to one: only the number is known, and the last minute it counted.
+    if meta(projects::TIME_DAY_KEY)?.as_deref() == Some(today) {
+        let number = |key: &str| meta(key).map(|value| value.and_then(|v| v.parse::<u64>().ok()));
+        let counted = number(projects::TIME_MINUTES_KEY)?.unwrap_or(0);
+        if counted > current.minutes() {
+            if let Some(last) = number(projects::TIME_LAST_MINUTE_KEY)? {
+                current.add(last);
+            }
+            current.earlier += counted.saturating_sub(current.minutes());
+        }
     }
-    if counts || day_turned {
+    if note && current.add(minute) {
+        let minutes = current.minutes();
+        days.push(current);
+        let dropped = days.len().saturating_sub(WRITING_DAYS_KEPT);
+        let counted = serde_json::to_string(&days[dropped..]).map_err(|e| e.to_string())?;
         let set = |key: &str, value: &str| store.set_meta(key, value).map_err(|e| e.to_string());
+        set(projects::TIME_COUNTED_KEY, &counted)?;
         set(projects::TIME_DAY_KEY, today)?;
         set(projects::TIME_MINUTES_KEY, &minutes.to_string())?;
-        set(
-            projects::TIME_LAST_MINUTE_KEY,
-            &last.map(|m| m.to_string()).unwrap_or_default(),
-        )?;
+        set(projects::TIME_LAST_MINUTE_KEY, &minute.to_string())?;
+        return Ok(minutes);
     }
-    Ok(minutes)
+    Ok(current.minutes())
 }
 
 /// The current minute on this computer's clock, as epoch minutes. Timezone-free
@@ -2068,8 +2115,7 @@ fn writing_time_note(
     writing_time_for(&project.store, &today, epoch_minute(), true)
 }
 
-/// Today's minutes, counting nothing. Re-anchors when the day has turned, the
-/// way `project_progress` does.
+/// Today's minutes, counting nothing and writing nothing.
 #[command_boundary::command]
 fn writing_time_today(
     state: State<'_, StoreState>,
@@ -9739,24 +9785,57 @@ mod tests {
     }
 
     #[test]
-    fn a_new_day_starts_at_zero_and_is_anchored_by_the_read_that_finds_it() {
+    fn a_new_day_starts_at_zero_and_reading_it_keeps_the_day_before() {
         let dir = tempdir().unwrap();
         let store = seeded_project(&dir.path().join("book.db"));
-        super::writing_time_for(&store, "2026-09-02", 1000, true).unwrap();
-        assert_eq!(
-            super::writing_time_for(&store, "2026-09-03", 2000, false).unwrap(),
-            0
-        );
-        assert_eq!(
-            store.get_meta(crate::projects::TIME_DAY_KEY).unwrap(),
-            Some("2026-09-03".to_string())
-        );
-        assert_eq!(stored_minutes(&store), Some("0".to_string()));
+        let time = |day: &str, minute, note| super::writing_time_for(&store, day, minute, note).unwrap();
+        time("2026-09-02", 1000, true);
+        assert_eq!(time("2026-09-03", 2000, false), 0);
+        assert_eq!(time("2026-09-02", 1001, false), 1, "looking at another date cleared this one");
         // And the old day's last minute cannot suppress the new day's first.
+        assert_eq!(time("2026-09-03", 1000, true), 1);
+        assert_eq!(time("2026-09-02", 1001, true), 2, "writing under a wrong date cleared the real one");
+    }
+
+    #[test]
+    fn minutes_written_again_after_the_clock_went_back_count_once() {
+        let dir = tempdir().unwrap();
+        let store = seeded_project(&dir.path().join("book.db"));
+        let note = |minute| super::writing_time_for(&store, "2026-09-02", minute, true).unwrap();
+        assert_eq!([1000, 1001, 1003, 1000, 1001, 1002, 1003, 999].map(note), [1, 2, 3, 3, 3, 4, 4, 5]);
         assert_eq!(
-            super::writing_time_for(&store, "2026-09-03", 1000, true).unwrap(),
-            1
+            store.get_meta(crate::projects::TIME_COUNTED_KEY).unwrap().unwrap(),
+            r#"[{"day":"2026-09-02","earlier":0,"runs":[[999,1003]]}]"#
         );
+    }
+
+    #[test]
+    fn minutes_counted_by_an_older_version_are_kept() {
+        let dir = tempdir().unwrap();
+        let store = seeded_project(&dir.path().join("book.db"));
+        let older = |minutes: &str, last: &str| {
+            store.set_meta(crate::projects::TIME_DAY_KEY, "2026-09-02").unwrap();
+            store.set_meta(crate::projects::TIME_MINUTES_KEY, minutes).unwrap();
+            store.set_meta(crate::projects::TIME_LAST_MINUTE_KEY, last).unwrap();
+        };
+        let note = |minute| super::writing_time_for(&store, "2026-09-02", minute, true).unwrap();
+        older("12", "1000");
+        assert_eq!([1000, 1001].map(note), [12, 13]);
+        // The book went back to the older version for two more minutes.
+        older("15", "1010");
+        assert_eq!([1010, 1011].map(note), [15, 16]);
+        assert_eq!(stored_minutes(&store), Some("16".to_string()));
+    }
+
+    #[test]
+    fn only_the_days_written_in_last_keep_their_minutes() {
+        let dir = tempdir().unwrap();
+        let store = seeded_project(&dir.path().join("book.db"));
+        for day in 1..=9 {
+            super::writing_time_for(&store, &format!("2026-09-0{day}"), 1000, true).unwrap();
+        }
+        let read = |day: &str| super::writing_time_for(&store, day, 1000, false).unwrap();
+        assert_eq!([read("2026-09-01"), read("2026-09-02"), read("2026-09-09")], [0, 1, 1]);
     }
 
     #[test]

@@ -103,9 +103,9 @@ function categorySelect(categories: readonly Category[], selected: string | null
     const option = node("option");
     option.value = category.id;
     option.textContent = categoryName(category, customs);
-    option.selected = category.id === selected;
     select.append(option);
   }
+  if (selected !== null && categories.some((category) => category.id === selected)) select.value = selected;
   return select;
 }
 
@@ -198,7 +198,10 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   function paintCorrection(segment: Segment, host: HTMLElement): void {
     const correction = segment.adjustment;
     const form = node("div", "analytics-correction-form");
-    const category = categorySelect([...BUILTINS, ...(view?.custom_categories.filter((entry) => !entry.retired || entry.category.id === correction?.category?.id).map((entry) => entry.category) ?? [])],
+    // A retired activity stays on offer for a segment recorded under it, or
+    // saving any other correction would change it to the first one listed.
+    const kept = [correction?.category?.id, segment.category.id];
+    const category = categorySelect([...BUILTINS, ...(view?.custom_categories.filter((entry) => !entry.retired || kept.includes(entry.category.id)).map((entry) => entry.category) ?? [])],
       correction?.category?.id ?? segment.category.id, view?.custom_categories ?? []);
     const minutes = numeric(correction?.minutes ?? null, `analytics-minutes-${segment.id}`);
     minutes.max = "1000000";
