@@ -247,6 +247,17 @@ pub(crate) const WRITE_TEMP: &str = ".readable-mirror-write.tmp";
 
 /// Replace a file whole: whoever reads it finds the old text or the new one.
 pub(crate) fn write(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    write_if(root, relative, bytes, || Ok(true)).map(|_| ())
+}
+
+/// The same, unless `still` says otherwise once the new text is ready. It is
+/// asked last because writing a file takes long enough for somebody to save.
+pub(crate) fn write_if(
+    root: &Path,
+    relative: &str,
+    bytes: &[u8],
+    still: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
     let (directory, name) = parent(root, relative, true)?;
     // A rename would take the place of a link or a device without a word.
     match directory.open_file(name, false, false) {
@@ -259,13 +270,14 @@ pub(crate) fn write(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()>
     let mut file = root.open_file(WRITE_TEMP, true, true)?;
     let placed = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| {
         drop(file);
+        if !still()? { return Ok(false); }
         #[cfg(unix)]
         rustix::fs::renameat(&root.handle, WRITE_TEMP, &directory.handle, name)?;
         #[cfg(not(unix))]
         fs::rename(root.path.join(WRITE_TEMP), directory.path.join(name))?;
-        Ok(())
+        Ok(true)
     });
-    if placed.is_err() { let _ = root.remove(WRITE_TEMP, false); }
+    if !matches!(placed, Ok(true)) { let _ = root.remove(WRITE_TEMP, false); }
     placed
 }
 

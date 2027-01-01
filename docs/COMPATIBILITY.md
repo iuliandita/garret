@@ -498,7 +498,8 @@ taken only while the copy beside it holds the book's current text.
 A file in the folder is replaced whole, so a stop in the middle of an update
 leaves the old text or the new one. `.readable-mirror-written` notes what the
 running update has written and goes when it ends; the next update uses it to know
-its own files again. Older versions ignore it.
+its own files again. Older versions ignore it. A file saved by another program while
+its replacement is being written is kept and its scene waits for your review.
 
 On Windows, file and folder names in the readable folder leave out the
 characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a

@@ -3670,8 +3670,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   const storyPanel = preset === "collection" ? createStoryPanel({
     read: async (id) => await invoke("story_get", { id, generation: deps.generation }) as StoryFields,
     save: async (story) => {
-      const write = (): Promise<unknown> => invoke!("story_save", { id: story.id, title: story.title, author: story.author ?? "", status: story.state, baseRev: story.rev, generation: deps.generation });
-      if (outline === null || await outline.saveFields(story.id, story, write) === "inert") throw new Error("the book is no longer available");
+      // The outcome alone cannot say it: a failed read before the save and one
+      // after it are both "failed", and only the first leaves the story unsaved.
+      let saved = false;
+      const write = async (): Promise<void> => {
+        await invoke!("story_save", { id: story.id, title: story.title, author: story.author ?? "", status: story.state, baseRev: story.rev, generation: deps.generation });
+        saved = true;
+      };
+      const outcome = await outline?.saveFields(story.id, story, write);
+      if (!saved) throw new Error(t(outcome === "failed" ? "collection.error.outline" : "collection.error.closed"));
     },
     export: (id, format) => exportBar?.runAs(format, id),
     notice: raiseNotice,

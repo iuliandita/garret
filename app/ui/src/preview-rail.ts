@@ -748,14 +748,17 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
     }
   }
 
+  /** Each count with its own noun: one page can hold several sections. */
+  const bookSize = (view: { items: number; words: number }): { sections: string; words: string } => ({
+    sections: plural("preview.count.sections", view.items, { count: formatNumber(view.items) }),
+    words: plural("preview.count.words", view.words, { count: formatNumber(view.words) }),
+  });
+
   /** Paint the documents the host read out of the archive. */
   function paintPreview(view: EpubPreview): void {
     const position = epubWindow?.position();
     saySummary([
-      plural("preview.epub.summary", view.items, {
-        items: formatNumber(view.items),
-        words: formatNumber(view.words),
-      }),
+      t("preview.epub.summary", bookSize(view)),
     ]);
     // THE BOOK'S OWN STYLESHEET, scoped. A stylesheet this page cannot scope is
     // SAID rather than half applied -- see `scopeStylesheet`.
@@ -791,10 +794,9 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
   function paintProof(view: PdfPreview): void {
     destroyEpubWindow();
     const lines: string[] = [
-      plural("preview.pdf.summary", view.leaves, {
-        leaves: formatNumber(view.leaves),
-        items: formatNumber(view.items),
-        words: formatNumber(view.words),
+      t("preview.pdf.summary", {
+        pages: plural("preview.count.pages", view.leaves, { count: formatNumber(view.leaves) }),
+        ...bookSize(view),
       }),
     ];
     // WHAT WAS MEASURED, NOT WHAT WAS ASKED FOR. This

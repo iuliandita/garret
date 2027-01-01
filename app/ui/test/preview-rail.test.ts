@@ -429,7 +429,7 @@ describe("what it renders", () => {
     const h = mount({}, preview({ items: 1040, words: 2000 }));
     await h.rail.open("epub");
     expect(document.querySelector("#preview-summary")?.textContent).toBe(
-      EN["preview.epub.summary.other"].replace("{items}", "1,040").replace("{words}", "2,000"),
+      "1,040 sections, 2,000 words.",
     );
   });
 
@@ -443,7 +443,7 @@ describe("what it renders", () => {
     const h = mount({}, preview({ items: 1040, words: 2000 }));
     await h.rail.open("epub");
     expect(summary()?.getAttribute("aria-label")).toBe(
-      EN["preview.epub.summary.other"].replace("{items}", "1,040").replace("{words}", "2,000"),
+      "1,040 sections, 2,000 words.",
     );
     // The same words in the same order, never a second phrasing: the two
     // readers are looking at one sentence.
@@ -834,6 +834,16 @@ describe("the proof copy", () => {
     const h = mount({}, preview(), styleView(), proofView({ leaves: 312, items: 40, words: 90000 }));
     await h.rail.open("pdf");
     expect(summary()?.textContent).toContain("312 pages");
+  });
+
+  test.each([
+    [1, 1, 1, "1 page, 1 section, 1 word."],
+    [1, 2, 900, "1 page, 2 sections, 900 words."],
+    [2, 1, 900, "2 pages, 1 section, 900 words."],
+  ])("each count of %i, %i and %i has its own noun", async (leaves, items, words, said) => {
+    const h = mount({}, preview(), styleView(), proofView({ leaves, items, words }));
+    await h.rail.open("pdf");
+    expect(summary()?.textContent).toContain(said);
   });
 
   test("EVERY sentence the proof's summary paints is in its name too", async () => {
