@@ -14,6 +14,8 @@ import { createBibleCreateControl } from "./bible-create-control";
 import { bibleParentFor } from "./bible-rows";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
+import { onMac } from "./editing-keys";
+import { MIN_PROSE_PANE, NAV_COLUMN_WIDTH, sideCoversWorkspace } from "./side-layout";
 import { createBanner, type Tone } from "./banner";
 import { HostCommandError } from "./command-error";
 import { refusedDocumentId } from "./document-format";
@@ -132,6 +134,9 @@ import {
   type RecoveryIndicator,
   type RecoveryReport,
 } from "./recovery-indicator";
+
+/** `#reference-rail`'s width, which lies over the page in a narrow window. */
+const REFERENCE_WIDTH = 380;
 
 /** Restated in app/ui/style.css as the row's `line-height`, in
  *  nav-row-type.test.ts, and in switch-cli.ts and outline-cli.ts, which press at
@@ -1027,7 +1032,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     pane: editorEl,
     // Nor a panel of the header with the keyboard in it: it would vanish along
     // with what is being typed there.
-    blocked: () => formatBubble?.shown() === true ||
+    // Nor the outline while it lies over the page.
+    blocked: () => formatBubble?.shown() === true || document.getElementById("outline-backdrop")?.hidden === false ||
       document.activeElement?.closest('#project-bar [role="dialog"], #footer [role="dialog"]') != null,
   });
 
@@ -1771,13 +1777,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     return true;
   }
 
+  /** Whether what lies over the page leaves less than half a readable pane. In
+   *  a narrow window the outline and a reference each take one side of it. */
+  function pageCovered(): boolean {
+    if (sideCoversWorkspace()) return true;
+    const outlineOver = document.getElementById("outline-backdrop")?.hidden === false ? NAV_COLUMN_WIDTH : 0;
+    const over = outlineOver + (referenceRail?.isOpen() === true ? REFERENCE_WIDTH : 0);
+    return over > 0 && window.innerWidth - over < MIN_PROSE_PANE / 2;
+  }
+
   /** Whether the open scene's text is what the writer is looking at. The editor
    *  stays alive behind the outline views, and a command acting on it there
    *  would change text nobody can see. */
   function proseShown(): boolean {
     if (timelineMount !== null) return false;
-    if ((outlineView?.mode() ?? "manuscript") === "manuscript") return true;
-    raiseNotice(t("outline-view.text-command"));
+    const covered = pageCovered();
+    if (!covered && (outlineView?.mode() ?? "manuscript") === "manuscript") return true;
+    raiseNotice(t(covered ? "side-layout.text-command" : "outline-view.text-command"));
     return false;
   }
 
@@ -2769,7 +2785,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       const copy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c";
       // Option+D deletes forward on macOS, where the key itself reads as another
       // letter.
-      const deletes = ["Backspace", "Delete", "Enter"].includes(event.key) || event.key.toLowerCase() === "d" || event.keyCode === 68;
+      const deletes = ["Backspace", "Delete", "Enter"].includes(event.key) || (onMac() && (event.key.toLowerCase() === "d" || event.keyCode === 68));
       const navigation = event.key === "Tab" || (event.altKey && !deletes) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
       if (copy || navigation) return;
     }
@@ -3446,7 +3462,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       drain: () => flusher.drain(),
       failed: () => flusher.failed() || persistError !== null || projectDestroyed,
       load: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-      openSource: (id) => { showManuscript(); void jumpTo(id); },
+      openSource: (id) => {
+        showManuscript();
+        // The scene would open, and take the keyboard, behind the reference.
+        if (pageCovered()) referenceRail?.close();
+        void jumpTo(id);
+      },
       onDismiss: () => {
         if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
         else if (timelineMount !== null) timelineMount.focus();
@@ -3477,6 +3498,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // the newer wish. Giving way to it is no failure, so there is nothing to
     // report.
     const pick = ++savedPicks;
+    // And this is newer than a scene still on its way from an earlier pick.
+    openRequest += 1;
+    jumps += 1;
+    resultPicks += 1;
     const caret = (): string => {
       const { from, to } = editor.selection();
       return [session?.activeDocId(), from, to].join(" ");

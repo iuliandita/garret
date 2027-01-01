@@ -323,3 +323,45 @@ test("a report that covered no document is outdated by a change all the same", a
     expect(r.exported).toEqual([]); expect(r.container.querySelector("#craft-report-outdated")).not.toBeNull();
   } finally { r.end(); }
 });
+
+test("a link removed while the panel closes makes the report outdated", async () => {
+  let release = (): void => undefined; let links: unknown = [{ id: "l", source: { kind: "item", id: "scene-1" }, target: { kind: "item", id: "scene-1" }, label: "", note: "", citation: "", anchor: null }];
+  const r = reports({ invoke: (cmd) => {
+    if (cmd === "knowledge_links") return links;
+    if (cmd !== "knowledge_link_remove") return undefined;
+    return new Promise((resolve) => { release = () => { links = []; resolve(null); }; });
+  } });
+  try {
+    await r.panel.open("reports"); r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    [...r.container.querySelectorAll<HTMLButtonElement>("#craft-knowledge button")].find((button) => button.textContent === "Remove")!.click();
+    r.panel.close(); await r.panel.open("reports"); release(); await settle();
+    r.press("Export as JSON…"); await settle();
+    expect(r.exported).toEqual([]); expect(r.container.querySelector("#craft-report-outdated")).not.toBeNull();
+    expect([...r.container.querySelectorAll("#craft-knowledge button")].map((button) => button.textContent)).not.toContain("Remove");
+  } finally { r.end(); }
+});
+
+test("a scene that did not fit into a report still makes it outdated", async () => {
+  const r = reports({ invoke: (cmd) => cmd === "doc_load" ? { body: prose("alpha beta"), rev: 1 } : undefined });
+  try {
+    await r.panel.open("reports"); r.container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")[1]!.value = "1";
+    r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    r.panel.sourceChanged("elsewhere"); expect(r.status()).toContain("Report ready");
+    r.panel.sourceChanged(scene.id); r.press("Export as JSON…"); await settle();
+    expect(r.exported).toEqual([]);
+  } finally { r.end(); }
+});
+
+test("a scene past the document or findings limit does not hold the report back", async () => {
+  const items = [scene, { ...scene, id: "later", title: "Later" }];
+  for (const limit of [0, 2]) {
+    const r = reports({ items, invoke: (cmd) => cmd === "doc_load" ? { body: prose("one one two two"), rev: 1 } : undefined });
+    try {
+      await r.panel.open("reports"); r.container.querySelector<HTMLSelectElement>("#craft-reports select")!.value = "book";
+      r.container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")[limit]!.value = "1";
+      r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+      r.panel.sourceChanged("later"); r.press("Export as JSON…"); await settle();
+      expect([limit, r.exported.length]).toEqual([limit, 1]);
+    } finally { r.end(); }
+  }
+});

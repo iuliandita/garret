@@ -10,9 +10,11 @@ function launch(host: string): unknown {
 }
 
 test("a book that cannot be shown at launch leaves the Library and closing within reach", () => {
-  expect(launch("host-up")).toEqual({ failureScreen: false, named: true, libraryOpen: true, closes: true });
+  expect(launch("host-up")).toEqual({ failureScreen: false, named: true, libraryOpen: true, closes: true,
+    // Spelling as it was left off, then switched on and off.
+    spellcheck: ["false", null, "false"] });
 });
 
 test("a launch that fails outright can still be closed", () => {
-  expect(launch("host-gone")).toEqual({ failureScreen: true, named: false, libraryOpen: false, closes: true });
+  expect(launch("host-gone")).toMatchObject({ failureScreen: true, named: false, libraryOpen: false, closes: true });
 });
