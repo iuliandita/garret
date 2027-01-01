@@ -297,3 +297,29 @@ test("an original that was removed and then lost is not called kept", async () =
     expect(rows.find((row) => row.startsWith("kept"))).toContain("still kept in backups");
   } finally { r.end(); }
 });
+
+test("a watchlist saved while the panel was closed makes the report outdated", async () => {
+  let release = (): void => undefined; let terms: unknown = [];
+  const r = reports({ invoke: (cmd, args) => {
+    if (cmd === "craft_watchlist_get") return terms;
+    if (cmd !== "craft_watchlist_set") return undefined;
+    terms = args!.terms; return new Promise((resolve) => { release = () => resolve(null); });
+  } });
+  try {
+    await r.panel.open("reports"); r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    const text = r.container.querySelector<HTMLInputElement>("#craft-watch-text")!; text.value = "alpha"; r.press("Add to watchlist");
+    r.panel.close(); release(); await new Promise((resolve) => setTimeout(resolve, 0));
+    await r.panel.open("reports"); r.press("Export as JSON…");
+    expect([r.exported, r.status()]).toEqual([[], "The text or the book changed since this report. Run it again."]);
+  } finally { r.end(); }
+});
+
+test("a report that covered no document is outdated by a change all the same", async () => {
+  const r = reports({ invoke: (cmd) => cmd === "doc_load" ? { body: prose("alpha beta"), rev: 1 } : cmd === "research_list" ? [{ id: "x", title: "x", original_name: "x", media_type: "text/plain", bytes: 1, available: false, removed_at: null, source_note: "", citation: "" }] : undefined });
+  try {
+    await r.panel.open("reports"); r.container.querySelectorAll<HTMLInputElement>("#craft-reports input[type=number]")[1]!.value = "1";
+    r.press("Run on saved text"); await waitFor(() => r.status().includes("Report ready"));
+    r.panel.invalidateAll(); r.press("Export as JSON…"); await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(r.exported).toEqual([]); expect(r.container.querySelector("#craft-report-outdated")).not.toBeNull();
+  } finally { r.end(); }
+});

@@ -489,7 +489,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // mutable reference resolves the cycle without reordering page assembly. A
   // click before the session exists is a click during boot, and doing nothing
   // is the correct answer to it.
-  let openDocument: ((itemId: string, how?: { live?: boolean; created?: boolean; from?: Element | null }) => Promise<void>) | null = null;
+  let openDocument: ((itemId: string, how?: { live?: boolean; created?: boolean; from?: Element | null; wanted?: () => boolean }) => Promise<void>) | null = null;
   let undoInFlight = false;
   let inflightOpens = 0;
   let openRequest = 0;
@@ -1482,7 +1482,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // only the newest is loaded. A part or chapter opens nothing and so
       // overtakes nothing.
       const mine = isOpenableType(typeOf(itemId) ?? "") ? ++openRequest : openRequest;
-      const newest = (): boolean => mine === openRequest && !projectDestroyed;
+      const newest = (): boolean => mine === openRequest && !projectDestroyed && how.wanted?.() !== false;
       // A scene picked while in the book must not open from the Trash. One
       // already there may be read.
       const live = how.live === true || liveItemsIn(latestItems).some((item) => item.id === itemId);
@@ -1749,8 +1749,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Open a document from outside the tree, and answer whether it is now open.
    *  The outline follows only once it is, so that Delete, a create and
    *  Alt+Arrow always act on what the writer is looking at. A row the writer
-   *  picked in the meantime is theirs and stays. */
-  async function jumpTo(id: string): Promise<boolean> {
+   *  picked in the meantime is theirs and stays. `wanted` is asked until the
+   *  scene is swapped in. */
+  async function jumpTo(id: string, wanted?: () => boolean): Promise<boolean> {
     const turn = ++jumps;
     const asked = outlinePicks + writerOpens;
     const from = document.activeElement;
@@ -1764,7 +1765,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
     const selected = selectedId();
     const picks = outlinePicks;
-    await openDocument?.(id, { live: true, from });
+    await openDocument?.(id, { live: true, from, wanted });
     if (projectDestroyed || session?.activeDocId() !== id) return false;
     if (selectedId() === selected && outlinePicks === picks) showInOutline(id);
     return true;
@@ -2766,7 +2767,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     if (!(event.target instanceof Node) || !pmElement.contains(event.target) || !continuousChapter.crossBoundarySelection()) return;
     if (event instanceof KeyboardEvent) {
       const copy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c";
-      const navigation = event.key === "Tab" || (event.altKey && !["Backspace", "Delete", "Enter"].includes(event.key)) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
+      // Option+D deletes forward on macOS, where the key itself reads as another
+      // letter.
+      const deletes = ["Backspace", "Delete", "Enter"].includes(event.key) || event.key.toLowerCase() === "d" || event.keyCode === 68;
+      const navigation = event.key === "Tab" || (event.altKey && !deletes) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
       if (copy || navigation) return;
     }
     event.preventDefault();
@@ -3473,10 +3477,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // the newer wish. Giving way to it is no failure, so there is nothing to
     // report.
     const pick = ++savedPicks;
-    const where = (): string => {
+    const caret = (): string => {
       const { from, to } = editor.selection();
-      return [session?.activeDocId(), from, to, outlinePicks + writerOpens].join(" ");
+      return [session?.activeDocId(), from, to].join(" ");
     };
+    const where = (): string => `${caret()} ${outlinePicks + writerOpens}`;
     let asked = where();
     const overtaken = (): boolean => pick !== savedPicks || where() !== asked;
     await flusher.drain();
@@ -3487,7 +3492,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     if (await savedRev() !== rev || projectDestroyed || !live()) return false;
     if (overtaken()) return true;
     showManuscript();
-    if (!(await jumpTo(id))) return false;
+    const left = caret();
+    const opens = writerOpens;
+    // The jump itself counts as one opening; a second is the writer's.
+    const kept = (): boolean => pick === savedPicks && caret() === left && writerOpens <= opens + 1;
+    const sameScene = session?.activeDocId() === id;
+    if (!(await jumpTo(id, kept))) return !kept();
+    if (sameScene && !kept()) return true;
     asked = where();
     const current = await savedRev() === rev;
     if (overtaken()) return true;

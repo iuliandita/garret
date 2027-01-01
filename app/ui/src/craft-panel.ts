@@ -183,6 +183,8 @@ export function createCraftPanel(deps: {
   let watchlist: WatchTerm[] = [];
   let report: CraftReport | null = null;
   const changed = new Set<string>();
+  /** Something a report was made from changed, which need not be a text. */
+  let outdated = false;
   // The fields keep their text after an add, for the next one like it. Only
   // what was typed since is unsaved.
   const resourceFields = [resourceTitle, resourceType, resourceNote, resourceCitation];
@@ -366,7 +368,7 @@ export function createCraftPanel(deps: {
       await deps.invoke("craft_watchlist_set", { generation: deps.generation, terms: next });
       if (destroyed) return false;
       // Opened again meanwhile: that list may have been read before this save.
-      if (!active(ticket)) { if (!panel.hidden) await loadWatch(lifecycle); return true; }
+      if (!active(ticket)) { api.invalidateAll(); if (!panel.hidden) await loadWatch(lifecycle); return true; }
       watchlist = next; api.invalidateAll();
       return true;
     } catch (reason) { currentError(reason, ticket); return false; }
@@ -410,9 +412,9 @@ export function createCraftPanel(deps: {
         { count: formatNumber(report.findings.length + report.knowledge.length) }),
     });
     // On the report itself: one that found nothing has no row to say it on.
-    if (changed.size > 0) {
-      const outdated = doc.createElement("p"); outdated.id = "craft-report-outdated"; outdated.textContent = t("craft.outdated");
-      reportBody.append(outdated);
+    if (outdated) {
+      const note = doc.createElement("p"); note.id = "craft-report-outdated"; note.textContent = t("craft.outdated");
+      reportBody.append(note);
     }
     if (report.coverage.truncated_by !== null) summary.append(" ", t(`craft.truncated.${report.coverage.truncated_by}`));
     reportBody.append(summary);
@@ -466,14 +468,14 @@ export function createCraftPanel(deps: {
     const scopeValue = scope.value as ReportOptions["scope"];
     const openItemId = deps.openItemId();
     run.disabled = true;
-    report = null; changed.clear(); renderReport();
+    report = null; changed.clear(); outdated = false; renderReport();
     try {
       await Promise.all([deps.drain(), watchReading]);
       if (deps.failed()) throw new Error(t("craft.unsaved"));
       if (!watchLoaded && !watchPending) await (watchReading = loadWatch(lifecycle));
       if (ticket !== runGeneration || destroyed) return;
       if (!watchLoaded) throw new Error(t("craft.watch-unread"));
-      changed.clear();
+      changed.clear(); outdated = false;
       const options: ReportOptions = { scope: scopeValue, language: language.value,
         quote_convention: quotes.value as ReportOptions["quote_convention"], watchlist,
         max_documents: Number(documentLimit.value), max_words: Number(wordLimit.value), max_findings: Number(findingLimit.value) };
@@ -502,13 +504,13 @@ export function createCraftPanel(deps: {
       room + 1);
       built.knowledge = knowledge.slice(0, room);
       if (knowledge.length > room) built.coverage.truncated_by ??= "findings";
-      report = built; status.textContent = t(changed.size > 0 ? "craft.outdated" : "craft.ready"); renderReport();
+      report = built; status.textContent = t(outdated ? "craft.outdated" : "craft.ready"); renderReport();
     } catch (reason) { if (ticket === runGeneration && !destroyed) error(reason); }
     finally { if (ticket === runGeneration && !destroyed) run.disabled = false; }
   }
   async function exportReport(kind: "json" | "csv"): Promise<void> {
     if (report === null) { status.textContent = t("craft.no-report"); return; }
-    if (changed.size > 0) { status.textContent = t("craft.outdated"); return; }
+    if (outdated) { status.textContent = t("craft.outdated"); return; }
     const ticket = lifecycle;
     const text = kind === "json" ? JSON.stringify(report, null, 2) : craftReportCsv(report);
     try { await deps.invoke("craft_report_export_as", { generation: deps.generation, kind, text }); }
@@ -533,13 +535,14 @@ export function createCraftPanel(deps: {
         renderRelationships();
       }
       if (run.disabled || report?.sources.some((source) => source.item_id === id)) {
-        changed.add(id);
+        changed.add(id); outdated = true;
         if (report !== null) status.textContent = t("craft.outdated");
         renderReport();
       } },
     invalidateAll() {
       if (run.disabled) { ++runGeneration; run.disabled = false; status.textContent = t("craft.outdated"); }
       for (const source of report?.sources ?? []) changed.add(source.item_id);
+      outdated = report !== null;
       if (report !== null) status.textContent = t("craft.outdated");
       renderReport();
     },
