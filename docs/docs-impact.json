@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
-      "source_sha256": "bea69466bdf5b5150dd637eee24475c2a47fb6c85014c24d0d2da99fe6d1f9db"
+      "docs": {},
+      "migration": "",
+      "no_impact": "fixes to review, outline, preview and cast behavior; no documented format, command or setup step changes",
+      "note": "fixes to review, outline, preview and cast behavior; no documented format, command or setup step changes",
+      "source_sha256": "8581cb5e57ee5e469ec17caa004992349a0dac5652fb55723221a41def56b6ab"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "b560b54215aa85ee428cff240b5e62898732f79cc0f267fa2e0740b523c7e49a"
-      },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
-      "no_impact": "",
-      "note": "pictures, salvage, exports, pen names, comments, search and timeline no longer lose text quietly; export exit code and pen name file noted",
-      "source_sha256": "076e79f60a6f5d22917d690f1c3170681df49e57da946f3a2f63fe1c660546dd"
+      "docs": {},
+      "migration": "",
+      "no_impact": "fixes to review, outline, preview and cast behavior; no documented format, command or setup step changes",
+      "note": "fixes to review, outline, preview and cast behavior; no documented format, command or setup step changes",
+      "source_sha256": "2a2279c946b060290d1fb156b48d0dde0ef7a18f9ccb71299327327269569919"
     },
     "native-packaging": {
       "breaking": "none",
