@@ -15,72 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "8809ee0a852b44d20292781a5c7b728d68fb7a5c59c12563f0888d91434e81de"
+        "docs/COMPATIBILITY.md": "2f2392554d35cc1d01de424b6b1cfabb7a95305b514e8c4446b785416f746174"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files and ignores the folder's new note",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes how the readable folder keeps its own files and outside saves apart, and how chapter folders are named",
-      "source_sha256": "d24bca4eaa5a17ee30e494689dfc90adbf30dc68e754ff553f35284cce971451"
+      "note": "equation details described; the other fixes restore documented behavior",
+      "source_sha256": "3adadfb2e0bfeaf20dab73b34ae9960a41fcae668366a63d54ca13fd9a30174d"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "8809ee0a852b44d20292781a5c7b728d68fb7a5c59c12563f0888d91434e81de"
+        "docs/COMPATIBILITY.md": "2f2392554d35cc1d01de424b6b1cfabb7a95305b514e8c4446b785416f746174"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files and ignores the folder's new note",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes how the readable folder keeps its own files and outside saves apart, and how chapter folders are named",
-      "source_sha256": "6dbb51dd60c28eacd7709be1483ed9ffda419860ee59deb64f891afc5a649627"
+      "note": "equation details described; the other fixes restore documented behavior",
+      "source_sha256": "68e6251ff25f96f0db1c4813e018a013ce0bd01d4edc042d53e9c2a0bf496688"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "8809ee0a852b44d20292781a5c7b728d68fb7a5c59c12563f0888d91434e81de"
+        "docs/COMPATIBILITY.md": "2f2392554d35cc1d01de424b6b1cfabb7a95305b514e8c4446b785416f746174"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files and ignores the folder's new note",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes how the readable folder keeps its own files and outside saves apart, and how chapter folders are named",
+      "note": "equation details described; the other fixes restore documented behavior",
       "source_sha256": "7d4f76e3dcc23e2d96752fcb04915c93de90962cc6e2ce92850021a492186e6c"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "8809ee0a852b44d20292781a5c7b728d68fb7a5c59c12563f0888d91434e81de"
+        "docs/COMPATIBILITY.md": "2f2392554d35cc1d01de424b6b1cfabb7a95305b514e8c4446b785416f746174"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files and ignores the folder's new note",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes how the readable folder keeps its own files and outside saves apart, and how chapter folders are named",
-      "source_sha256": "884f202405506ac138c92db00e77400c7604ae6277d68bea6f625a08890a4f0a"
+      "note": "equation details described; the other fixes restore documented behavior",
+      "source_sha256": "41c892edca92f0d982034690d06d36147494f84ce5a576b94dd09755b2e7eda6"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "8809ee0a852b44d20292781a5c7b728d68fb7a5c59c12563f0888d91434e81de"
+        "docs/COMPATIBILITY.md": "2f2392554d35cc1d01de424b6b1cfabb7a95305b514e8c4446b785416f746174"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files and ignores the folder's new note",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes how the readable folder keeps its own files and outside saves apart, and how chapter folders are named",
+      "note": "equation details described; the other fixes restore documented behavior",
       "source_sha256": "0d30d5cabc8b887b877e90e13f99fa4c7c1b767cdcd72d7c241d249beb68751e"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "8809ee0a852b44d20292781a5c7b728d68fb7a5c59c12563f0888d91434e81de"
+        "docs/COMPATIBILITY.md": "2f2392554d35cc1d01de424b6b1cfabb7a95305b514e8c4446b785416f746174"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files and ignores the folder's new note",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes how the readable folder keeps its own files and outside saves apart, and how chapter folders are named",
-      "source_sha256": "0656ba3adfa527f6bf1a9183d9a3d5d53df8c64b6d34138e36642848c26532c3"
+      "note": "equation details described; the other fixes restore documented behavior",
+      "source_sha256": "b7b7bf5868b754cf1c213ba43645b9017b649d5e992c75507f4158d2011fa32b"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "8809ee0a852b44d20292781a5c7b728d68fb7a5c59c12563f0888d91434e81de"
+        "docs/COMPATIBILITY.md": "2f2392554d35cc1d01de424b6b1cfabb7a95305b514e8c4446b785416f746174"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files and ignores the folder's new note",
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes how the readable folder keeps its own files and outside saves apart, and how chapter folders are named",
-      "source_sha256": "8a0ac164e8c4252ffb6bfe191d18e143a5cc59c9fd63977460c981dc665bc9f1"
+      "note": "equation details described; the other fixes restore documented behavior",
+      "source_sha256": "eb404b3ae1360ba587df2edcdd24e0aa8181ef7fd9ca5d353f4c824f0c4b00d1"
     }
   },
   "version": 1
