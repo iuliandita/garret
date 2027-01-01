@@ -307,7 +307,10 @@ strict; figure mapping and original completeness are checked separately against
 the copied database. Production writes and database restoration still enforce
 the disabled new-node policy. A damaged original is copied with a
 `corrupt_figure_original` loss and its recorded hash kept for diagnosis. An unreadable registry row or directory records
-a loss without stopping the remaining recovery. The salvage manifest adds
+a loss without stopping the remaining recovery. A `-wal` or `-journal` file that
+cannot be read records an `unreadable_log` loss, because the newest writing can be
+in it alone. A body with parts that cannot be written as text keeps its raw bytes
+beside the Markdown and records `unknown_content`. The salvage manifest adds
 `figure_assets_recovered` and `figure_originals_recovered` counts, plus `figures`
 for the relative registry filename, or null when no registry was recovered.
 
@@ -389,6 +392,20 @@ as manuscript imports. Oversized changed files remain unreadable and paused;
 reduce or move the external file before reviewing it again. These checks do
 not change the book schema or valid mirror format. Complete backups and
 separate-copy rollback instructions still apply.
+
+An update checks each file before it writes, moves or removes it. A file edited
+outside stays as it is and waits for review, even when its scene moved, was
+renamed or went to the trash. While such a file holds a name, another scene that
+belongs there gets a numbered name (`0000-Night-2.md`). A file the application did
+not write is renamed to `<name>.outside.md` before its place is used. Copies named
+`.from-project.md` are replaced and removed only while they are unedited. A file
+deleted from the folder is written again on the next update. Accepting a change
+refuses when the file changed after it was shown. The folder's manifest gains an
+optional `copy_hash`; older versions ignore it. A `.from-project.md` left by an
+older version may need to be deleted by hand once its conflict is settled.
+
+A new or restored book does not use a name that already has a pictures or research
+folder. It gets the next free number instead.
 
 On Windows, file and folder names in the readable folder leave out the
 characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a

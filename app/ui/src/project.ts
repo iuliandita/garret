@@ -1994,12 +1994,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         }
       }
     },
-    // IDS AND NOTHING ELSE cross this boundary. No body, no path and no
+    // IDS AND THE HASHES SHOWN cross this boundary. No body, no path and no
     // revision is sent, so nothing the page holds can decide what is written --
     // only which of the rows the host itself derived is taken. The host rebuilds
-    // the change set and refuses any id whose row is not applicable.
-    accept: async (ids) =>
-      (await invoke("mirror_accept", { ids: [...ids] })) as MirrorAcceptOutcome,
+    // the change set, and refuses any id whose row is not applicable or whose
+    // file is no longer the one the writer read.
+    accept: async (ids, seen) =>
+      (await invoke("mirror_accept", { ids: [...ids], seen: { ...seen } })) as MirrorAcceptOutcome,
     // THE FOURTH `replaceDoc` PATH, and an earlier plan's write-back names it before
     // it existed: "THERE ARE NOW THREE `replaceDoc` PATHS. A
     // fourth is where this comes back." `reloadOpenDocument` is the third and
