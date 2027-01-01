@@ -142,7 +142,7 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
       const block = buildSide(side);
       sides.append(block);
       if (held === null || held.side !== side.side) continue;
-      const same = [...block.querySelectorAll<HTMLElement>("select, button")].find((el) => el.dataset.coverAction === held.action);
+      const same = [...block.querySelectorAll<HTMLElement>("[data-cover-fit-side], [data-cover-action]")].find((el) => el.dataset.coverAction === held.action);
       // A cover that is gone has no Remove; its Choose is what is left.
       (same ?? block.querySelector("button"))?.focus();
     }
