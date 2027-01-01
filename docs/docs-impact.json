@@ -15,40 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
-      "source_sha256": "8ff2d8f4d2e5f3fbef7a57b358c133e64bdf901ad74a9d26789b35aa31892bdd"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "a56ec3d7a267425bf67573e8387a3188092a067827547e802f8819f7e7050750"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
-      "source_sha256": "1f812fb33da6fe15dd03a3e6bde74787b2787a6dcbe88f53a1a70e61061f6aa8"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "8d216460abf716a276ef18dcec945fa669fa0b3343a0b562d9c72c3cfaedc242"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
       "source_sha256": "ed5f5949003fa75d7ebb3faea0ce58777a8a074d2945fe80f35640517b8a20dd"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Android build input check only; nothing a writer sees changes.",
-      "note": "Android build input check only; nothing a writer sees changes.",
-      "source_sha256": "8dab329274d519725b75b783ae4a9e20b74f77f5d22ec8e5cc51b5b93ae6f1e0"
+      "docs": {
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
+      },
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "b3a2dfdef01e48c104421d56961754aac1c17def187eb938a471c265dad9f687"
     },
     "native-packaging": {
       "breaking": "none",
@@ -63,21 +65,21 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
-      "source_sha256": "d8a9b972a36f91669fa0ef951e89555a8462fe762d9999a8b5c85e1c4340155c"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "7c3a1d1a185fb922a346a4b580763aa9a46318af50a3adcf94c179ec169e6e29"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "85ad6a3ec9071b65325dc605201175f977851110ff4174e50324e403ae356416"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Stored books and formats are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "Recovery cleanup rechecks the point it protects, archive checks cover restore, and Android opens scenes with orphaned comments; the guide states each rule.",
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
       "source_sha256": "792985586dffa03f8c476389db45b5216d397a992584271a753deb0dbff26c5b"
     }
   },
