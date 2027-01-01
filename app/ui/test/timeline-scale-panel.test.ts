@@ -304,6 +304,15 @@ describe("createTimelineScalePanel", () => {
     expect(panel.hasUnsaved()).toBe(false);
   });
 
+  test("Save hands the keyboard back, and a refused save keeps it on the form", () => {
+    panel.open(baseScale({ eras: [{ id: "e1", name: "War", from: 5, to: 1, tint: 1 }] }), ANCHOR, PANE);
+    press("Save");
+    expect([saved.length, dismissed, document.activeElement?.textContent]).toEqual([0, 0, "Save"]);
+    panel.open(baseScale(), ANCHOR, PANE);
+    press("Save");
+    expect([saved.length, dismissed]).toEqual([1, 1]);
+  });
+
   test("Escape closes and calls onDismiss without saving", () => {
     panel.open(baseScale(), ANCHOR, PANE);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));

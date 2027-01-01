@@ -133,6 +133,8 @@ pub(crate) fn read_covers(project: &crate::OpenProject) -> std::result::Result<C
         // book as far too small to print.
         let check = stored
             .as_deref()
+            // A picture that does not open has a size in its header all the same.
+            .filter(|_| view.data_uri.is_some())
             .and_then(|name| crate::pictures::dimensions(&dir, name))
             .and_then(|(w, h)| crate::covers::check_with_fit(&design.page, w, h, fit));
         sides.push(CoverSideView { side, view, check, fit });

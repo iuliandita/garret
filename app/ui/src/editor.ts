@@ -528,7 +528,7 @@ export interface Editor {
    *  outlive the prose it points at. */
   selectRange(from: number, to: number): boolean;
   /** Restore a caret or selection against the live document without scrolling. */
-  restoreSelection(from: number, to: number): void;
+  restoreSelection(from: number, to: number, atom?: string): void;
   /** The current selection as document positions.
    *
    *  Exists because the browser's own selection is not readable under the test
@@ -537,7 +537,8 @@ export interface Editor {
    *  every implementation including none. The claim that a writer SEES the word
    *  selected is carried by the graded find run, which reads it off AT-SPI's
    *  text interface against a live window. */
-  selection(): { from: number; to: number };
+  /** `atom` is the id of a selected figure or note. */
+  selection(): { from: number; to: number; atom?: string };
   /** The selection's box in viewport coordinates, or null when the
    *  selection is collapsed or the view has no layout (happy-dom). The
    *  union of coordsAtPos at both ends, which is right for one line and a
@@ -1105,16 +1106,24 @@ export function createEditor(
       );
       return true;
     },
-    restoreSelection(from: number, to: number): void {
+    restoreSelection(from: number, to: number, atom?: string): void {
       const { state } = view;
       const size = state.doc.content.size;
+      if (atom !== undefined && from >= 0 && from < size && state.doc.nodeAt(from)?.attrs.id === atom) {
+        view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, from)).setMeta("restoreSelection", true));
+        return;
+      }
       const clamp = (position: number): number =>
         Number.isFinite(position) ? wholeCharacter(state.doc, Math.max(0, Math.min(size, Math.trunc(position)))) : 0;
       view.dispatch(state.tr
         .setSelection(TextSelection.between(state.doc.resolve(clamp(from)), state.doc.resolve(clamp(to))))
         .setMeta("restoreSelection", true));
     },
-    selection: () => ({ from: view.state.selection.from, to: view.state.selection.to }),
+    selection() {
+      const { selection } = view.state;
+      const id: unknown = selection instanceof NodeSelection ? selection.node.attrs.id : undefined;
+      return { from: selection.from, to: selection.to, ...(typeof id === "string" ? { atom: id } : {}) };
+    },
     selectionRect(): SelectionBox | null {
       const { from, to } = view.state.selection;
       return unionSelectionRect(from, to, (pos) => view.coordsAtPos(pos));

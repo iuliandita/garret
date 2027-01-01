@@ -614,6 +614,17 @@ export function branchTracks(t: Timeline, branch: TimelineBranch): string[] {
   return t.tracks.filter((tr) => touched.has(tr.id)).map((tr) => tr.id);
 }
 
+/** The branch an event belongs to once it is put on a lane. The writing branch
+ *  and the main line show each other's events in the part they share, so the
+ *  lane alone does not say it. `group` is the branch the lane is drawn under,
+ *  null for a main lane. */
+export function branchAt(t: Timeline, trackId: string, group: string | null, at: number): string | null {
+  const writing = t.branches.find((b) => b.writing);
+  if (writing === undefined) return group;
+  if (group !== null) return group === writing.id ? null : group;
+  return at >= writing.forkAt && branchTracks(t, writing).includes(trackId) ? writing.id : null;
+}
+
 export function laneAssignment(t: Timeline): LaneAssignment {
   const main = new Map<string, TimelineEvent[]>();
   const branch = new Map<string, Map<string, TimelineEvent[]>>();

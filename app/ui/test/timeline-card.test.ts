@@ -58,6 +58,7 @@ describe("createTimelineCard", () => {
       onDelete: (id) => deleted.push(id),
       onOpenScene: (id) => opened.push(id),
       onDismiss: () => dismissed++,
+      onSaved: () => undefined,
     };
     card = createTimelineCard(deps);
   });
@@ -202,7 +203,7 @@ describe("createTimelineCard", () => {
       onSave: (id, patch) => localSaved.push({ id, patch }),
       onDelete: () => {},
       onOpenScene: () => {},
-      onDismiss: () => {},
+      onDismiss: () => {}, onSaved: () => {},
     });
     localCard.open(event({ scene: null }), tracks, rect, rect, "edit");
     const el = localContainer.querySelector<HTMLElement>("#timeline-card")!;

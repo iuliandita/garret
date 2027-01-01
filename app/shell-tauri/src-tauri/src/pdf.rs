@@ -777,16 +777,22 @@ pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!(
     if (block.tagName !== "P") return null;
     var source = block.cloneNode(true);
     var nodes = [], whole = "";
-    var walk = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    // A line break counts as one character, so that a paragraph of them can be
+    // divided between two.
+    var walk = document.createTreeWalker(source, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     while (walk.nextNode()) {
-      nodes.push({ node: walk.currentNode, start: whole.length });
-      whole += walk.currentNode.data;
+      var found = walk.currentNode;
+      if (found.nodeType !== 3 && found.tagName !== "BR") continue;
+      nodes.push({ node: found, start: whole.length });
+      whole += found.nodeType === 3 ? found.data : "\n";
     }
     if (!whole.length) return null;
     function point(offset) {
       for (var n = nodes.length - 1; n >= 0; n--) {
         if (offset >= nodes[n].start) {
-          return [nodes[n].node, offset - nodes[n].start];
+          var at = nodes[n].node;
+          if (at.nodeType !== 3) return [at.parentNode, Array.prototype.indexOf.call(at.parentNode.childNodes, at)];
+          return [at, offset - nodes[n].start];
         }
       }
       return [nodes[0].node, 0];
@@ -832,7 +838,8 @@ pub const PAGINATOR_JS: &str = concat!(include_str!("pdf/dpi.js"), include_str!(
       }
       for (var character of whole) {
         offset += character.length;
-        if (offset < whole.length && !guarded.has(offset)) breaks.push(offset);
+        // Never just before the break that ends a line: the rest would open with a blank one.
+        if (offset < whole.length && (whole[offset] !== "\n" || character === "\n") && !guarded.has(offset)) breaks.push(offset);
       }
       return breaks;
     }

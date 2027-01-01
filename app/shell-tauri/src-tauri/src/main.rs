@@ -791,8 +791,8 @@ fn doc_flush(
 /// handle on the inverse of the largest operation this application performs, so
 /// it has to say what happened rather than whatever a caller passed. Quoted, so
 /// a term with a space in it still reads as one thing.
-pub fn replace_snapshot_label(query: &str, replacement: &str) -> String {
-    format!("Before replacing \"{query}\" with \"{replacement}\"")
+pub fn replace_snapshot_label(strings: &strings::Strings, query: &str, replacement: &str) -> String {
+    strings.f("history.before_replace", &[("query", query), ("replacement", replacement)])
 }
 
 /// The testable core of `project_replace`.
@@ -803,6 +803,7 @@ pub fn replace_snapshot_label(query: &str, replacement: &str) -> String {
 /// which rows changed -- which is exactly where a cached total drifts.
 fn replace_across(
     project: &mut OpenProject,
+    strings: &strings::Strings,
     query: &str,
     replacement: &str,
 ) -> std::result::Result<store::history::ReplaceReport, String> {
@@ -815,7 +816,7 @@ fn replace_across(
     if replacement.contains('\n') || replacement.contains('\r') {
         return Err("a replacement cannot contain a line break".to_string());
     }
-    let label = replace_snapshot_label(query.trim(), replacement);
+    let label = replace_snapshot_label(strings, query.trim(), replacement);
     let report = project
         .store
         .replace_everywhere(&project.excluded, &folded, replacement, &label)
@@ -831,12 +832,8 @@ fn replace_across(
 /// handle on the inverse of a body rewrite, so it has to say what happened.
 /// The design gives the sentence and the singular
 /// (`readable-mirror-design.md` section 5).
-pub fn accept_snapshot_label(changes: usize) -> String {
-    if changes == 1 {
-        "Before accepting 1 change from the readable folder".to_string()
-    } else {
-        format!("Before accepting {changes} changes from the readable folder")
-    }
+pub fn accept_snapshot_label(strings: &strings::Strings, changes: usize) -> String {
+    strings.count("history.before_accept", "n", changes as u64)
 }
 
 /// What an acceptance did, as the page is told it.
@@ -871,12 +868,13 @@ struct AcceptOutcome {
 /// full recount here would be the recorded 58 ms regression wearing a hat.
 fn accept_into(
     project: &mut OpenProject,
+    strings: &strings::Strings,
     rows: &[mirror::Change],
     ids: &[String],
 ) -> std::result::Result<AcceptOutcome, String> {
     let doc_revs = project.store.document_revs().map_err(|e| e.to_string())?;
     let plan = mirror::accept_plan(rows, &doc_revs, ids)?;
-    let label = accept_snapshot_label(plan.accepts.len());
+    let label = accept_snapshot_label(strings, plan.accepts.len());
     let report = project
         .store
         .accept_from_mirror(&plan.accepts, &label)
@@ -920,10 +918,11 @@ fn project_replace(
     window: tauri::Window,
     state: State<'_, StoreState>,
     dirty: State<'_, MirrorDirty>,
+    strings: State<'_, HostStrings>,
     query: String,
     replacement: String,
 ) -> std::result::Result<store::history::ReplaceReport, String> {
-    mirrored_change(&window, &state, &dirty, |project| replace_across(project, &query, &replacement))
+    mirrored_change(&window, &state, &dirty, |project| replace_across(project, &strings.0, &query, &replacement))
 }
 
 /// A create against one open project, with the index registration a new scene
@@ -2853,6 +2852,7 @@ fn mirror_accept(
     root: State<'_, MirrorRoot>,
     paused: State<'_, MirrorPaused>,
     passing: State<'_, MirrorPassing>,
+    strings: State<'_, HostStrings>,
     ids: Vec<String>,
     seen: std::collections::HashMap<String, String>,
 ) -> std::result::Result<AcceptOutcome, String> {
@@ -2880,7 +2880,7 @@ fn mirror_accept(
         {
             return Err("the open project changed while reading the readable folder".to_string());
         }
-        accept_into(open_project_mut(&mut guard)?, &rows, &ids)?
+        accept_into(open_project_mut(&mut guard)?, &strings.0, &rows, &ids)?
     };
 
     // AFTER THE COMMIT AND OUTSIDE THE LOCK. The words are in the book either
@@ -5875,7 +5875,7 @@ mod tests {
         assert_eq!(rows[0].state, mirror::PROSE);
 
         let mut project = open_for_test(&src);
-        let outcome = accept_into(&mut project, &rows, std::slice::from_ref(&entry.id)).unwrap();
+        let outcome = accept_into(&mut project, &english(), &rows, std::slice::from_ref(&entry.id)).unwrap();
         assert_eq!(outcome.report.documents.len(), 1);
         assert!(store::document_text(&project.store.load_doc(&entry.id).unwrap().body)
             .unwrap()
@@ -6784,7 +6784,7 @@ mod tests {
         move_within(&mut project, &bible.id, None, None, moved.rev).unwrap();
         assert!(project.excluded.contains(&note.id));
         assert_eq!(project.word_count().words, 0);
-        assert_eq!(replace_across(&mut project, "harbour", "wharf").unwrap().replaced, 0);
+        assert_eq!(replace_across(&mut project, &english(), "harbour", "wharf").unwrap().replaced, 0);
     }
 
     /// THE SECOND DEFECT. A manuscript-wide replace would rewrite the writer's
@@ -6809,7 +6809,7 @@ mod tests {
         .unwrap();
         let (_, note) = note_in_bible(&mut project, "Places", "the harbour was built twice");
 
-        let report = replace_across(&mut project, "harbour", "wharf").unwrap();
+        let report = replace_across(&mut project, &english(), "harbour", "wharf").unwrap();
         assert_eq!(report.documents, 1, "one document, and it is the scene");
         assert!(
             project
@@ -6920,7 +6920,7 @@ mod tests {
             .synopsis_set(&scene.id, "they meet at the harbour")
             .unwrap();
 
-        let report = replace_across(&mut project, "harbour", "wharf").unwrap();
+        let report = replace_across(&mut project, &english(), "harbour", "wharf").unwrap();
 
         assert_eq!(report.documents, 1, "one document, and it is the scene");
         assert!(
@@ -7130,7 +7130,7 @@ mod tests {
             )
             .unwrap();
 
-        let report = replace_across(&mut project, "harbour", "wharf").unwrap();
+        let report = replace_across(&mut project, &english(), "harbour", "wharf").unwrap();
 
         assert_eq!(report.documents, 1, "one document, and it is the scene");
         assert!(
@@ -10323,7 +10323,7 @@ mod tests {
             ids.push(c.id);
         }
 
-        let report = replace_across(&mut project, "moon", "sun").unwrap();
+        let report = replace_across(&mut project, &english(), "moon", "sun").unwrap();
 
         assert_eq!(report.replaced, 6);
         assert_eq!(report.documents, 3);
@@ -10360,7 +10360,7 @@ mod tests {
         .unwrap();
         let before = project.store.load_doc(&c.id).unwrap().body;
 
-        let report = replace_across(&mut project, "moon", "sun").unwrap();
+        let report = replace_across(&mut project, &english(), "moon", "sun").unwrap();
         assert_ne!(project.store.load_doc(&c.id).unwrap().body, before);
 
         snapshot_restore_into(&mut project, report.snapshot.id).unwrap();
@@ -10398,7 +10398,7 @@ mod tests {
             "the fixture's bin is not a bin"
         );
 
-        let report = replace_across(&mut project, "moon", "sun").unwrap();
+        let report = replace_across(&mut project, &english(), "moon", "sun").unwrap();
 
         assert_eq!(report.documents, 1);
         assert!(project
@@ -10440,7 +10440,7 @@ mod tests {
         .unwrap();
         let before = project.store.load_doc(&c.id).unwrap().body;
 
-        let err = replace_across(&mut project, "moon", "sun\nrise").unwrap_err();
+        let err = replace_across(&mut project, &english(), "moon", "sun\nrise").unwrap_err();
 
         assert!(err.contains("line break"), "got {err}");
         assert_eq!(project.store.load_doc(&c.id).unwrap().body, before);
@@ -10454,7 +10454,7 @@ mod tests {
     fn an_empty_query_is_refused_rather_than_matching_everything() {
         let dir = tempdir().unwrap();
         let mut project = opened(&dir.path().join("p.db"));
-        assert!(replace_across(&mut project, "   ", "x").is_err());
+        assert!(replace_across(&mut project, &english(), "   ", "x").is_err());
         assert!(project.store.snapshots().unwrap().is_empty());
     }
 
@@ -10464,7 +10464,7 @@ mod tests {
         // application performs. Quoted, so a term with a space still reads as
         // one thing.
         assert_eq!(
-            replace_snapshot_label("old man", "young woman"),
+            replace_snapshot_label(&english(), "old man", "young woman"),
             "Before replacing \"old man\" with \"young woman\"",
         );
     }
@@ -10625,6 +10625,29 @@ mod tests {
         assert_eq!(super::capture_archive_source(&state, Some(2)).unwrap().path, path);
     }
 
+    #[test]
+    fn a_cover_that_does_not_open_is_not_measured_from_its_header() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("book.db");
+        let project = open_for_test(&path);
+        let pictures = crate::pictures::dir_for(&path);
+        std::fs::create_dir_all(&pictures).unwrap();
+        let source = root.path().join("in.png");
+        std::fs::write(&source, include_bytes!("../fixtures/two-halves.png")).unwrap();
+        let front = crate::pictures::attach(&pictures, &source).unwrap();
+        crate::covers::set_cover(&project.store, "front", &front).unwrap();
+        let mut bytes = std::fs::read(pictures.join(&front)).unwrap();
+        bytes.truncate(bytes.len() / 2);
+        std::fs::write(pictures.join(&front), bytes).unwrap();
+        let covers = crate::commands::covers::read_covers(&project).unwrap();
+        assert!(covers.sides[0].view.data_uri.is_none());
+        assert!(covers.sides[0].check.is_none());
+        std::fs::remove_file(pictures.join(&front)).unwrap();
+        let front = crate::pictures::attach(&pictures, &source).unwrap();
+        crate::covers::set_cover(&project.store, "front", &front).unwrap();
+        assert!(crate::commands::covers::read_covers(&project).unwrap().sides[0].check.is_some());
+    }
+
     // ---- accepting from the readable folder --------------------------
 
     #[test]
@@ -10634,13 +10657,17 @@ mod tests {
         // happened rather than whatever a caller passed. `replace_snapshot_label`
         // is the precedent and this is the same rule.
         assert_eq!(
-            accept_snapshot_label(1),
+            accept_snapshot_label(&english(), 1),
             "Before accepting 1 change from the readable folder"
         );
         assert_eq!(
-            accept_snapshot_label(12),
+            accept_snapshot_label(&english(), 12),
             "Before accepting 12 changes from the readable folder"
         );
+        let german = crate::strings::Strings::new(&crate::strings::DE);
+        assert_eq!(accept_snapshot_label(&german, 1), "Vor dem Übernehmen von 1 Änderung aus dem lesbaren Ordner");
+        assert_eq!(accept_snapshot_label(&german, 12), "Vor dem Übernehmen von 12 Änderungen aus dem lesbaren Ordner");
+        assert_eq!(replace_snapshot_label(&german, "Mond", "{query}"), "Vor dem Ersetzen von „Mond“ durch „{query}“");
     }
 
     #[test]
@@ -10659,7 +10686,7 @@ mod tests {
         let mut project = open_for_test(&src);
         let before = project.word_count().words;
         let rows = changes_in(&out, &src, &mirror::detect(&out));
-        let outcome = accept_into(&mut project, &rows, &[id.clone()]).unwrap();
+        let outcome = accept_into(&mut project, &english(), &rows, &[id.clone()]).unwrap();
 
         assert_eq!(outcome.report.documents.len(), 1);
         assert_eq!(
@@ -10695,7 +10722,7 @@ mod tests {
         rewrite_one_file(&out, &path, "she rewrote the whole scene in another editor");
         let mut project = open_for_test(&src);
         let rows = changes_in(&out, &src, &mirror::detect(&out));
-        let outcome = accept_into(&mut project, &rows, &[id.clone()]).unwrap();
+        let outcome = accept_into(&mut project, &english(), &rows, &[id.clone()]).unwrap();
         let accepted = outcome.report.documents[0].clone();
         let before = project.store.load_doc(&id).unwrap();
 
@@ -10731,7 +10758,7 @@ mod tests {
         let mut project = open_for_test(&src);
         let before = project.store.load_doc(&id).unwrap();
         let rows = changes_in(&out, &src, &mirror::detect(&out));
-        assert!(accept_into(&mut project, &rows, &[id.clone()]).is_err());
+        assert!(accept_into(&mut project, &english(), &rows, &[id.clone()]).is_err());
         assert_eq!(project.store.load_doc(&id).unwrap().body, before.body);
         assert_eq!(project.store.load_doc(&id).unwrap().rev, before.rev);
         assert!(project.store.snapshots().unwrap().is_empty());

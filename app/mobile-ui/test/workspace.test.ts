@@ -242,6 +242,26 @@ test("a reopened scene restores and clamps selection and scroll without changing
   await caret.workspace.close(); caret.mount.remove();
 });
 
+test("a selected figure is selected again, and only while it is that figure", async () => {
+  const figure = (id: string): MobileDocument => ({ ...doc("a", ""), body: JSON.stringify({ type: "doc", content: [
+    { type: "paragraph", content: [{ type: "text", text: "Before" }] },
+    { type: "figure", attrs: { id, asset_id: Bun.randomUUIDv7(), width: "full", alt: "", caption: "harbour" } }, { type: "paragraph" }] }) });
+  const id = Bun.randomUUIDv7(); const remembered: WritingPosition[] = [];
+  const f = fixture({ initial: figure(id), savePosition: position => remembered.push(position) });
+  await nextFrame();
+  f.workspace.editor.restoreSelection(8, 9, id);
+  window.dispatchEvent(new Event("mobile-background"));
+  await f.workspace.close(); f.mount.remove();
+  const kept = new Map<string, string>();
+  writeWritingPosition({ setItem: (key, value) => { kept.set(key, value); } }, "book", remembered.at(-1)!);
+  const position = readWritingPosition({ getItem: key => kept.get(key) ?? null }, "book");
+  for (const [now, atom] of [[id, id], [Bun.randomUUIDv7(), undefined]] as const) {
+    const again = fixture({ initial: figure(now), initialPosition: position });
+    expect(again.workspace.editor.selection().atom).toBe(atom);
+    await again.workspace.close(); again.mount.remove();
+  }
+});
+
 test("backgrounding remembers a selection and scrolling, and scene changes replace the last position", async () => {
   const remembered: WritingPosition[] = [];
   const f = fixture({ savePosition: position => remembered.push(position) });

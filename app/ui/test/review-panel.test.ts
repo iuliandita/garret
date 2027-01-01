@@ -65,6 +65,22 @@ test("explicit author, safe rich DOM and partial acceptance preserve exact autho
   expect(r.calls.done).toBe(1);
 });
 
+test("text rewritten elsewhere holds decisions back until the proposal is read again", async () => {
+  const held = deferred<void>(); let wait = false; let rev = 4;
+  const r = rig({ load: async (item) => { if (wait) await held.promise; const state = r.state(item); return { ...state, document: { ...state.document, rev } }; } });
+  await r.panel.open("scene", "One"); await r.select(); r.author(); r.writeMessage("half");
+  const accept = (): HTMLButtonElement => r.get('[data-decision="accept"]');
+  const choose = (): void => r.get<HTMLInputElement>('[data-hunk="10"]').click();
+  choose(); r.panel.sourceChanged("other");
+  expect(accept().disabled).toBe(false);
+  wait = true; rev = 5; r.panel.sourceChanged();
+  expect(accept().disabled).toBe(true);
+  held.resolve(); await tick(); await tick();
+  expect(r.get<HTMLTextAreaElement>("#review-message").value).toBe("half");
+  choose(); accept().click(); await tick();
+  expect(r.calls.decisions).toEqual([["scene", 7, 2, 5, [10], "accept", 3]]);
+});
+
 test("conflicted selection disables acceptance but permits rejection", async () => {
   const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.author();
   r.get<HTMLInputElement>('[data-hunk="11"]').click();

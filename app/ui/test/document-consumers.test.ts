@@ -112,7 +112,7 @@ test("formatting and comment ranges preserve whole atoms beside astral character
     editor.selectRange(1, 8);
     expect(editor.wordAtCaret()).toBeNull();
     expect(editor.revealMatch("source", locateFieldMatches(doc, "source")[0]!.locator)).toBe(true);
-    expect(editor.selection()).toEqual({ from: 5, to: 6 });
+    expect(editor.selection()).toMatchObject({ from: 5, to: 6 });
   } finally { editor.destroy(); mount.remove(); }
 });
 
