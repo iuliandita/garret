@@ -385,3 +385,21 @@ test("looking for thousands of names costs little more than looking for a few", 
   // every name at every T took a hundred times as long.
   expect(time(5000)).toBeLessThan(time(10) * 10 + 60);
 });
+
+describe("names outside plain Latin", () => {
+  const found = (name: string, text: string) => matchesInText(text, [{ text: name, memberId: "a" }]).map(({ from, to }) => text.slice(from, to));
+
+  test("every way of writing an accented name is that name, and the mark covers it", () => {
+    const mixed = "\u00c9loi\u0308se";
+    const forms = [mixed, mixed.normalize("NFC"), mixed.normalize("NFD")];
+    for (const name of forms) for (const form of forms) expect(found(name, `o\u0308 ${form}, ${form}s ${form}.`)).toEqual([form, form]);
+    expect(found("\ud55c\uae00\uc774", "\ud55c\uae00\uc774".normalize("NFD") + "!")).toEqual(["\ud55c\uae00\uc774".normalize("NFD")]);
+  });
+
+  test("a letter beyond the first plane is a letter, and counts as one", () => {
+    const letter = "\u{10400}";
+    expect(found("Kell", `${letter}Kell Kell${letter} \u{1f600}Kell\u{1f600}`)).toEqual(["Kell"]);
+    expect(found(letter.repeat(2), letter.repeat(2))).toEqual([]);
+    expect(found(letter.repeat(3), letter.repeat(3))).toEqual([letter.repeat(3)]);
+  });
+});

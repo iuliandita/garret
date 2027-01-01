@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -20,6 +21,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.Closeable
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -229,17 +231,20 @@ class TransferPlugin(activity: Activity) : Plugin(activity) {
         }
         return File(dir, "$kind.${if (mode == "open") "in" else "out"}")
     }
+    // A stream closes only a descriptor of its own.
+    private fun owned(fd: FileDescriptor): ParcelFileDescriptor =
+        try { ParcelFileDescriptor.dup(fd) } finally { Os.close(fd) }
     private fun privateInput(file: File): FileInputStream {
         val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
         try {
             val meta = Os.fstat(fd)
             require(OsConstants.S_ISREG(meta.st_mode) && meta.st_uid == Process.myUid() && (meta.st_mode and 63) == 0)
-            return FileInputStream(fd)
         } catch (error: Exception) { Os.close(fd); throw error }
+        return ParcelFileDescriptor.AutoCloseInputStream(owned(fd))
     }
     private fun privateOutput(file: File): FileOutputStream {
         val fd = Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_NOFOLLOW, 384)
-        return FileOutputStream(fd)
+        return ParcelFileDescriptor.AutoCloseOutputStream(owned(fd))
     }
     private class TransferTooLarge : Exception()
     private data class Digest(val bytes: Long, val sha256: String)

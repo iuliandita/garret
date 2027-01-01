@@ -38,7 +38,17 @@ describe("session metrics", () => {
     const all = summarize([reading], { from: "", through: "" }, "revision");
     expect(all.adjusted.typing).toEqual({ added: 12, deleted: 1 });
     expect(all.adjustedMinutes).toBe(9);
+    expect([all.corrections, all.undatedCorrections]).toEqual([1, 1]);
     expect(summarize([reading], { from: "", through: "" }, "drafting").observedMinutes).toBe(0);
+  });
+
+  test("an activity begun after midnight is not a session of the day before", () => {
+    const reading = report(); const session = reading.sessions[0]!;
+    session.started_ms = Date.UTC(2026, 8, 24, 20); session.segments[0]!.started_ms = session.started_ms;
+    session.segments.push({ id: "next", category: { id: "revision", name: "Revision" }, started_ms: Date.UTC(2026, 8, 24, 22, 30),
+      ended_ms: null, gap: false, minutes: [], movements: [], adjustment: null });
+    const sessions = (day: string, category: string): number => summarize([reading], { from: day, through: day }, category).sessions;
+    expect([sessions("2026-09-24", "revision"), sessions("2026-09-25", "revision"), sessions("2026-09-24", "drafting")]).toEqual([0, 1, 1]);
   });
 
   test("a minute two sessions share outlives a correction to one of them", () => {

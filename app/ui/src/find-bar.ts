@@ -27,7 +27,7 @@
 /** One matched item, as the host serializes it. snake_case because these are
  *  plain serde field names: Tauri lower-camels command ARGUMENTS and leaves
  *  returned struct fields alone. */
-import type { FieldLocator } from "./find-locate";
+import { trimQuery, type FieldLocator } from "./find-locate";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
 import { itemTypeLabel } from "./item-types";
@@ -367,7 +367,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   let shownQuery = "";
 
   async function search(): Promise<void> {
-    const query = input.value.trim();
+    const query = trimQuery(input.value);
     const mine = ++generation;
     highlighted = null;
     input.removeAttribute("aria-activedescendant");
@@ -429,7 +429,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
    *  way round: a button beside a box reading X must replace X, and a writer who
    *  edited the box without pressing Return would otherwise watch Replace act on
    *  the previous word with nothing on screen saying why. */
-  const liveQuery = (): string => input.value.trim();
+  const liveQuery = (): string => trimQuery(input.value);
 
   /** Whether the panel can act, and what to say when it cannot.
    *

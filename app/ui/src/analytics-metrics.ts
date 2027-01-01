@@ -65,6 +65,14 @@ function distinctSessions(reports: readonly Report[]): Session[] {
   return [...held.values()].map((entry) => entry.session);
 }
 
+/** The local day a segment began on, by the clock its session started under. */
+function segmentDay(session: Session, segment: Segment): string {
+  // The first one begins with its session, whose day is on record.
+  if (segment === session.segments[0]) return session.start_day;
+  const at = new Date(segment.started_ms + session.start_offset_min * 60_000);
+  return Number.isNaN(at.getTime()) ? "" : at.toISOString().slice(0, 10);
+}
+
 export function summarize(reports: readonly Report[], range: DateRange, categoryId: string | null, liveSessionId: string | null = null): Summary {
   const observed = emptyTotals();
   const adjusted = emptyTotals();
@@ -82,7 +90,7 @@ export function summarize(reports: readonly Report[], range: DateRange, category
     const eligible = session.segments.some((segment) => {
       const category = segment.adjustment?.category ?? segment.category;
       return (categoryId === null || category.id === categoryId)
-        && (inRange(session.start_day) || segment.minutes.some((minute) => inRange(minute.local_day))
+        && (inRange(segmentDay(session, segment)) || segment.minutes.some((minute) => inRange(minute.local_day))
           || segment.movements.some((movement) => inRange(movement.local_day)));
     });
     if (!eligible) continue;
@@ -137,12 +145,11 @@ export function summarize(reports: readonly Report[], range: DateRange, category
             adjusted[movement.source].deleted -= movement.deleted;
           }
           for (const source of SOURCES) add(adjusted, source, correction.source_totals[source].added, correction.source_totals[source].deleted);
-          undatedCorrections++;
         }
         if (included && correction.minutes !== null) {
           manualMinutes += correction.minutes;
-          undatedCorrections++;
         }
+        if (included && (correction.source_totals !== null || correction.minutes !== null)) undatedCorrections++;
       }
     }
   }

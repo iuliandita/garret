@@ -342,7 +342,7 @@ describe("searching", () => {
 
   test("the query is trimmed and the cap is sent", async () => {
     const rig = mount();
-    rig.type("  inn  ");
+    rig.type(" \u0085 inn \ufeff ");
     rig.runSearch();
     await settle();
 
