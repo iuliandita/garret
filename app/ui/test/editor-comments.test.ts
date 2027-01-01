@@ -8,12 +8,14 @@
 // under happy-dom - the recorded finding, first used by editor-onchange.
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { describe, expect, spyOn, test } from "bun:test";
+import { history, undo } from "prosemirror-history";
+import { EditorState, type Transaction } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
-import { createEditor, type DocInput, type Editor } from "../src/editor";
-import { MAX_MAPPED_COMMENTS } from "../src/comments";
+import { createEditor, schema, type DocInput, type Editor } from "../src/editor";
+import { commentsKey, commentsPlugin, MAX_MAPPED_COMMENTS } from "../src/comments";
 
 /** "alpha beta gamma" as one paragraph. Positions: the paragraph opens at 0, so
  *  its text runs 1..17 and "beta" is 7..11. */
@@ -345,6 +347,34 @@ describe("a passage that is dragged or replaced", () => {
     r.editor.redo();
     expect(r.on()).toBe("");
     r.end();
+  });
+
+  describe("without the editor around it", () => {
+    function stateWith(text: string, from: number, to: number) {
+      const doc = schema.node("doc", null, [schema.node("paragraph", null, [schema.text(text)])]);
+      let state = EditorState.create({ doc, plugins: [history(), commentsPlugin()] });
+      const apply = (tr: Transaction): void => { state = state.apply(tr); };
+      apply(state.tr.setMeta(commentsKey, [{ id: 1, from, to, resolved: false }]));
+      return { state: () => state, apply, at: () => commentsKey.getState(state)!.anchors[0]! };
+    }
+
+    test("an undo beside an edit kept out of the history never misplaces a note", () => {
+      const r = stateWith("alpha beta gamma", 7, 11);
+      r.apply(r.state().tr.delete(7, 11));
+      r.apply(r.state().tr.insertText("new ", 1).setMeta("addToHistory", false));
+      undo(r.state(), r.apply);
+      expect(r.state().doc.textContent).toBe("new alpha beta gamma");
+      expect(r.at().from).toBe(r.at().to);
+    });
+
+    test("the same words put elsewhere are new text unless they were dropped there", () => {
+      for (const dropped of [false, true]) {
+        const r = stateWith("alpha beta gamma", 7, 11);
+        const tr = r.state().tr.delete(7, 11).insertText("beta", 1);
+        r.apply(dropped ? tr.setMeta("uiEvent", "drop") : tr);
+        expect(r.at().from < r.at().to).toBe(dropped);
+      }
+    });
   });
 
   test("a change inside the passage keeps the note", () => {

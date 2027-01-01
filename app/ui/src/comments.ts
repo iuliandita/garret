@@ -209,8 +209,8 @@ interface NotedVersion {
   readonly anchors: readonly CommentAnchor[];
 }
 
-/** One version per undo step and per redo step, newest last, in step with the
- *  editor's own history.
+/** The versions behind the editor's undo and redo steps, newest last. Steps
+ *  taken while the scene had no notes are left out.
  *
  *  Kept because mapping cannot run backwards: an undo puts words back, and
  *  nothing in it says which note they belonged to. Looking for the same words
@@ -254,7 +254,7 @@ function followHistory(
 }
 
 function restoreNoted(anchors: readonly CommentAnchor[], version: NotedVersion): readonly CommentAnchor[] {
-  const were = new Map(version.anchors.filter((anchor) => !isOrphaned(anchor)).map((anchor) => [anchor.id, anchor]));
+  const were = new Map(version.anchors.map((anchor) => [anchor.id, anchor]));
   return anchors.map((anchor) => {
     const was = were.get(anchor.id);
     return was === undefined ? anchor : { ...anchor, from: was.from, to: was.to };
@@ -430,11 +430,10 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
           };
         }
         if (!tr.docChanged) return value;
-        const { history, returned } = followHistory(tr, value, old, next);
         if (value.unread !== null) {
-          return { ...value, history, unread: { mapping: tr.mapping, earlier: value.unread } };
+          return { ...value, unread: { mapping: tr.mapping, earlier: value.unread } };
         }
-        if (value.anchors.length === 0) return { ...value, history };
+        if (value.anchors.length === 0) return value;
         // NO `if (value.capped) return value` here, deliberately, and the
         // mutation that deleted one is what settled it: the anchor list only
         // changes through the meta above (which clears the cap) or through this
@@ -456,6 +455,7 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
             history: { undo: [], redo: [] },
           };
         }
+        const { history, returned } = followHistory(tr, value, old, next);
         const moved = tr.getMeta("uiEvent") === "drop" ? followDropped(tr, result) : result.anchors;
         const anchors = returned === undefined ? moved : restoreNoted(moved, returned);
         return {
