@@ -475,7 +475,7 @@ test("delegated indicator tips follow hover and keyboard selection without chang
   nav.setCounts(new Map([["s-1", 35]]));
   const row = rowNamed(container, "Sc 1");
   const tip = (): HTMLElement | null => document.querySelector(".nav-indicator-tip");
-  for (const [selector, text] of [[".nav-synopsis", t("nav.synopsis.described")], [".nav-appearances", t("nav.appearances.described")], [".nav-state", t("nav.state.described", { state: "Draft" })], [".nav-count", t("nav.words.described", { count: "35" })]]) {
+  for (const [selector, text] of [[".nav-synopsis", t("nav.synopsis.described")], [".nav-appearances", t("nav.appearances.described")], [".nav-state", t("nav.state.described", { state: "Draft" })], [".nav-count", t("nav.words.described.other", { count: "35" })]]) {
     row.querySelector(selector)?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
     expect(tip()?.textContent).toBe(text);
     expect(row.children.length).toBe(5);
@@ -489,9 +489,9 @@ test("delegated indicator tips follow hover and keyboard selection without chang
   expect(tip()).toBeNull();
   container.focus();
   nav.selectById("s-1");
-  expect(tip()?.textContent).toContain(t("nav.words.described", { count: "35" }));
+  expect(tip()?.textContent).toContain(t("nav.words.described.other", { count: "35" }));
   expect(row.getAttribute("aria-describedby")).toContain("nav-word-description");
-  expect(document.getElementById("nav-word-description")?.textContent).toBe(t("nav.words.described", { count: "35" }));
+  expect(document.getElementById("nav-word-description")?.textContent).toBe(t("nav.words.described.other", { count: "35" }));
   container.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
   expect(tip()?.textContent).toBe(t("nav.state.described", { state: "Outline" }));
   container.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true }));
@@ -563,4 +563,13 @@ test("sidebar counts independently follow item type through recycled rows", () =
   expect(count("Deep Part")).toBe("7");
   nav.destroy();
   container.remove();
+});
+
+test("one word is one word in the description", () => {
+  const container = makeContainer();
+  const nav = createNavigator({ container, source: statedSource(), rowHeight: 24, overscan: 2, mode: "virtual" });
+  nav.setCounts(new Map([["s-1", 1]]));
+  container.focus(); nav.selectById("s-1");
+  expect(document.getElementById("nav-word-description")?.textContent).toBe("1 word");
+  nav.destroy();
 });

@@ -948,6 +948,25 @@ describe("the proof copy", () => {
     expect(leaves().length).toBe(0);
   });
 
+  test("a refresh that fails takes the old figures away with the pages", async () => {
+    let fail = false;
+    const h = mount({ readProof: async () => { if (fail) throw new Error("no display"); return proofView(); } });
+    await h.rail.open("pdf");
+    expect(summary()!.textContent).not.toBe("");
+    fail = true; press("#preview-refresh"); await settle();
+    expect([leaves().length, summary()!.textContent, summary()!.getAttribute("aria-label") ?? ""]).toEqual([0, "", ""]);
+  });
+
+  test("a design changed elsewhere shows in the proof's own controls", async () => {
+    const a5 = { name: "a5", width_um: 148_000, height_um: 210_000 };
+    let design = { ...DESIGN_VIEW, page_sizes: [...DESIGN_VIEW.page_sizes, a5] };
+    const h = mount({ readDesign: async () => design });
+    await h.rail.open("pdf");
+    design = { ...design, design: { ...DESIGN, page: a5 } };
+    h.rail.designChanged(); await settle();
+    expect(document.querySelector<HTMLSelectElement>("#proof-page-select")!.value).toBe("a5");
+  });
+
   test("changing an option repaints the format on screen", async () => {
     // The four options are the BOOK's design and both formats read them, so a
     // press here has to re-render whichever book the writer is looking at.

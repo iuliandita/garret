@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { expect, test } from "bun:test";
 import { mobileMessages } from "../src/messages";
@@ -228,4 +229,19 @@ test.each(["en", "de"] as const)("export waits for a tap before each save picker
     expect(calls).toEqual(["mobile_transfer_choose", "mobile_transfer_status"]);
     press(mount, m.close); await done; mount.remove();
   }
+});
+
+test("an import does not show the choice of receiving app, which is for exports", async () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync(new URL("../style.css", import.meta.url), "utf8"); document.head.append(style);
+  const mount = document.createElement("section"); mount.className = "mobile-library"; document.body.append(mount);
+  const shown: string[] = [];
+  for (const direction of ["import", "export"] as const) {
+    void showTransfer(mount, { locale: "en", theme: "light", generation: 1, direction,
+      invoke: async <T>() => ({ token: "job", phase: "idle" }) as T });
+    shown.push(getComputedStyle(mount.querySelector("select")!.parentElement!).display);
+    mount.replaceChildren(); delete (window as { __mobileTransfer?: boolean }).__mobileTransfer;
+  }
+  style.remove(); mount.remove();
+  expect(shown).toEqual(["none", "grid"]);
 });

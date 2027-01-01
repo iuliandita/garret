@@ -7222,6 +7222,69 @@ describe("mountProject: outline changes reach what is on screen", () => {
     } finally { release(); m.destroy(); }
   });
 
+  test("leaving waits for a page size still being saved from the proof", async () => {
+    const h = host();
+    const page = { width_um: 1, height_um: 2, name: "a" };
+    let design = { font: "Crimson Text", page, glyph: "x", margins: { top_um: 1, bottom_um: 1, inner_um: 1, outer_um: 1 } };
+    let release = (): void => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "book_design_get") return { design, fonts: [design.font], page_sizes: [page, { width_um: 3, height_um: 4, name: "b" }], presets: [] };
+      if (cmd === "book_design_set" || cmd === "book_layout_set") { await wait; design = { ...design, page: { width_um: 3, height_um: 4, name: "b" } }; return design; }
+      if (cmd === "chapter_style_get") return { style: { glyph: null, new_page: false, caps_title: false, drop_cap: false, ornament_above: false, sink: "none" }, glyphs: [] };
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      m.menuActions.openPdfPreview(); await settle(); await settle();
+      const select = document.querySelector<HTMLSelectElement>("#proof-page-select")!;
+      select.value = "b"; select.dispatchEvent(new Event("change")); await settle();
+      expect(m.reviewPending()).toBe(true);
+      let left: boolean | null = null;
+      void m.prepareToLeave().then((answered) => { left = answered; });
+      await settle();
+      expect(left).toBeNull();
+      release(); await settle();
+      expect(left as boolean | null).toBe(true);
+      expect(design.page.name).toBe("b");
+    } finally { release(); m.destroy(); }
+  });
+
+  test("a design change shows in an open proof, and a deleted scene leaves an open map", async () => {
+    const h = host({ walks: [[...walk(), trash], binned()], appearances: { "scene-0": ["m-ada"] },
+      cast: [{ id: "m-ada", kind: "character", name: "Ada", summary: "", fields: [], aliases: [] }] });
+    let design = { font: "Crimson Text", page: { width_um: 1, height_um: 2, name: "a" }, glyph: "x", margins: { top_um: 1, bottom_um: 1, inner_um: 1, outer_um: 1 } };
+    const sizes = [design.page, { width_um: 3, height_um: 4, name: "b" }];
+    const m = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "book_design_get") return { design, fonts: [design.font], page_sizes: sizes, presets: [] };
+      if (cmd === "book_design_set") { design = { ...design, page: args!.page as typeof design.page ?? sizes[1]! }; return design; }
+      if (cmd === "chapter_style_get") return { style: { glyph: null, new_page: false, caps_title: false, drop_cap: false, ornament_above: false, sink: "none" }, glyphs: [] };
+      return h.invoke(cmd, args);
+    } }));
+    try {
+      m.menuActions.openPdfPreview(); await settle(); await settle();
+      const proof = (): string => document.querySelector<HTMLSelectElement>("#proof-page-select")!.value;
+      expect(proof()).toBe("a");
+      m.menuActions.openBookDesign(); await settle();
+      const select = document.querySelector<HTMLSelectElement>("#design-page-select")!;
+      select.value = "b"; select.dispatchEvent(new Event("change")); await settle();
+      expect(proof()).toBe("b");
+      const map = (): boolean => document.querySelector('.appears-map-row[data-id="scene-0"]') !== null;
+      m.menuActions.openAppearancesMap(); await settle();
+      expect(map()).toBe(true);
+      await m.outline!.remove("scene-0"); await settle();
+      expect(map()).toBe(false);
+    } finally { m.destroy(); }
+  });
+
+  test.each([[2000, true], [null, false]] as const)("a passage opened from a panel is not left behind it (panel %s)", async (wide, closes) => {
+    const h = host(); const m = await mountProject(deps({ invoke: withKnowledge(h, () => [passage]) }));
+    try {
+      m.menuActions.openKnowledge(); await settle(); reportSide("inspector", wide);
+      openPassage(); await settle(); await settle();
+      expect(document.querySelector<HTMLElement>("#craft-panel")!.hidden).toBe(closes);
+    } finally { reportSide("inspector", null); m.destroy(); }
+  });
+
   test("leaving waits for book design changes still being saved", async () => {
     const h = host();
     let design = { font: "Crimson Text", page: { width_um: 1, height_um: 2, name: "a" }, glyph: "x",

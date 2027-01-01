@@ -205,7 +205,7 @@ export function createCraftPanel(deps: {
     reportsTab.setAttribute("aria-pressed", String(tab === "reports"));
   }
   const active = (ticket: number): boolean => !destroyed && !panel.hidden && ticket === lifecycle;
-  const error = (value: unknown): void => { status.textContent = t("craft.error", { error: String(value) }); deps.onNotice(status.textContent); };
+  const error = (value: unknown): void => { status.textContent = t("craft.error", { error: value instanceof Error ? value.message : String(value) }); deps.onNotice(status.textContent); };
   const currentError = (value: unknown, ticket: number): void => { if (active(ticket)) error(value); };
   async function mutateAndRefresh(cmd: string, args: Record<string, unknown>, invalidates = true): Promise<void> {
     const ticket = lifecycle;
@@ -223,6 +223,15 @@ export function createCraftPanel(deps: {
     if (!panel.hidden) await refresh();
   }
   function endpoint(value: string): Endpoint { const [kind, id] = value.split(":", 2); return { kind: kind ?? "", id: id ?? "" }; }
+  function paintLinkDetail(row: Element, link: Link): void {
+    row.querySelector(".craft-row-detail")?.remove();
+    const extra = [sourceLine(link.note, link.citation),
+      !link.source_available || !link.target_available ? t("craft.unavailable") : "",
+      link.anchor_stale ? t("craft.anchor-stale") : ""].filter((part) => part.trim() !== "").join(" ");
+    if (extra === "") return;
+    const line = doc.createElement("span"); line.className = "craft-row-detail"; line.textContent = extra;
+    row.insertBefore(line, row.firstElementChild);
+  }
   function renderKnowledge(): void {
     const query = search.value.toLocaleLowerCase();
     resourcesList.replaceChildren(); linksList.replaceChildren();
@@ -257,24 +266,20 @@ export function createCraftPanel(deps: {
       const row = doc.createElement("p");
       row.textContent = t(link.label.trim() === "" ? "craft.link-row.plain" : "craft.link-row", {
         source: from, target: to, label: link.label });
-      const extra = [sourceLine(link.note, link.citation),
-        !link.source_available || !link.target_available ? t("craft.unavailable") : "",
-        link.anchor_stale ? t("craft.anchor-stale") : ""].filter((part) => part.trim() !== "").join(" ");
-      if (extra !== "") {
-        const line = doc.createElement("span"); line.className = "craft-row-detail"; line.textContent = extra;
-        row.append(line);
-      }
+      row.dataset.linkId = String(link.id);
       if (link.anchor !== null) {
         const quote = doc.createElement("span"); quote.className = "craft-saved-quote";
         quote.textContent = link.anchor.quote;
         row.append(quote, button("craft.open-passage", () => {
           const ticket = lifecycle;
-          void deps.openPassage(link).then((opened) => {
+          // As it is now: an edit since this row was made leaves the quote behind.
+          void deps.openPassage(links.find((now) => now.id === link.id) ?? link).then((opened) => {
             if (active(ticket) && !opened) status.textContent = t("craft.anchor-stale");
           }).catch((reason) => currentError(reason, ticket));
         }));
       }
       row.append(button("craft.remove", () => { void mutateAndRefresh("knowledge_link_remove", { id: link.id }); }));
+      paintLinkDetail(row, link);
       linksList.append(row);
     }
     const previousSource = source.value;
@@ -581,6 +586,12 @@ export function createCraftPanel(deps: {
     sourceChanged(id) {
       if (links.some((link) => link.anchor?.item_id === id && !link.anchor_stale)) {
         links = links.map((link) => link.anchor?.item_id === id ? { ...link, anchor_stale: true } : link);
+        // Row by row: the form beside them may hold typing and the keyboard.
+        for (const link of links) {
+          if (link.anchor?.item_id !== id) continue;
+          const row = [...linksList.children].find((el) => el instanceof HTMLElement && el.dataset.linkId === String(link.id));
+          if (row !== undefined) paintLinkDetail(row, link);
+        }
         renderRelationships();
       }
       if (run.disabled || (report !== null && read.has(id))) {

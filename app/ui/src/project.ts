@@ -1615,6 +1615,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   });
   const bibleCreate = createBibleCreateControl(navEl, () => creationChooser.open(true), preset);
   let storyPanel: ReturnType<typeof createStoryPanel> | null = null;
+  let appearancesMap: AppearancesMap | null = null;
   /** What the Outline menu's one context item is currently OFFERING.
    *
    *  Held rather than re-derived when the item runs, so the action taken is the
@@ -1643,6 +1644,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         latestItems = items;
         craftPanel?.itemsChanged();
         storyPanel?.itemsChanged(items);
+        appearancesMap?.itemsChanged(items);
         previewRail?.sourceChanged();
         continuousChapter?.setItems(items);
         referenceRail?.setItems(liveItemsIn(items));
@@ -1807,6 +1809,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     const outlineOver = document.getElementById("outline-backdrop")?.hidden === false ? NAV_COLUMN_WIDTH : 0;
     const over = outlineOver + (referenceRail?.isOpen() === true ? REFERENCE_WIDTH : 0);
     return over > 0 && window.innerWidth - over < MIN_PROSE_PANE / 2;
+  }
+
+  /** In a window too narrow for both, a panel beside the text lies over it, and
+   *  a place opened from that panel would stay behind it. */
+  function uncoverText(): void {
+    if (sideCoversWorkspace()) yieldInspector();
   }
 
   /** Whether the open scene's text is what the writer is looking at. The editor
@@ -2768,6 +2776,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         }
       },
       reveal: (from, to) => {
+        uncoverText();
         const landed = editor.selectRange(from, to);
         // Focus follows the selection: a selection nobody can see the caret in
         // is a selection the next keystroke does not act on.
@@ -2978,7 +2987,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
     if (!stillLive(itemId)) return;
     navigator.revealAndSelectById?.(itemId);
-    void openDocument?.(itemId, { live: true, from }).catch((err: unknown) => {
+    void openDocument?.(itemId, { live: true, from }).then(() => {
+      if (session?.activeDocId() === itemId) uncoverText();
+    }).catch((err: unknown) => {
       raiseNotice(t("project.error.open-document", { error: String(err) }));
     });
   };
@@ -3367,6 +3378,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       previewDesign: async () => (await invoke("design_import_preview")) as DesignTransferPreview | null,
       applyDesign: async (token) => (await invoke("design_import_apply", { token })) as DesignTransferPreview,
       onApplied: () => previewRail?.designReplaced(),
+      onSaved: () => previewRail?.designChanged(),
       onDone: announce,
       onNotice: raiseNotice,
       onDismiss: () => editor.focus(),
@@ -3595,9 +3607,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     asked = where();
     const current = await savedRev() === rev;
     if (overtaken()) return true;
-    return current && !projectDestroyed && live() && session?.activeDocId() === id && flusher.saveState() === "saved"
-      && editor.textIn(place.from, place.to) === text
-      && editor.selectRange(place.from, place.to);
+    if (!current || projectDestroyed || !live() || session?.activeDocId() !== id || flusher.saveState() !== "saved"
+      || editor.textIn(place.from, place.to) !== text) return false;
+    uncoverText();
+    return editor.selectRange(place.from, place.to);
   }
 
   const craftEl = document.getElementById("craft-controls");
@@ -3650,7 +3663,6 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // there is nothing to invalidate on a move, a create, a delete, a restore or
   // an adoption.
   let appearancesPanel: AppearancesPanel | null = null;
-  let appearancesMap: AppearancesMap | null = null;
   const appearsEl = document.getElementById("appears-controls");
   const appearsMapEl = document.getElementById("appears-map-controls");
   if (appearsEl === null || appearsMapEl === null) {
@@ -3817,7 +3829,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
     reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false) ||
-      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || unsavedPanels().length > 0 ||
+      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || (previewRail?.saving() ?? false) || unsavedPanels().length > 0 ||
       unreadEdits.size > 0 || hasUnreadEdits(editor.commentsUnread()),
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
     refreshProgress: () => {
@@ -3835,6 +3847,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       setPanelsInert(true);
       try {
         if (designPanel?.saving()) await designPanel.settled();
+        if (previewRail?.saving()) await previewRail.settled();
         if (synopsisPanel?.saving()) await synopsisPanel.settled();
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(

@@ -64,6 +64,8 @@ export interface DesignPanelDeps {
   applyDesign(token: string): Promise<DesignTransferPreview>;
   /** An imported design landed: anything holding the old one must read again. */
   onApplied?(): void;
+  /** A change made here was saved. */
+  onSaved?(): void;
   onDone(message: string): void;
   onNotice(message: string): void;
   /** Where focus goes when the panel is dismissed with Escape. */
@@ -440,6 +442,14 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       const matching = view.page_sizes.find(
         (p) => p.width_um === design.page.width_um && p.height_um === design.page.height_um,
       );
+      pageSelect.querySelector('option[value=""]')?.remove();
+      if (matching === undefined) {
+        const custom = document.createElement("option");
+        custom.value = "";
+        custom.disabled = true;
+        custom.textContent = pageReadout(design.page);
+        pageSelect.prepend(custom);
+      }
       pageSelect.value = matching?.name ?? "";
     }
     pageReadoutLine.textContent = pageReadout(design.page);
@@ -486,6 +496,7 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
     if (next === null) return;
     try {
       current = await deps.write(next);
+      if (!destroyed) deps.onSaved?.();
       if (destroyed || mine !== generation) return;
       paint();
     } catch (error: unknown) {
@@ -658,16 +669,6 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
           answer.fonts.map((font) => ({ value: font, label: font })),
         );
         pageSelect.replaceChildren();
-        const matching = answer.page_sizes.some(
-          (p) => p.width_um === answer.design.page.width_um && p.height_um === answer.design.page.height_um,
-        );
-        if (!matching) {
-          const custom = document.createElement("option");
-          custom.value = "";
-        custom.disabled = true;
-          custom.textContent = pageReadout(answer.design.page);
-          pageSelect.append(custom);
-        }
         for (const size of answer.page_sizes) {
           const option = document.createElement("option");
           option.value = size.name;

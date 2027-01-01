@@ -2,6 +2,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { describe, expect, test } from "bun:test";
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 import { createCraftPanel } from "../src/craft-panel";
+import { t } from "../src/i18n";
 import type { ProjectItem } from "../src/store/source";
 
 const scene: ProjectItem = { id: "s1", parent_id: null, type: "scene", title: "Scene", position: "a", rev: 1, state: null, depth: 0 };
@@ -434,4 +435,33 @@ test("link choices that share a title say which one they are", async () => {
     expect(select.value).toBe("item:s1");
     expect(container.querySelector("#craft-knowledge")!.textContent).toContain("Scene 1 (in Return)");
   } finally { panel.destroy(); container.remove(); }
+});
+
+test("a Knowledge row says its passage changed without disturbing the form beside it", async () => {
+  const link = { id: "l1", source: { kind: "item", id: scene.id }, target: { kind: "cast", id: "c1" }, source_caption: scene.title,
+    target_caption: "Sam", source_available: true, target_available: true, label: "knows", note: "a note", citation: "",
+    anchor: { item_id: scene.id, quote: "before", doc_rev: 1, from: 1, to: 2 }, anchor_stale: false };
+  const r = reports({ invoke: (cmd) => cmd === "knowledge_links" ? [link, { ...link, id: "l2", anchor: { ...link.anchor, item_id: "other" } }] : undefined });
+  try {
+    await r.panel.open("knowledge");
+    const rows = (): boolean[] => [...r.container.querySelectorAll("#craft-links > p")].map((row) => row.textContent!.includes("passage changed"));
+    expect(rows()).toEqual([false, false]);
+    const field = [...r.container.querySelectorAll<HTMLInputElement>("#craft-knowledge input")].find((input) => input.type === "text" || input.type === "")!;
+    field.value = "half typed"; field.focus();
+    r.panel.sourceChanged(scene.id);
+    expect(rows()).toEqual([true, false]);
+    expect([...r.container.querySelectorAll("#craft-links .craft-row-detail")].map((line) => line.textContent!.includes("a note"))).toEqual([true, true]);
+    expect([document.activeElement === field, field.value]).toEqual([true, "half typed"]);
+  } finally { r.end(); }
+});
+
+test("a report limit out of range is refused in the catalog's words", async () => {
+  const r = reports();
+  try {
+    await r.panel.open("reports");
+    const limit = r.container.querySelector<HTMLInputElement>('#craft-reports input[type="number"]')!; limit.value = "9999";
+    r.press(t("craft.run")); await waitFor(() => r.status().includes("200"));
+    expect(r.status()).toContain(t("craft.limit.range", { name: t("craft.limit.documents"), max: "200" }));
+    expect(r.status()).not.toContain("Error:");
+  } finally { r.end(); }
 });

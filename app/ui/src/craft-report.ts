@@ -2,7 +2,7 @@ import { spelled } from "./cast-marks";
 import { csvText } from "./csv-text";
 import { readableBody, schema } from "./editor";
 import { foldForFind, wholeCharacters } from "./find-locate";
-import { messages, t } from "./i18n";
+import { formatNumber, messages, t } from "./i18n";
 
 export const REPORT_VERSION = 1;
 export const MAX_REPORT_DOCUMENTS = 200;
@@ -131,7 +131,7 @@ interface Token {
 const TOKEN = /[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}]|[\x27’-](?=[\p{L}\p{N}]))*/gu;
 
 function boundedInteger(value: number, max: number, name: string): number {
-  if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${name} must be between 1 and ${max}`);
+  if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(t("craft.limit.range", { name, max: formatNumber(max) }));
   return value;
 }
 

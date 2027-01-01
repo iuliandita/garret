@@ -158,6 +158,12 @@ export interface PreviewRail {
   /** The book's design changed somewhere else. A control here writes every
    *  chapter setting it holds, so the old ones must not stay. */
   designReplaced(): void;
+  /** The page setup or the font changed somewhere else: the proof's own controls
+   *  are read again, and the pages wait for a refresh like any other change. */
+  designChanged(): void;
+  /** A setting made here is being written, also after the rail was closed. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -1006,6 +1012,8 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
       // the recorded `renderImports([])` defect.
       destroyEpubWindow();
       pages.replaceChildren();
+      saySummary([]);
+      relayout();
       deps.onNotice(t("preview.error.load", { error: messageOf(error) }));
     }
   }
@@ -1215,6 +1223,17 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
       style = null;
       updateStyleControls();
       void settings(showing, ++lifecycle);
+    },
+    designChanged(): void {
+      if (destroyed || rail.hidden) return;
+      stale = true;
+      if (saveIdle && autoOn) armIdle();
+      if (showing === "pdf") void pageSetup?.show();
+    },
+    saving: () => styleWrite !== null || pageSetup?.saving() === true,
+    async settled(): Promise<void> {
+      await styleWrite;
+      await pageSetup?.settled();
     },
     isOpen(): boolean {
       return !rail.hidden;

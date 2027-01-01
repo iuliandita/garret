@@ -6,7 +6,7 @@
 // gate would notice.
 import { createNavigatorHints } from "../navigator-hints";
 import { isCompositionKey } from "../composition-key";
-import { t } from "../i18n";
+import { plural, t } from "../i18n";
 import { DEFAULT_SIDEBAR_WORD_COUNTS, type SidebarWordCounts } from "../sidebar-word-counts";
 import { formatCount } from "../outline-counts";
 import {
@@ -406,6 +406,8 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
    *  over, which is after the first flush ack - so a manuscript opens with
    *  titles and gains its figures a moment later rather than waiting on them. */
   let counts: ReadonlyMap<string, number> = new Map();
+  const wordsDescribed = (id: string): string =>
+    plural("nav.words.described", counts.get(id) ?? 0, { count: formatCount(counts.get(id)) });
   let sidebarWordCounts = opts.sidebarWordCounts ?? DEFAULT_SIDEBAR_WORD_COUNTS;
   let synopses: ReadonlySet<string> = new Set();
   let appearances: ReadonlySet<string> = new Set();
@@ -566,7 +568,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     if (index === active) {
       const words = document.getElementById(WORD_DESCRIPTION_ID);
       if (words !== null) words.textContent = showCount
-        ? t("nav.words.described", { count: formatCount(counts.get(row.id)) }) : "";
+        ? wordsDescribed(row.id) : "";
       if (showCount) described.push(WORD_DESCRIPTION_ID);
     }
     if (described.length > 0) el.setAttribute("aria-describedby", described.join(" "));
@@ -603,7 +605,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       [parts.synopsis, hasSynopsis ? t("nav.synopsis.described") : ""],
       [parts.appearances, hasAppearances ? t("nav.appearances.described") : ""],
       [parts.state, isRevisionState(row.state) ? t("nav.state.described", { state: STATE_LABELS[row.state] }) : ""],
-      [parts.count, showCount ? t("nav.words.described", { count: parts.count.textContent }) : ""],
+      [parts.count, showCount ? wordsDescribed(row.id) : ""],
     ] as const;
     for (const [part, description] of descriptions) {
       if (description) part.dataset.navHint = description;
