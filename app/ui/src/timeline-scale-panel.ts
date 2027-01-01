@@ -329,7 +329,7 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
     [...(panel.querySelectorAll(selector)[index]?.querySelectorAll<HTMLInputElement>("input") ?? [])];
   const focusAfterRemoval = (selector: string, index: number): void => {
     // The next row's Remove, or the Add button once there is none.
-    const buttons = panel.querySelectorAll<HTMLButtonElement>(`${selector} button`);
+    const buttons = panel.querySelector(selector)!.querySelectorAll("button");
     buttons[Math.min(index, buttons.length - 1)]?.focus();
   };
 
