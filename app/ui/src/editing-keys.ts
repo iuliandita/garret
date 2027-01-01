@@ -21,6 +21,8 @@ const OTHER = {
 } as const;
 
 /** `prosemirror-keymap` decides with the same test. */
-export function editingKeys(action: keyof typeof MAC, platform: string = navigator.platform): string {
-  return t((/Mac|iP(hone|[oa]d)/.test(platform) ? MAC : OTHER)[action]);
+export const onMac = (platform: string = navigator.platform): boolean => /Mac|iP(hone|[oa]d)/.test(platform);
+
+export function editingKeys(action: keyof typeof MAC, platform?: string): string {
+  return t((onMac(platform) ? MAC : OTHER)[action]);
 }

@@ -14,7 +14,8 @@ import { createBibleCreateControl } from "./bible-create-control";
 import { bibleParentFor } from "./bible-rows";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
-import { sideCoversWorkspace } from "./side-layout";
+import { onMac } from "./editing-keys";
+import { MIN_PROSE_PANE, sideCoversWorkspace } from "./side-layout";
 import { createBanner, type Tone } from "./banner";
 import { HostCommandError } from "./command-error";
 import { refusedDocumentId } from "./document-format";
@@ -133,6 +134,9 @@ import {
   type RecoveryIndicator,
   type RecoveryReport,
 } from "./recovery-indicator";
+
+/** Below this the 380px reference leaves less than half a readable pane. */
+const REFERENCE_COVERS = 380 + MIN_PROSE_PANE / 2;
 
 /** Restated in app/ui/style.css as the row's `line-height`, in
  *  nav-row-type.test.ts, and in switch-cli.ts and outline-cli.ts, which press at
@@ -1778,7 +1782,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  would change text nobody can see. */
   function proseShown(): boolean {
     if (timelineMount !== null) return false;
-    const covered = sideCoversWorkspace();
+    // A reference lies over the page in a narrow window and can hide all of it.
+    const covered = sideCoversWorkspace() || (referenceRail?.isOpen() === true && window.innerWidth < REFERENCE_COVERS);
     if (!covered && (outlineView?.mode() ?? "manuscript") === "manuscript") return true;
     raiseNotice(t(covered ? "side-layout.text-command" : "outline-view.text-command"));
     return false;
@@ -2772,7 +2777,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       const copy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c";
       // Option+D deletes forward on macOS, where the key itself reads as another
       // letter.
-      const deletes = ["Backspace", "Delete", "Enter"].includes(event.key) || event.key.toLowerCase() === "d" || event.keyCode === 68;
+      const deletes = ["Backspace", "Delete", "Enter"].includes(event.key) || (onMac() && (event.key.toLowerCase() === "d" || event.keyCode === 68));
       const navigation = event.key === "Tab" || (event.altKey && !deletes) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
       if (copy || navigation) return;
     }
@@ -3480,6 +3485,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // the newer wish. Giving way to it is no failure, so there is nothing to
     // report.
     const pick = ++savedPicks;
+    // And this is newer than a scene still on its way from an earlier pick.
+    openRequest += 1;
+    jumps += 1;
     const caret = (): string => {
       const { from, to } = editor.selection();
       return [session?.activeDocId(), from, to].join(" ");

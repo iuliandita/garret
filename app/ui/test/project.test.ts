@@ -1193,14 +1193,37 @@ describe("captured review integration", () => {
   }
 
   test("the menu leaves a manuscript alone that a panel covers", async () => {
-    shell(); const h = host(); const mounted = await mountProject(deps({ invoke: h.invoke }));
+    const width = window.innerWidth; shell(); const h = host(); const mounted = await mountProject(deps({ invoke: h.invoke }));
     try {
       await settle(); typeAt(mounted, 1, "more "); const text = JSON.stringify(mounted.editor.serialize());
       reportSide("inspector", 2000); mounted.menuActions.undo();
       expect(JSON.stringify(mounted.editor.serialize())).toBe(text); expect(notice()).toContain("panel covers");
-      reportSide("inspector", null); mounted.menuActions.undo();
+      reportSide("inspector", null);
+      Object.assign(window, { innerWidth: 360 }); mounted.navigator.selectById("scene-1"); mounted.menuActions.openReference(); await settle();
+      mounted.menuActions.undo(); expect(JSON.stringify(mounted.editor.serialize())).toBe(text);
+      Object.assign(window, { innerWidth: 900 }); mounted.menuActions.undo();
       expect(JSON.stringify(mounted.editor.serialize())).not.toBe(text);
-    } finally { reportSide("inspector", null); mounted.destroy(); clearBanners(); }
+    } finally { Object.assign(window, { innerWidth: width }); reportSide("inspector", null); mounted.destroy(); clearBanners(); }
+  });
+
+  test("a finding pressed while another scene loads wins over that scene", async () => {
+    shell(); const h = host({ bodies: { "scene-0": body("one one last last") } });
+    const scene = gate(); const check = gate(); let wait = false;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "craft_watchlist_get" || cmd === "research_list" || cmd === "knowledge_links") return [];
+      const answer = await h.invoke(cmd, args);
+      if (cmd === "doc_load" && wait) await (args!.itemId === "scene-1" ? scene : check).wait;
+      return answer;
+    } }));
+    try {
+      mounted.menuActions.openCraftReports(); await settle(); await settle();
+      pressIn("#craft-reports", "Run on saved text"); await new Promise((done) => setTimeout(done, 30)); await settle();
+      wait = true; await quickOpen(mounted, "Departure"); await settle();
+      document.querySelector<HTMLElement>(".craft-finding")!.click(); await settle();
+      scene.open(); await settle(); await settle(); check.open(); await settle(); await settle(); await settle();
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      const { from, to } = mounted.editor.selection(); expect(mounted.editor.textIn(from, to)).toContain("one");
+    } finally { mounted.destroy(); clearBanners(); }
   });
 
   test("the chrome does not fade under an outline lying over the page", async () => {
@@ -1893,9 +1916,19 @@ describe("mountProject store path", () => {
       const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
       editor.dispatchEvent(tab);
       expect(tab.defaultPrevented).toBe(false);
-      for (const [key, held] of [["Backspace", true], ["Delete", true], ["d", true], ["f", false], ["Alt", false]] as const) {
+      for (const [key, held] of [["Backspace", true], ["Delete", true], ["d", false], ["f", false], ["Alt", false]] as const) {
         const alt = new KeyboardEvent("keydown", { key, altKey: true, bubbles: true, cancelable: true });
         editor.dispatchEvent(alt); expect([key, alt.defaultPrevented]).toEqual([key, held]);
+      }
+      const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+      Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+      try {
+        // Option+D deletes there, and types another letter.
+        const option = new KeyboardEvent("keydown", { key: "\u2202", keyCode: 68, altKey: true, bubbles: true, cancelable: true } as KeyboardEventInit);
+        editor.dispatchEvent(option); expect(option.defaultPrevented).toBe(true);
+      } finally {
+        if (platform === undefined) Reflect.deleteProperty(navigator, "platform");
+        else Object.defineProperty(navigator, "platform", platform);
       }
       const input = document.createElement("input");
       document.body.append(input);

@@ -183,6 +183,8 @@ export function createCraftPanel(deps: {
   let watchlist: WatchTerm[] = [];
   let report: CraftReport | null = null;
   const changed = new Set<string>();
+  /** Every scene a report has read, also the one that no longer fitted. */
+  const read = new Set<string>();
   /** Something a report was made from changed, which need not be a text. */
   let outdated = false;
   // The fields keep their text after an add, for the next one like it. Only
@@ -209,10 +211,16 @@ export function createCraftPanel(deps: {
     const ticket = lifecycle;
     try {
       await deps.invoke(cmd, { ...args, generation: deps.generation });
-      if (!active(ticket)) return;
-      if (invalidates) api.invalidateAll();
-      await refresh();
+      if (invalidates) await changedInBook();
+      else if (active(ticket)) await refresh();
     } catch (reason) { currentError(reason, ticket); }
+  }
+  /** What a report and the lists are made from changed. Also while the panel is
+   *  closed, or was opened again before the change was through. */
+  async function changedInBook(): Promise<void> {
+    if (destroyed) return;
+    api.invalidateAll();
+    if (!panel.hidden) await refresh();
   }
   function endpoint(value: string): Endpoint { const [kind, id] = value.split(":", 2); return { kind: kind ?? "", id: id ?? "" }; }
   function renderKnowledge(): void {
@@ -311,7 +319,9 @@ export function createCraftPanel(deps: {
     try {
       const result = await deps.invoke("research_import_pick", args);
       if (result !== null) addedResource = sent;
-      if (active(ticket) && result !== null) { status.textContent = t("craft.imported"); api.invalidateAll(); await refresh(); }
+      if (result === null) return;
+      if (active(ticket)) status.textContent = t("craft.imported");
+      await changedInBook();
     } catch (reason) { currentError(reason, ticket); } finally { importFile.disabled = false; }
   }
   async function createLink(): Promise<void> {
@@ -335,7 +345,8 @@ export function createCraftPanel(deps: {
       if (!active(ticket)) return;
       await deps.invoke("knowledge_link_create", { generation: deps.generation, draft: { ...draft, anchor: passage } });
       addedLink = sent;
-      if (active(ticket)) { status.textContent = t("craft.linked"); api.invalidateAll(); await refresh(); }
+      if (active(ticket)) status.textContent = t("craft.linked");
+      await changedInBook();
     } catch (reason) { currentError(reason, ticket); } finally { selected?.release(); addLink.disabled = false; }
   }
   function renderWatch(): void {
@@ -468,7 +479,7 @@ export function createCraftPanel(deps: {
     const scopeValue = scope.value as ReportOptions["scope"];
     const openItemId = deps.openItemId();
     run.disabled = true;
-    report = null; changed.clear(); outdated = false; renderReport();
+    report = null; changed.clear(); read.clear(); outdated = false; renderReport();
     try {
       await Promise.all([deps.drain(), watchReading]);
       if (deps.failed()) throw new Error(t("craft.unsaved"));
@@ -484,7 +495,7 @@ export function createCraftPanel(deps: {
       if (sources.length === 0) throw new Error(t("craft.no-sources"));
       for (const item of sources) {
         if (ticket !== runGeneration || destroyed) return;
-        status.textContent = t("craft.reading", { title: item.title });
+        status.textContent = t("craft.reading", { title: item.title }); read.add(item.id);
         const saved = await deps.invoke("doc_load", { itemId: item.id }) as { body: string; rev: number };
         if (ticket !== runGeneration || destroyed) return;
         if (!analyzer.add({ item_id: item.id, title: item.title, rev: saved.rev, body: saved.body })) break;
@@ -534,7 +545,7 @@ export function createCraftPanel(deps: {
         links = links.map((link) => link.anchor?.item_id === id ? { ...link, anchor_stale: true } : link);
         renderRelationships();
       }
-      if (run.disabled || report?.sources.some((source) => source.item_id === id)) {
+      if (run.disabled || (report !== null && read.has(id))) {
         changed.add(id); outdated = true;
         if (report !== null) status.textContent = t("craft.outdated");
         renderReport();

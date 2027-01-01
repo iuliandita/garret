@@ -2021,10 +2021,10 @@ impl WritingLog {
         if minutes == 0 || (same_day && minutes == self.minutes && last == Some(self.last)) {
             return false;
         }
-        // It starts again at zero after showing another date, and then a
-        // smaller number is all new.
+        // It starts again at zero after showing another date. A number that did
+        // not grow while the last minute changed is such a fresh count.
         let gained = match minutes.checked_sub(self.minutes) {
-            Some(more) if same_day => more,
+            Some(more) if same_day && more > 0 => more,
             _ => minutes,
         };
         let mut counted = self.take(day);
@@ -2135,7 +2135,9 @@ fn counted_writing_time(
     let mut current = log.take(today);
     let added = note && current.add(minute);
     let minutes = current.minutes();
-    if added || (note && adopted) {
+    // The last minute is kept true also when it counted before: an older version
+    // refuses only that one.
+    if added || (note && (adopted || log.day != today || log.last != minute)) {
         log.days.push(current);
         log.days.drain(..log.days.len().saturating_sub(WRITING_DAYS_KEPT));
         (log.day, log.minutes, log.last) = (today.to_string(), minutes, minute);
@@ -9913,7 +9915,7 @@ mod tests {
         const B: &str = "2026-09-03";
         // (older version, day, minute, note), then what day A must read.
         type Step = (bool, &'static str, u64, bool);
-        let cases: [(&str, &[Step], u64); 5] = [
+        let cases: [(&str, &[Step], u64); 7] = [
             ("its minute outlives a day written after it",
              &[(false, A, 1000, true), (false, A, 1001, true), (true, A, 1002, true), (false, B, 2500, true)], 3),
             ("a minute it counted again is one minute",
@@ -9922,6 +9924,10 @@ mod tests {
              &[(false, A, 1000, true), (false, A, 1001, true), (true, B, 0, false), (true, A, 1002, true)], 3),
             ("and can reach the number it had before",
              &[(false, A, 1000, true), (true, B, 0, false), (true, A, 1002, true)], 2),
+            ("or reach it with a minute nobody named",
+             &[(false, A, 1000, true), (false, A, 1001, true), (true, B, 0, false), (true, A, 1002, true), (true, A, 1003, true)], 4),
+            ("a minute counted again before it is still one",
+             &[(false, A, 1000, true), (false, A, 1002, true), (false, A, 1000, true), (true, A, 1000, true), (true, A, 1001, true)], 3),
             ("its minutes are taken over once",
              &[(true, A, 1000, true), (true, A, 1001, true), (false, A, 1001, true), (false, A, 1002, true)], 3),
         ];
