@@ -24,11 +24,13 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "internal speedups for large books, nothing a writer does differently",
-      "note": "internal speedups for large books, nothing a writer does differently",
-      "source_sha256": "1d3b203af5fa4eea3ddd959a16642711dc18a8db649601b1378558e4c72cca78"
+      "docs": {
+        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
+      "source_sha256": "37c1f8f90e34ba1c917d4ab581cd412109c0f894961e178d908cceeac9f0f786"
     },
     "encryption": {
       "breaking": "none",
@@ -42,11 +44,13 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "internal speedups for large books, nothing a writer does differently",
-      "note": "internal speedups for large books, nothing a writer does differently",
-      "source_sha256": "b859682c6891d52375a425837e86ebe82a7a7f3d7998c884cf1c400d8731c282"
+      "docs": {
+        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
+      "source_sha256": "9f59549a005c908414037721d644f1644ad04ea15fdcb0ccdebf1c1578b34634"
     },
     "native-packaging": {
       "breaking": "none",
@@ -58,19 +62,23 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "internal speedups for large books, nothing a writer does differently",
-      "note": "internal speedups for large books, nothing a writer does differently",
-      "source_sha256": "3e501eb93189f0e6bb68f14aacdf818a776c7015069d3c0e1153f4c819c033bf"
+      "docs": {
+        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
+      "source_sha256": "ca1f77670432d0d06f0df7b617678f019b978e08422aeb67d34871e346fde027"
     },
     "schema": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "internal speedups for large books, nothing a writer does differently",
-      "note": "internal speedups for large books, nothing a writer does differently",
-      "source_sha256": "aed8820cef9139a6052133b19f6bd2584febb27403c600ec48aa67dddca14cfc"
+      "docs": {
+        "docs/COMPATIBILITY.md": "3d04f0ebe6045ebe62075db3d3c7f483c2859051ddf9a6877976adf022182565"
+      },
+      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "no_impact": "",
+      "note": "interrupted recovery points are listed again; replaced scene text is kept in history",
+      "source_sha256": "ca614b4eccb6902cc379bd124323e6711556876837d0d05b2adbe5f3fd73876f"
     }
   },
   "version": 1
