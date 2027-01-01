@@ -1983,7 +1983,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           raiseNotice(t("project.error.open-document", { error: String(err) }));
         });
       },
-      selectItem: showInOutline,
+      // The panel took the focus with it. The chosen row is where keys go next,
+      // unless the outline is out of sight.
+      selectItem: (id) => {
+        showInOutline(id);
+        navEl.focus();
+        if (document.activeElement !== navEl) editor.focus();
+      },
       onDismiss: () => editor.focus(),
     });
   }

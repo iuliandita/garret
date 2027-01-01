@@ -1061,15 +1061,31 @@ pub fn record_move_checked(
         if follow_last {
             s.last_project = Some(to_s.clone());
         }
+        let mut left = vec![from_s.clone()];
         for location in &mut s.book_locations {
             if location.book_id == book_id && (follow_last || location.path == from_s) {
                 let old = std::mem::replace(&mut location.path, to_s.clone());
                 if old != to_s && !occupied(Path::new(&old)) {
                     s.books.retain(|b| b != &old);
+                    left.push(old);
                 }
             }
         }
+        for old in &left {
+            move_recent(s, old, &to_s);
+        }
     })
+}
+
+/// A moved book keeps its place among the recent ones.
+pub fn move_recent(settings: &mut Settings, from: &str, to: &str) {
+    for entry in &mut settings.recent {
+        if entry.path == from {
+            entry.path = to.to_owned();
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    settings.recent.retain(|entry| seen.insert(entry.path.clone()));
 }
 
 /// Compatibility wrapper for callers that cannot report a settings failure.
@@ -1984,6 +2000,10 @@ fn default_library_summary() -> bool {
     true
 }
 
+fn lenient_mark_cast_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or_else(default_mark_cast_names))
+}
+
 fn lenient_library_summary<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
@@ -2145,6 +2165,7 @@ fn lenient_sidebar_word_counts<'de, D: serde::Deserializer<'de>>(d: D) -> Result
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default, deserialize_with = "lenient_text")]
     pub last_project: Option<String>,
     /// LENIENT on purpose - see `lenient_theme`.
     #[serde(default, deserialize_with = "lenient_theme")]
@@ -2237,17 +2258,17 @@ pub struct Settings {
     /// and never a destination: the resolved folder is shown before the writer
     /// commits, which is a deliberate enable act, and for its reason -- the destination
     /// is the thing being consented to.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub new_book_dir: Option<String>,
     /// Native-picker preference for encrypted archives only.
-    #[serde(default, deserialize_with = "lenient_encrypted_backup_dir")]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub encrypted_backup_dir: Option<String>,
     /// Whether a cast member's name is marked, quietly, where it appears in the
     /// open scene's prose (the world design's W5). DEFAULT ON: the sample
     /// project ships with it visible, and a writer who has never touched
     /// Preferences should see the feature the design describes rather than a
     /// silent absence they have to discover a toggle to fix.
-    #[serde(default = "default_mark_cast_names")]
+    #[serde(default = "default_mark_cast_names", deserialize_with = "lenient_mark_cast_names")]
     pub mark_cast_names: bool,
     /// Whether the library screen shows its saved-words summary. Default on.
     #[serde(default = "default_library_summary", deserialize_with = "lenient_library_summary")]
@@ -2264,14 +2285,13 @@ pub struct Settings {
     /// vault no longer holds reads as All -- `commands::library` is what
     /// applies that filter, not this file, so a renamed or removed identity
     /// costs the writer one click rather than a dangling reference anywhere
-    /// here. `new_book_dir`'s own shape: absent is None, and a value of the
-    /// wrong JSON type costs this field alone under `read_settings`'s
-    /// whole-file fallback, same as every other bare `Option<String>` here.
-    #[serde(default)]
+    /// here.
+    #[serde(default, deserialize_with = "lenient_text")]
     pub home_identity: Option<String>,
 }
 
-fn lenient_encrypted_backup_dir<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+/// A value of the wrong type, or a blank one, costs its own field and no other.
+fn lenient_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(value.as_str().filter(|value| !value.trim().is_empty()).map(str::to_owned))
 }
@@ -2893,9 +2913,9 @@ fn read_settings_checked_with(data_home: &Path, home: Option<&Path>) -> Result<S
 /// the same instant as a theme click reads the file before the click landed and
 /// writes it back after, silently undoing a preference the writer just set.
 ///
-/// A process-wide lock rather than a file lock: this application is the only
-/// writer of its own data directory, and two copies running against one home is
-/// not a case anything else here supports either.
+/// Two locks: the mutex for this process, and a lock file for the others. An
+/// import from the command line registers a book in the same file, beside the
+/// window or another import.
 pub fn update_settings(data_home: &Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
     update_settings_checked(data_home, |settings| {
         change(settings);
@@ -2914,9 +2934,32 @@ pub fn update_settings_checked(
     // file is written atomically, so what is on disk is still whole, and
     // refusing every later preference change over it would be worse.
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _across_processes = lock_settings_file(data_home)?;
     let mut settings = read_settings_checked(data_home)?;
     change(&mut settings)?;
     write_settings(data_home, &settings)
+}
+
+/// Held until the returned file is dropped. `None` where the platform has no
+/// file locks; only the application itself writes its settings there.
+fn lock_settings_file(data_home: &Path) -> Result<Option<fs::File>, String> {
+    let path = settings_path(data_home).with_extension("json.lock");
+    let failed = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        crate::private_fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let file = crate::private_fs::file_options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(failed)?;
+    match file.lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(None),
+        Err(e) => Err(failed(e)),
+    }
 }
 
 /// write-temp + fsync + rename, the same discipline the store uses. A
@@ -4039,6 +4082,55 @@ mod tests {
         assert_eq!(canonical_book_path(&s, "book-2"), Some(Path::new("/other.db")));
         assert_eq!(s.books, ["/allowed.db"]);
         assert_eq!(s.book_locations.len(), 2);
+    }
+
+    #[test]
+    fn a_badly_typed_preference_costs_only_itself() {
+        for key in ["last_project", "new_book_dir", "encrypted_backup_dir", "home_identity", "mark_cast_names"] {
+            let dir = tempdir().unwrap();
+            let path = settings_path(dir.path());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut file = serde_json::json!({ "books": ["/elsewhere/harbour.db"] });
+            file[key] = serde_json::json!(["false"]);
+            fs::write(&path, file.to_string()).unwrap();
+            let settings = read_settings_checked(dir.path()).expect(key);
+            assert_eq!(settings.books, ["/elsewhere/harbour.db"], "{key}");
+            assert!(settings.mark_cast_names, "{key}");
+            assert!(settings.last_project.is_none() && settings.new_book_dir.is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_update_waits_for_another_process_writing_the_settings() {
+        let dir = tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        // The lock belongs to the open file, so another handle is another process.
+        let held = lock_settings_file(&home).unwrap();
+        let mut other = read_settings_checked(&home).unwrap();
+        let ours = std::thread::spawn(move || update_settings(&home, |s| s.books.push("/ours.db".into())));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        other.books.push("/theirs.db".into());
+        write_settings(dir.path(), &other).unwrap();
+        drop(held);
+        ours.join().unwrap().unwrap();
+        assert_eq!(read_settings(dir.path()).books, ["/theirs.db", "/ours.db"]);
+    }
+
+    #[test]
+    fn a_moved_book_keeps_its_place_among_the_recent_ones() {
+        let home = tempdir().unwrap();
+        let away = tempdir().unwrap();
+        let [from, to, other] = ["a.db", "b.db", "c.db"].map(|name| away.path().join(name));
+        update_settings(home.path(), |s| {
+            for (path, at) in [(&to, 1), (&other, 2), (&from, 3)] {
+                record_recent(s, path, at);
+            }
+        })
+        .unwrap();
+        record_move(home.path(), &from, &to, "book-1", true);
+        let recent = read_settings(home.path()).recent;
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        assert_eq!(recent.iter().map(|r| (r.path.clone(), r.opened_at)).collect::<Vec<_>>(), [(text(&to), 3), (text(&other), 2)]);
     }
 
     #[test]

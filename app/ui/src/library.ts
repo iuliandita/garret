@@ -94,6 +94,8 @@ export interface LibraryOverview {
  *  read-only open plus scan took. */
 export interface LibraryWordsAnswer {
   words: number;
+  /** Documents that could not be read and are missing from `words`. */
+  unreadable_documents: number;
   took_ms: number;
 }
 
@@ -560,6 +562,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     root.addEventListener("keydown", onKeydown);
     root.tabIndex = -1;
     root.focus();
+    resetNewBook();
     void refresh();
   }
 
@@ -1137,6 +1140,11 @@ export function createLibrary(deps: LibraryDeps): Library {
       shelf.append(tile);
     });
 
+    // A name being typed outlasts every repaint around it.
+    if (newBookArea.querySelector("#library-new-book-name") === null) resetNewBook();
+  }
+
+  function resetNewBook(): void {
     const newBookTile = document.createElement("button");
     newBookTile.type = "button";
     newBookTile.id = "library-new-book-tile";
@@ -1274,7 +1282,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       try {
         const answer = await deps.bookWords(book.path);
         if (myGeneration !== generation) return;
-        paintWords(book.path, answer.words);
+        paintWords(book.path, answer);
         slowestWordsMs = slowestWordsMs === null ? answer.took_ms : Math.max(slowestWordsMs, answer.took_ms);
         paintTiming();
       } catch {
@@ -1284,8 +1292,10 @@ export function createLibrary(deps: LibraryDeps): Library {
     if (failed && myGeneration === generation) deps.onNotice(t("library.error.words"));
   }
 
-  function paintWords(path: string, words: number): void {
-    const text = plural("library.words", words, { count: formatNumber(words) });
+  function paintWords(path: string, { words, unreadable_documents: unreadable }: LibraryWordsAnswer): void {
+    const counted = plural("library.words", words, { count: formatNumber(words) });
+    const text = unreadable === 0 ? counted
+      : plural("library.words.incomplete", unreadable, { words: counted, count: formatNumber(unreadable) });
     for (const el of root.querySelectorAll<HTMLElement>("[data-path]")) {
       if (el.dataset.path !== path) continue;
       if (el.classList.contains("desk-meta") || el.classList.contains("shelf-meta")) {
@@ -1364,8 +1374,6 @@ export function createLibrary(deps: LibraryDeps): Library {
     creatingBook = true;
     paintBusy();
     const operationGeneration = generation;
-    const draft = root.querySelector<HTMLInputElement>("#library-new-book-name");
-    const draftName = draft?.value ?? name;
     const restoreFocus = pendingFocus();
     let failed = false;
     let result: LibraryCreateResult = "unopened";
@@ -1384,15 +1392,10 @@ export function createLibrary(deps: LibraryDeps): Library {
       restoreFocus(operationGeneration, () => null);
     } else {
       const canRefreshFocus = generation === operationGeneration;
+      if (!failed) resetNewBook();
       await refresh();
-      restoreFocus(canRefreshFocus ? operationGeneration + 1 : operationGeneration, () => {
-        const tile = root.querySelector<HTMLElement>("#library-new-book-tile");
-        if (!failed || tile === null) return tile;
-        if (!draft?.isConnected) paintNewBookTile(tile, true);
-        const input = root.querySelector<HTMLInputElement>("#library-new-book-name");
-        if (input) input.value = draftName;
-        return input;
-      });
+      restoreFocus(canRefreshFocus ? operationGeneration + 1 : operationGeneration, () =>
+        root.querySelector<HTMLElement>(failed ? "#library-new-book-name" : "#library-new-book-tile"));
     }
   }
 

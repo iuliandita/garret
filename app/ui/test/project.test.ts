@@ -5597,6 +5597,21 @@ describe("a slow scene, and what the writer does meanwhile", () => {
     } finally { release(); mounted.destroy(); }
   });
 
+  test("a chapter chosen in Go to takes the keyboard to its row", async () => {
+    const { mounted, release } = await slow();
+    try {
+      const chapter = mounted.navigator.rows().find((row) => row.type !== "scene" && row.type !== "trash")!;
+      mounted.menuActions.openQuickOpen();
+      const field = one<HTMLInputElement>("#quick-open-query");
+      field.value = chapter.title;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await settle();
+      expect(chosen(mounted)).toBe(chapter.id);
+      expect(document.activeElement?.id).toBe("nav");
+    } finally { release(); mounted.destroy(); }
+  });
+
   test("a result in the open scene is shown at once, not when the slow one answers", async () => {
     const { mounted, release, pick } = await slow();
     try {

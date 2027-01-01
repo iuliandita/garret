@@ -2744,6 +2744,8 @@ export const EN = {
   "library.never-opened": "never opened",
   "library.words.one": "{count} word",
   "library.words.other": "{count} words",
+  "library.words.incomplete.one": "{words} without {count} unreadable document",
+  "library.words.incomplete.other": "{words} without {count} unreadable documents",
   "library.new-book": "New book",
   "library.new-book.name": "Book name",
   "library.new-book.create": "Create",
