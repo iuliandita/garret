@@ -522,6 +522,12 @@ pub fn export(
 }
 
 pub fn export_scope(data_home: &Path, path: &Path, dest: &Path, format: export::Format, story_id: Option<&str>) -> Result<crate::commands::export::ExportResult, String> {
+    crate::commands::export::check_renderer(format, std::env::consts::OS)?;
+    // The command line prints proofs on Linux alone: Windows needs the window's
+    // own web view.
+    if cfg!(windows) && format == export::Format::Pdf {
+        return Err("PDF proofs cannot be made from the command line on Windows. Use File > Export as.".into());
+    }
     let store = store::Store::open_readonly(path).map_err(|e| e.to_string())?;
     let name = project_name(&store, path);
     drop(store);
@@ -820,6 +826,7 @@ fn print_import(r: &ImportResult) {
         ("notes with flattened formatting", r.losses.note_formatting),
         ("missing note bodies", r.losses.missing_note_bodies),
         ("notes with dropped drawings", r.losses.note_drawings),
+        ("phonetic guides", r.losses.phonetic_guides),
         ("comments", r.losses.comments),
         ("links", r.losses.links),
         ("fields", r.losses.fields),
@@ -3924,7 +3931,7 @@ mod tests {
         assert_eq!(keys_of(&r), vec!["derived_contents", "items", "losses", "name", "path"]);
         assert_eq!(
             keys_of(&r.losses),
-            vec!["comments", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "pictures", "revisions", "tables"]
+            vec!["comments", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "phonetic_guides", "pictures", "revisions", "tables"]
         );
     }
 

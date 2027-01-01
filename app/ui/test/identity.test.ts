@@ -205,7 +205,7 @@ describe("the report's words", () => {
     expect(states.length).toBe(3);
     expect(severities.length).toBe(2);
     expect(kinds.length).toBe(4);
-    expect(surfaces.length).toBe(18);
+    expect(surfaces.length).toBe(19);
     for (const name of checks) {
       expect({ name, key: `preflight.check.${name}` in EN }).toEqual({ name, key: true });
     }
