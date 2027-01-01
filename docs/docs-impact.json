@@ -15,71 +15,71 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "71052337d3e8deef826202b00a347d5f2b7f227bc70e524b9bf99660e102b342"
+        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes what markdown and word exports mark for reimport, and when a story's author is printed",
+      "note": "says what a book-wide replace does to comments",
       "source_sha256": "d24bca4eaa5a17ee30e494689dfc90adbf30dc68e754ff553f35284cce971451"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "71052337d3e8deef826202b00a347d5f2b7f227bc70e524b9bf99660e102b342"
+        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes what markdown and word exports mark for reimport, and when a story's author is printed",
-      "source_sha256": "0ea154e30548fb80bb2fb381a17d59c0c5b2d04ff8276ed0e19e72b61ee0b503"
+      "note": "says what a book-wide replace does to comments",
+      "source_sha256": "d4ff4cc9ef903bba94e16d4675ccba5f9fc696a73063b4bb4b175d897ec3b6f3"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "71052337d3e8deef826202b00a347d5f2b7f227bc70e524b9bf99660e102b342"
+        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes what markdown and word exports mark for reimport, and when a story's author is printed",
+      "note": "says what a book-wide replace does to comments",
       "source_sha256": "7d4f76e3dcc23e2d96752fcb04915c93de90962cc6e2ce92850021a492186e6c"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "71052337d3e8deef826202b00a347d5f2b7f227bc70e524b9bf99660e102b342"
+        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes what markdown and word exports mark for reimport, and when a story's author is printed",
+      "note": "says what a book-wide replace does to comments",
       "source_sha256": "a073e79382314dbb1a9a392227fe29c2bf7a3b622a2271dea86dad9faf2fa10e"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "71052337d3e8deef826202b00a347d5f2b7f227bc70e524b9bf99660e102b342"
+        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes what markdown and word exports mark for reimport, and when a story's author is printed",
+      "note": "says what a book-wide replace does to comments",
       "source_sha256": "0d30d5cabc8b887b877e90e13f99fa4c7c1b767cdcd72d7c241d249beb68751e"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "71052337d3e8deef826202b00a347d5f2b7f227bc70e524b9bf99660e102b342"
+        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes what markdown and word exports mark for reimport, and when a story's author is printed",
+      "note": "says what a book-wide replace does to comments",
       "source_sha256": "d7b2dcfa34bc8385b19013e26c1a655cea260f576654d285e9f1c2ca5350a667"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "71052337d3e8deef826202b00a347d5f2b7f227bc70e524b9bf99660e102b342"
+        "docs/COMPATIBILITY.md": "da556a0cb140d21458fd6ae816652ce3c16dbcd267b7de4c3d318e283a9bd394"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "describes what markdown and word exports mark for reimport, and when a story's author is printed",
+      "note": "says what a book-wide replace does to comments",
       "source_sha256": "2369eac4db5a28a20191d2238c8ee38b9a8470f31a971be2ec939805b5ac910a"
     }
   },
