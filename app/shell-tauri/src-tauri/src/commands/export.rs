@@ -18,6 +18,9 @@ pub(crate) struct ExportResult {
     /// See `export::document_markdown_counted`.
     pub(crate) underlined: u64,
     pub(crate) xml_characters_removed: u64,
+    /// The titles of the pages whose stored text could not be read. The file
+    /// has their headings and nothing under them.
+    pub(crate) unreadable: Vec<String>,
     /// WHICH FILE THIS IS, as `export::Format::id` spells it -- `"markdown"`
     /// today, and the reason this field exists before there is a second answer.
     /// The page words its own notice from it (`export-formats.ts`), so the
@@ -137,23 +140,25 @@ pub(crate) fn check_save_as(
 ) -> Result<(), String> {
     check_renderer(format, std::env::consts::OS)?;
     if format == crate::export::Format::Markdown {
-        let (written, _, _, _, _) = render_scope_with(path, name, format, vault, strings, None, story_id)?;
+        let (written, _, _, _, _, _) = render_scope_with(path, name, format, vault, strings, None, story_id)?;
         check_destination_mode(&written, Dest::Replace)?;
     }
     Ok(())
 }
 
-/// The temp file a `Dest::Replace` export lands in before the rename. A sibling
-/// of the destination, deliberately: `rename` is only atomic within a
-/// filesystem, and `/tmp` is a different one on this machine.
-fn export_tmp_path(dest: &Path) -> PathBuf {
-    let mut name = std::ffi::OsString::from(".");
-    name.push(
-        dest.file_name()
-            .unwrap_or_else(|| std::ffi::OsStr::new("export")),
-    );
-    name.push(".tmp-export");
-    dest.with_file_name(name)
+/// The whole export on disk, under a temporary name. Beside the destination,
+/// because a rename only works within one file system, and under a name of its
+/// own, so one left by a crash is never in the way.
+fn stage(dest: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile, String> {
+    let failed = |error: std::io::Error| format!("{}: {error}", dest.display());
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".").suffix(".tmp-export");
+    // The umask decides, as for any file a writer saves.
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut file = builder.tempfile_in(crate::backup_bundle::folder_of(dest).unwrap_or(Path::new("."))).map_err(failed)?;
+    file.write_all(bytes).and_then(|()| file.as_file().sync_all()).map_err(failed)?;
+    Ok(file)
 }
 
 pub(crate) fn export_into(
@@ -201,7 +206,7 @@ pub(crate) fn export_scope_into_with(
     vault: &crate::identity::Vault, strings: crate::strings::Strings, story_id: Option<&str>,
     convert: impl FnOnce(Vec<u8>) -> std::result::Result<Vec<u8>, String>,
 ) -> std::result::Result<ExportResult, String> {
-    let (written, items, words, preflight, xml_characters_removed) = render_scope_with(path, name, format, vault, strings, None, story_id)?;
+    let (written, items, words, preflight, xml_characters_removed, unreadable) = render_scope_with(path, name, format, vault, strings, None, story_id)?;
     check_destination_mode(&written, mode)?;
     let bytes = convert(written.bytes)?;
     let pages = match format {
@@ -217,23 +222,11 @@ pub(crate) fn export_scope_into_with(
         crate::markdown_package::publish(dest, &bytes, &written.assets)?;
     } else {
         match mode {
-            // `create_new` is the refusal, and it is the kernel's: an `exists()`
-            // check first is a race, and the thing on the other side of that race is
-            // a manuscript.
-            Dest::New => {
-                let file = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(dest)
-                    .map_err(|e| format!("{}: {e}", dest.display()))?;
-                write_manuscript(file, dest, &bytes)?;
-            }
+            Dest::New => create_file(dest, &bytes)?,
             // Write beside the destination and rename over it. NOT `truncate(true)`
             // on `dest` itself: that destroys the writer's existing file at the
             // instant it opens, so an ENOSPC halfway through leaves them with
-            // neither their old manuscript nor a complete new one. `write_manuscript`
-            // reclaims the TEMP on failure, which is why the original survives a
-            // failed replace untouched.
+            // neither their old manuscript nor a complete new one.
             Dest::Replace => replace_file(dest, &bytes)?,
         }
     }
@@ -244,6 +237,7 @@ pub(crate) fn export_scope_into_with(
         words,
         underlined: written.underlined_runs,
         xml_characters_removed,
+        unreadable,
         assets_written,
         format: written.format.id().to_string(),
         pages,
@@ -255,18 +249,27 @@ pub(crate) fn export_scope_into_with(
 /// on its own so the statistics export (whose bytes the page composed) lands
 /// with the same crash safety as a manuscript and not a second, weaker write.
 pub(crate) fn replace_file(dest: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
-    let tmp = export_tmp_path(dest);
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp)
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
-    write_manuscript(file, &tmp, bytes)?;
-    if let Err(e) = fs::rename(&tmp, dest) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("{}: {e}", dest.display()));
-    }
+    stage(dest, bytes)?.persist(dest).map_err(|e| format!("{}: {}", dest.display(), e.error))?;
     Ok(())
+}
+
+/// Write a file that must not exist yet. The name appears once the file is
+/// whole, and never over another file, whoever made that one and when.
+fn create_file(dest: &Path, bytes: &[u8]) -> std::result::Result<(), String> {
+    match stage(dest, bytes)?.persist_noclobber(dest) {
+        Ok(_) => Ok(()),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Err(format!("{}: {}", dest.display(), e.error)),
+        // Some file systems cannot rename that carefully. `create_new` still
+        // refuses an existing file there.
+        Err(_) => {
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dest)
+                .map_err(|e| format!("{}: {e}", dest.display()))?;
+            write_manuscript(file, dest, bytes)
+        }
+    }
 }
 
 /// The book at `path`, rendered as `format`, plus the two figures that describe
@@ -293,7 +296,7 @@ fn render_project(
 
 /// What one render answers with: the bytes, the two figures that describe the
 /// BOOK rather than the file, and what the export was checked for.
-type Rendered = (crate::export::Manuscript, u64, u64, crate::identity::Preflight, u64);
+type Rendered = (crate::export::Manuscript, u64, u64, crate::identity::Preflight, u64, Vec<String>);
 
 /// The same, with the bound a PREVIEW puts on how much markup comes back. Every
 /// other format ignores it, which is why it is a parameter here and not a field
@@ -338,7 +341,7 @@ fn render_scope_with(
     let mut contents_title = strings.t(CONTENTS_KEY);
     let mut name = name.to_string();
     let mut xml_characters_removed = clean_xml_inputs(format, &mut name, &mut contents_title, &mut walked, &mut export_pin);
-    let Walked { front, chapters, back, bodies, openings, single_scene, publication } = walked;
+    let Walked { front, chapters, back, bodies, openings, single_scene, publication, unreadable } = walked;
     if matches!(format, crate::export::Format::Epub | crate::export::Format::Docx) {
         if let Some(pin) = pin.as_mut() {
             clean_xml_pin(pin);
@@ -496,7 +499,7 @@ fn render_scope_with(
             crate::docx::render_planned(&book, &bodies, strings.tag(), plan.as_ref())?
         },
     };
-    Ok((written, items.len() as u64, index.count().words, preflight, xml_characters_removed))
+    Ok((written, items.len() as u64, index.count().words, preflight, xml_characters_removed, unreadable))
 }
 
 fn clean_xml_inputs(
@@ -587,6 +590,7 @@ struct Walked {
     back: Vec<(String, String, i64)>,
     bodies: std::collections::HashMap<String, String>,
     openings: crate::export::ChapterOpenings,
+    unreadable: Vec<String>,
 }
 
 /// Clean copies of the covers this format prints.
@@ -663,6 +667,10 @@ fn walk_scope(store: &store::Store, story_id: Option<&str>) -> std::result::Resu
         && walk.chapters.iter().take(walk.chapters.len().saturating_sub(1))
             .all(|item| item.item_type == "part" || item.item_type == "chapter");
     let bodies = store.documents().map_err(|e| e.to_string())?;
+    let unreadable = walk.front.iter().chain(&walk.chapters).chain(&walk.back)
+        .filter(|item| store::carries_document(&item.item_type)
+            && !bodies.get(&item.id).is_some_and(|body| store::reads_as_document(body)))
+        .map(|item| item.title.clone()).collect();
     let mut openings = crate::export::ChapterOpenings::default();
     for item in &walk.chapters {
         if item.item_type == "chapter" || (story_id.is_none() && item.depth == 0 && item.item_type != "part") {
@@ -694,6 +702,7 @@ fn walk_scope(store: &store::Store, story_id: Option<&str>) -> std::result::Resu
         back: tuples(walk.back, false),
         bodies,
         openings,
+        unreadable,
     })
 }
 
@@ -725,7 +734,7 @@ pub(crate) fn preflight_of_store(
     let mut pin = crate::identity::pin_of_project(store)?;
     let mut name = name.to_string();
     clean_xml_inputs(format, &mut name, &mut String::new(), &mut walked, &mut pin);
-    let Walked { front, chapters, back, bodies, openings: _, single_scene, publication } = walked;
+    let Walked { front, chapters, back, bodies, openings: _, single_scene, publication, unreadable: _ } = walked;
     let items: Vec<&(String, String, i64)> = front.iter().chain(chapters.iter()).chain(back.iter()).collect();
     let planning = if crate::identity::has_needles(vault, pin.as_ref()) {
         let mut texts = planning_texts(&store)?;
@@ -911,7 +920,7 @@ pub(crate) fn preview_of(
     vault: &crate::identity::Vault,
     strings: crate::strings::Strings,
 ) -> std::result::Result<EpubPreview, String> {
-    let (written, items, words, _, _) =
+    let (written, items, words, _, _, _) =
         render_project(path, name, crate::export::Format::Epub, vault, strings)?;
     let entries = crate::epub::read_zip(&written.bytes)?;
     let documents = crate::epub::reading_order(&entries)
@@ -1241,7 +1250,7 @@ pub(crate) fn proof_preview_of(
     strings: crate::strings::Strings,
     render: impl FnOnce(&str, (i64, i64)) -> std::result::Result<crate::pdf::ProofReport, String>,
 ) -> std::result::Result<PdfPreview, String> {
-    let (written, items, words, _, _) = render_project_with(
+    let (written, items, words, _, _, _) = render_project_with(
         path,
         name,
         crate::export::Format::Pdf,
@@ -1277,7 +1286,7 @@ pub(crate) fn proof_preview_of(
 #[cfg(test)]
 mod tests {
     use super::{
-        export_open_project, export_slug, export_tmp_path, strings_for, walk_of, write_manuscript, Dest,
+        export_open_project, export_slug, strings_for, walk_of, write_manuscript, Dest,
         CONTENTS_KEY,
     };
 
@@ -1832,6 +1841,7 @@ mod tests {
         );
         let r = export_to(&db, "N", &dir.path().join("out.md")).unwrap();
         assert_eq!(r.words, scanned.words);
+        assert_eq!(r.unreadable, ["Bad"]);
     }
 
     #[test]
@@ -1928,24 +1938,14 @@ mod tests {
     }
 
     #[test]
-    fn a_replacing_export_leaves_no_temp_file_behind() {
+    fn an_export_leaves_no_temp_file_behind() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("p.db");
         crate::store::Store::open(&db).unwrap();
-        let dest = dir.path().join("out.md");
-
-        export_into(
-            &db,
-            "N",
-            &dest,
-            Dest::Replace,
-            crate::export::Format::Markdown,
-        )
-        .expect("the export to land");
-        assert!(
-            !export_tmp_path(&dest).exists(),
-            "the temp file must be renamed away"
-        );
+        for (mode, lands) in [(Dest::New, true), (Dest::New, false), (Dest::Replace, true)] {
+            let done = export_into(&db, "N", &dir.path().join("out.md"), mode, crate::export::Format::Markdown);
+            assert_eq!(done.is_ok(), lands, "{done:?}");
+        }
         let strays: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
@@ -1998,13 +1998,31 @@ mod tests {
     }
 
     #[test]
-    fn the_export_temp_file_is_a_sibling_of_the_destination() {
+    fn an_export_is_whole_before_it_has_its_name() {
         // `rename` is atomic only within a filesystem. A temp in /tmp would be a
         // different one on this machine, which turns the rename into a copy that
         // can fail halfway.
-        let tmp = export_tmp_path(Path::new("/somewhere/else/book.md"));
-        assert_eq!(tmp.parent(), Some(Path::new("/somewhere/else")));
-        assert_ne!(tmp.file_name(), Some(std::ffi::OsStr::new("book.md")));
+        let dir = tempdir().unwrap();
+        let dest = dir.path().join("book.md");
+        let file = super::stage(&dest, b"whole").unwrap();
+        assert_eq!((file.path().parent(), dest.exists()), (Some(dir.path()), false));
+        assert_eq!(std::fs::read(file.path()).unwrap(), b"whole");
+        // One left behind by a crash does not stop the next export.
+        file.keep().unwrap();
+        for mode in [Dest::New, Dest::Replace] {
+            match mode {
+                Dest::New => super::create_file(&dest, b"first").unwrap(),
+                Dest::Replace => super::replace_file(&dest, b"second").unwrap(),
+            }
+        }
+        assert_eq!(std::fs::read(&dest).unwrap(), b"second");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode();
+            std::fs::write(dir.path().join("ordinary"), "").unwrap();
+            assert_eq!(mode(&dest), mode(&dir.path().join("ordinary")));
+        }
     }
 
     #[test]
@@ -2800,7 +2818,6 @@ mod tests {
             std::fs::read_to_string(&dest).unwrap(),
             "the writer's last proof"
         );
-        assert!(!export_tmp_path(&dest).exists());
     }
 
     #[test]
@@ -3416,7 +3433,7 @@ mod project_presets_tests {
         let format = crate::export::Format::Epub;
         let whole = preflight_of(path, "Collected tales", format, &vault).unwrap();
         assert!(whole.findings.iter().any(|f| f.surface == "story_author" && f.item_id.as_deref() == Some(story.id.as_str())), "{whole:?}");
-        let (_, _, _, scoped, _) = render_scope_with(path, "Collected tales", format, &vault, crate::strings::Strings::english(), None, Some(&story.id)).unwrap();
+        let (_, _, _, scoped, _, _) = render_scope_with(path, "Collected tales", format, &vault, crate::strings::Strings::english(), None, Some(&story.id)).unwrap();
         assert!(scoped.findings.iter().any(|f| f.surface == "story_author" && f.matched == "Bram Kell"), "{scoped:?}");
     }
 
@@ -3450,7 +3467,7 @@ mod project_presets_tests {
             let snapshot = store.items().unwrap().into_iter().map(|item| (item.id, item.rev)).collect::<Vec<_>>();
             drop(store);
             for format in crate::export::Format::ALL {
-                let (whole, _, words, report, _) = render_scope_with(path, "Collected tales", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, None).unwrap();
+                let (whole, _, words, report, _, _) = render_scope_with(path, "Collected tales", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, None).unwrap();
                 assert_eq!(words, if multi_scene { 11 } else { 10 });
                 assert!(report.fields.iter().any(|field| field.at == "story-contents" && field.value == "Ada & Lane"));
                 if format == crate::export::Format::Epub {
@@ -3478,7 +3495,7 @@ mod project_presets_tests {
                 assert!(whole.contains(byline), "{format:?}: {whole}");
                 assert_byline(&whole, format, "The Harbour", "Ada & Lane", false);
                 for (id, title, author, prose, other) in [(&first.id, "The Harbour", "Ada & Lane", "Harbour words remain.", "Forest words remain."), (&second.id, "The Forest", "Book Author", "Forest words remain.", "Harbour words remain.")] {
-                    let (written, _, count, preflight, _) = render_scope_with(path, "Collected tales", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, Some(id)).unwrap();
+                    let (written, _, count, preflight, _, _) = render_scope_with(path, "Collected tales", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, Some(id)).unwrap();
                     assert_eq!(count, if multi_scene && id == &second.id { 4 } else { 3 });
                     assert!(preflight.fields.iter().any(|field| field.value == author), "{format:?}: {preflight:?}");
                     if format == crate::export::Format::Epub {
@@ -3527,7 +3544,7 @@ mod project_presets_tests {
         let scoped = walk_scope(&store, Some(&story.id)).unwrap();
         assert!(!scoped.openings.styled.contains(&scene.id));
         for format in crate::export::Format::ALL {
-            let (written, _, _, _, _) = render_scope_with(path, "Collected", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, None).unwrap();
+            let (written, _, _, _, _, _) = render_scope_with(path, "Collected", format, &crate::identity::Vault::default(), crate::strings::Strings::english(), None, None).unwrap();
             assert!(!text_of(written, format).contains("Ada Lane"), "{format:?}: byline without its heading");
         }
         let section = store.item_create(Some(&story.id), "chapter", "Section").unwrap();
@@ -3595,7 +3612,7 @@ mod project_presets_tests {
                 crate::export::Format::Docx,
                 crate::export::Format::Pdf,
             ] {
-                let (written, _, _, _, _) = render_project(
+                let (written, _, _, _, _, _) = render_project(
                     &path,
                     "Draft",
                     format,
@@ -3663,7 +3680,7 @@ mod project_presets_tests {
             store.item_create(None, kind, "Added section").unwrap();
             assert!(!walk_of(&store).unwrap().single_scene);
             drop(store);
-            let (written, _, _, _, _) = render_project(
+            let (written, _, _, _, _, _) = render_project(
                 path,
                 "Draft",
                 crate::export::Format::Markdown,
@@ -3755,7 +3772,7 @@ mod project_presets_tests {
                 crate::export::Format::Docx,
                 crate::export::Format::Pdf,
             ] {
-                let (written, _, _, _, _) = render_project(
+                let (written, _, _, _, _, _) = render_project(
                     path,
                     "Draft",
                     format,

@@ -457,6 +457,14 @@ describe("searching", () => {
     expect(rig.status()).toContain("1 result for");
   });
 
+  test("documents that could not be searched are mentioned", async () => {
+    const rig = mount({ find: () => Promise.resolve(results({ results: [], total: 0, skipped: 2 })) });
+    rig.type("inn");
+    rig.runSearch();
+    await settle();
+    expect(rig.status()).toBe("No matches for “inn”. 2 documents could not be read and were not searched.");
+  });
+
   test("no matches says so rather than showing an empty list", async () => {
     const rig = mount({ find: () => Promise.resolve(results({ results: [], total: 0 })) });
     rig.type("zzzz");

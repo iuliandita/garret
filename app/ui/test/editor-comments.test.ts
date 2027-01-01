@@ -59,6 +59,22 @@ describe("anchors through a real transaction", () => {
     editor.destroy();
   });
 
+  test("undo brings back a passage deleted before the notes were read", () => {
+    for (const undone of [0, 1, 2]) {
+      const editor = createEditor(document.createElement("div"), input, { onChange: () => undefined });
+      editor.restoreSelection(11, 11);
+      for (let n = 0; n < 4; n += 1) editor.erasePrev();
+      if (undone > 0) editor.undo();
+      // Undone before the list arrives, or after.
+      editor.setCommentAnchors([{ id: 1, from: 7, to: 11, resolved: false }]);
+      if (undone === 2) { editor.redo(); expect(isOrphaned(editor.commentAnchors()[0]!)).toBe(true); }
+      if (undone !== 1) editor.undo();
+      const at = editor.commentAnchors()[0]!;
+      expect(editor.textIn(at.from, at.to)).toBe("beta");
+      editor.destroy();
+    }
+  });
+
   test("typing before the passage moves the note with it", () => {
     const { editor } = editorWith([{ id: 1, from: 7, to: 11 }]);
 

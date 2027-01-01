@@ -3541,6 +3541,9 @@ fn project_name(conn: &rusqlite::Connection, source: &Path) -> String {
 /// folds -- and every one of those is a write outside `<out-dir>` or a write
 /// over another scene's prose. Sanitising is not tidiness here; it is the only
 /// thing standing between a damaged file and the operator's filesystem.
+///
+/// Two names that differ only in capitals are one file on the disks macOS and
+/// Windows use, so they count as the same name everywhere.
 #[derive(Default)]
 struct FileNames {
     taken: HashSet<String>,
@@ -3551,7 +3554,7 @@ impl FileNames {
         let stem = sanitize(id);
         let mut candidate = format!("{stem}.{ext}");
         let mut n = 2;
-        while !self.taken.insert(candidate.clone()) {
+        while !self.taken.insert(candidate.to_ascii_lowercase()) {
             candidate = format!("{stem}-{n}.{ext}");
             n += 1;
         }
@@ -3581,7 +3584,8 @@ fn sanitize(id: &str) -> String {
             break;
         }
     }
-    if out.is_empty() || out.starts_with('.') {
+    // Windows opens a device for some names, whatever follows the dot.
+    if out.is_empty() || out.starts_with('.') || crate::pictures::is_device_name(&out) {
         out.insert(0, '_');
     }
     out
@@ -4749,6 +4753,8 @@ pub(crate) mod tests {
         assert_eq!(names.pick("a/b", "md"), "a_b.md");
         assert_eq!(names.pick("a:b", "md"), "a_b-2.md");
         assert_eq!(names.pick("a b", "md"), "a_b-3.md");
+        assert_eq!(names.pick("A b", "md"), "A_b-4.md");
+        assert_eq!(names.pick("nul", "md"), "_nul.md");
     }
 
     // ------------------------------------------- synopses and the cast

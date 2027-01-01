@@ -222,6 +222,18 @@ describe("exporting the manuscript", () => {
     }
   });
 
+  test("pages whose text is missing from the file are named", async () => {
+    const rig = mount({
+      exportProject: () => Promise.resolve({
+        path: "/exports/novel.epub", underlined: 0, assets_written: false, format: "epub", unreadable: ["Opening", "The Inn"],
+      }),
+    });
+    rig.bar.run("epub");
+    await settle();
+    expect(rig.dones()[0]).toEndWith(" The stored text of 2 pages could not be read and is missing from the file: Opening, The Inn.");
+    rig.bar.destroy();
+  });
+
   test.each([false, true])("asset guidance follows the host's publication result: %s", async (assets_written) => {
     for (const underlined of [0, 2]) {
       const rig = mount({

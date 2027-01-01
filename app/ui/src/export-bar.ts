@@ -24,7 +24,7 @@
 //
 // The latch is released on both paths. An export that failed must be retryable.
 
-import { plural, t } from "./i18n";
+import { formatNumber, plural, t } from "./i18n";
 import { exportFormatName, type ExportFormat } from "./export-formats";
 
 /** What the host says it wrote.
@@ -37,6 +37,8 @@ export interface ExportWritten {
   path: string;
   underlined: number;
   xml_characters_removed?: number;
+  /** Titles of the pages whose stored text could not be read. */
+  unreadable?: string[];
   assets_written: boolean;
   format: string;
 }
@@ -147,6 +149,13 @@ export function createExportBar(deps: ExportBarDeps): ExportBar {
               });
       if (message !== null && (result?.xml_characters_removed ?? 0) > 0) {
         message += " " + plural("export.done.xmlCharacters", result!.xml_characters_removed!);
+      }
+      const unreadable = result?.unreadable ?? [];
+      if (message !== null && unreadable.length > 0) {
+        message += " " + plural("export.done.unreadable", unreadable.length, {
+          count: formatNumber(unreadable.length),
+          titles: unreadable.join(", "),
+        });
       }
       if (message !== null && result?.format === "markdown" && result.assets_written === true) {
         message += ` ${t("export.done.assets")}`;

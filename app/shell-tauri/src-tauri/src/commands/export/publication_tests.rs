@@ -160,7 +160,7 @@ fn publication_package_strips_image_metadata(format: crate::export::Format) {
         let cover_name = crate::pictures::attach(&crate::pictures::dir_for(&db), &source).unwrap();
         crate::covers::set_cover(&store, "front", &cover_name).unwrap();
         {
-            let (written, _, _, report, _) = publishing_fixture(|| render_project(
+            let (written, _, _, report, _, _) = publishing_fixture(|| render_project(
                 &db, "Book", format, &crate::identity::Vault::default(), crate::strings::Strings::english(),
             )).unwrap();
             assert_eq!(report.checks.iter().find(|check| check.name == crate::identity::CHECK_ASSETS).unwrap().state,
@@ -188,7 +188,7 @@ fn publication_package_strips_image_metadata(format: crate::export::Format) {
         assert_eq!(std::fs::read(crate::pictures::dir_for(&db).join(cover_name)).unwrap(), *original);
     }
     if format == crate::export::Format::Epub {
-        let (proof, _, _, report, _) = render_project(&db, "Book", crate::export::Format::Pdf,
+        let (proof, _, _, report, _, _) = render_project(&db, "Book", crate::export::Format::Pdf,
             &crate::identity::Vault::default(), crate::strings::Strings::english()).unwrap();
         // The proof embeds the same sanitized copies, never the originals.
         for (asset, original) in assets.iter().zip(&originals) {
@@ -831,7 +831,7 @@ fn scoped_markdown_uses_the_publication_plan_and_round_trips_its_package() {
     for numbering in ["book", "story", "chapter"] {
         fixture.store.set_meta("notes.numbering", numbering).unwrap();
         for story in [None, Some(fixture.stories[0].as_str())] {
-            let (written, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Markdown,
+            let (written, _, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Markdown,
                 &crate::identity::Vault::default(), crate::strings::Strings::english(), None, story)).unwrap();
             let text = written.text();
             assert!(text.starts_with(crate::markdown::MARKER));
@@ -984,7 +984,7 @@ fn pdf_publication_reuses_scopes_assets_in_production() {
         for selected in [false, true] {
             let story = selected.then_some(fixture.stories[0].as_str());
             with_plan(&fixture, story, |book, _, plan| {
-                let (written, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Pdf,
+                let (written, _, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Pdf,
                     &crate::identity::Vault::default(), crate::strings::Strings::english(), None, story)).unwrap();
                 let html = written.text();
                 let flow = html.split("<div id=\"proof-flow\">\n").nth(1).unwrap().split("</div>\n<div id=\"proof-leaves\">").next().unwrap();
@@ -1014,7 +1014,7 @@ fn pdf_publication_reuses_scopes_assets_in_production() {
             });
         }
     }
-    let (written, _, _, _, _) = render_project(&fixture.db, "Collected", crate::export::Format::Pdf,
+    let (written, _, _, _, _, _) = render_project(&fixture.db, "Collected", crate::export::Format::Pdf,
         &crate::identity::Vault::default(), crate::strings::Strings::english()).unwrap();
     assert!(written.text().contains("proof-noteref"));
     assert_eq!(fixture.store.user_version().unwrap(), 18);
@@ -1105,7 +1105,7 @@ fn xml_export_cleanup_covers_publication_attributes_and_note_scope_titles() {
     let conn = rusqlite::Connection::open(&fixture.db).unwrap();
     conn.execute("UPDATE doc SET body=?1 WHERE item_id=?2", rusqlite::params![source, scene.id]).unwrap();
     for format in [crate::export::Format::Epub, crate::export::Format::Docx] {
-        let (written, _, _, _, removed) = publishing_fixture(|| render_scope_with(&fixture.db, "Book", format,
+        let (written, _, _, _, removed, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Book", format,
             &crate::identity::Vault::default(), crate::strings::Strings::new(&LOCALE), None, None)).unwrap();
         assert_eq!(removed, if format == crate::export::Format::Epub { 10 } else { 8 });
         let xml = super::xml_metadata_tests::xml_parts(&written);
@@ -1128,7 +1128,7 @@ fn schema18_reader_exports_existing_nodes_without_the_fixture_override() {
     let (store, id, body) = crate::store::test_support::reader_fixture(&db);
     assert!(!PUBLICATION_FIXTURE.get());
     for format in [crate::export::Format::Markdown, crate::export::Format::Epub, crate::export::Format::Docx, crate::export::Format::Pdf] {
-        let (written, _, _, _, _) = render_project(&db, "Reader", format,
+        let (written, _, _, _, _, _) = render_project(&db, "Reader", format,
             &crate::identity::Vault::default(), crate::strings::Strings::english()).unwrap();
         assert!(!written.bytes.is_empty());
     }

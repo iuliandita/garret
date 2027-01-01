@@ -17,6 +17,7 @@
 // new one.
 import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
+import { wholeNumber } from "./whole-number";
 import { placeBubble, type Rect } from "./bubble-placement";
 import { closeOnOutsideClick, escapeIsFor } from "./dismiss-outside";
 import { monthTableValid, type TimelineCalendar, type TimelineEra, type TimelineMonth, type TimelineScale } from "./timeline-model";
@@ -55,6 +56,8 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
   let eras: TimelineEra[] = [];
   let calendarOn = false;
   let error: string | null = null;
+  const errorEl = document.createElement("p");
+  errorEl.id = "timeline-scale-error";
 
   function place(anchor: Rect, pane: Rect): void {
     const box = panel.getBoundingClientRect();
@@ -272,12 +275,9 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
     erasFieldset.append(addEraBtn);
     form.append(erasFieldset);
 
-    if (error !== null) {
-      const errorEl = document.createElement("p");
-      errorEl.id = "timeline-scale-error";
-      errorEl.textContent = error;
-      form.append(errorEl);
-    }
+    errorEl.hidden = error === null;
+    errorEl.textContent = error;
+    form.append(errorEl);
 
     const buttons = document.createElement("div");
     buttons.className = "timeline-scale-buttons";
@@ -313,6 +313,14 @@ export function createTimelineScalePanel(deps: TimelineScalePanelDeps): Timeline
   let pendingEraCounter = 0;
 
   function save(anchor: Rect, pane: Rect): void {
+    // Months, years and eras all count in whole numbers.
+    const wrong = [...panel.querySelectorAll<HTMLInputElement>("input[type=number]")].find((input) => wholeNumber(input) === null);
+    if (wrong !== undefined) {
+      errorEl.textContent = t("timeline.day.whole");
+      errorEl.hidden = false;
+      wrong.focus();
+      return;
+    }
     // A MONTH TABLE WITH NO ROWS AND THE CALENDAR ON IS REFUSED AT SAVE (the
     // plan's own Decisions section), and so is any month with 0 or fewer
     // days (mutation target 3) -- `monthTableValid` is the one place both

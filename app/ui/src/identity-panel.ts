@@ -158,6 +158,13 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
    *  repaint: the writer would be shown a library they are no longer looking
    *  at. */
   let generation = 0;
+  /** One change to the library at a time: a second press would repeat it, and
+   *  its answer would close a form opened since. */
+  let busy = false;
+  const setBusy = (now: boolean): void => {
+    busy = now;
+    for (const field of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-identity-field]")) field.readOnly = now;
+  };
 
   function paint(): void {
     const view = current;
@@ -176,7 +183,6 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       }
     }
     paintPreview();
-    paintForm();
   }
 
   function buildRow(identity: Identity, view: IdentitiesView): HTMLElement {
@@ -412,6 +418,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
   ): Promise<void> {
     generation += 1;
     const mine = generation;
+    setBusy(true);
     try {
       const answer = await run();
       if (destroyed || mine !== generation) return;
@@ -425,10 +432,13 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       // NOT A REPAINT FROM WHAT WE HOPED WE WROTE. A refused save changed
       // nothing, so the panel goes on showing what the file still holds.
       deps.onNotice(t("identity.error.save", { error: messageOf(error) }));
+    } finally {
+      setBusy(false);
     }
   }
 
   const onPanelClick = (event: MouseEvent): void => {
+    if (busy) return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     const control = target.closest<HTMLElement>("[data-identity-action]");
@@ -475,8 +485,10 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       void act(
         () => deps.remove(id),
         () => {
-          editing = null;
-          paintForm();
+          if (editing?.id === id) {
+            editing = null;
+            paintForm();
+          }
           return t("identity.done.removed");
         },
       );
@@ -556,6 +568,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
         if (destroyed || mine !== generation) return;
         current = answer;
         paint();
+        paintForm();
       } catch (error: unknown) {
         if (destroyed || mine !== generation) return;
         // NOT AN EMPTY PANEL. A catch that painted the no-identities state

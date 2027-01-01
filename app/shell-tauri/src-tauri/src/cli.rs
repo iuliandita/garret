@@ -1560,7 +1560,10 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 if r.xml_characters_removed > 0 {
                     println!("Replaced or removed {} invisible control character{} that EPUB and Word files cannot hold; your manuscript is unchanged.", r.xml_characters_removed, if r.xml_characters_removed == 1 { "" } else { "s" });
                 }
-                Ok(EXIT_OK)
+                for title in &r.unreadable {
+                    eprintln!("The text of \"{title}\" could not be read and is not in the file.");
+                }
+                Ok(if r.unreadable.is_empty() { EXIT_OK } else { EXIT_ANSWER_IS_FAILURE })
             })
         }
         "history" => {
@@ -2378,6 +2381,23 @@ mod tests {
                 "words",
             ]
         );
+    }
+
+    #[test]
+    fn an_export_without_a_damaged_scenes_text_is_not_a_success() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("book.db");
+        let store = store::Store::open(&path).unwrap();
+        let scene = store.item_create(None, "scene", "Opening").unwrap();
+        for (format, damaged) in [("markdown", false), ("markdown", true), ("epub", true), ("docx", true)] {
+            if damaged {
+                rusqlite::Connection::open(&path).unwrap().execute("UPDATE doc SET body = '{torn' WHERE item_id = ?1", [&scene.id]).unwrap();
+            }
+            let dest = dir.path().join(format!("{format}-{damaged}"));
+            let code = run_isolated(&argv(&["export", path.to_str().unwrap(), dest.to_str().unwrap(), "--format", format]));
+            assert_eq!(code, if damaged { EXIT_ANSWER_IS_FAILURE } else { EXIT_OK }, "{format}");
+            assert!(dest.exists());
+        }
     }
 
     #[test]

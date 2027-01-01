@@ -119,7 +119,7 @@ describe("createTimelineCard", () => {
     save.click();
     expect(saved).toEqual([]);
     expect(card.isOpen()).toBe(true);
-    expect(el.querySelector<HTMLElement>("[role=alert]")!.hidden).toBe(false);
+    expect(el.querySelectorAll("fieldset [role=alert]:not([hidden])").length).toBe(1);
     box.checked = true;
     save.click();
     expect(saved[0]!.patch.tracks).toEqual(["t2"]);
@@ -303,7 +303,7 @@ describe("createTimelineCard", () => {
     clickAway();
     card.open(event({ id: "v2", title: "Another" }), tracks, rect, rect, "read");
     expect(panel().querySelector("textarea")!.value).toBe("keep me");
-    expect(panel().querySelector<HTMLElement>("[role=alert]")!.hidden).toBe(false);
+    expect(panel().querySelectorAll("fieldset [role=alert]:not([hidden])").length).toBe(1);
     expect(card.hasUnsaved()).toBe(true);
     expect(saved).toEqual([]);
   });
@@ -318,12 +318,20 @@ describe("createTimelineCard", () => {
     expect(saved).toEqual([{ id: "v1", patch: { note: "keep me" } }]);
   });
 
-  test("a day past the safe range is not saved", () => {
-    typeNote("late");
-    const [at, until] = panel().querySelectorAll<HTMLInputElement>("input[type=number]");
-    at!.value = until!.value = "1000000000000000000";
-    clickAway();
-    expect(saved).toEqual([{ id: "v1", patch: { note: "late" } }]);
+  test("a day that is not a whole number is refused and the form stays", () => {
+    for (const field of [0, 1]) for (const typed of ["120.5", "1000000000000000000", ...(field === 0 ? [""] : [])]) {
+      typeNote("late");
+      const input = panel().querySelectorAll<HTMLInputElement>("input[type=number]")[field]!;
+      input.value = typed;
+      clickAway();
+      expect({ typed, open: card.isOpen(), saved }).toEqual({ typed, open: true, saved: [] });
+      expect(panel().querySelector(".timeline-card-error:not([hidden])")?.textContent).toBe("Enter a whole number.");
+      expect(document.activeElement).toBe(input);
+      input.value = field === 0 ? "1e2" : "";
+      expect(card.commit()).toBe(true);
+      expect(saved.splice(0)).toEqual([{ id: "v1", patch: field === 0 ? { at: 100, note: "late" } : { note: "late" } }]);
+      card.close();
+    }
   });
 
   test("a click inside the card does not close it", () => {

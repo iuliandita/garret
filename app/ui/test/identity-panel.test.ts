@@ -322,6 +322,30 @@ describe("the pen names panel", () => {
     expect(rig.saved[0]?.id).toBe("");
   });
 
+  test("one change at a time, so a form cannot be saved twice or closed by another's answer", async () => {
+    live = mount();
+    live.answer = view({ identities: [identity("i1", "Ada Vane"), identity("i2", "Jo Lane")] });
+    await live.panel.open();
+    click(live, '[data-identity-action="new"]');
+    const name = live.container.querySelector<HTMLInputElement>("#identity-field-name")!;
+    name.value = "Ada";
+    click(live, "#identity-save");
+    click(live, "#identity-save");
+    click(live, '[data-identity-action="edit"]');
+    expect([live.saved.length, name.isConnected, name.readOnly]).toEqual([1, true, true]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(live.container.querySelector<HTMLElement>("#identity-form")!.hidden).toBe(true);
+
+    // Another change leaves a form that is open alone.
+    const ids = [...live.container.querySelectorAll<HTMLElement>(".identity-row")].map((row) => row.dataset.identityId!);
+    click(live, `[data-identity-action="edit"][data-identity-id="${ids[0]}"]`);
+    const typed = live.container.querySelector<HTMLInputElement>("#identity-field-name")!;
+    typed.value = "Half typed";
+    click(live, `[data-identity-action="remove"][data-identity-id="${ids[1]}"]`);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([live.removed, typed.isConnected, typed.value, typed.readOnly]).toEqual([[ids[1]!], true, "Half typed", false]);
+  });
+
   test("typing into the form and dismissing sends nothing to the host", async () => {
     // WHAT THIS ASSERTS IS THE HOST CALL AND NOT THE ROW, and the difference was
     // found by a mutation. The panel edits the row object itself; a defensive

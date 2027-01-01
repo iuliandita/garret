@@ -1110,6 +1110,8 @@ export const EN = {
   "find.summary.truncated": "Showing {shown} of {total} results for “{query}”.",
   "find.summary.one": "{count} result for “{query}”.",
   "find.summary.other": "{count} results for “{query}”.",
+  "find.summary.skipped.one": "{count} document could not be read and was not searched.",
+  "find.summary.skipped.other": "{count} documents could not be read and were not searched.",
   "find.result.label.title": "{title}, {kind}, title match",
   "find.result.label": "{title}, {kind}: {snippet}",
   "find.refuse.no-query": "Type what to look for in the field above, then Replace.",
@@ -1135,6 +1137,7 @@ export const EN = {
   "find.spanning.verb.one": "was",
   "find.spanning.verb.other": "were",
   "find.replacing": "Replacing throughout the manuscript\u2026",
+  "find.error.unsearched": "Your latest changes could not be saved, so the book was not searched.",
   "find.error.unsaved": "Your latest changes could not be saved. Nothing was replaced.",
   "find.error.replace-book": "Could not replace throughout the manuscript: {error}",
 
@@ -1778,6 +1781,8 @@ export const EN = {
   "export.done": "Exported {format} to {path}",
   "export.done.xmlCharacters.one": "Replaced or removed {count} invisible control character that EPUB and Word files cannot hold; your manuscript is unchanged.",
   "export.done.xmlCharacters.other": "Replaced or removed {count} invisible control characters that EPUB and Word files cannot hold; your manuscript is unchanged.",
+  "export.done.unreadable.one": "The stored text of {titles} could not be read and is missing from the file.",
+  "export.done.unreadable.other": "The stored text of {count} pages could not be read and is missing from the file: {titles}.",
   "export.done.assets": "Keep the Markdown file with its adjacent assets folder when sharing.",
   // THE COUNTED LOSS, said in the writer's own words. The host counts the
   // underlined runs it dropped and the count rides back with the path; a drop
@@ -2171,6 +2176,7 @@ export const EN = {
   "timeline.card.field.title": "Title",
   "timeline.card.field.at": "Day",
   "timeline.card.field.until": "Until (optional)",
+  "timeline.day.whole": "Enter a whole number.",
   "timeline.card.tracks.required": "Choose at least one track.",
   "timeline.card.field.tracks": "Tracks",
   "timeline.card.field.scene": "Scene",
