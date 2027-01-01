@@ -1030,15 +1030,23 @@ fn move_error(from: &Path, to: &Path, e: &std::io::Error) -> String {
     format!("{} -> {}: {e}", from.display(), to.display())
 }
 
+/// Whether something is at `path`. An unreadable path counts as occupied.
+pub(crate) fn occupied(path: &Path) -> bool {
+    !matches!(path.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// What `settings.json` learns from a move: the old path leaves `books`, the
 /// new one enters it when it is outside the library (a library book is found
 /// by the scan), and `last_project` follows when the launch was not told which
-/// book to open. The checked form reports a durable move whose registry update
+/// book to open. A registered book's saved location follows by identity, because
+/// an earlier move whose registration failed leaves it naming a still older path.
+/// The checked form reports a durable move whose registry update
 /// failed so callers cannot claim the old location is still current.
 pub fn record_move_checked(
     data_home: &Path,
     from: &Path,
     to: &Path,
+    book_id: &str,
     follow_last: bool,
 ) -> Result<(), String> {
     let library = library_dir(data_home);
@@ -1054,8 +1062,11 @@ pub fn record_move_checked(
             s.last_project = Some(to_s.clone());
         }
         for location in &mut s.book_locations {
-            if location.path == from_s {
-                location.path = to_s.clone();
+            if location.path == from_s || (follow_last && location.book_id == book_id) {
+                let old = std::mem::replace(&mut location.path, to_s.clone());
+                if old != to_s && !occupied(Path::new(&old)) {
+                    s.books.retain(|b| b != &old);
+                }
             }
         }
     })
@@ -1063,8 +1074,8 @@ pub fn record_move_checked(
 
 /// Compatibility wrapper for callers that cannot report a settings failure.
 #[cfg(test)]
-pub fn record_move(data_home: &Path, from: &Path, to: &Path, follow_last: bool) {
-    let _ = record_move_checked(data_home, from, to, follow_last);
+pub fn record_move(data_home: &Path, from: &Path, to: &Path, book_id: &str, follow_last: bool) {
+    let _ = record_move_checked(data_home, from, to, book_id, follow_last);
 }
 
 /// Every known book, described. What the library panel renders.
@@ -3928,7 +3939,7 @@ mod tests {
         })
         .unwrap();
 
-        record_move(home.path(), &in_lib, &out, true);
+        record_move(home.path(), &in_lib, &out, "book-1", true);
         let s = read_settings(home.path());
         assert_eq!(s.books, vec![out.to_string_lossy().into_owned()]);
         assert_eq!(s.last_project.as_deref(), Some(out.to_str().unwrap()));
@@ -3936,12 +3947,42 @@ mod tests {
         assert_eq!(canonical_book_path(&s, "book-2"), Some(Path::new("/elsewhere/other.db")));
 
         // Back in: the record leaves, the scan will find it.
-        record_move(home.path(), &out, &in_lib, false);
+        record_move(home.path(), &out, &in_lib, "book-1", false);
         let s = read_settings(home.path());
         assert!(s.books.is_empty(), "{:?}", s.books);
         assert_eq!(canonical_book_path(&s, "book-1"), Some(in_lib.as_path()));
         // last_project untouched when the launch was told what to open.
         assert_eq!(s.last_project.as_deref(), Some(out.to_str().unwrap()));
+    }
+
+    #[test]
+    fn a_move_repairs_the_location_an_earlier_unrecorded_move_left_behind() {
+        let home = tempdir().unwrap();
+        let away = tempdir().unwrap();
+        let [first, second, third] = ["a.db", "b.db", "c.db"].map(|name| away.path().join(name));
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        update_settings(home.path(), |s| {
+            s.books.push(text(&first));
+            record_book_location(s, "book-1", &first);
+        })
+        .unwrap();
+        // The move from the first path to the second was never recorded.
+        record_move(home.path(), &second, &third, "book-1", true);
+        let s = read_settings(home.path());
+        assert_eq!(canonical_book_path(&s, "book-1"), Some(third.as_path()));
+        assert_eq!(s.books, vec![text(&third)]);
+
+        // A book made at the vacated path keeps its place in the library.
+        update_settings(home.path(), |s| {
+            s.books = vec![text(&first)];
+            record_book_location(s, "book-1", &first);
+        })
+        .unwrap();
+        fs::write(&first, b"another book").unwrap();
+        record_move(home.path(), &second, &third, "book-1", true);
+        let s = read_settings(home.path());
+        assert_eq!(canonical_book_path(&s, "book-1"), Some(third.as_path()));
+        assert_eq!(s.books, vec![text(&first), text(&third)]);
     }
 
     #[test]
@@ -3956,6 +3997,7 @@ mod tests {
             home.path(),
             Path::new("/before.db"),
             Path::new("/after.db"),
+            "book-1",
             true,
         )
         .unwrap_err();

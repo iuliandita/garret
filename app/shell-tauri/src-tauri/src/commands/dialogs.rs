@@ -483,6 +483,7 @@ pub(crate) async fn encrypted_archive_create(
         if for_device == Some(true) {
             let copied = crate::store::Store::open_readonly(&source).map_err(|error| error.to_string())?;
             crate::recipient_compatibility::check(&copied, recipient)?;
+            return crate::encrypted_archive::create_for_device(&source, &dest, &key, &stage_home);
         }
         crate::encrypted_archive::create_from_project(&source, &dest, &key, &stage_home)
     }).await.map_err(|_| "encrypted archive task failed")??;
@@ -717,7 +718,7 @@ pub(crate) async fn project_move(
                     })?;
                     let retained = recovered.path.clone();
                     *guard = Some(recovered);
-                    projects::record_move_checked(&data_home.0, &from, &retained, explicit.0.is_none())
+                    projects::record_move_checked(&data_home.0, &from, &retained, &book_id, explicit.0.is_none())
                         .map_err(|registry| {
                             let retry = move_registration_retry(&data_home.0, &from, &retained, &book_id, explicit.0.is_none());
                             format!("could not open the book after its move: {e}. {back}. The book was reopened at {}, but its saved location could not be updated: {registry}. {retry}", retained.display())
@@ -728,7 +729,7 @@ pub(crate) async fn project_move(
             }
         }
     }
-    projects::record_move_checked(&data_home.0, &from, &to, explicit.0.is_none())
+    projects::record_move_checked(&data_home.0, &from, &to, &book_id, explicit.0.is_none())
         .map_err(|error| {
             let retry = move_registration_retry(&data_home.0, &from, &to, &book_id, explicit.0.is_none());
             format!("the book moved to {}, but its saved location could not be updated: {error}. {retry}", to.display())

@@ -481,3 +481,14 @@ for (const refusal of ["locked", "unreadable"] as const) {
     expect(h.invoked).toEqual(["holding_close", "privacy_close_failed"]);
   });
 }
+
+test("a close the host no longer expects gives the writer their controls back", async () => {
+  const h = harness();
+  const released: string[] = [];
+  h.deps.drafts = { pending: () => true, prepareClose: async () => true, cancelClose: () => { released.push("drafts"); } };
+  h.deps.captureCloseFocus = () => () => { released.push("focus"); };
+  h.deps.invoke = async (cmd) => cmd !== "confirm_close";
+  await wireLifecycle(h.deps);
+  await h.hostListeners.get(CLOSE_EVENT)!();
+  expect(released).toEqual(["drafts", "focus"]);
+});

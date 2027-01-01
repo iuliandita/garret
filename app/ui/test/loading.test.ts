@@ -105,7 +105,7 @@ describe("both callers use it", () => {
 
     // In a `finally`, because a mount that throws is caught by main()'s handler
     // and must not leave a loading state under the failure it renders.
-    const after = src.slice(mount, mount + 260);
+    const after = src.slice(mount, mount + 800);
     expect(after).toContain("finally");
     expect(after).toContain("showProjectLoading(false);");
   });

@@ -88,21 +88,23 @@ impl CloseState {
         }
     }
 
-    pub fn confirm(&self, attempt: u64, prepare: impl FnOnce(), close: impl FnOnce()) {
+    /// False when this attempt is no longer the current one, so the page knows
+    /// the window stays open and gives the writer their controls back.
+    pub fn confirm(&self, attempt: u64, prepare: impl FnOnce(), close: impl FnOnce()) -> bool {
         {
             let Ok(mut state) = self.0.lock() else {
-                return;
+                return false;
             };
             if state.attempt != attempt || !matches!(state.phase, Phase::Flushing | Phase::Holding)
             {
-                return;
+                return false;
             }
             state.phase = Phase::Completing;
         }
         prepare();
         let approved = {
             let Ok(mut state) = self.0.lock() else {
-                return;
+                return false;
             };
             if state.attempt == attempt && state.phase == Phase::Completing {
                 state.phase = Phase::Approved;
@@ -114,6 +116,7 @@ impl CloseState {
         if approved {
             close();
         }
+        approved
     }
 }
 
@@ -149,9 +152,9 @@ mod tests {
         state.hold(0);
         state.release(0);
         let closed = AtomicBool::new(false);
-        state.confirm(0, || panic!("stale acknowledgement prepared"), || {
+        assert!(!state.confirm(0, || panic!("stale acknowledgement prepared"), || {
             closed.store(true, Ordering::SeqCst)
-        });
+        }));
         assert!(!closed.load(Ordering::SeqCst));
         assert_eq!(state.request(false, true), Request::Prevent);
         assert!(state.timeout_release(1));
@@ -162,9 +165,9 @@ mod tests {
         let state = CloseState::default();
         state.hold(0);
         state.release(0);
-        state.confirm(0, || panic!("unsolicited acknowledgement prepared"), || {
+        assert!(!state.confirm(0, || panic!("unsolicited acknowledgement prepared"), || {
             panic!("unsolicited acknowledgement closed")
-        });
+        }));
         assert!(!state.timeout_release(0));
         assert_eq!(state.request(false, true), Request::Begin(0));
     }

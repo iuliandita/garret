@@ -71,6 +71,11 @@ export async function wireLifecycle(deps: LifecycleDeps): Promise<boolean> {
     if (deps.isHidden()) flush();
   });
 
+  // The host refuses an attempt it has already ended, as an unlock does while
+  // a question is open. The window then stays, so editing has to come back.
+  const confirm = async (attempt: number | undefined): Promise<boolean> =>
+    (await deps.invoke?.("confirm_close", { attempt })) !== false;
+
   const lockListener = deps.listen?.("app://privacy-lock", async () => {
     let ok = false;
     try {
@@ -140,8 +145,7 @@ export async function wireLifecycle(deps: LifecycleDeps): Promise<boolean> {
           await deps.invoke?.("privacy_close_failed");
           return;
         }
-        await deps.invoke?.("confirm_close", { attempt });
-        confirmed = true;
+        confirmed = await confirm(attempt);
         return;
       }
       if (rejected) {
@@ -169,8 +173,7 @@ export async function wireLifecycle(deps: LifecycleDeps): Promise<boolean> {
           return;
         }
       }
-      await deps.invoke?.("confirm_close", { attempt });
-      confirmed = true;
+      confirmed = await confirm(attempt);
     } catch (error) {
       deps.onError?.(String(error));
       if (await deps.privacyLocked?.().catch(() => true)) {

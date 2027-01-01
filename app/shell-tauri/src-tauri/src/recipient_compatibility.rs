@@ -1,6 +1,9 @@
 //! Capabilities checked by the writer on the receiving device before export.
 use crate::store::Store;
 
+/// The most book data, unencrypted, that the receiving app restores.
+pub(crate) const PAYLOAD_LIMIT: u64 = 512 << 20;
+
 #[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Recipient { Reader006, Legacy005 }

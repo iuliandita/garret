@@ -11,7 +11,7 @@ use std::{
 };
 
 pub(crate) const ARCHIVE_LIMIT: u64 = 1 << 30;
-pub(crate) const PAYLOAD_LIMIT: u64 = 512 << 20;
+pub(crate) use crate::recipient_compatibility::PAYLOAD_LIMIT;
 // This is only an early wrong-file check; full archive verification still follows.
 pub(crate) fn check_input(path: &Path, kind: crate::mobile_saf::Kind) -> Result<(), String> {
     if kind == crate::mobile_saf::Kind::Key {
