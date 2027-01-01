@@ -372,6 +372,25 @@ describe("mountTimeline", () => {
     }
   });
 
+  test("opening draws each event once", () => {
+    const original = document.createElement;
+    const made: HTMLElement[] = [];
+    document.createElement = function (this: Document, tag: string) {
+      const element = original.call(this, tag) as HTMLElement;
+      made.push(element);
+      return element;
+    } as Document["createElement"];
+    try {
+      const { mount: m } = mount(baseBody());
+      const shown = container.querySelectorAll("[data-event-id]").length;
+      expect(shown).toBeGreaterThan(0);
+      expect(made.filter((element) => element.dataset.eventId !== undefined)).toHaveLength(shown);
+      m.destroy();
+    } finally {
+      document.createElement = original;
+    }
+  });
+
   // RIG-FOUND (review): the scale strip positioned ticks from the pane's
   // own x=0 while events start 140px later, so every tick sat 140px left
   // of the unit it labelled.
