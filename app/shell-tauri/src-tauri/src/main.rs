@@ -61,6 +61,8 @@ mod printer;
 mod printer_windows;
 #[cfg(all(windows, feature = "pdf-smoke"))]
 mod pdf_smoke;
+#[cfg(any(test, all(windows, feature = "pdf-smoke")))]
+mod csp_probe;
 mod privacy;
 mod privacy_host;
 #[cfg(target_os = "linux")]
@@ -283,6 +285,9 @@ struct MirrorPauseState {
     /// captured for it is still alive; dead entries are pruned on every switch,
     /// so this cannot grow into a library-sized project map.
     live: std::collections::HashMap<String, std::sync::Weak<std::sync::Mutex<PauseIds>>>,
+    /// Books left with a pass still owed. The writer has moved on to another
+    /// book, and nothing else would bring their folder up to date.
+    left: Vec<MirrorContext>,
 }
 
 impl MirrorPauseState {
@@ -292,7 +297,7 @@ impl MirrorPauseState {
         if let Some(book_id) = book_id {
             live.insert(book_id.to_string(), std::sync::Arc::downgrade(&current));
         }
-        Self { current, live }
+        Self { current, live, left: Vec::new() }
     }
 
     fn select(&mut self, book_id: &str) -> PauseHandle {
@@ -1632,9 +1637,21 @@ fn set_open_project_locked(
         .is_none_or(|open| open.path != project.path || open.book_id != project.book_id);
     let book_id = project.book_id.clone();
     project.generation = generation;
-    *guard = Some(project);
+    let outgoing = guard.replace(project);
     if switched {
         if let Ok(mut pauses) = paused.0.lock() {
+            if let Some(outgoing) = outgoing.filter(|_| !same_book && dirty.0.load(Ordering::Relaxed)) {
+                pauses.left.retain(|context| context.path != outgoing.path);
+                let current = pauses.current.clone();
+                pauses.left.push(MirrorContext {
+                    path: outgoing.path,
+                    book_id: outgoing.book_id,
+                    registry_home: outgoing.registry_home,
+                    name: outgoing.name,
+                    generation: outgoing.generation,
+                    paused: current,
+                });
+            }
             pauses.select(&book_id);
         }
         // Another physical copy may have different prose at equal revisions.
@@ -2627,9 +2644,10 @@ fn mirror_check(
 /// names in advance as where its defect class returns, and every guard on it is
 /// there because of that:
 ///
-///  - The page names IDS and nothing else. There is no argument that carries a
-///    body, a path or a revision, so nothing the webview sends can decide what
-///    is written -- only which of the rows the host itself derived is taken.
+///  - The page names IDS, and the hash of each file as the writer saw it. The
+///    hash can only refuse. There is no argument that carries a body, a path or
+///    a revision, so nothing the webview sends can decide what is written --
+///    only which of the rows the host itself derived is taken.
 ///  - The change set is rebuilt HERE rather than trusted from the panel's last
 ///    read, and `accept_plan` refuses any id whose row is not applicable.
 ///  - The store guard is taken AFTER the directory work and dropped BEFORE it.
@@ -2646,6 +2664,7 @@ fn mirror_accept(
     paused: State<'_, MirrorPaused>,
     passing: State<'_, MirrorPassing>,
     ids: Vec<String>,
+    seen: std::collections::HashMap<String, String>,
 ) -> std::result::Result<AcceptOutcome, String> {
     let context = mirror_context(&state, &paused)
         .ok_or_else(|| "no project is open".to_string())?;
@@ -2661,6 +2680,7 @@ fn mirror_accept(
         return Err(error);
     }
     let rows = changes_in(&dir, &context.path, &found);
+    mirror::require_seen(&rows, &ids, &seen)?;
 
     let outcome = {
         let mut guard = locked(&state);
@@ -2744,6 +2764,27 @@ fn pass_mirror(
     pass_mirror_while_held(context, data_home, root, now)
 }
 
+/// Bring the folders of books the writer has left up to date. Failures are
+/// printed: the status line describes the open book, not these.
+fn pass_left_books(
+    paused: &MirrorPaused,
+    data_home: &Path,
+    root: Option<&Path>,
+    passing: &std::sync::Mutex<()>,
+) {
+    let Ok(_passing) = passing.lock() else { return };
+    let left = paused.0.lock().map(|mut pauses| std::mem::take(&mut pauses.left)).unwrap_or_default();
+    for context in left {
+        let result = mirror_dir_for(&context, data_home, root).and_then(|dir| match dir {
+            Some(_) => pass_mirror_while_held(&context, data_home, root, store::now_ms()).map(|_| ()),
+            None => Ok(()),
+        });
+        if let Err(error) = result {
+            eprintln!("mirror: pass failed for the previous book: {error}");
+        }
+    }
+}
+
 fn pass_mirror_while_held(
     context: &MirrorContext,
     data_home: &Path,
@@ -2800,6 +2841,9 @@ fn pass_scenes_while_held(
         now,
         &paused,
     )?;
+    if let Ok(mut set) = context.paused.lock() {
+        set.extend(report.newly_paused.iter().cloned());
+    }
     let captured = if report.wordlist.problem().is_some() || report.paused {
         Err("the mirror contents were not fully checked".to_string())
     } else {
@@ -3398,6 +3442,7 @@ fn mirror_at_close(
     paused: &MirrorPaused,
     passing: &std::sync::Mutex<()>,
 ) {
+    pass_left_books(paused, data_home, root, passing);
     let Some(context) = mirror_context(state, paused) else {
         return;
     };
@@ -4761,6 +4806,7 @@ fn main() {
                         else {
                             return;
                         };
+                        pass_left_books(&pause, &home.0, root.0.as_deref(), &passing.0);
                         let now = store::now_ms();
                         if !mirror::due(dirty.0.load(Ordering::Relaxed), last_run, now) {
                             continue;
@@ -5689,6 +5735,29 @@ mod tests {
         assert!(next.paused.lock().unwrap().contains("externally-edited-scene"));
         assert!(dirty.0.load(Ordering::Relaxed));
         assert!(dirty.1.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_book_left_with_a_pass_owed_still_has_its_folder_updated() {
+        let tmp = tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a.db"), tmp.path().join("b.db"));
+        let root = tmp.path().join("mirror");
+        let mut project = open_for_test(&a);
+        let scene = create_into(&mut project, None, "scene", "The last scene").unwrap();
+        let book_id = project.book_id.clone();
+        let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(Some(&book_id))));
+        let state = StoreState(Mutex::new(Some(project)));
+        let dirty = MirrorDirty(AtomicBool::new(true), AtomicBool::new(true));
+        let left = mirror_context(&state, &paused).unwrap();
+        enable_test_mirror(tmp.path(), &book_id);
+        let dir = super::mirror_dir_for(&left, tmp.path(), Some(&root)).unwrap().expect("the folder is on");
+
+        set_open_project(&state, &paused, &dirty, open_for_test(&b));
+        super::pass_left_books(&paused, tmp.path(), Some(&root), &Mutex::new(()));
+
+        let written = mirror::read_manifest(&dir).unwrap().expect("the pass ran");
+        assert!(written.entries.iter().any(|entry| entry.id == scene.id));
+        assert!(paused.0.lock().unwrap().left.is_empty());
     }
 
     #[test]

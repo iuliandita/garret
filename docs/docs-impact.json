@@ -15,68 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "a81adffeea03a02a6f9e01c8b3a78bcbc9926fe67b1792d5b87f228ab5db3306"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "a56ec3d7a267425bf67573e8387a3188092a067827547e802f8819f7e7050750"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "8d74a4eaa9b013b423114bd298bbb5f88f1a5672b6b4d30d88079650effae0f7"
+      "docs": {
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
+      },
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "no_impact": "",
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "8d216460abf716a276ef18dcec945fa669fa0b3343a0b562d9c72c3cfaedc242"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "0eeaa757f4b201196ca3bfbd059606258d2a653f7be2e75eaa0cbbc77d104327"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "ed5f5949003fa75d7ebb3faea0ce58777a8a074d2945fe80f35640517b8a20dd"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "2d50059c1e4fc3ef6513ca8f09bd342726384ab0022772fd2033d93aa3857a5e"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "b3a2dfdef01e48c104421d56961754aac1c17def187eb938a471c265dad9f687"
     },
     "native-packaging": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "scripts/android/README.md": "d2c8eec2cda9eeab969ad3e8337bcfa621bb63bfefe5d478fda1dd831ca5a49b"
+      },
       "migration": "",
-      "no_impact": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "note": "Dependency updates and one shared hex helper; hashes, file formats and behavior are unchanged.",
-      "source_sha256": "0c18bcc17ca5f8f010d69287aceaa887d5a2a306135c2c5b70da5e81c24ca9c6"
+      "no_impact": "",
+      "note": "The Android build now refuses Gradle downloads with unlisted checksums; the readme says how to refresh the list.",
+      "source_sha256": "2be81c0da058b56a7f494654aab4249a1a618e305c8f167cc2ec6aa91aed1286"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "c4db2c017868b346f899ac49bba9b1826ddb2d4bcc9178062711112c691bbbc8"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "7c3a1d1a185fb922a346a4b580763aa9a46318af50a3adcf94c179ec169e6e29"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "639d25db9da30f8a442fbfe0710d2c4bc3662043aef1120e6697a372a9c0de84"
+        "docs/COMPATIBILITY.md": "ba8c0390720ded2996af898de210078cfa56ee5ca6776a01f517b9aa76942cbe"
       },
-      "migration": "Older profiles stay compatible and the migration steps are unchanged. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
+      "migration": "Stored books are unchanged; the recovery manifest gains one optional field that older versions ignore. Back up before an upgrade as usual; rollback to the previous package needs no conversion.",
       "no_impact": "",
-      "note": "One shared Windows link check; the note records that the profile move refuses links and junctions.",
-      "source_sha256": "5ce148302ad114b996dedf8d354d26254de7f212b27026bdee7fd61a371002c8"
+      "note": "Recovery points that restore refuses no longer push out good ones, and the readable folder checks its pictures on every update; the guide states each rule.",
+      "source_sha256": "792985586dffa03f8c476389db45b5216d397a992584271a753deb0dbff26c5b"
     }
   },
   "version": 1

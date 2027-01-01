@@ -159,12 +159,18 @@ pub fn hash64(bytes: &[u8]) -> u64 {
 /// bucket shifts under every call, so the version kept for "three hours ago"
 /// changes as the afternoon passes and the history a writer looked at a minute
 /// ago is not the history they see now.
+///
+/// Entries dated after `now` were made while the clock was ahead. They come
+/// last: counted first they fill the cap, and the entry just made is deleted.
 pub fn thin_with_cap(now: i64, created: &[i64], cap: usize) -> Vec<usize> {
     let mut drop = Vec::new();
     let mut seen_hour: Option<i64> = None;
     let mut seen_day: Option<i64> = None;
     let mut kept = 0usize;
-    for (i, &at) in created.iter().enumerate() {
+    let (past, ahead): (Vec<usize>, Vec<usize>) =
+        (0..created.len()).partition(|&i| created[i] <= now);
+    for i in past.into_iter().chain(ahead) {
+        let at = created[i];
         let age = now - at;
         let keep = if age <= HOUR_MS {
             true
@@ -188,6 +194,7 @@ pub fn thin_with_cap(now: i64, created: &[i64], cap: usize) -> Vec<usize> {
             drop.push(i);
         }
     }
+    drop.sort_unstable();
     drop
 }
 
@@ -328,9 +335,12 @@ impl Store {
             let newest: Option<(i64, String)> = self
                 .conn
                 .query_row(
+                    // A version dated after `now` was made while the clock was
+                    // ahead. Waiting for it to pass would stop the history.
                     "SELECT created_at, blob_key FROM doc_version
-                      WHERE item_id = ?1 ORDER BY created_at DESC, id DESC LIMIT 1",
-                    [&e.item_id],
+                      WHERE item_id = ?1 AND created_at <= ?2
+                      ORDER BY created_at DESC, id DESC LIMIT 1",
+                    rusqlite::params![&e.item_id, now],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
@@ -953,6 +963,17 @@ impl Store {
                 });
             }
             let covered = rows.len() as i64;
+            let listed: i64 = self.conn.query_row(
+                "SELECT COUNT(*) FROM doc_version WHERE snapshot_id = ?1",
+                [snapshot_id],
+                |r| r.get(0),
+            )?;
+            if covered != listed {
+                return Err(StoreError::Corrupt(format!(
+                    "the text of {} of the {listed} documents in this snapshot is missing; nothing was restored",
+                    listed - covered
+                )));
+            }
             let mut changed = 0i64;
             let mut source_movements: Vec<DatedMovement> = Vec::new();
             for (item_id, was, current) in &rows {
@@ -1351,6 +1372,37 @@ mod tests {
         let versions = store.doc_versions(&id).unwrap();
         assert_eq!(versions.len(), 2);
         assert_eq!(versions[0].words, 2, "newest first");
+    }
+
+    #[test]
+    fn versions_continue_after_a_clock_that_ran_ahead_is_corrected() {
+        let (_d, store, id, rev) = seeded("one");
+        let e = |t: String| FlushEntry {
+            item_id: id.clone(),
+            body: body(&t),
+            base_rev: rev,
+            comments: None,
+        };
+        let ahead = 8 * DAY;
+        for i in 0..MAX_AUTO_VERSIONS as i64 {
+            store.record_versions_at(&[e(format!("ahead {i}"))], ahead + i * AUTO_INTERVAL_MS).unwrap();
+        }
+        let filled = store.doc_versions(&id).unwrap().len();
+
+        assert_eq!(store.record_versions_at(&[e("corrected".into())], DAY).unwrap(), 1);
+        assert_eq!(store.record_versions_at(&[e("too soon".into())], DAY + 1_000).unwrap(), 0);
+        assert_eq!(store.record_versions_at(&[e("later".into())], DAY + AUTO_INTERVAL_MS).unwrap(), 1);
+
+        let kept: Vec<i64> = store.doc_versions(&id).unwrap().iter().map(|v| v.created_at).collect();
+        assert!(kept.contains(&DAY) && kept.contains(&(DAY + AUTO_INTERVAL_MS)), "{filled} {kept:?}");
+    }
+
+    #[test]
+    fn entries_dated_ahead_of_the_clock_give_way_to_the_one_just_made() {
+        let now = 10 * DAY;
+        let mut created: Vec<i64> = (0..5).map(|i| now + DAY - i * 60_000).collect();
+        created.push(now);
+        assert_eq!(thin_with_cap(now, &created, 5), vec![4]);
     }
 
     #[test]
@@ -1830,6 +1882,27 @@ mod tests {
             body("written after the snapshot")
         );
         assert_eq!(store.items().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_snapshot_with_a_missing_text_restores_nothing_and_says_so() {
+        let (_d, store, first, rev) = seeded("first then");
+        let second = store.item_create(None, "scene", "Second").unwrap();
+        write(&store, &second.id, "second then", second.doc_rev.unwrap());
+        let snap = store.snapshot_create("act one").unwrap();
+        write(&store, &first, "first now", rev);
+        let revision = store.load_doc(&second.id).unwrap().rev;
+        write(&store, &second.id, "second now", revision);
+        store.conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        store.conn.execute(
+            "DELETE FROM blob WHERE key = (SELECT blob_key FROM doc_version WHERE snapshot_id = ?1 AND item_id = ?2)",
+            rusqlite::params![snap.id, second.id],
+        ).unwrap();
+
+        let error = store.snapshot_restore(snap.id).unwrap_err().to_string();
+        assert!(error.contains("1 of the 2 documents"), "{error}");
+        assert_eq!(store.load_doc(&first).unwrap().body, body("first now"));
+        assert_eq!(store.load_doc(&second.id).unwrap().body, body("second now"));
     }
 
     #[test]

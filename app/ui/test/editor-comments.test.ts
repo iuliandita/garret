@@ -72,6 +72,22 @@ describe("anchors through a real transaction", () => {
     editor.destroy();
   });
 
+  test("a followed passage that is gone is the empty range where it was", () => {
+    const { editor } = editorWith([]);
+    const range = editor.trackRange(7, 11);
+    editor.replaceAll("beta", "");
+    expect(range.current()).toBeNull();
+    expect(range.reached()).toEqual({ from: 7, to: 7 });
+    // Text typed in its place must not turn it around.
+    editor.selectRange(6, 7);
+    editor.typeChar("Z");
+    const at = range.reached()!;
+    expect(at.from).toBe(at.to);
+    range.release();
+    expect(range.reached()).toBeNull();
+    editor.destroy();
+  });
+
   test("setting anchors is NOT an edit", () => {
     // It carries transaction meta and changes no document, so `docChanged` is
     // false and nothing marks the scene dirty. A note is not prose.
@@ -82,6 +98,35 @@ describe("anchors through a real transaction", () => {
     expect(changes()).toBe(0);
     expect(editor.commentAnchors().map((a) => a.id)).toEqual([2]);
 
+    editor.destroy();
+  });
+
+  test("typing before the first list arrives still leaves each note on its passage", () => {
+    const editor = createEditor(document.createElement("div"), input, { onChange: () => undefined });
+    editor.selectRange(1, 1);
+    editor.typeChar("Z");
+    editor.typeChar("Y");
+    editor.setCommentAnchors([{ id: 1, from: 7, to: 11, resolved: false }]);
+
+    const anchor = editor.commentAnchors()[0]!;
+    expect(editor.textIn(anchor.from, anchor.to)).toBe("beta");
+    editor.destroy();
+  });
+
+  test("a later list from the store does not undo unsaved movement", () => {
+    const { editor } = editorWith([{ id: 1, from: 7, to: 11 }]);
+    editor.selectRange(1, 1);
+    editor.typeChar("Z");
+    // What a resolve reads back before the keystroke above is saved.
+    editor.setCommentAnchors([
+      { id: 1, from: 7, to: 11, resolved: true },
+      { id: 2, from: 1, to: 2, resolved: false },
+    ]);
+
+    const [known, added] = editor.commentAnchors();
+    expect(editor.textIn(known!.from, known!.to)).toBe("beta");
+    expect(known!.resolved).toBe(true);
+    expect(added!.from).toBe(1);
     editor.destroy();
   });
 

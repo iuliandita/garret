@@ -35,7 +35,7 @@ pub(super) fn blocks(
                 {
                     if node["type"] == "text" {
                         inline.push_str(&wrap_marks(
-                            &xml_escape(node["text"].as_str().unwrap()),
+                            &xml_escape(node["text"].as_str().unwrap()).replace('\n', "<br/>"),
                             node,
                         ));
                     } else {

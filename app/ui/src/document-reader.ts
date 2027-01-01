@@ -1,7 +1,7 @@
 import { Plugin } from "prosemirror-state";
 import { isHistoryTransaction } from "prosemirror-history";
 import type { Transaction } from "prosemirror-state";
-import type { Node as PmNode } from "prosemirror-model";
+import type { Fragment, Node as PmNode } from "prosemirror-model";
 import type { EditorView, NodeViewConstructor } from "prosemirror-view";
 import { t, formatNumber } from "./i18n";
 
@@ -23,9 +23,15 @@ export function atomSignature(doc: PmNode): string {
   return JSON.stringify(atomsIn(doc));
 }
 
+export function holdsAtom(content: Fragment): boolean {
+  let found = false;
+  content.forEach(node => { if (atomsIn(node).length > 0) found = true; });
+  return found;
+}
+
 /** Reader builds permit prose edits, but never manufacture or change atoms. */
 export function mayChangeAtoms(tr: Transaction, authoring = false): boolean {
-  return authoring && (tr.getMeta("documentAuthoring") === true || isHistoryTransaction(tr));
+  return authoring && (tr.getMeta("documentAuthoring") === true || tr.getMeta("atomPaste") === true || isHistoryTransaction(tr));
 }
 
 export function preserveAtoms(authoring = false): Plugin {

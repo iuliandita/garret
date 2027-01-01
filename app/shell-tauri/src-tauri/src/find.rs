@@ -175,6 +175,17 @@ pub(crate) fn fold_with_offsets(original: &str) -> (String, Vec<usize>) {
     (folded, map)
 }
 
+/// Where a match ending at folded byte `end_at` ends in the original text.
+///
+/// A fold can expand a character, so a match can stop inside one. Its whole
+/// source is part of the match, for find and replace alike.
+pub(crate) fn match_end(map: &[usize], mut end_at: usize) -> usize {
+    while end_at + 1 < map.len() && map[end_at] == map[end_at - 1] {
+        end_at += 1;
+    }
+    map[end_at]
+}
+
 /// A one-line excerpt of `text` around the byte range `start..end`, with
 /// `SNIPPET_CONTEXT_CHARS` either side and an ellipsis on any edge that was cut.
 ///
@@ -255,12 +266,7 @@ pub fn search(items: &[SearchItem<'_>], corpus: &Corpus, query: &str, limit: usi
                 let (folded, map) = fold_with_offsets(&field.text);
                 for (at, _) in folded.match_indices(&needle) {
                     let start = map[at];
-                    let mut end_at = at + needle.len();
-                    // A fold can expand a character. Include its whole source.
-                    while end_at < folded.len() && map[end_at] == map[end_at - 1] {
-                        end_at += 1;
-                    }
-                    let end = map[end_at];
+                    let end = match_end(&map, at + needle.len());
                     field_snippet.get_or_insert_with(|| snippet(&field.text, start, end));
                     locators.push(FieldLocator {
                         item_id: item.id.into(),

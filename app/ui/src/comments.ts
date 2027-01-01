@@ -27,6 +27,7 @@
 import { isCompositionKey } from "./composition-key";
 import type { Node as PmNode } from "prosemirror-model";
 import { Plugin, PluginKey } from "prosemirror-state";
+import { Mapping } from "prosemirror-transform";
 import { Decoration, DecorationSet } from "prosemirror-view";
 
 /** One note, as the host lists it. Field names are the host's, snake_case by
@@ -187,6 +188,52 @@ export interface CommentPluginState {
    *  including ones that changed nothing, and rebuilding a set of up to
    *  MAX_MAPPED_COMMENTS there would put that work on a repaint. */
   readonly decorations: DecorationSet;
+  /** Every edit made since this document opened, until its first list arrives.
+   *  Null from then on: the anchors themselves carry later edits. */
+  readonly unread: UnreadEdits | null;
+}
+
+/** Newest first, so recording an edit costs the same however many came before
+ *  it: a read that never answers must not slow typing down. */
+interface UnreadEdits {
+  readonly mapping: Mapping | null;
+  readonly earlier: UnreadEdits | null;
+}
+
+function unreadMapping(edits: UnreadEdits): Mapping {
+  const steps: Mapping[] = [];
+  for (let at: UnreadEdits | null = edits; at !== null; at = at.earlier) {
+    if (at.mapping !== null) steps.push(at.mapping);
+  }
+  const all = new Mapping();
+  for (const mapping of steps.reverse()) all.appendMapping(mapping);
+  return all;
+}
+
+/** Fit a list read from the store to the document as it now is.
+ *
+ *  The store holds positions as of the last flush, and the writer can have
+ *  typed since. A note this editor already tracks keeps its live position; the
+ *  first list after opening is carried through the edits made while it was
+ *  being read. After a cap the live positions are stale too, so the list is
+ *  taken as it came. */
+function placeListed(
+  listed: readonly CommentAnchor[],
+  value: CommentPluginState,
+): MapResult {
+  if (value.unread !== null) {
+    if (value.unread.mapping === null) return { anchors: listed, mapped: true };
+    return mapAnchors(listed, unreadMapping(value.unread));
+  }
+  if (value.capped) return { anchors: listed, mapped: true };
+  const live = new Map(value.anchors.map((anchor) => [anchor.id, anchor]));
+  return {
+    anchors: listed.map((anchor) => {
+      const known = live.get(anchor.id);
+      return known === undefined ? anchor : { ...anchor, from: known.from, to: known.to };
+    }),
+    mapped: true,
+  };
 }
 
 /** Replace the whole anchor list. Carried as transaction meta rather than as a
@@ -224,19 +271,24 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
         anchors: [],
         capped: false,
         decorations: buildDecorations(state.doc, []),
+        unread: { mapping: null, earlier: null },
       }),
       apply(tr, value, _old, next) {
         const replacement = tr.getMeta(commentsKey) as readonly CommentAnchor[] | undefined;
         if (replacement !== undefined) {
-          // A fresh list from the store. It describes the document as it now is,
-          // so nothing is mapped and the cap starts clean.
+          // A fresh list from the store, so the cap starts clean.
+          const placed = placeListed(replacement, value);
           return {
-            anchors: replacement,
-            capped: false,
-            decorations: buildDecorations(next.doc, replacement),
+            anchors: placed.anchors,
+            capped: !placed.mapped,
+            decorations: placed.mapped ? buildDecorations(next.doc, placed.anchors) : DecorationSet.empty,
+            unread: null,
           };
         }
         if (!tr.docChanged) return value;
+        if (value.unread !== null) {
+          return { ...value, unread: { mapping: tr.mapping, earlier: value.unread } };
+        }
         if (value.anchors.length === 0) return value;
         // NO `if (value.capped) return value` here, deliberately, and the
         // mutation that deleted one is what settled it: the anchor list only
@@ -255,12 +307,14 @@ export function commentsPlugin(): Plugin<CommentPluginState> {
             anchors: value.anchors,
             capped: true,
             decorations: DecorationSet.empty,
+            unread: null,
           };
         }
         return {
           anchors: result.anchors,
           capped: false,
           decorations: buildDecorations(next.doc, result.anchors),
+          unread: null,
         };
       },
     },

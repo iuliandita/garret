@@ -322,7 +322,7 @@ fn decode(bytes: &[u8], format: Format) -> Result<Rgb, PictureError> {
 }
 
 /// The pixel ceiling, in the one place both arms consult it.
-fn checked_pixels(width: u32, height: u32) -> Result<(), PictureError> {
+pub(crate) fn checked_pixels(width: u32, height: u32) -> Result<(), PictureError> {
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_PICTURE_PIXELS {
         return Err(PictureError::TooManyPixels {
@@ -743,7 +743,7 @@ pub fn attach(dir: &Path, source: &Path) -> Result<String, PictureError> {
     let format = sniff(&data).ok_or(PictureError::UnknownFormat)?;
     // DECODED BEFORE ANYTHING IS WRITTEN. A file this build cannot render must
     // not become a picture the panel then reports as unreadable forever.
-    let thumb = encode_png(&box_scale(&decode(&data, format)?, THUMB_MAX))?;
+    let thumb = encode_png(&upright(box_scale(&decode(&data, format)?, THUMB_MAX), turn(&data, format))?)?;
 
     let name = format!("{}.{}", uuid::Uuid::now_v7(), format.extension());
     // The thumbnail's own name is derived, so `is_stored_name` has just accepted
@@ -954,7 +954,7 @@ pub fn header_size(bytes: &[u8]) -> Option<(u32, u32)> {
         }
     };
     checked_pixels(width, height).ok()?;
-    Some((width, height))
+    Some(if turn(bytes, sniff(bytes)?) >= 5 { (height, width) } else { (width, height) })
 }
 
 /// What the stored ORIGINAL measures, or None when there is nothing readable
@@ -983,33 +983,71 @@ fn render_original(file: std::fs::File, max: u32) -> Result<Vec<u8>, &'static st
     let Ok(decoded) = decode(&data, format) else {
         return Err(VIEW_UNREADABLE);
     };
-    encode_png(&box_scale(&decoded, max)).map_err(|_| VIEW_UNREADABLE)
+    upright(box_scale(&decoded, max), turn(&data, format))
+        .and_then(|image| encode_png(&image))
+        .map_err(|_| VIEW_UNREADABLE)
+}
+
+/// How a camera says the picture is to be turned, 1 to 8. A picture whose note
+/// about that is damaged is shown as it is stored.
+fn turn(data: &[u8], format: Format) -> u8 {
+    crate::figures::orientation(data, format).unwrap_or(1)
+}
+
+/// Which stored pixel belongs at `(x, y)` of the upright picture.
+pub(crate) fn stored_at(orientation: u8, (width, height): (u32, u32), (x, y): (u32, u32)) -> (u32, u32) {
+    match orientation {
+        2 => (width - 1 - x, y),
+        3 => (width - 1 - x, height - 1 - y),
+        4 => (x, height - 1 - y),
+        5 => (y, x),
+        6 => (y, height - 1 - x),
+        7 => (width - 1 - y, height - 1 - x),
+        8 => (width - 1 - y, x),
+        _ => (x, y),
+    }
+}
+
+fn upright(source: Rgb, orientation: u8) -> Result<Rgb, PictureError> {
+    match orientation {
+        1 => return Ok(source),
+        2..=8 => {}
+        _ => return Err(PictureError::Decode("invalid figure orientation".into())),
+    }
+    let (width, height) = if orientation >= 5 { (source.height, source.width) } else { (source.width, source.height) };
+    let mut pixels = Vec::with_capacity(source.pixels.len());
+    for y in 0..height {
+        for x in 0..width {
+            let (sx, sy) = stored_at(orientation, (source.width, source.height), (x, y));
+            let at = (sy as usize * source.width as usize + sx as usize) * 3;
+            pixels.extend_from_slice(&source.pixels[at..at + 3]);
+        }
+    }
+    Ok(Rgb { width, height, pixels })
+}
+
+/// A JPEG turned upright and written as PNG, for a reader that ignores the
+/// camera's note about which way is up. Colour profile kept, everything else
+/// dropped, and the longest side bounded because PNG does not shrink photos.
+pub(crate) fn upright_png_of_jpeg(data: &[u8], orientation: u8, max: u32) -> Result<(Vec<u8>, u32, u32), PictureError> {
+    let image = upright(box_scale(&decode_jpeg(data)?, max), orientation)?;
+    let mut decoder = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(data));
+    decoder.decode_headers().map_err(|e| PictureError::Decode(e.to_string()))?;
+    let mut info = png::Info::with_size(image.width, image.height);
+    info.color_type = png::ColorType::Rgb;
+    info.icc_profile = decoder.icc_profile().map(Into::into);
+    let mut out = Vec::new();
+    png::Encoder::with_info(&mut out, info)
+        .and_then(|encoder| encoder.write_header())
+        .and_then(|mut writer| writer.write_image_data(&image.pixels))
+        .map_err(|e| PictureError::Decode(e.to_string()))?;
+    Ok((out, image.width, image.height))
 }
 
 /// A bounded figure preview from already verified bytes, without trusting a cache.
 pub(crate) fn figure_preview(data: &[u8], orientation: u8) -> Result<Vec<u8>, PictureError> {
     let format = sniff(data).ok_or(PictureError::UnknownFormat)?;
-    let source = box_scale(&decode(data, format)?, THUMB_MAX);
-    let (width, height) = if orientation >= 5 { (source.height, source.width) } else { (source.width, source.height) };
-    let mut pixels = Vec::with_capacity(source.pixels.len());
-    for y in 0..height {
-        for x in 0..width {
-            let (sx, sy) = match orientation {
-                1 => (x, y),
-                2 => (source.width - 1 - x, y),
-                3 => (source.width - 1 - x, source.height - 1 - y),
-                4 => (x, source.height - 1 - y),
-                5 => (y, x),
-                6 => (y, source.height - 1 - x),
-                7 => (source.width - 1 - y, source.height - 1 - x),
-                8 => (source.width - 1 - y, x),
-                _ => return Err(PictureError::Decode("invalid figure orientation".into())),
-            };
-            let at = ((sy * source.width + sx) * 3) as usize;
-            pixels.extend_from_slice(&source.pixels[at..at + 3]);
-        }
-    }
-    encode_png(&Rgb { width, height, pixels })
+    encode_png(&upright(box_scale(&decode(data, format)?, THUMB_MAX), orientation)?)
 }
 
 /// A picture at `FULL_MAX`: the same four states as `view`, and a `data:` URI
@@ -1974,6 +2012,17 @@ mod tests {
             let at = if flipped { 3 * 3 } else { 0 };
             assert_eq!(&decoded.pixels[..3], &source.pixels[at..at + 3], "orientation {orientation}");
         }
+        let turned = crate::publication_plan::image_metadata::tests::jpeg_fixture(6);
+        let (raw, upright) = (decode(&turned, Format::Jpeg).unwrap(), header_size(&turned).unwrap());
+        assert_eq!(upright, (raw.height, raw.width));
+        assert_ne!(upright.0, upright.1);
+        let dir = tempdir().unwrap();
+        let picked = dir.path().join("picked.jpg");
+        std::fs::write(&picked, &turned).unwrap();
+        let stored = attach(dir.path(), &picked).unwrap();
+        let expected = figure_preview(&turned, 6).unwrap();
+        assert_eq!(std::fs::read(dir.path().join(thumb_name(&stored).unwrap())).unwrap(), expected);
+        assert_eq!(render_original(std::fs::File::open(&picked).unwrap(), THUMB_MAX).unwrap(), expected);
         let bytes = figure_preview(WIDE, 6).unwrap();
         let decoded = decode(&bytes, Format::Png).unwrap();
         assert!(decoded.width.max(decoded.height) <= THUMB_MAX);

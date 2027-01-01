@@ -141,6 +141,7 @@ export function createCraftPanel(deps: {
   // paragraph under every report.
   const exports = doc.createElement("div"); exports.className = "craft-exports";
   const addWatch = button("craft.watch-add", () => { void addWatchTerm(); });
+  addWatch.disabled = true;
   const run = button("craft.run", () => { void runReport(); }); run.id = "craft-run-report";
   // The reports view's one primary: the reason the view exists.
   run.dataset.weight = "primary";
@@ -158,6 +159,9 @@ export function createCraftPanel(deps: {
   let lifecycle = 0;
   let runGeneration = 0;
   let watchPending = false;
+  let watchLoaded = false;
+  let watchRead = 0;
+  let watchReading: Promise<void> = Promise.resolve();
   let resources: Resource[] = [];
   let links: Link[] = [];
   let casts: Cast[] = [];
@@ -313,8 +317,19 @@ export function createCraftPanel(deps: {
       watchList.append(row);
     }
   }
+  /** Read the saved list. Nothing may be changed before it is known: a save
+   *  replaces the whole list, and one built on an unread list loses the rest. */
+  async function loadWatch(ticket: number): Promise<void> {
+    const mine = ++watchRead;
+    try {
+      const loaded = await deps.invoke("craft_watchlist_get") as WatchTerm[];
+      if (!active(ticket) || mine !== watchRead) return;
+      watchlist = loaded; watchLoaded = true; addWatch.disabled = watchPending; renderWatch();
+    } catch (reason) { currentError(reason, ticket); }
+  }
   async function saveWatch(next: WatchTerm[]): Promise<boolean> {
-    if (watchPending) return false;
+    if (watchPending || !watchLoaded) return false;
+    ++watchRead;
     const ticket = lifecycle;
     watchPending = true; addWatch.disabled = true; renderWatch();
     try {
@@ -413,7 +428,7 @@ export function createCraftPanel(deps: {
     run.disabled = true;
     report = null; changed.clear(); renderReport();
     try {
-      await deps.drain();
+      await Promise.all([deps.drain(), watchReading]);
       if (deps.failed()) throw new Error(t("craft.unsaved"));
       if (ticket !== runGeneration || destroyed) return;
       changed.clear();
@@ -463,12 +478,9 @@ export function createCraftPanel(deps: {
       if (destroyed) return;
       const ticket = ++lifecycle;
       panel.hidden = false; show(tab); panel.focus();
+      watchReading = loadWatch(ticket);
       await refresh();
-      if (!active(ticket)) return;
-      try {
-        const loaded = await deps.invoke("craft_watchlist_get") as WatchTerm[];
-        if (active(ticket)) { watchlist = loaded; renderWatch(); }
-      } catch (reason) { currentError(reason, ticket); }
+      await watchReading;
     },
     sourceChanged(id) {
       if (links.some((link) => link.anchor?.item_id === id && !link.anchor_stale)) {

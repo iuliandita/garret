@@ -180,6 +180,25 @@ describe("nextMatchAfter", () => {
     expect(nextMatchAfter(d, "storm", hits[1]!.to)!.from).toBe(hits[0]!.from);
   });
 
+  test("passes over a match across a paragraph break", () => {
+    const d = doc(["one cat"], ["sat then cat sat"]);
+    const hits = locateMatches(d, "cat sat");
+    expect(nextMatchAfter(d, "cat sat", 0)!.from).toBe(hits[1]!.from);
+    expect(nextMatchAfter(doc(["one cat"], ["sat"]), "cat sat", 0)).toBeNull();
+  });
+
+  test("checks only the matches it has to", () => {
+    const d = doc(...Array.from({ length: 50 }, () => ["storm"]));
+    let resolved = 0;
+    const counted = new Proxy(d, { get: (target, key) => {
+      const value = Reflect.get(target, key, target) as unknown;
+      if (key === "resolve") return (at: number) => { resolved += 1; return d.resolve(at); };
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+    expect(nextMatchAfter(counted, "storm", 0)).not.toBeNull();
+    expect(resolved).toBe(2);
+  });
+
   test("null only when the document holds no match at all", () => {
     // "nothing here" and "nothing more here" are different things to tell
     // someone, and the caller distinguishes them on this.

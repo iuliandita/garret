@@ -418,7 +418,7 @@ fn render_blocks(
                 {
                     if node["type"] == "text" {
                         inline.push_str(&wrap_marks(
-                            &xml_escape(node["text"].as_str().unwrap()),
+                            &xml_escape(node["text"].as_str().unwrap()).replace('\n', "<br/>"),
                             node,
                         ));
                     } else {
@@ -611,7 +611,7 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
             let row = &plan.scopes.rows[*scope];
             let heading = if row.label.is_empty() { epub.notes_title.to_string() } else { format!("{}: {}", epub.notes_title, row.label) };
             let target = format!("notes-{}", scope + 1);
-            note_navigation.push((id.clone(), format!("{}#{target}", doc.href), heading.clone()));
+            note_navigation.push((id.clone(), row.owner.clone(), format!("{}#{target}", doc.href), heading.clone()));
             doc.body.push_str(&format!("<section epub:type=\"endnotes\" role=\"doc-endnotes\"><h2 id=\"{target}\">{}</h2><ol>\n", xml_escape(&heading)));
             for index in notes {
                 let note = &plan.notes[*index];
@@ -726,9 +726,12 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         item_order[entry.id.as_str()], 0, entry.level, entry.title.clone(),
         targets.get(&entry.id).cloned().unwrap_or_else(|| TITLE_HREF.to_string()),
     )).collect();
-    navigation.extend(note_navigation.into_iter().map(|(id, href, title)| (
-        item_order[id.as_str()], 1, crate::export::heading_level(0), title, href,
-    )));
+    // Notes stand beside the chapter they belong to, at that chapter's level.
+    navigation.extend(note_navigation.into_iter().map(|(id, owner, href, title)| {
+        let level = contents.iter().find(|entry| Some(&entry.id) == owner.as_ref())
+            .map_or(crate::export::heading_level(0), |entry| entry.level);
+        (item_order[id.as_str()], 1, level, title, href)
+    }));
     navigation.sort_by_key(|row| (row.0, row.1));
 
     // THE NESTING, and it is the one piece of this file with a state machine in
@@ -740,11 +743,11 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     // from the depths, so an entry and its heading cannot disagree.
     let mut open = 0usize;
     for (_, _, level, title, href) in navigation {
-        let want = level.saturating_sub(crate::export::heading_level(0));
+        // One step deeper at most: a skipped level would open an item with no
+        // label, which readers reject.
+        let want = level.saturating_sub(crate::export::heading_level(0)).min(open + 1);
         if want > open {
-            for _ in open..want {
-                nav.push_str("\n<ol>\n<li>");
-            }
+            nav.push_str("\n<ol>\n<li>");
             open = want;
         } else {
             while open > want {

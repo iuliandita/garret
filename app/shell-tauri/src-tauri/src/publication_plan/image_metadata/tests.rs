@@ -128,6 +128,34 @@ fn publication_images_preserve_rendering_chunks_pixels_and_orientation() {
 }
 
 #[test]
+fn a_turned_png_is_published_upright_with_its_colour_and_transparency() {
+    let mut source = Vec::new();
+    let pixels: Vec<u8> = (0..3 * 2 * 8).collect();
+    {
+        let mut encoder = png::Encoder::new(&mut source, 3, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_source_gamma(png::ScaledFloat::from_scaled(50_000));
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_chunk(png::chunk::eXIf, &tiff(6)).unwrap();
+        writer.write_image_data(&pixels).unwrap();
+    }
+    let clean = sanitize(&source).unwrap();
+    assert_no_metadata(&clean);
+    assert_eq!(crate::figures::orientation(&clean, Format::Png).unwrap(), 1);
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&clean)).read_info().unwrap();
+    assert_eq!(reader.info().gama_chunk, Some(png::ScaledFloat::from_scaled(50_000)));
+    let mut out = vec![0; reader.output_buffer_size().unwrap()];
+    let frame = reader.next_frame(&mut out).unwrap();
+    assert_eq!((frame.width, frame.height), (2, 3));
+    assert_eq!((frame.color_type, frame.bit_depth), (png::ColorType::Rgba, png::BitDepth::Sixteen));
+    // Orientation 6: the first row is the first column, read from the bottom.
+    let expected: Vec<u8> = [3, 0, 4, 1, 5, 2].iter().flat_map(|at| pixels[at * 8..at * 8 + 8].to_vec()).collect();
+    assert_eq!(out, expected);
+    assert_eq!(sanitize(&clean).unwrap(), clean);
+}
+
+#[test]
 fn publication_images_filter_metadata_between_jpeg_scans() {
     let mut data = b"\xff\xd8\xff\xda\x00\x02scan\xff\x00stuffed\xff\xd0restart".to_vec();
     data.extend(segment(0xfe, b"Original image comment"));

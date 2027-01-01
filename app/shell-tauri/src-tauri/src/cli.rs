@@ -767,6 +767,8 @@ pub struct ImportResult {
     pub name: String,
     pub items: u64,
     pub losses: crate::docx_import::Losses,
+    /// The heading of a generated contents page that was not imported.
+    pub derived_contents: Option<String>,
 }
 
 /// Import `source` into `library`, headlessly. Markdown or DOCX, decided by
@@ -787,7 +789,10 @@ pub fn import(
     library: &Path,
     strings: &crate::strings::Strings,
 ) -> Result<ImportResult, String> {
-    let outcome = crate::import_path(data_home, library, source, strings)?;
+    // The application ignores a recorded path that is not absolute.
+    let library = std::path::absolute(library)
+        .map_err(|e| format!("cannot resolve {}: {e}", library.display()))?;
+    let outcome = crate::import_path(data_home, &library, source, strings)?;
     let store =
         store::Store::open_readonly(Path::new(&outcome.summary.path)).map_err(|e| e.to_string())?;
     let items = store.items().map_err(|e| e.to_string())?.len() as u64;
@@ -796,6 +801,7 @@ pub fn import(
         name: outcome.summary.name,
         items,
         losses: outcome.losses,
+        derived_contents: outcome.derived_contents,
     })
 }
 
@@ -820,6 +826,9 @@ fn print_import(r: &ImportResult) {
         if n > 0 {
             println!("  {label:<10} {n}");
         }
+    }
+    if let Some(title) = &r.derived_contents {
+        println!("  left out the generated contents page {title:?}");
     }
 }
 
@@ -3909,7 +3918,7 @@ mod tests {
         let source = write_manuscript(dir.path(), "book.md", "# The Harbour\n\n## One\n\ntext\n");
         let library = dir.path().join("library");
         let r = import(dir.path(), &source, &library).unwrap();
-        assert_eq!(keys_of(&r), vec!["items", "losses", "name", "path"]);
+        assert_eq!(keys_of(&r), vec!["derived_contents", "items", "losses", "name", "path"]);
         assert_eq!(
             keys_of(&r.losses),
             vec!["comments", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "pictures", "revisions", "tables"]
@@ -3962,6 +3971,21 @@ mod tests {
         assert_eq!(code, EXIT_OK);
     }
 
+
+    #[cfg(unix)]
+    #[test]
+    fn a_book_imported_into_a_relative_folder_is_known_to_the_application() {
+        let dir = tempdir().unwrap();
+        let source = write_manuscript(dir.path(), "book.md", "# Book\n\n## Contents\n\n- One\n\n## One\n\ntext\n");
+        let up: PathBuf = std::env::current_dir().unwrap().components().skip(1).map(|_| "..").collect();
+        let library = up.join(dir.path().canonicalize().unwrap().strip_prefix("/").unwrap()).join("books");
+        assert!(library.is_relative());
+
+        let made = import(dir.path(), &source, &library).unwrap();
+        assert!(Path::new(&made.path).is_absolute(), "{}", made.path);
+        assert_eq!(projects::known(dir.path()), [PathBuf::from(&made.path)]);
+        assert_eq!(made.derived_contents.as_deref(), Some("Contents"));
+    }
 
     /// A DOCX BUILT BY THIS CRATE'S OWN EXPORT ROUND-TRIPS THROUGH THIS
     /// SUBCOMMAND: items land and the loss report is all zero, the same

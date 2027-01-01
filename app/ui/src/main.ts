@@ -634,6 +634,7 @@ async function main(): Promise<void> {
       const refreshPrivacy = async (): Promise<void> => {
         privacyStatus = await invoke("privacy_status") as PrivacyStatus;
         if (privacyStatus.locked || privacyStatus.recovery) current.reviewPrivacyChanged();
+        else current.refreshProgress();
       };
       await window.__TAURI__?.event?.listen("app://privacy-changed", () => {
         void refreshPrivacy().catch(raiseFailure);
