@@ -15,71 +15,71 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
-      "source_sha256": "8b844b1b31d46ec5930bcce33a99c78fdba597129b479435957b62fb2808ce33"
+      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
+      "source_sha256": "7a07b58696f7a210adae130242b86a26949c4e8112e2907a50a5e5588b8c6df5"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
-      "source_sha256": "81a85e18e81eff717ce0d964cac8d1d9da6cf6cb185697f0c8ff6622dccbf4ec"
+      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
+      "source_sha256": "1f0eed2db9178ed4d8343e750396ce38e6b6512319a2dfa4f084366ac623c7e1"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
       "source_sha256": "be112eeb228e2dbc50c85fc7d89608e51b92d9ec86d121874cdaea9ead099eab"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
-      "source_sha256": "e4426bb4947c1bb7e9c64e153f88c8cd12c6b7db47d8c61c0621326c109c85b9"
+      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
+      "source_sha256": "2fd7ebb8793eb9c31416bdaab0ec470572dd11c0669198ead9813721cf98a791"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
       "source_sha256": "0d30d5cabc8b887b877e90e13f99fa4c7c1b767cdcd72d7c241d249beb68751e"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
-      "source_sha256": "ee92338d53ae04f64a7bf5346130190b472da7aaa9226c26c0d68369e9bcc479"
+      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
+      "source_sha256": "a720aa55d8b9cd0322957b7579dc85f3bd5dea5e0cf0ecea487632c67654dcca"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "93bb66af0bffed7371bdd650382561fe1614ab213564180d64a8ba9958699847"
+        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
       },
       "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
       "no_impact": "",
-      "note": "book-wide replacement reports what it leaves in endnotes, captions and alt texts",
+      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
       "source_sha256": "b248f83249fe1ef74c9c739de65b81d1b96973db7e51fc6d693a3734bd428ee5"
     }
   },
