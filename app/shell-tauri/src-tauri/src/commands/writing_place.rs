@@ -37,9 +37,20 @@ fn read(data_home: &Path, book_id: &str) -> Option<WritingPlace> {
 }
 
 fn write(data_home: &Path, book_id: &str, place: &WritingPlace) -> Result<(), String> {
+    let place = serde_json::to_value(place).map_err(|e| e.to_string())?;
+    change(data_home, |places| { places.insert(book_id.into(), place); })
+}
+
+/// For a book that is gone.
+pub(crate) fn forget(data_home: &Path, book_id: &str) -> Result<(), String> {
+    if !read_all(data_home).contains_key(book_id) { return Ok(()); }
+    change(data_home, |places| { places.remove(book_id); })
+}
+
+fn change(data_home: &Path, edit: impl FnOnce(&mut BTreeMap<String, serde_json::Value>)) -> Result<(), String> {
     let _one_at_a_time = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut places = read_all(data_home);
-    places.insert(book_id.into(), serde_json::to_value(place).map_err(|e| e.to_string())?);
+    edit(&mut places);
     let path = path(data_home);
     let failed = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     if let Some(dir) = path.parent() {
@@ -86,6 +97,9 @@ mod tests {
         write(home.path(), "a", &place("three")).unwrap();
         assert_eq!(read(home.path(), "a"), Some(place("three")));
         assert_eq!(read(home.path(), "b"), Some(place("two")));
+        write(home.path(), "c", &place("four")).unwrap();
+        forget(home.path(), "c").unwrap();
+        assert_eq!(read(home.path(), "c"), None);
 
         let mut all = read_all(home.path());
         all.insert("a".into(), serde_json::json!({ "scene": 7 }));

@@ -16,6 +16,7 @@ pub(crate) mod library;
 pub(crate) mod review;
 pub(crate) mod review_transport;
 pub(crate) mod revision_planning;
+pub(crate) mod sample;
 pub(crate) mod settings;
 pub(crate) mod spell;
 pub(crate) mod synopsis;

@@ -84,6 +84,8 @@ export interface LibraryBook {
   membership_error: string | null;
   /** The project type; absent or null when the host could not read it. */
   preset?: string | null;
+  /** The sample book, which totals leave out. */
+  sample?: boolean;
   cover: PictureView;
   error: string | null;
   missing: boolean;
@@ -138,6 +140,10 @@ export interface LibraryDeps {
   showSummary?: boolean;
   quit?(): void;
   forget(path: string): Promise<void>;
+  /** Makes the sample book when there is none, and opens it. */
+  openSample(): Promise<boolean>;
+  /** False when the writer keeps it. */
+  removeSample(path: string): Promise<boolean>;
   /** `identity_save` with an empty id, public tier only. Resolves to the
    *  HOST's fresh identity list -- never just the new id -- so the caller can
    *  find the one it just added by an explicit diff against what it had
@@ -301,14 +307,17 @@ export function createLibrary(deps: LibraryDeps): Library {
   menuAnchor.id = "library-menu-anchor";
   menuAnchor.append(menuButton, menu.element);
   menuButton.addEventListener("click", () => {
-    if (creatingBook || openingBook) return;
+    if (creatingBook || openingBook || removingSample) return;
     if (menu.isOpen()) { menu.close(); return; }
+    const sample = latest.books.find((book) => book.sample);
     // The File menu's book-independent items, under the same labels and
     // shortcuts, so the room and the book view offer one menu.
     menu.paint([
       { id: "library-new-book", label: () => t("menu.project-new"), run: () => beginNewBook() },
       { id: "library-open-book", label: () => t("menu.project-open"), opensDialog: true, run: leaveFor("list") },
       { id: "library-import-book", label: () => t("menu.import"), opensDialog: true, run: leaveFor("import") },
+      { id: "library-sample-open", label: () => t("library.sample.open"), run: () => void openSample(menuButton) },
+      ...sample === undefined ? [] : [{ id: "library-sample-remove", label: () => t("library.sample.remove"), run: () => void removeSample(sample.path) }],
       { id: "library-encrypted-backups", label: () => t("menu.encrypted-backups"), opensDialog: true, run: leaveFor("backups") },
       { id: "library-new-pen-name", label: () => t("library.new-pen-name"), run: () => penNameForm.open() },
       { id: "library-preferences", separatorBefore: true, label: () => t("menu.preferences"), opensDialog: true, run: () => hostPanel(deps.openPreferences?.() ?? null) },
@@ -389,6 +398,13 @@ export function createLibrary(deps: LibraryDeps): Library {
     button.addEventListener("click", leaveFor(focus));
     existingBooks.append(button);
   }
+  // First, for a writer with nothing of their own here yet.
+  const sampleButton = document.createElement("button");
+  sampleButton.type = "button";
+  sampleButton.id = "library-sample";
+  sampleButton.textContent = t("library.sample.open");
+  sampleButton.addEventListener("click", () => void openSample(sampleButton));
+  existingBooks.prepend(sampleButton);
   // Once books exist, the rarer ways in sit quietly beside New book; an
   // empty library keeps them on their own row as its starting routes.
   const newBookRow = document.createElement("div");
@@ -471,9 +487,10 @@ export function createLibrary(deps: LibraryDeps): Library {
   };
   let creatingBook = false;
   let openingBook = false;
+  let removingSample = false;
   const busyControls = new Map<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, boolean>();
   function paintBusy(): void {
-    const busy = openingBook || creatingBook;
+    const busy = openingBook || creatingBook || removingSample;
     root.dataset.busy = String(busy);
     for (const content of [strip, groupFilters, membershipPanel, newBookArea, existingBooks, desk, shelf, summaryPanel]) {
       content.setAttribute("aria-busy", String(busy));
@@ -575,7 +592,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   function close(toEditor = false): void {
-    if (!isOpen || creatingBook || openingBook || savingMembership) return;
+    if (!isOpen || creatingBook || openingBook || removingSample || savingMembership) return;
     if (editorOpen && editorDirty) { showDiscard(); return; }
     const restoreFocus = !toEditor || document.activeElement === root;
     finishEditorClose(false);
@@ -945,8 +962,8 @@ export function createLibrary(deps: LibraryDeps): Library {
 
   function setSummaryVisible(show: boolean): void {
     summaryOpen = show;
-    summaryPanel.hidden = !show || root.classList.contains("library-is-empty");
-    if (show && hasOverviewAnswer && !root.classList.contains("library-is-empty")) void runSummary();
+    summaryPanel.hidden = !show || nothingToCount();
+    if (show && hasOverviewAnswer && !nothingToCount()) void runSummary();
     else summaryGeneration++;
   }
 
@@ -999,6 +1016,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   function presetLabel(book: LibraryBook): string {
+    if (book.sample) return t("library.sample");
     return typeof book.preset === "string" ? t(`preset.${projectPreset(book.preset)}`) : "";
   }
 
@@ -1079,8 +1097,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     kind.textContent = presetLabel(book);
     kind.hidden = kind.textContent === "";
     const byline = document.createElement("p");
-    byline.textContent =
-      book.identity_name !== null ? t("library.by", { name: book.identity_name }) : t("library.no-pen-name");
+    byline.textContent = book.sample ? t("library.sample.about")
+      : book.identity_name !== null ? t("library.by", { name: book.identity_name }) : t("library.no-pen-name");
     const meta = document.createElement("p");
     meta.dataset.path = book.path;
     meta.className = "desk-meta";
@@ -1088,9 +1106,17 @@ export function createLibrary(deps: LibraryDeps): Library {
     const continueButton = document.createElement("button");
     continueButton.type = "button";
     continueButton.id = "library-continue";
-    continueButton.textContent = t("library.continue");
+    continueButton.textContent = t(book.sample ? "library.sample.open" : "library.continue");
     continueButton.addEventListener("click", () => void openBook(book.path, continueButton, book.name));
     info.append(title, kind, byline, meta, continueButton);
+    if (book.sample) {
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.id = "library-sample-desk-remove";
+      remove.textContent = t("library.sample.remove");
+      remove.addEventListener("click", () => void removeSample(book.path));
+      info.append(remove);
+    }
     desk.append(coverBox, info);
   }
 
@@ -1258,13 +1284,18 @@ export function createLibrary(deps: LibraryDeps): Library {
     else timing.removeAttribute("aria-label");
   }
 
+  function nothingToCount(): boolean {
+    return latest.more === 0 && latest.books.every((book) => book.sample);
+  }
+
   function paint(): void {
     const closeAllowed = deps.currentPath() !== "";
     closeButton.hidden = !closeAllowed;
     const isEmptyLibrary = latest.books.length === 0 && latest.more === 0;
     root.classList.toggle("library-is-empty", isEmptyLibrary);
     groupFilters.hidden = isEmptyLibrary;
-    summaryPanel.hidden = !summaryOpen || isEmptyLibrary;
+    sampleButton.hidden = !isEmptyLibrary;
+    summaryPanel.hidden = !summaryOpen || nothingToCount();
     desk.hidden = isEmptyLibrary;
     shelfHeading.hidden = isEmptyLibrary;
 
@@ -1290,7 +1321,7 @@ export function createLibrary(deps: LibraryDeps): Library {
 
     const onScreen = [deskBook, ...shelfBooks].filter((b): b is LibraryBook => b !== null);
     void fetchWordCounts(generation, onScreen);
-    if (summaryOpen && !isEmptyLibrary) void runSummary();
+    if (summaryOpen && !nothingToCount()) void runSummary();
     paintBusy();
   }
 
@@ -1367,8 +1398,33 @@ export function createLibrary(deps: LibraryDeps): Library {
     };
   }
 
-  async function openBook(path: string, control: HTMLElement, name: string): Promise<void> {
-    if (openingBook || creatingBook || savingMembership) return;
+  const openBook = (path: string, control: HTMLElement, name: string): Promise<void> =>
+    leaveRoomFor(() => deps.openBook(path, name), control);
+
+  const openSample = (control: HTMLElement): Promise<void> => leaveRoomFor(() => deps.openSample(), control);
+
+  async function removeSample(path: string): Promise<void> {
+    if (openingBook || creatingBook || removingSample || savingMembership) return;
+    if (editorOpen && editorDirty) { showDiscard(); return; }
+    removingSample = true;
+    paintBusy();
+    let removed = false;
+    try {
+      removed = await deps.removeSample(path);
+    } catch (error: unknown) {
+      deps.onNotice(t("library.sample.error", { error: messageOf(error) }));
+    } finally {
+      removingSample = false;
+      paintBusy();
+    }
+    await refresh();
+    if (!isOpen) return;
+    if (removed) deps.onDone(t("library.sample.removed"));
+    (removed ? root.querySelector<HTMLElement>("#library-new-book-tile") : menuButton)?.focus();
+  }
+
+  async function leaveRoomFor(start: () => Promise<boolean>, control: HTMLElement): Promise<void> {
+    if (openingBook || creatingBook || removingSample || savingMembership) return;
     // The draft belongs to the book being left.
     if (editorOpen && editorDirty) { showDiscard(); return; }
     openingBook = true;
@@ -1377,7 +1433,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     const restoreFocus = pendingFocus();
     let opened = false;
     try {
-      opened = await deps.openBook(path, name);
+      opened = await start();
     } catch (error: unknown) {
       deps.onNotice(messageOf(error));
     } finally {
@@ -1389,7 +1445,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   async function createBook(name: string, preset: ProjectPreset): Promise<void> {
-    if (creatingBook || openingBook || savingMembership || name === "") return;
+    if (creatingBook || openingBook || removingSample || savingMembership || name === "") return;
     if (editorOpen && editorDirty) { showDiscard(); return; }
     creatingBook = true;
     paintBusy();

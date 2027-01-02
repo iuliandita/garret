@@ -8,6 +8,7 @@ use super::position::seeded_position;
 use super::{now_ms, Result, Store, StoreError, BIBLE_TYPE, TIMELINE_TYPE};
 use crate::store::cast::CAST_KINDS;
 use serde::Deserialize;
+use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -186,12 +187,32 @@ fn resolve_timeline_cast_names(
 
 /// Returns the number of items written.
 pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
-    let raw = fs::read_to_string(fixture_dir.join("project.json")).map_err(|e| {
-        StoreError::Seed(format!(
-            "reading {}: {e}",
-            fixture_dir.join("project.json").display()
-        ))
-    })?;
+    let file = |name: &str| {
+        let path = fixture_dir.join(name);
+        match fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(StoreError::Seed(format!("reading {}: {e}", path.display()))),
+        }
+    };
+    seed_from(file, || Store::open(db_path))
+}
+
+/// Seed a store that holds no items yet, from files `file` hands over by name.
+pub fn seed_store(store: &Store, file: impl Fn(&str) -> Option<String>) -> Result<usize> {
+    seed_from(|name| Ok(file(name)), || Ok(store))
+}
+
+/// `open` runs only once the whole fixture has parsed, so a bad one leaves no
+/// database behind.
+fn seed_from<S: Borrow<Store>>(
+    file: impl Fn(&str) -> Result<Option<String>>,
+    open: impl FnOnce() -> Result<S>,
+) -> Result<usize> {
+    let required = |name: &str| {
+        file(name)?.ok_or_else(|| StoreError::Seed(format!("reading {name}: the fixture has no such file")))
+    };
+    let raw = required("project.json")?;
     let project: FixtureProject = serde_json::from_str(&raw)
         .map_err(|e| StoreError::Seed(format!("parsing project.json: {e}")))?;
 
@@ -207,12 +228,7 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
     // stress fixture (11.8 MB of ndjson text, ~11x blowup from per-node
     // serde_json::Value overhead) — acceptable here, would not be elsewhere.
     let mut bodies: HashMap<String, serde_json::Value> = HashMap::new();
-    let scenes = fs::read_to_string(fixture_dir.join("scenes.ndjson")).map_err(|e| {
-        StoreError::Seed(format!(
-            "reading {}: {e}",
-            fixture_dir.join("scenes.ndjson").display()
-        ))
-    })?;
+    let scenes = required("scenes.ndjson")?;
     for (n, line) in scenes.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
         let scene: FixtureScene = serde_json::from_str(line)
             .map_err(|e| StoreError::Seed(format!("parsing scenes.ndjson line {}: {e}", n + 1)))?;
@@ -221,11 +237,7 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
         bodies.insert(scene.id, doc);
     }
 
-    let timelines_path = fixture_dir.join("timelines.ndjson");
-    let timelines = if timelines_path.exists() {
-        let raw = fs::read_to_string(&timelines_path).map_err(|e| {
-            StoreError::Seed(format!("reading {}: {e}", timelines_path.display()))
-        })?;
+    let timelines = if let Some(raw) = file("timelines.ndjson")? {
         Some(
             raw.lines()
                 .filter(|line| !line.is_empty())
@@ -243,7 +255,12 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
         None
     };
 
-    let store = Store::open(db_path)?;
+    let cast = file("cast.ndjson")?;
+    let synopses = file("synopses.ndjson")?;
+    let appearances = file("appearances.ndjson")?;
+
+    let opened = open()?;
+    let store: &Store = opened.borrow();
     store.conn.execute_batch("BEGIN IMMEDIATE")?;
 
     let already_seeded: i64 = store
@@ -255,10 +272,9 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
         })?;
     if already_seeded > 0 {
         let _ = store.conn.execute_batch("ROLLBACK");
-        return Err(StoreError::Seed(format!(
-            "{} is already seeded; refusing to overwrite",
-            db_path.display()
-        )));
+        return Err(StoreError::Seed(
+            "the project is already seeded; refusing to overwrite".into(),
+        ));
     }
 
     if let Err(e) = store.conn.execute(
@@ -276,7 +292,7 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
         .filter(|n| !n.is_empty())
     {
         if let Err(e) = store.conn.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+            "INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)",
             rusqlite::params![crate::projects::NAME_KEY, name],
         ) {
             let _ = store.conn.execute_batch("ROLLBACK");
@@ -393,19 +409,8 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
     // items project.json named".
     let mut extra_items = 0usize;
 
-    let cast_path = fixture_dir.join("cast.ndjson");
     let mut cast_name_to_id: HashMap<String, String> = HashMap::new();
-    if cast_path.exists() {
-        let raw = match fs::read_to_string(&cast_path) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = store.conn.execute_batch("ROLLBACK");
-                return Err(StoreError::Seed(format!(
-                    "reading {}: {e}",
-                    cast_path.display()
-                )));
-            }
-        };
+    if let Some(raw) = cast {
         for (n, line) in raw.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
             let member: FixtureCastMember = match serde_json::from_str(line) {
                 Ok(m) => m,
@@ -483,18 +488,7 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
     // written by the same generator pass that writes `project.json`, so no
     // name resolution is needed here the way `appearances.ndjson` needs one
     // for the cast.
-    let synopses_path = fixture_dir.join("synopses.ndjson");
-    if synopses_path.exists() {
-        let raw = match fs::read_to_string(&synopses_path) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = store.conn.execute_batch("ROLLBACK");
-                return Err(StoreError::Seed(format!(
-                    "reading {}: {e}",
-                    synopses_path.display()
-                )));
-            }
-        };
+    if let Some(raw) = synopses {
         for (n, line) in raw.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
             let syn: FixtureSynopsis = match serde_json::from_str(line) {
                 Ok(s) => s,
@@ -521,18 +515,7 @@ pub fn seed_project(fixture_dir: &Path, db_path: &Path) -> Result<usize> {
     // OPTIONAL. Runs AFTER the cast loop above, which is load-bearing: a
     // member's id does not exist until that loop has created it, so this is
     // the earliest point `members` (cast NAMES) can be resolved at all.
-    let appearances_path = fixture_dir.join("appearances.ndjson");
-    if appearances_path.exists() {
-        let raw = match fs::read_to_string(&appearances_path) {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = store.conn.execute_batch("ROLLBACK");
-                return Err(StoreError::Seed(format!(
-                    "reading {}: {e}",
-                    appearances_path.display()
-                )));
-            }
-        };
+    if let Some(raw) = appearances {
         for (n, line) in raw.lines().enumerate().filter(|(_, l)| !l.is_empty()) {
             let appearance: FixtureAppearance = match serde_json::from_str(line) {
                 Ok(a) => a,

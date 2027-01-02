@@ -1008,6 +1008,15 @@ file holds ids and positions, no titles or text, and is not part of the book, it
 archives or its recovery points. Deleting it opens every book at its first scene again;
 versions through 0.0.13 always do that and ignore the file.
 
+The library can open a sample book: three public-domain chapters with a cast, a
+timeline, a planned scene and a revision pass. It is made on request, without a
+network, as an ordinary book in garret's own library folder, and a `sample.contents`
+entry in its database marks it. Library totals and statistics across books leave it
+out. **Remove the sample** deletes the book, its history and its recovery points, and
+asks first if anything in it was changed; exports, archives and a readable folder you
+made from it stay. Versions through 0.0.13 show it as an ordinary book and count it.
+Moved to a folder of your own, it is an ordinary book here too.
+
 While a book is being moved, an `unfinished-move-` file beside `settings.json`
 says from where to where. If garret or the computer stops during the move, the
 next start reunites the database with its pictures and research folders and

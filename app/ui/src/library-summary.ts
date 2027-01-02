@@ -39,7 +39,7 @@ export function inScope(book: LibraryBook, scope: LibraryScope): boolean {
 export function duplicateCopies(books: readonly LibraryBook[]): Map<string, LibraryBook[]> {
   const byId = new Map<string, LibraryBook[]>();
   for (const book of books) {
-    if (book.error !== null || book.missing || book.book_id === null) continue;
+    if (book.error !== null || book.missing || book.book_id === null || book.sample) continue;
     const copies = byId.get(book.book_id) ?? [];
     copies.push(book);
     byId.set(book.book_id, copies);
@@ -101,6 +101,7 @@ export function selectSummary(books: readonly LibraryBook[], scope: LibraryScope
   let membershipUnknown = 0;
   let outsideScope = 0;
   for (const book of books) {
+    if (book.sample) continue;
     if (book.missing) { missingUnknown++; continue; }
     if (book.error !== null) { failedUnknown++; continue; }
     if (book.book_id !== null && duplicates.has(book.book_id)) {

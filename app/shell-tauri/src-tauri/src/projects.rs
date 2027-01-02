@@ -718,7 +718,7 @@ pub(crate) fn summarize(path: &Path) -> ProjectSummary {
 }
 
 /// Every *.db directly in the library, in no order.
-fn databases(library: &Path) -> Vec<PathBuf> {
+pub(crate) fn databases(library: &Path) -> Vec<PathBuf> {
     let entries = match fs::read_dir(library) {
         Ok(e) => e,
         // A library that does not exist yet holds no projects. Distinguishing
@@ -823,6 +823,23 @@ pub fn forget_book(data_home: &Path, path: &str) -> Result<(), String> {
             s.last_project = None;
         }
         s.recent.retain(|r| r.path != path);
+    })
+}
+
+/// Every settings line about a book whose file garret itself has just removed.
+pub(crate) fn drop_book(data_home: &Path, path: &Path, book_id: Option<&str>) -> Result<(), String> {
+    let path = path.to_string_lossy();
+    update_settings(data_home, |s| {
+        s.books.retain(|b| *b != path);
+        if s.last_project.as_deref() == Some(&*path) {
+            s.last_project = None;
+        }
+        s.recent.retain(|r| r.path != path);
+        if let Some(id) = book_id {
+            s.book_locations.retain(|l| l.book_id != id);
+            s.mirrored_book_ids.retain(|b| b != id);
+            s.protection_claims.retain(|c| c.book_id != id);
+        }
     })
 }
 
@@ -1379,6 +1396,11 @@ pub fn create_in_preset(
             .map(|_| ())
             .map_err(|e| e.to_string())
     })
+}
+
+/// A book whose contents `fill` writes, published whole or not at all.
+pub(crate) fn create_filled(dir: &Path, name: &str, fill: impl FnOnce(&Store) -> Result<(), String>) -> Result<ProjectSummary, String> {
+    create_book_with(dir, name, |_| {}, |store, _| fill(store))
 }
 
 fn create_in_with(

@@ -67,6 +67,8 @@ pub struct LibraryBook {
     pub membership_error: Option<String>,
     /// The project type the book was created as; None when it could not be read.
     pub preset: Option<String>,
+    /// The sample book, which totals leave out.
+    pub sample: bool,
     pub cover: PictureView,
     pub error: Option<String>,
     pub missing: bool,
@@ -334,10 +336,11 @@ pub(crate) fn overview(data_home: &Path) -> LibraryOverview {
     // the cover used to be a second `Store::open_readonly` on top of
     // `describe`'s own, which is a store this function had already opened a
     // moment before and then closed.
+    let library = projects::library_dir(data_home);
     let books: Vec<LibraryBook> = keyed
         .into_iter()
         .enumerate()
-        .map(|(i, key)| describe(key.path, key.opened_at, key.modified_at, i < COVER_BOUND))
+        .map(|(i, key)| describe(&library, key.path, key.opened_at, key.modified_at, i < COVER_BOUND))
         .collect();
 
     LibraryOverview {
@@ -364,7 +367,7 @@ fn none_cover() -> PictureView {
 /// One book, whole: name, pin, dates, error and (when `want_cover`) the front
 /// cover, all off ONE read-only open. A book beyond `COVER_BOUND` is passed
 /// `want_cover: false` and its pictures directory is never opened.
-fn describe(path: PathBuf, opened_at: Option<u64>, modified_at: i64, want_cover: bool) -> LibraryBook {
+fn describe(library: &Path, path: PathBuf, opened_at: Option<u64>, modified_at: i64, want_cover: bool) -> LibraryBook {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -372,7 +375,7 @@ fn describe(path: PathBuf, opened_at: Option<u64>, modified_at: i64, want_cover:
     let key = path.to_string_lossy().into_owned();
     let missing = projects::book_is_missing(&path).unwrap_or(false);
 
-    let (name, error, identity_id, identity_name, book_id, membership, membership_error, preset, cover) = match Store::open_readonly(&path) {
+    let (name, error, identity_id, identity_name, book_id, membership, membership_error, preset, sample, cover) = match Store::open_readonly(&path) {
         Ok(store) => {
             let (name, name_error) = match store.get_meta(projects::NAME_KEY) {
                 Ok(Some(n)) if !n.is_empty() => (n, None),
@@ -395,6 +398,7 @@ fn describe(path: PathBuf, opened_at: Option<u64>, modified_at: i64, want_cover:
                 Err(e) => (Membership::default(), Some(e.to_string())),
             };
             let preset = store.project_preset().ok().map(str::to_string);
+            let sample = super::sample::is_sample(library, &path, &store);
             let cover = if want_cover {
                 let cover_name = crate::covers::cover_of(&store, crate::covers::SIDE_FRONT)
                     .ok()
@@ -403,9 +407,9 @@ fn describe(path: PathBuf, opened_at: Option<u64>, modified_at: i64, want_cover:
             } else {
                 none_cover()
             };
-            (name, name_error.or(identity_error), identity_id, identity_name, book_id, membership, membership_error, preset, cover)
+            (name, name_error.or(identity_error), identity_id, identity_name, book_id, membership, membership_error, preset, sample, cover)
         }
-        Err(e) => (stem, Some(e.to_string()), None, None, None, Membership::default(), None, None, none_cover()),
+        Err(e) => (stem, Some(e.to_string()), None, None, None, Membership::default(), None, None, false, none_cover()),
     };
 
     LibraryBook {
@@ -420,6 +424,7 @@ fn describe(path: PathBuf, opened_at: Option<u64>, modified_at: i64, want_cover:
         universe: membership.universe,
         membership_error,
         preset,
+        sample,
         cover,
         error,
         missing,

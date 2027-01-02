@@ -1,7 +1,9 @@
 # Classic sample books
 
 Three populated excerpts for development, testing, and screenshots. They are
-kept in this repository and are not included in installable garret builds.
+kept in this repository. Installable garret builds include one of them: the
+generated files in `alice/` are the sample book the library offers, so a change
+to them changes what writers see.
 
 Each book contains its first three chapters, with an outline, a synopsis for
 every scene, cast entries and aliases, appearances, bible notes, and a linked
