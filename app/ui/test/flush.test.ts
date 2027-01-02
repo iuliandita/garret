@@ -60,6 +60,28 @@ describe("createFlushScheduler", () => {
     expect(r.calls[0]).toEqual([{ item_id: "a", body: "body-1", base_rev: 1 }]);
   });
 
+  test("a save tells the host what changed, unless part of it is unknown", async () => {
+    const t = manualTimers();
+    const sent: unknown[] = [];
+    const s = createFlushScheduler({
+      invoke: async (entries, _sources, edits) => {
+        sent.push(edits);
+        return entries.map((e) => ({ item_id: e.item_id, rev: e.base_rev + 1 }));
+      },
+      ...t,
+    });
+    s.register("a", 1);
+    s.markDirty("a", "a1", { source: "typing", edits: [[1, 12, 1]] });
+    s.markDirty("a", "a2", { source: "typing", edits: [[12, 13, 13]] });
+    await s.drain();
+    s.markDirty("a", "a3", { source: "typing", edits: [[3, 3, 4]] });
+    await s.drain();
+    s.markDirty("a", "a4");
+    s.markDirty("a", "a5", { source: "typing", edits: [[3, 3, 4]] });
+    await s.drain();
+    expect(sent).toEqual([{ a: [[1, 12, 1], [12, 13, 13]] }, { a: [[3, 3, 4]] }, undefined]);
+  });
+
   test("edits inside the window coalesce into one batched invoke", async () => {
     const t = manualTimers();
     const r = recorder();
@@ -495,6 +517,48 @@ describe("source attribution and serialized writes", () => {
     ]);
   });
 
+  test("words count for the day they were typed, not the day they were saved", async () => {
+    let day = "2026-12-30";
+    const days: (string | undefined)[] = [];
+    const f = createFlushScheduler({
+      invoke: async (entries, attribution) => {
+        days.push(attribution?.[0]?.day);
+        return entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }));
+      },
+      wordCountOf: (body) => (body ? body.split(" ").length : 0),
+      localDay: () => day,
+    });
+    f.markDirty("scene-0", "one two", { source: "typing", beforeWords: 1 });
+    day = "2026-12-31";
+    await f.drain();
+    f.markDirty("scene-0", "one two three", { source: "typing" });
+    await f.drain();
+    expect(days).toEqual(["2026-12-30", "2026-12-31"]);
+  });
+
+  test("typing that runs past midnight is credited to both days", async () => {
+    let day = "2026-12-31";
+    const sent: unknown[] = [];
+    const f = createFlushScheduler({
+      invoke: async (entries, attribution) => {
+        sent.push(attribution?.map((entry) => [entry.day, entry.changes]));
+        return entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }));
+      },
+      wordCountOf: (body) => (body ? body.split(" ").length : 0),
+      localDay: () => day,
+    });
+    const typing = (added: number) => ({ source: "typing", added, deleted: 0 });
+    f.markDirty("scene-0", "one two", { source: "typing", beforeWords: 0 });
+    day = "2027-01-01";
+    f.markDirty("scene-0", "one two three", { source: "typing" });
+    f.markDirty("scene-0", "one two three four five", { source: "pasted", beforeWords: 3 });
+    await f.drain();
+    expect(sent).toEqual([[
+      ["2026-12-31", [typing(2)]],
+      ["2027-01-01", [typing(1), { source: "pasted", added: 2, deleted: 0 }]],
+    ]]);
+  });
+
   test("a registered reload starts from its own source baseline", async () => {
     const sent: (readonly { item_id: string; day: string; changes: unknown[] }[] | undefined)[] = [];
     const f = createFlushScheduler({
@@ -568,6 +632,35 @@ describe("source attribution and serialized writes", () => {
     expect(mostActive).toBe(1);
     releases.shift()?.();
     await drained;
+  });
+
+  test("a drain begun during a save waits for what is typed while it runs", async () => {
+    const t = manualTimers();
+    const releases: (() => void)[] = [];
+    const bodies: string[] = [];
+    const f = createFlushScheduler({
+      invoke: (entries) => new Promise((resolve) => {
+        bodies.push(...entries.map((entry) => entry.body));
+        releases.push(() => resolve(entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }))));
+      }),
+      ...t,
+    });
+    const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+    f.register("scene-0", 1);
+    f.markDirty("scene-0", "first");
+    t.advance(1000); // the pause has passed, and the first save is running
+    let done = false;
+    const drained = f.drain().then(() => { done = true; });
+    for (const later of ["second", "third"]) {
+      f.markDirty("scene-0", later);
+      releases.shift()!();
+      await turn();
+      expect(done).toBe(false);
+    }
+    releases.shift()!();
+    await drained;
+    expect(bodies).toEqual(["first", "second", "third"]);
+    expect(f.dirtyCount()).toBe(0);
   });
 
   test("a rejected in-flight write keeps the latest body and stays failed", async () => {

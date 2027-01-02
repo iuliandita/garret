@@ -25,6 +25,7 @@ fn read_original(path: &Path) -> Result<Vec<u8>, String> {
     if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err("figure_symlink".into());
     }
+    crate::private_fs::refuse_held(path)?;
     let file = backup_bundle::open_regular_with_limit(path, pictures::MAX_PICTURE_BYTES)
         .map_err(str::to_string)?;
     let mut data = Vec::new();
@@ -66,7 +67,7 @@ pub(crate) fn prepare_asset(data: &[u8], id: String) -> Result<FigureAsset, Stri
         id,
         mime: format.mime().into(),
         bytes: data.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(&data)),
+        sha256: crate::hex::encode(Sha256::digest(&data)),
         width_px,
         height_px,
         orientation,
@@ -100,7 +101,7 @@ pub(crate) fn retain_prepared(
     register: impl FnOnce(&FigureAsset) -> Result<(), String>,
 ) -> Result<FigureAsset, String> {
     admit_retained(db, data.len() as u64)?;
-    if asset.bytes != data.len() as u64 || asset.sha256 != format!("{:x}", Sha256::digest(data)) {
+    if asset.bytes != data.len() as u64 || asset.sha256 != crate::hex::encode(Sha256::digest(data)) {
         return Err("prepared figure bytes changed".into());
     }
     let dir = pictures::dir_for(db);
@@ -140,7 +141,7 @@ pub(crate) fn verify_original(path: &Path, asset: &FigureAsset) -> Result<(), St
 
 fn verified_original(path: &Path, asset: &FigureAsset) -> Result<Vec<u8>, String> {
     let data = read_original(path).map_err(|error| format!("figure {}: {error}", asset.id))?;
-    if data.len() as u64 != asset.bytes || format!("{:x}", Sha256::digest(&data)) != asset.sha256 {
+    if data.len() as u64 != asset.bytes || crate::hex::encode(Sha256::digest(&data)) != asset.sha256 {
         return Err(format!(
             "figure {}: original hash or size mismatch",
             asset.id
@@ -148,6 +149,13 @@ fn verified_original(path: &Path, asset: &FigureAsset) -> Result<Vec<u8>, String
     }
     Ok(data)
 }
+
+/// Original hash to the hash of its published copy, so a preview reads each
+/// figure once to find its images instead of once per image. Both sides name
+/// bytes, so an entry is never stale; `archive_image` still verifies the file.
+/// Another book's entries go when this one needs the room.
+static PUBLISHED_HASHES: std::sync::Mutex<std::collections::BTreeMap<String, String>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// Resolve a publication hash against registered originals, outside the store
 /// lock. The native registry supplies every filename; the key never becomes a path.
@@ -159,10 +167,19 @@ pub(crate) fn archive_asset(records: &[FigureAsset], db: &Path, key: &str) -> Re
     }
     let format = [pictures::Format::Png, pictures::Format::Jpeg].into_iter()
         .find(|format| format.extension() == ext).ok_or_else(malformed)?;
+    let mut published = PUBLISHED_HASHES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     for record in records.iter().filter(|record| record.mime == format.mime()) {
-        let copy = verified_original(&pictures::dir_for(db).join(&record.stored_name), record)
-            .and_then(|bytes| crate::publication_plan::image_metadata::sanitize(&bytes));
-        if copy.is_ok_and(|bytes| format!("{:x}", Sha256::digest(&bytes)) == sha) { return Ok(record.clone()); }
+        if !published.contains_key(&record.sha256) {
+            let copy = verified_original(&pictures::dir_for(db).join(&record.stored_name), record)
+                .and_then(|bytes| crate::publication_plan::image_metadata::sanitize(&bytes));
+            let Ok(bytes) = copy else { continue };
+            published.insert(record.sha256.clone(), crate::hex::encode(Sha256::digest(&bytes)));
+            if published.len() > records.len() {
+                let registered: std::collections::BTreeSet<_> = records.iter().map(|record| &record.sha256).collect();
+                published.retain(|sha, _| registered.contains(sha));
+            }
+        }
+        if published.get(&record.sha256).is_some_and(|hash| hash == sha) { return Ok(record.clone()); }
     }
     Err("unregistered figure image".into())
 }

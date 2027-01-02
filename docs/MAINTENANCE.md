@@ -38,10 +38,9 @@ Documentation is part of a change. The offline guard detects review obligations
 and verifiable drift. It cannot establish that prose is correct, an editor
 interaction works, or a live upgrade, restore, or rollback succeeds.
 
-Figure retention checks use the proposed registry SQL only in disposable test
-databases. Keep the production schema ceiling at 17 and new-node writes disabled.
-Exercise history-only originals, canonical hashes, independent cast/cover
-ownership, recovery, transfer, and loss-aware salvage before enabling authoring.
+Figure retention checks exercise history-only originals, canonical hashes,
+independent cast/cover ownership, recovery, transfer, and loss-aware salvage.
+Books still at schema 17 must keep refusing endnotes, scene breaks and figures.
 
 DOCX publication fixtures reuse the shared plan and validate native endnote
 parts, settings separator declarations, scoped numbering starts, inline media,
@@ -72,12 +71,11 @@ timestamp is normalized. Mixed legacy/new-node fixtures keep tolerant prose
 rendering separate from strict atom validation. Two chapters in one story
 distinguish chapter and story numbering. Reject XML-forbidden characters in the
 publication plan, without changing stored prose validation or the legacy renderer.
-New-node publication fixtures do not enable production authoring or mirror output.
 Export results report whether sibling assets were published; only those results
 show asset-folder sharing guidance. Ordinary Markdown notices keep their existing text.
 Markdown fixtures exercise the actual scoped render path, package publication,
 relative asset resolution, reminted IDs, literal footnote syntax, placement
-bounds, node ordering, BOM/CRLF handling, and disabled conversion through the shared
+bounds, node ordering, BOM/CRLF handling, and conversion through the shared
 desktop/CLI import entry. Package destination-mode checks refuse Replace before
 conversion or publication, and the native save route checks before opening its dialog.
 Package tests plant a destination collision after originals become visible and
@@ -89,8 +87,7 @@ walks directory handles with no-follow opens so a symlink below that root cannot
 redirect a component outside it.
 Mirror fixtures cover matching-schema copies, relative media and format markers;
 the unchanged existing reader's retained-extra-key behavior rejects those markers.
-Stored-atom refusal remains independent of marker presence. Production new-format
-mirror output refuses before creating a destination. Run the complete mirror suite
+Stored-atom refusal remains independent of marker presence. Run the complete mirror suite
 to retain the existing pause, conflict-copy, acceptance and undo checks. Acceptance tests also save a newer
 file after the change-set read and before settlement. Only unchanged accepted
 bytes settle; a newer save stays paused against the exact accepted file bytes,
@@ -181,8 +178,8 @@ separate processes under the same X display, with a 420-second
 supervisor deadline, including compilation and startup. At that deadline the
 supervisor saves live process/thread wait channels and attempts kernel stacks, then
 attempts native backtraces with GDB before sending TERM. Debugger collection
-has a 20-second total budget; five seconds after TERM, remaining processes
-receive KILL, followed by at most five seconds to reap the child. INT and TERM
+has a 20-second total budget; processes that
+outlast TERM by five seconds receive KILL, followed by at most five seconds to reap the child. INT and TERM
 also trigger bounded process-group cleanup. The deadline returns status 124 even if the child exits while
 being inspected. CI enables ptrace on its disposable runner for native stacks;
 kernel stack permission errors are recorded when the kernel requires privileges.
@@ -226,6 +223,11 @@ Interface and subprocess CLI notices cover zero, singular, and plural cleanup
 counts in writer-facing language. Replace-all's unknown-mark
 fixture pins atomic refusal and unchanged history.
 
+The `android-check` CI job runs `cargo check` on the mobile library for
+`aarch64-linux-android` with the Rust version used for release packages. It
+catches shared sources that the library's module list does not cover. It does
+not build or run an APK; the Alpha builds workflow does the build.
+
 The non-required Windows PDF workflow builds the native host on `windows-2025`
 with the opt-in `pdf-smoke` Cargo feature and seeds the sample through `--seed`.
 Release and package builds omit this feature and its hook. A nonempty
@@ -253,7 +255,8 @@ Other bundler failures stop immediately. Signing, content verification and
 release eligibility checks still apply.
 
 After publishing, dispatch the "Package smoke" workflow with the release tag. It
-downloads each published installer, checks it against `SHA256SUMS`, installs it
+first verifies the signature on `SHA256SUMS` with the committed release key, then
+downloads each published installer, checks it against that manifest, installs it
 as a user would and launches it: deb on Ubuntu 24.04 and 26.04, rpm on Fedora,
 AppImage and the tar.gz on Ubuntu, the dmg on macOS Apple Silicon and Intel, the
 setup executable on Windows x64 and Windows on ARM, and the APK on an x86_64

@@ -234,3 +234,19 @@ test("the first Escape dismisses help and the second reaches its panel", () => {
   expect(closes).toBe(1);
   tip.destroy();
 });
+
+test("a tip whose control left the page while shown lets the next Escape through", () => {
+  const { control, tip } = mount();
+  control.dispatchEvent(new FocusEvent("focus"));
+  expect(shown(tip)).toBe(true);
+  tip.anchor.remove();
+  let heard = 0;
+  const hear = (): void => { heard += 1; };
+  document.body.addEventListener("keydown", hear);
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.body.dispatchEvent(escape);
+  document.body.removeEventListener("keydown", hear);
+  expect(heard).toBe(1);
+  expect(escape.defaultPrevented).toBe(false);
+  expect(shown(tip)).toBe(false);
+});

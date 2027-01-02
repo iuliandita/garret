@@ -45,6 +45,8 @@ export function closeOnOutsideClick(
     // which is what a guard nothing can reach looks like - and a reader credits
     // it for a refusal it never makes. Same call as `import_name_ok`.
     if (target instanceof Node && panel.contains(target)) return;
+    // The answer to a question over the page is not a click on the page.
+    if (target instanceof Element && target.closest("dialog") !== null) return;
     close();
   };
   // CAPTURE, exactly as the menu bar registers its own. A menu item that opens
@@ -55,4 +57,24 @@ export function closeOnOutsideClick(
   // itself immediately after opening.
   doc.addEventListener("click", onDocumentClick, true);
   return () => doc.removeEventListener("click", onDocumentClick, true);
+}
+
+/** Close a menu once the keyboard has moved on to something else. Its arrow and
+ *  Enter keys would otherwise answer beside whatever was opened over it. */
+export function closeOnFocusElsewhere(menu: HTMLElement, isOpen: () => boolean, close: () => void): () => void {
+  const doc = menu.ownerDocument;
+  const onFocusIn = (event: Event): void => {
+    if (isOpen() && !(event.target instanceof Node && menu.contains(event.target))) close();
+  };
+  doc.addEventListener("focusin", onFocusIn);
+  return () => doc.removeEventListener("focusin", onFocusIn);
+}
+
+const OWNERS = ["dialog", '[role="dialog"]', '[role="menu"]'].join(",");
+
+/** Whether an Escape heard on the document is for `panel`: not when the key
+ *  went to another panel, menu or dialog, which closes itself and only itself. */
+export function escapeIsFor(panel: HTMLElement, event: Event): boolean {
+  const owner = event.target instanceof Element ? event.target.closest(OWNERS) : null;
+  return owner === null || owner === panel || panel.contains(owner) || owner.contains(panel);
 }

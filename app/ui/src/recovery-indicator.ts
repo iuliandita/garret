@@ -38,7 +38,7 @@
 // reason -- and here the argument is stronger rather than weaker. A recovery
 // state that changed while the writer was mid-sentence is exactly the
 // announcement the design forbids ("not an alert, not a modal").
-import { plural, t } from "./i18n";
+import { formatDate, formatShortDateTime, plural, t } from "./i18n";
 
 /** The host's `recovery::Status`. Field names are the host's, snake_case by the
  *  recorded rule: command ARGUMENTS are camelCase, returned struct fields are
@@ -78,6 +78,9 @@ export interface RecoveryReport {
    *  which is why both cases say the same plain negative. */
   readonly newest_verified_ms: number | null;
   readonly verified_points: number;
+  /** The newest point whose manuscript can be restored without some of its
+   *  original files. Never counted as verified. */
+  readonly newest_partial_ms?: number | null;
 }
 
 /** The host event that means "the files changed". No payload, deliberately: the
@@ -122,11 +125,14 @@ const DAY = 24 * HOUR;
  *  other two. */
 export function formatWhen(atMs: number, now: number): string {
   const diff = now - atMs;
+  // Taken while the clock was ahead. "Just now" would make a day of these look
+  // alike and keep saying so until the clock caught up.
+  if (diff < -MINUTE) return formatShortDateTime(atMs);
   if (diff < 45 * 1000) return t("recovery.when.now");
   if (diff < 90 * MINUTE) return plural("recovery.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("recovery.when.hours", Math.round(diff / HOUR));
   if (diff < 6 * DAY) return plural("recovery.when.days", Math.round(diff / DAY));
-  return new Date(atMs).toLocaleDateString();
+  return formatDate(atMs);
 }
 
 /** What the report is saying, in one place, so the element below is only paint.
@@ -138,6 +144,15 @@ export function formatWhen(atMs: number, now: number): string {
  *  `main.ts` sentence's defect with a new mechanism behind it. */
 export function describe(report: RecoveryReport, now: number): RecoveryView {
   const verified = report.newest_verified_ms;
+  const partial = report.newest_partial_ms ?? null;
+  if (report.slug !== null && verified === null && partial !== null) {
+    const when = formatWhen(partial, now);
+    return {
+      state: (report.status?.consecutive_failures ?? 0) >= ESCALATE_AFTER ? "stale" : "attempt-failed",
+      text: t("recovery.text.partial", { when }),
+      label: t("recovery.name.partial", { when }),
+    };
+  }
   if (report.slug === null || verified === null) {
     return {
       state: "none",
@@ -194,14 +209,18 @@ export async function readRecoveryReport(
 
 /** The one extra sentence on the startup-failure screen.
  *
- *  It may name a point ONLY when one is verified. `newest_verified_ms` is null
- *  both when nothing was ever taken and when the newest point failed its
- *  read-back, so both get the same negative that promises nothing -- and an
+ *  It promises a whole book ONLY when a point is verified. One that holds the
+ *  manuscript but not every original file says so, and anything less gets the
+ *  negative that promises nothing -- and an
  *  absent report (no host, or a rejected call) gets no sentence at all rather
  *  than an error on the screen whose whole job is to explain an error. */
 export function startupRecoverySentence(report: RecoveryReport | null, now: number): string {
   if (report === null) return "";
-  if (report.newest_verified_ms === null) return t("recovery.startup.none");
+  if (report.newest_verified_ms === null) {
+    const partial = report.newest_partial_ms ?? null;
+    return partial === null ? t("recovery.startup.none")
+      : t("recovery.startup.partial", { when: formatWhen(partial, now) });
+  }
   return t("recovery.startup.point", { when: formatWhen(report.newest_verified_ms, now) });
 }
 
@@ -233,6 +252,8 @@ export interface RecoveryIndicatorDeps {
 
 export interface RecoveryIndicator {
   set(view: RecoveryView): void;
+  /** Say the last report again with its age as of now. */
+  repaint(): void;
   /** Ask the host and repaint. */
   refresh(): Promise<void>;
   /** Take a point because the writer asked, then repaint on either outcome. */
@@ -272,7 +293,17 @@ export function createRecoveryIndicator(deps: RecoveryIndicatorDeps): RecoveryIn
 
   container.append(element);
 
+  // The age is worked out when painted, so a page that slept says an old one.
+  let last: RecoveryReport | null = null;
+  const repaint = (): void => {
+    if (last !== null) set(describe(last, clock()));
+  };
+
+  /** Answers can arrive in another order than they were asked for. */
+  let asked = 0;
+  let shown = 0;
   const refresh = async (): Promise<void> => {
+    const mine = ++asked;
     let report: RecoveryReport;
     try {
       report = await deps.status();
@@ -282,7 +313,10 @@ export function createRecoveryIndicator(deps: RecoveryIndicatorDeps): RecoveryIn
       // point" here would report a missing file because a call failed.
       return;
     }
-    set(describe(report, clock()));
+    if (mine < shown) return;
+    shown = mine;
+    last = report;
+    repaint();
   };
 
   const backupNow = async (): Promise<void> => {
@@ -319,6 +353,7 @@ export function createRecoveryIndicator(deps: RecoveryIndicatorDeps): RecoveryIn
 
   return {
     set,
+    repaint,
     refresh,
     backupNow,
     destroy(): void {

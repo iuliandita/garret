@@ -119,6 +119,32 @@ pub(super) fn project(events: &[Event], accepted: &BTreeSet<usize>) -> Result<Pr
     Ok(out)
 }
 
+/// Where the first of `keys` sits in the text with every revision refused.
+pub(super) fn first_position(events: &[Event], keys: &BTreeSet<usize>) -> Option<usize> {
+    let width = |token: &FragmentToken| crate::review_document::fragment_width(std::slice::from_ref(token));
+    let mut at = 0;
+    for event in events {
+        match event {
+            Event::Token(token, revision) => {
+                if revision.as_ref().is_some_and(|r| keys.contains(&r.key)) {
+                    return Some(at);
+                }
+                if revision.as_ref().is_none_or(|r| r.kind != "ins") {
+                    at += width(token);
+                }
+            }
+            Event::Format { text, old, revision, .. } => {
+                if keys.contains(&revision.key) {
+                    return Some(at);
+                }
+                at += width(&FragmentToken::Text { text: text.clone(), marks: old.clone() });
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Connect only structurally inseparable edges and immediate deletion/insertion
 /// pairs. Adjacent independent text revisions retain separate identities.
 pub(super) fn units(parsed: &Parsed) -> Vec<BTreeSet<usize>> {
@@ -133,9 +159,10 @@ pub(super) fn units(parsed: &Parsed) -> Vec<BTreeSet<usize>> {
         if let [Event::Token(a, Some(left)), Event::Token(b, Some(right))] = pair {
             let structural = !matches!(a, FragmentToken::Text { .. })
                 || !matches!(b, FragmentToken::Text { .. });
+            // A replacement keeps both halves even when the reviewer took a
+            // minute over it: apart they share an edge, which no store accepts.
             if left.author == right.author
-                && left.date == right.date
-                && (left.kind == right.kind && structural
+                && (left.kind == right.kind && structural && left.date == right.date
                     || left.kind == "del" && right.kind == "ins")
             {
                 let a = root(&parents, left.key);

@@ -7,11 +7,11 @@
 // either strip risks wrapping it. This hangs off #project-bar exactly as
 // #stats-panel, #history-panel and #find-panel do, and costs the bar nothing.
 //
-// IT ACTS ON THE SELECTION AND READS IT LIVE, never on a captured row. The
-// writer moves the selection between opening the panel and pressing a button -
-// with the panel open, an arrow key still reaches the navigator - and a captured
-// id would mark a row they are no longer looking at. Same rule as the outline
-// bar's `selectedId`.
+// IT ACTS ON THE SELECTION AND READS IT LIVE. The writer moves the selection
+// between opening the panel and pressing a button - with the panel open, an
+// arrow key still reaches the navigator - so the panel repaints with it. A press
+// that finds another row than the one it names marks neither: it shows the new
+// row and waits for the next press.
 import { formatNumber, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { TRASH_TYPE, BIBLE_TYPE, FRONT_MATTER_TYPE, BACK_MATTER_TYPE } from "./item-types";
@@ -80,6 +80,14 @@ export interface RevisionPanelDeps {
 export interface RevisionPanel {
   open(): void;
   isOpen(): boolean;
+  /** Another row is selected. Nothing to do while the panel is closed. */
+  selectionChanged(): void;
+  /** The outline was read again: the same row may have another state or name. */
+  itemsChanged(titleOf: (id: string) => string): void;
+  /** Whether a task or a pass has typing the store has not taken. */
+  hasUnsaved(): boolean;
+  /** Whether a planning change is on its way to the store. */
+  busy(): boolean;
   destroy(): void;
 }
 
@@ -177,9 +185,15 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
    *  must not repaint: the writer would be shown the previous choice as
    *  current. */
   let generation = 0;
+  let paintedId: string | null = null;
+  /** What was last shown of the row, so that only a change repaints it. */
+  const shownOf = (row: SelectedRow | null): string => JSON.stringify([row?.id, row?.title, row?.state]);
+  let painted = "";
 
   function paint(message?: string): void {
     const row = deps.selected();
+    paintedId = row?.id ?? null;
+    painted = shownOf(row);
     const current = row !== null && isRevisionState(row.state) ? row.state : "";
     for (const [value, button] of buttons) {
       // aria-pressed on every button rather than a class on the chosen one: the
@@ -217,6 +231,10 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
       paint(NO_SELECTION);
       return;
     }
+    if (row.id !== paintedId) {
+      paint();
+      return;
+    }
     const next = isRevisionState(value) ? value : null;
     generation += 1;
     const mine = generation;
@@ -250,6 +268,21 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
     isOpen(): boolean {
       return !panel.hidden;
     },
+    selectionChanged(): void {
+      if (destroyed || panel.hidden || (deps.selected()?.id ?? null) === paintedId) return;
+      // An answer about the row that was left must not be read as this one's.
+      generation += 1;
+      paint();
+      planning?.selectionChanged();
+    },
+    itemsChanged(titleOf): void {
+      planning?.itemsChanged(titleOf);
+      if (destroyed || panel.hidden || shownOf(deps.selected()) === painted) return;
+      paint();
+      planning?.selectionChanged();
+    },
+    hasUnsaved: () => planning?.hasUnsaved() ?? false,
+    busy: () => planning?.busy() ?? false,
     destroy(): void {
       destroyed = true;
       planning?.destroy();
@@ -263,7 +296,9 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
 /** Where the task field starts saying how long it may be: 90% of its 4,000. */
 const TASK_LIMIT_NEAR = 3600;
 
-function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh(): Promise<void>; destroy(): void } {
+function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
+  refresh(): Promise<void>; selectionChanged(): void; itemsChanged(titleOf: (id: string) => string): void; hasUnsaved(): boolean; busy(): boolean; destroy(): void;
+} {
   const api = deps.planning!;
   const section = document.createElement("section");
   section.id = "revision-planning";
@@ -373,11 +408,11 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
     entry.textContent = label;
     select.append(entry);
   }
-  function selectedTarget(): { id: string | null; title: string } {
+  function selectedTarget(): { id: string | null; title: string; missing?: true } {
     if (scope.value !== "selected") return { id: null, title: t("planning.scope-book") };
     const row = deps.selected();
     return row === null || !linkable(row)
-      ? { id: null, title: t("planning.no-selection") }
+      ? { id: null, title: t("planning.no-selection"), missing: true }
       : { id: row.id, title: row.title };
   }
   function linkable(row: SelectedRow): boolean {
@@ -416,6 +451,13 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
     removePass.disabled = chosen === undefined;
     const row = deps.selected();
     scope.querySelector<HTMLOptionElement>('option[value="selected"]')!.disabled = row === null || !linkable(row);
+    holdButtons();
+  }
+  /** A repaint while a change is on its way must not offer a press that would
+   *  be ignored. */
+  function holdButtons(): void {
+    if (!mutationPending) return;
+    for (const button of section.querySelectorAll<HTMLButtonElement>("button")) button.disabled = true;
   }
   function renderTasks(): void {
     const focused = document.activeElement instanceof HTMLElement && taskList.contains(document.activeElement)
@@ -499,13 +541,24 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
       const remove = action(confirmTask === task.id ? "planning.confirm-remove" : "planning.remove");
       remove.dataset.action = "remove";
       remove.addEventListener("click", () => {
+        // The form holds unsaved words for this very task.
+        if (taskDraftDirty && editingTask === task.id) {
+          message.textContent = t("planning.discard-task-first");
+          taskBody.focus();
+          return;
+        }
         if (confirmTask !== task.id) {
           confirmTask = task.id;
           remove.textContent = t("planning.confirm-remove");
           return;
         }
         confirmTask = null;
-        void mutate(() => api.deleteTask(task.id));
+        void mutate(() => api.deleteTask(task.id), () => {
+          if (editingTask !== task.id) return;
+          // Typed while the removal ran: the words stay, as a new task.
+          if (taskDraftDirty) editingTask = null;
+          else clearTask();
+        });
       });
       actions.append(done, edit, remove);
       row.append(body, context, actions);
@@ -517,6 +570,7 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
         ?.querySelector<HTMLElement>(`[data-action="${focusAction ?? ""}"]`);
       (next ?? scope).focus();
     }
+    holdButtons();
   }
   async function refresh(): Promise<void> {
     const mine = ++loading;
@@ -551,6 +605,9 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
       if (!destroyed) {
         for (const button of section.querySelectorAll<HTMLButtonElement>("button")) button.disabled = false;
         renderSelectors();
+        // A failed change has not been re-read, and the selection may have moved.
+        renderTasks();
+        showTarget();
       }
     }
   }
@@ -567,14 +624,17 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
   taskBody.addEventListener("input", () => {
     taskDraftVersion += 1;
     taskDraftDirty = true;
-    if (draftTarget === null) draftTarget = selectedTarget();
+    if (draftTarget === null) {
+      const target = selectedTarget();
+      if (!target.missing) draftTarget = target;
+    }
     showTarget();
   });
   taskPass.addEventListener("change", () => { taskDraftVersion += 1; taskDraftDirty = true; });
   saveTask.addEventListener("click", () => {
     if (taskBody.value.trim() === "") { message.textContent = t("planning.task-required"); return; }
-    const target = draftTarget ?? selectedTarget();
-    if (editingTask === null && scope.value === "selected" && target.id === null) {
+    const target: ReturnType<typeof selectedTarget> = draftTarget ?? selectedTarget();
+    if (editingTask === null && target.missing) {
       message.textContent = t("planning.no-selection"); return;
     }
     const body = taskBody.value;
@@ -610,10 +670,16 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
     passDraftVersion += 1;
     renderSelectors();
   }
+  function showAllPasses(): void {
+    confirmPass = null;
+    removePass.textContent = t("planning.pass-remove");
+    passSelect.value = "all";
+  }
   newPass.addEventListener("click", () => {
     if (passDraftDirty) { message.textContent = t("planning.discard-pass-first"); return; }
-    passSelect.value = "all";
+    showAllPasses();
     clearPass();
+    renderTasks();
     passName.focus();
   });
   discardPass.addEventListener("click", clearPass);
@@ -646,9 +712,26 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): { refresh()
       removePass.textContent = t("planning.pass-confirm-remove");
       return;
     }
-    confirmPass = null;
-    removePass.textContent = t("planning.pass-remove");
-    void mutate(() => api.deletePass(id), () => { passSelect.value = "all"; });
+    void mutate(() => api.deletePass(id), () => {
+      // Typed while the removal ran: the words stay, as a new pass.
+      if (passDraftDirty && passDraftId === id) { passDraftId = null; passDraftLabel = t("planning.pass-new"); }
+      showAllPasses();
+    });
   });
-  return { refresh, destroy: () => { destroyed = true; loading += 1; } };
+  return {
+    refresh,
+    // A change in flight repaints when it answers.
+    selectionChanged: () => { if (!mutationPending) { renderSelectors(); renderTasks(); showTarget(); } },
+    itemsChanged(titleOf) {
+      const title = draftTarget?.id == null ? "" : titleOf(draftTarget.id);
+      if (draftTarget === null || title === "" || title === draftTarget.title) return;
+      draftTarget = { ...draftTarget, title };
+      showTarget();
+    },
+    hasUnsaved: () =>
+      (taskDraftDirty && (editingTask !== null || taskBody.value.trim() !== "")) ||
+      (passDraftDirty && (passDraftId !== null || passName.value.trim() !== "" || passPurpose.value.trim() !== "")),
+    busy: () => mutationPending,
+    destroy: () => { destroyed = true; loading += 1; },
+  };
 }

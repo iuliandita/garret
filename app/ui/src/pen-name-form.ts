@@ -24,6 +24,7 @@ export interface PenNameFormDeps {
    *  the id the host minted. */
   save(fields: PenNameFields): Promise<string>;
   onNotice(message: string): void;
+  /** The form has closed itself. */
   onCreated(id: string): void;
   onCancel(): void;
 }
@@ -32,6 +33,11 @@ export interface PenNameForm {
   open(): void;
   close(): void;
   isOpen(): boolean;
+  /** Whether anything is typed in the open form. */
+  hasUnsaved(): boolean;
+  saving(): boolean;
+  /** Ends when no save is on its way. */
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -39,7 +45,10 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
   let open = false;
-  let saving = false;
+  /** The save being answered. The next one waits for it: the library tells the
+   *  new pen name from the ones it knew before. */
+  let pending: Promise<unknown> | null = null;
+  let running = 0;
   let root: HTMLElement | null = null;
 
   /** One labelled field: a `<label>` holding a small text caption and the
@@ -108,6 +117,13 @@ export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
     actions.className = "pen-name-actions";
     actions.append(cancelButton, saveButton);
 
+    let saving = false;
+    const setSaving = (now: boolean): void => {
+      saving = now;
+      // Words typed now would be in neither the saved pen name nor the form.
+      for (const input of [name, sortName, bio]) input.readOnly = now;
+    };
+
     async function onSave(): Promise<void> {
       if (saving) return;
       const typedName = name.value.trim();
@@ -115,23 +131,32 @@ export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
         name.focus();
         return;
       }
-      saving = true;
+      const fields = { name: typedName, sort_name: sortName.value.trim(), bio: bio.value.trim() };
+      setSaving(true);
       try {
-        const id = await deps.save({
-          name: typedName,
-          sort_name: sortName.value.trim(),
-          bio: bio.value.trim(),
-        });
+        const answer = pending === null ? deps.save(fields) : pending.then(() => deps.save(fields));
+        pending = answer.catch(() => undefined);
+        running += 1;
+        const id = await answer;
+        // Cancelled meanwhile, the form that is open now is another one.
+        if (root === form) close();
         deps.onCreated(id);
       } catch (error: unknown) {
         deps.onNotice(messageOf(error));
       } finally {
-        saving = false;
+        running -= 1;
+        setSaving(false);
       }
     }
 
     form.append(row, bioField, actions);
     return form;
+  }
+
+  function close(): void {
+    root?.remove();
+    root = null;
+    open = false;
   }
 
   return {
@@ -143,16 +168,13 @@ export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
       const name = root.querySelector<HTMLInputElement>("#library-pen-name-name");
       name?.focus();
     },
-    close(): void {
-      root?.remove();
-      root = null;
-      open = false;
-    },
+    close,
     isOpen: () => open,
-    destroy(): void {
-      root?.remove();
-      root = null;
-      open = false;
+    hasUnsaved: () => [...root?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(":is(input,textarea)") ?? []].some((input) => input.value.trim() !== ""),
+    saving: () => running > 0,
+    async settled(): Promise<void> {
+      while (running > 0) { await pending; await Promise.resolve(); }
     },
+    destroy: close,
   };
 }

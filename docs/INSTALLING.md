@@ -21,6 +21,11 @@ license notices. The package manager installs WebKitGTK 4.1 and GTK 3 dependenci
 - Portable tar.gz: extract the whole archive, install `libwebkit2gtk-4.1-0`
   on Ubuntu / Mint, and run `app/garret`. Keep its `dist` folder beside it.
 
+Spell checking uses the system's Hunspell dictionaries, in the language your
+desktop is set to. If misspelled words are not underlined, install one and restart
+garret. For US English: `hunspell-en-us` on Ubuntu / Mint, `hunspell-en-US` on
+Fedora, `hunspell-en_us` on Arch.
+
 ## Windows
 
 Choose `windows-x86_64` for Intel/AMD or `windows-arm64` for Windows on ARM

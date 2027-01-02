@@ -105,3 +105,10 @@ recipe and the bytes.
         + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
         + chunk(b"IEND", b""))
     PY
+
+# Encryption fixture
+
+`written-by-age-0.12.age` is one zero byte encrypted by the `age` crate 0.12.1
+to the X25519 identity in the `encrypted_archive.rs` test that reads it. That
+identity was generated for this file only. Do not regenerate it with a newer
+version: the test exists to prove that files from the old one still open.

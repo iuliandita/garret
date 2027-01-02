@@ -56,6 +56,9 @@ pub const PICTURES_SUFFIX: &str = ".pictures";
 /// place that decides it and no second column free to disagree.
 pub const THUMB_SUFFIX: &str = ".thumb.png";
 
+/// The PNG keyword a thumbnail names its original under.
+const STAMP: &str = "garret-original";
+
 /// The longest side of a thumbnail, in pixels.
 pub const THUMB_MAX: u32 = 256;
 
@@ -228,7 +231,26 @@ pub fn is_stored_name(name: &str) -> bool {
     if name.contains('/') || name.contains('\\') || name.contains('\0') {
         return false;
     }
+    // A received book supplies these names. Windows reads `x:y.png` as another
+    // drive or an alternate stream, and `NUL.png` can open a device. Refused
+    // everywhere, so a book is judged the same on every machine.
+    if name.contains(':') || is_device_name(name) {
+        return false;
+    }
     name.ends_with(".png") || name.ends_with(".jpg")
+}
+
+/// Whether Windows may open `name` as a device, whatever its extension.
+pub(crate) fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+        return true;
+    }
+    // Windows also accepts the superscript digits here.
+    stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|port| {
+        let mut digits = port.chars();
+        matches!(digits.next(), Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}')) && digits.next().is_none()
+    })
 }
 
 /// The cached thumbnail's name for a stored original, or None when the original
@@ -255,6 +277,17 @@ pub fn thumb_name(stored: &str) -> Option<String> {
 fn thumb_of(stored: &str) -> String {
     let stem = &stored[..stored.len() - 4];
     format!("{stem}{THUMB_SUFFIX}")
+}
+
+/// Whether `attach` made this name. A received book can hold any other one, and
+/// nothing derived from such a name is known to be free: `map.png` has its
+/// preview where that book's own `map.thumb.png` may be, and `FIG.png` is also
+/// `fig.png` on a disk that ignores capitals.
+fn is_own_name(stored: &str) -> bool {
+    is_stored_name(stored) && {
+        let stem = &stored[..stored.len() - 4];
+        uuid::Uuid::parse_str(stem).is_ok_and(|id| id.hyphenated().to_string() == stem)
+    }
 }
 
 /// What the first bytes of a file say it is.
@@ -303,7 +336,7 @@ fn decode(bytes: &[u8], format: Format) -> Result<Rgb, PictureError> {
 }
 
 /// The pixel ceiling, in the one place both arms consult it.
-fn checked_pixels(width: u32, height: u32) -> Result<(), PictureError> {
+pub(crate) fn checked_pixels(width: u32, height: u32) -> Result<(), PictureError> {
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_PICTURE_PIXELS {
         return Err(PictureError::TooManyPixels {
@@ -482,11 +515,19 @@ fn box_scale(src: &Rgb, max: u32) -> Rgb {
 /// The thumbnail's bytes: PNG, whatever the original was, so the render path
 /// has one encoder and one MIME type.
 fn encode_png(img: &Rgb) -> Result<Vec<u8>, PictureError> {
+    encode_stamped(img, None)
+}
+
+fn encode_stamped(img: &Rgb, made_from: Option<&str>) -> Result<Vec<u8>, PictureError> {
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, img.width, img.height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
+        if let Some(stamp) = made_from {
+            encoder.add_text_chunk(STAMP.to_string(), stamp.to_string())
+                .map_err(|e| PictureError::Decode(e.to_string()))?;
+        }
         let mut writer = encoder
             .write_header()
             .map_err(|e| PictureError::Decode(e.to_string()))?;
@@ -552,15 +593,8 @@ fn unreadable_file() -> std::io::Error {
 #[cfg(not(unix))]
 fn unlinked_metadata(path: &Path) -> std::io::Result<std::fs::Metadata> {
     let meta = std::fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
+    if meta.file_type().is_symlink() || crate::private_fs::is_reparse_point(&meta) {
         return Err(unreadable_file());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x0000_0400 != 0 {
-            return Err(unreadable_file());
-        }
     }
     Ok(meta)
 }
@@ -583,14 +617,13 @@ impl PictureDir {
             }
             #[cfg(windows)]
             let handle = {
-                use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+                use std::os::windows::fs::OpenOptionsExt;
                 let handle = std::fs::OpenOptions::new().read(true)
-                    // BACKUP_SEMANTICS opens directories; OPEN_REPARSE_POINT
-                    // exposes reparse metadata. Deny directory replacement.
-                    .custom_flags(0x0200_0000 | 0x0020_0000).share_mode(0x0000_0003)
+                    // BACKUP_SEMANTICS opens directories. Deny directory replacement.
+                    .custom_flags(0x0200_0000 | crate::private_fs::OPEN_REPARSE_POINT).share_mode(0x0000_0003)
                     .open(&dir)?;
                 let meta = handle.metadata()?;
-                if !meta.is_dir() || meta.file_attributes() & 0x0000_0400 != 0 {
+                if !meta.is_dir() || crate::private_fs::is_reparse_point(&meta) {
                     return Err(unreadable_file());
                 }
                 handle
@@ -660,9 +693,17 @@ impl PictureDir {
         }
     }
 
+    /// The bytes are on disk before this returns: the book is about to name
+    /// this file in a row that is.
     pub(crate) fn write_new(&self, name: &str, data: &[u8]) -> std::io::Result<()> {
+        self.write_with(name, data, |file| file.sync_all())
+    }
+
+    fn write_with(
+        &self, name: &str, data: &[u8], finish: impl FnOnce(&std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         let mut file = self.create_new(name)?;
-        let result = file.write_all(data);
+        let result = file.write_all(data).and_then(|()| finish(&file));
         drop(file);
         if result.is_err() {
             let _ = self.unlink(name);
@@ -672,7 +713,8 @@ impl PictureDir {
 
     fn write_cache(&self, name: &str, data: &[u8]) -> std::io::Result<()> {
         let temp = format!(".{name}.{}.tmp", uuid::Uuid::now_v7());
-        self.write_new(&temp, data)?;
+        // Made again from the original when it is missing or damaged.
+        self.write_with(&temp, data, |_| Ok(()))?;
         #[cfg(unix)]
         let result = rustix::fs::renameat(&self.handle, temp.as_str(), &self.handle, name).map_err(Into::into);
         #[cfg(not(unix))]
@@ -727,12 +769,13 @@ pub fn attach(dir: &Path, source: &Path) -> Result<String, PictureError> {
             limit: MAX_PICTURE_BYTES,
         });
     }
+    crate::private_fs::refuse_held(source).map_err(PictureError::Io)?;
     let data = std::fs::read(source)
         .map_err(|e| PictureError::Io(format!("{}: {e}", source.display())))?;
     let format = sniff(&data).ok_or(PictureError::UnknownFormat)?;
     // DECODED BEFORE ANYTHING IS WRITTEN. A file this build cannot render must
     // not become a picture the panel then reports as unreadable forever.
-    let thumb = encode_png(&box_scale(&decode(&data, format)?, THUMB_MAX))?;
+    let thumb = upright(box_scale(&decode(&data, format)?, THUMB_MAX), turn(&data, format))?;
 
     let name = format!("{}.{}", uuid::Uuid::now_v7(), format.extension());
     // The thumbnail's own name is derived, so `is_stored_name` has just accepted
@@ -750,8 +793,17 @@ pub fn attach(dir: &Path, source: &Path) -> Result<String, PictureError> {
         directory.write_new(&name, &data)
             .map_err(|e| PictureError::Io(format!("{name}: {e}")))?;
     }
+    // Best effort: a file system that cannot sync a folder must not refuse it.
+    for folder in [Some(dir), crate::backup_bundle::folder_of(dir)].into_iter().flatten() {
+        if let Err(e) = crate::backup_bundle::sync_directory(folder) {
+            eprintln!("pictures: {}: {e}", folder.display());
+        }
+    }
     // Publish the original first; a missing cache can always be regenerated.
-    if let Err(e) = directory.write_cache(&thumb_at, &thumb) {
+    let made_from = directory.open_regular(&name).ok().and_then(|original| stamp(&original));
+    let cached = encode_stamped(&thumb, made_from.as_deref())
+        .and_then(|thumb| directory.write_cache(&thumb_at, &thumb).map_err(|e| PictureError::Io(e.to_string())));
+    if let Err(e) = cached {
         eprintln!("pictures: could not cache {thumb_at}: {e}");
     }
     Ok(name)
@@ -803,7 +855,14 @@ fn link_existing_original(
             return Ok(false);
         }
         if matches!(directory.read(name), Ok(read) if read == data) {
-            return Ok(true);
+            // The attachment that wrote these bytes may not have synced them yet.
+            return match directory.open_regular(name).and_then(|file| file.sync_all()) {
+                Ok(()) => Ok(true),
+                Err(e) => {
+                    let _ = directory.unlink(name);
+                    Err(PictureError::Io(format!("{name}: {e}")))
+                }
+            };
         }
         directory
             .unlink(name)
@@ -811,6 +870,23 @@ fn link_existing_original(
         eprintln!("pictures: rejected mismatched deduplication candidate");
     }
     Ok(false)
+}
+
+/// Which original a thumbnail was made from, as its size and last change.
+fn stamp(original: &std::fs::File) -> Option<String> {
+    let meta = original.metadata().ok()?;
+    let changed = meta.modified().ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    Some(format!("{}-{changed}", meta.len()))
+}
+
+/// The stamp a cached thumbnail carries. One made before there were stamps has
+/// none, and is made again.
+fn stamp_of(thumb: &[u8]) -> Option<String> {
+    let reader = png::Decoder::new(std::io::Cursor::new(thumb)).read_info().ok()?;
+    let chunk = reader.info().uncompressed_latin1_text.iter().find(|chunk| chunk.keyword == STAMP)?;
+    Some(chunk.text.clone())
 }
 
 /// What to show for a member's picture: one of four states, and a thumbnail
@@ -850,11 +926,16 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
         Ok(file) => file,
         Err(error) => return tagged(read_state(error)),
     };
-    match directory.read(&thumb_at) {
-        Ok(cached) => return PictureView {
+    // Not by comparing dates: a clock that was wrong, or a file copied with its
+    // old date, would let a thumbnail vouch for a picture it was not made from.
+    let made_from = stamp(&original);
+    let cached = if is_own_name(name) { directory.read(&thumb_at) } else { Err(std::io::ErrorKind::NotFound.into()) };
+    match cached {
+        Ok(cached) if made_from.is_some() && stamp_of(&cached) == made_from => return PictureView {
             state: VIEW_PRESENT.to_string(),
             data_uri: Some(format!("data:{};base64,{}", Format::Png.mime(), base64(&cached))),
         },
+        Ok(_) => {},
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
         Err(_) => return tagged(VIEW_UNREADABLE),
     }
@@ -862,12 +943,14 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
     // read, the same sniff, the same decode and the same encoder at a different
     // bound, and two copies of that sequence are two places a format can be
     // added to. It consumes the already checked original handle.
-    let thumb = match render_original(original, THUMB_MAX) {
+    let thumb = match render_original(original, THUMB_MAX, made_from.as_deref()) {
         Ok(bytes) => bytes,
         Err(state) => return tagged(state),
     };
-    if let Err(e) = directory.write_cache(&thumb_at, &thumb) {
-        eprintln!("pictures: could not cache {thumb_at}: {e}");
+    if is_own_name(name) {
+        if let Err(e) = directory.write_cache(&thumb_at, &thumb) {
+            eprintln!("pictures: could not cache {thumb_at}: {e}");
+        }
     }
     PictureView {
         state: VIEW_PRESENT.to_string(),
@@ -887,17 +970,14 @@ pub fn view(dir: &Path, stored: Option<&str>) -> PictureView {
 /// could not be pruned is, and far better than a delete that fails and leaves
 /// the writer's row naming a picture they asked to remove.
 ///
-/// A NAME THAT IS NOT ONE OF OURS DELETES NOTHING. `is_stored_name` is the same
-/// gate `view` takes, so a value a foreign tool wrote into that column cannot
-/// address a file this function then unlinks.
+/// A NAME THAT IS NOT ONE OF OURS DELETES NOTHING. A received book names its
+/// pictures as it likes, so another entry or a figure may use the same file. It
+/// stays, and the folder is that much larger.
 pub fn remove(dir: &Path, stored: &str) {
-    if stored.starts_with("fig-") {
+    if !is_own_name(stored) {
         return;
     }
-    let Some(thumb_at) = thumb_name(stored) else {
-        eprintln!("pictures: {stored:?} is not a picture this build wrote; nothing was deleted");
-        return;
-    };
+    let thumb_at = thumb_of(stored);
     let directory = match PictureDir::open(dir) {
         Ok(directory) => directory,
         Err(error) => {
@@ -943,7 +1023,7 @@ pub fn header_size(bytes: &[u8]) -> Option<(u32, u32)> {
         }
     };
     checked_pixels(width, height).ok()?;
-    Some((width, height))
+    Some(if turn(bytes, sniff(bytes)?) >= 5 { (height, width) } else { (width, height) })
 }
 
 /// What the stored ORIGINAL measures, or None when there is nothing readable
@@ -957,15 +1037,14 @@ pub fn dimensions(dir: &Path, stored: &str) -> Option<(u32, u32)> {
     if !is_stored_name(stored) {
         return None;
     }
-    let directory = PictureDir::open(dir).ok()?;
-    header_size(&read_picture(directory.open_regular(stored).ok()?).ok()?)
+    header_size(&PictureDir::open(dir).ok()?.read(stored).ok()?)
 }
 
 /// The original, decoded, scaled to `max` and re-encoded, or which of the two
 /// broken states it is in.
 ///
 /// The file has already passed the directory and regular-file checks.
-fn render_original(file: std::fs::File, max: u32) -> Result<Vec<u8>, &'static str> {
+fn render_original(file: std::fs::File, max: u32, made_from: Option<&str>) -> Result<Vec<u8>, &'static str> {
     let data = read_picture(file).map_err(read_state)?;
     let Some(format) = sniff(&data) else {
         return Err(VIEW_UNREADABLE);
@@ -973,33 +1052,71 @@ fn render_original(file: std::fs::File, max: u32) -> Result<Vec<u8>, &'static st
     let Ok(decoded) = decode(&data, format) else {
         return Err(VIEW_UNREADABLE);
     };
-    encode_png(&box_scale(&decoded, max)).map_err(|_| VIEW_UNREADABLE)
+    upright(box_scale(&decoded, max), turn(&data, format))
+        .and_then(|image| encode_stamped(&image, made_from))
+        .map_err(|_| VIEW_UNREADABLE)
+}
+
+/// How a camera says the picture is to be turned, 1 to 8. A picture whose note
+/// about that is damaged is shown as it is stored.
+fn turn(data: &[u8], format: Format) -> u8 {
+    crate::figures::orientation(data, format).unwrap_or(1)
+}
+
+/// Which stored pixel belongs at `(x, y)` of the upright picture.
+pub(crate) fn stored_at(orientation: u8, (width, height): (u32, u32), (x, y): (u32, u32)) -> (u32, u32) {
+    match orientation {
+        2 => (width - 1 - x, y),
+        3 => (width - 1 - x, height - 1 - y),
+        4 => (x, height - 1 - y),
+        5 => (y, x),
+        6 => (y, height - 1 - x),
+        7 => (width - 1 - y, height - 1 - x),
+        8 => (width - 1 - y, x),
+        _ => (x, y),
+    }
+}
+
+fn upright(source: Rgb, orientation: u8) -> Result<Rgb, PictureError> {
+    match orientation {
+        1 => return Ok(source),
+        2..=8 => {}
+        _ => return Err(PictureError::Decode("invalid figure orientation".into())),
+    }
+    let (width, height) = if orientation >= 5 { (source.height, source.width) } else { (source.width, source.height) };
+    let mut pixels = Vec::with_capacity(source.pixels.len());
+    for y in 0..height {
+        for x in 0..width {
+            let (sx, sy) = stored_at(orientation, (source.width, source.height), (x, y));
+            let at = (sy as usize * source.width as usize + sx as usize) * 3;
+            pixels.extend_from_slice(&source.pixels[at..at + 3]);
+        }
+    }
+    Ok(Rgb { width, height, pixels })
+}
+
+/// A JPEG turned upright and written as PNG, for a reader that ignores the
+/// camera's note about which way is up. Colour profile kept, everything else
+/// dropped, and the longest side bounded because PNG does not shrink photos.
+pub(crate) fn upright_png_of_jpeg(data: &[u8], orientation: u8, max: u32) -> Result<(Vec<u8>, u32, u32), PictureError> {
+    let image = upright(box_scale(&decode_jpeg(data)?, max), orientation)?;
+    let mut decoder = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(data));
+    decoder.decode_headers().map_err(|e| PictureError::Decode(e.to_string()))?;
+    let mut info = png::Info::with_size(image.width, image.height);
+    info.color_type = png::ColorType::Rgb;
+    info.icc_profile = decoder.icc_profile().map(Into::into);
+    let mut out = Vec::new();
+    png::Encoder::with_info(&mut out, info)
+        .and_then(|encoder| encoder.write_header())
+        .and_then(|mut writer| writer.write_image_data(&image.pixels))
+        .map_err(|e| PictureError::Decode(e.to_string()))?;
+    Ok((out, image.width, image.height))
 }
 
 /// A bounded figure preview from already verified bytes, without trusting a cache.
 pub(crate) fn figure_preview(data: &[u8], orientation: u8) -> Result<Vec<u8>, PictureError> {
     let format = sniff(data).ok_or(PictureError::UnknownFormat)?;
-    let source = box_scale(&decode(data, format)?, THUMB_MAX);
-    let (width, height) = if orientation >= 5 { (source.height, source.width) } else { (source.width, source.height) };
-    let mut pixels = Vec::with_capacity(source.pixels.len());
-    for y in 0..height {
-        for x in 0..width {
-            let (sx, sy) = match orientation {
-                1 => (x, y),
-                2 => (source.width - 1 - x, y),
-                3 => (source.width - 1 - x, source.height - 1 - y),
-                4 => (x, source.height - 1 - y),
-                5 => (y, x),
-                6 => (y, source.height - 1 - x),
-                7 => (source.width - 1 - y, source.height - 1 - x),
-                8 => (source.width - 1 - y, x),
-                _ => return Err(PictureError::Decode("invalid figure orientation".into())),
-            };
-            let at = ((sy * source.width + sx) * 3) as usize;
-            pixels.extend_from_slice(&source.pixels[at..at + 3]);
-        }
-    }
-    encode_png(&Rgb { width, height, pixels })
+    encode_png(&upright(box_scale(&decode(data, format)?, THUMB_MAX), orientation)?)
 }
 
 /// A picture at `FULL_MAX`: the same four states as `view`, and a `data:` URI
@@ -1022,7 +1139,7 @@ pub fn full(dir: &Path, stored: Option<&str>) -> PictureView {
         return tagged(VIEW_UNREADABLE);
     }
     let rendered = PictureDir::open(dir).and_then(|directory| directory.open_regular(name))
-        .map_err(read_state).and_then(|file| render_original(file, FULL_MAX));
+        .map_err(read_state).and_then(|file| render_original(file, FULL_MAX, None));
     match rendered {
         Ok(bytes) => PictureView {
             state: VIEW_PRESENT.to_string(),
@@ -1053,8 +1170,7 @@ pub fn original(dir: &Path, stored: &str) -> Option<(Format, Vec<u8>)> {
     if !is_stored_name(stored) {
         return None;
     }
-    let directory = PictureDir::open(dir).ok()?;
-    let bytes = read_picture(directory.open_regular(stored).ok()?).ok()?;
+    let bytes = PictureDir::open(dir).ok()?.read(stored).ok()?;
     let format = sniff(&bytes)?;
     Some((format, bytes))
 }
@@ -1105,15 +1221,15 @@ mod tests {
             let root = tempdir().unwrap();
             let dir = root.path().join("book.pictures");
             std::fs::create_dir(&dir).unwrap();
-            write(&dir, "cover.png", PNG);
+            write(&dir, "01990000-0000-7000-8000-000000000001.png", PNG);
             let outside = root.path().join("outside.png");
             if !dangling {
                 std::fs::write(&outside, JPEG).unwrap();
             }
-            let cache = dir.join("cover.thumb.png");
+            let cache = dir.join("01990000-0000-7000-8000-000000000001.thumb.png");
             symlink(&outside, &cache).unwrap();
 
-            let shown = view(&dir, Some("cover.png"));
+            let shown = view(&dir, Some("01990000-0000-7000-8000-000000000001.png"));
             let unchanged = if dangling {
                 !outside.exists()
             } else {
@@ -1123,7 +1239,7 @@ mod tests {
             assert_eq!(shown.state, VIEW_UNREADABLE);
             assert_eq!(shown.data_uri, None);
             std::fs::remove_file(&cache).unwrap();
-            assert_eq!(view(&dir, Some("cover.png")).state, VIEW_PRESENT);
+            assert_eq!(view(&dir, Some("01990000-0000-7000-8000-000000000001.png")).state, VIEW_PRESENT);
             assert!(std::fs::symlink_metadata(&cache).unwrap().is_file());
         }
     }
@@ -1151,18 +1267,6 @@ mod tests {
             assert_eq!(full(&dir, Some("cover.png")).state, VIEW_UNREADABLE, "{kind}");
             assert_eq!(std::fs::read(&outside).unwrap(), PNG);
         }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn no_follow_cover_original_and_dimensions_refuse_links() {
-        use std::os::unix::fs::symlink;
-        let root = tempdir().unwrap();
-        let dir = root.path().join("book.pictures");
-        std::fs::create_dir(&dir).unwrap();
-        let outside = write(root.path(), "outside.png", PNG);
-        symlink(&outside, dir.join("cover.png")).unwrap();
-        assert_eq!((original(&dir, "cover.png").is_none(), dimensions(&dir, "cover.png")), (true, None));
     }
 
     #[cfg(unix)]
@@ -1203,6 +1307,8 @@ mod tests {
         std::fs::create_dir(&outside).unwrap();
         write(&outside, "cover.png", PNG);
         write(&outside, "cover.thumb.png", PNG);
+        let own = format!("{}.png", uuid::Uuid::now_v7());
+        write(&outside, &own, PNG);
         let dir = root.path().join("book.pictures");
         symlink(&outside, &dir).unwrap();
         let source = write(root.path(), "source.png", JPEG);
@@ -1211,11 +1317,12 @@ mod tests {
             && dimensions(&dir, "cover.png").is_none()
             && view(&dir, Some("cover.png")).state == VIEW_UNREADABLE
             && full(&dir, Some("cover.png")).state == VIEW_UNREADABLE;
-        remove(&dir, "cover.png");
+        remove(&dir, &own);
         assert!(refused_attach && refused_reads, "linked directory was accepted");
         assert_eq!(std::fs::read(outside.join("cover.png")).unwrap(), PNG);
         assert_eq!(std::fs::read(outside.join("cover.thumb.png")).unwrap(), PNG);
-        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 2);
+        assert_eq!(std::fs::read(outside.join(&own)).unwrap(), PNG);
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 3);
     }
 
     #[cfg(unix)]
@@ -1226,9 +1333,10 @@ mod tests {
         let dir = root.path().join("book.pictures");
         std::fs::create_dir(&dir).unwrap();
         let outside = write(root.path(), "outside.png", PNG);
-        symlink(&outside, dir.join("cover.png")).unwrap();
-        symlink(root.path().join("absent.png"), dir.join("cover.thumb.png")).unwrap();
-        remove(&dir, "cover.png");
+        let name = format!("{}.png", uuid::Uuid::now_v7());
+        symlink(&outside, dir.join(&name)).unwrap();
+        symlink(root.path().join("absent.png"), dir.join(thumb_of(&name))).unwrap();
+        remove(&dir, &name);
         assert_eq!(std::fs::read(&outside).unwrap(), PNG);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
@@ -1288,6 +1396,12 @@ mod tests {
         assert!(!is_stored_name("a/b.png"));
         assert!(!is_stored_name("a\\b.png"));
         assert!(!is_stored_name("x.png\0/../y.png"));
+        for windows in ["C:x.png", "x.png:stream.png", "NUL.png", "con.jpg", "Aux .png", "com1.png", "LPT\u{b2}.png", "conin$.png", "nul.tar.png"] {
+            assert!(!is_stored_name(windows), "{windows:?}");
+        }
+        for ordinary in ["console.png", "com10.png", "com.png", "null.png"] {
+            assert!(is_stored_name(ordinary), "{ordinary:?}");
+        }
 
         // ACCEPTED, and the comment in `is_stored_name` is why: `..` is only a
         // traversal when it is a whole path component, which needs a separator,
@@ -1684,6 +1798,30 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_original_is_shown_or_reported_rather_than_its_old_thumbnail() {
+        let root = tempdir().unwrap();
+        let dir = root.path().join("p.pictures");
+        let stored = attach(&dir, &write(root.path(), "photo.png", PNG)).unwrap();
+        let before = view(&dir, Some(&stored)).data_uri.unwrap();
+
+        // A thumbnail dated well past its original vouches for nothing.
+        let thumb = dir.join(thumb_name(&stored).unwrap());
+        let ahead = || std::fs::OpenOptions::new().write(true).open(&thumb).unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(100)).unwrap();
+        ahead();
+        assert_eq!(view(&dir, Some(&stored)).data_uri.unwrap(), before);
+
+        std::fs::write(dir.join(&stored), WIDE).unwrap();
+        let after = view(&dir, Some(&stored));
+        assert_eq!(after.state, VIEW_PRESENT);
+        assert_ne!(after.data_uri.unwrap(), before);
+
+        ahead();
+        std::fs::write(dir.join(&stored), b"not a picture").unwrap();
+        assert_eq!(view(&dir, Some(&stored)).state, VIEW_UNREADABLE);
+    }
+
+    #[test]
     fn a_present_view_carries_the_thumbnail_and_never_the_original() {
         // The whole memory rule, asserted rather than argued: what crosses to
         // the page is the CACHE, so a page holding a data URI holds kilobytes
@@ -1715,6 +1853,26 @@ mod tests {
         assert!(!dir.join(thumb_name(&gone).unwrap()).exists());
         assert!(dir.join(&kept).exists());
         assert!(dir.join(thumb_name(&kept).unwrap()).exists());
+    }
+
+    #[test]
+    fn a_name_from_a_received_book_never_replaces_or_removes_another_picture() {
+        let root = tempdir().unwrap();
+        let dir = root.path().join("p.pictures");
+        std::fs::create_dir(&dir).unwrap();
+        write(&dir, "map.png", PNG);
+        write(&dir, "map.thumb.png", WIDE);
+
+        for _ in 0..2 {
+            assert_eq!(view(&dir, Some("map.png")).state, VIEW_PRESENT);
+            assert_eq!(std::fs::read(dir.join("map.thumb.png")).unwrap(), WIDE);
+        }
+        let upper = format!("{}.png", uuid::Uuid::now_v7()).to_ascii_uppercase().replace(".PNG", ".png");
+        write(&dir, &upper, PNG);
+        for name in ["map.png", &upper] {
+            remove(&dir, name);
+            assert!(dir.join(name).exists() && dir.join("map.thumb.png").exists(), "{name}");
+        }
     }
 
     #[test]
@@ -1971,6 +2129,18 @@ mod tests {
             let at = if flipped { 3 * 3 } else { 0 };
             assert_eq!(&decoded.pixels[..3], &source.pixels[at..at + 3], "orientation {orientation}");
         }
+        let turned = crate::publication_plan::image_metadata::tests::jpeg_fixture(6);
+        let (raw, upright) = (decode(&turned, Format::Jpeg).unwrap(), header_size(&turned).unwrap());
+        assert_eq!(upright, (raw.height, raw.width));
+        assert_ne!(upright.0, upright.1);
+        let dir = tempdir().unwrap();
+        let picked = dir.path().join("picked.jpg");
+        std::fs::write(&picked, &turned).unwrap();
+        let stored = attach(dir.path(), &picked).unwrap();
+        let expected = figure_preview(&turned, 6).unwrap();
+        let cached = std::fs::read(dir.path().join(thumb_name(&stored).unwrap())).unwrap();
+        assert_eq!(decode_png(&cached).unwrap(), decode_png(&expected).unwrap());
+        assert_eq!(render_original(std::fs::File::open(&picked).unwrap(), THUMB_MAX, None).unwrap(), expected);
         let bytes = figure_preview(WIDE, 6).unwrap();
         let decoded = decode(&bytes, Format::Png).unwrap();
         assert!(decoded.width.max(decoded.height) <= THUMB_MAX);

@@ -195,6 +195,12 @@ describe("per-scope totals", () => {
     expect(nested.units.part).toEqual({ sentences: 70, paragraphs: 28 });
   });
 
+  test("a scene with others indented under it counts its own words", () => {
+    const items = input().items.map((item) => item.id === "s2" ? { ...item, parent_id: "s1", depth: item.depth + 1 } : item);
+    const alone = computeStatistics(input({ openItemId: "s1" })); const stats = computeStatistics(input({ items, openItemId: "s1" }));
+    expect([stats.scene.words, stats.chapter.words]).toEqual([alone.scene.words, alone.chapter.words]);
+  });
+
   test("the manuscript is every live document, loose scenes included", () => {
     const stats = computeStatistics(input());
     expect(stats.manuscript.words).toBe(650);
@@ -396,6 +402,16 @@ describe("the session accumulator", () => {
     session.observe("s1", 160); // typed, not yet saved
     session.observeAll({ s1: 100, s2: 5 }, "s1");
     expect(session.totals()).toEqual({ added: 60, deleted: 0, net: 60 });
+  });
+
+  test("an answer older than a scene's last save does not undo its words", () => {
+    const session = createSessionWords();
+    session.observeAll({ s1: 100, s2: 10 });
+    const asked = session.mark();
+    session.observe("s1", 160); // saved and left while the answer was on its way
+    session.observeAll({ s1: 100, s2: 12 }, "s3", asked);
+    session.observeAll({ s1: 160, s2: 12 }, "s3", session.mark());
+    expect(session.totals()).toEqual({ added: 62, deleted: 0, net: 62 });
   });
 
   test("skipping nothing is what an unopened project asks for", () => {

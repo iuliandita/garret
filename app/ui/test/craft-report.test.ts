@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { t } from "../src/i18n";
 import { craftReportCsv, createCraftReport, knowledgeConsistency, type ReportOptions } from "../src/craft-report";
 
 const options = (over: Partial<ReportOptions> = {}): ReportOptions => ({
@@ -13,6 +14,19 @@ const body = (...paragraphs: { text: string; mark?: string }[][]): string => JSO
 });
 
 describe("bounded craft reports", () => {
+  test("dialogue is counted in time that grows with the text", () => {
+    const count = (times: number): [number, number] => {
+      const run = createCraftReport(options({ quote_convention: "ascii_double", max_words: 200_000, max_findings: 1 }));
+      const began = performance.now();
+      run.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text: '"hi," she said. "No one'.concat(' two" ').repeat(times) }]) });
+      return [run.finish().metrics.dialogue_words, performance.now() - began];
+    };
+    expect(count(3)[0]).toBe(12);
+    const [words, took] = count(16_000);
+    expect(words).toBe(64_000);
+    expect(took).toBeLessThan(2_000);
+  });
+
   test("reports adjacent words, nearby repeated phrases and exact UTF-16 positions across marks", () => {
     const run = createCraftReport(options());
     expect(run.add({ item_id: "s1", title: "Scene", rev: 7, body: body([
@@ -60,6 +74,22 @@ describe("bounded craft reports", () => {
     expect(partial.finish().findings).toEqual([]);
   });
 
+  test.each([
+    ["“outside “inside words” end” “real words”", 2, 1],
+    ["“one” “two", 1, 1],
+    ["“a “b” c “d” e” then “f”", 1, 2],
+    ["„Guten Morgen“, sagte sie. „Ja.“", 3, 0],
+    ["„Dzień dobry” i „tak", 2, 1],
+    ["»Guten Morgen«, sagte sie. «Oui», dit-il.", 3, 0],
+    ["„Er sagte »nein« dazu.“", 4, 0],
+    ["„a „b“ c“ dann „d“", 1, 1],
+  ])("nested quotations are uncertain, not dialogue: %s", (text, words, uncertain) => {
+    const run = createCraftReport(options({ quote_convention: "curly_double" }));
+    run.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text }]) });
+    const { dialogue_words, unmatched_quotes } = run.finish().metrics;
+    expect([dialogue_words, unmatched_quotes]).toEqual([words, uncertain]);
+  });
+
   test("states quotation ambiguity and refuses English readability for another manuscript language", () => {
     const run = createCraftReport(options({ language: "de", quote_convention: "ascii_double" }));
     run.add({ item_id: "s1", title: "Szene", rev: 1, body: body([{ text: '"Hallo" hier "offen. Dr. X.' }]) });
@@ -84,6 +114,9 @@ describe("bounded craft reports", () => {
   });
 
   test("reports retained unavailable links, missing originals, alias collisions and untagged entries", () => {
+    expect(knowledgeConsistency({ links: [], cast: [], appearances: {}, resources: [
+      { title: "a", available: false, removed_at: 1 }, { title: "b", available: false, removed_at: null }, { title: "c", available: true, removed_at: 1 },
+    ] }).map((row) => [row.caption, row.detail])).toEqual([["a", t("craft.removed-missing")], ["b", t("craft.missing")]]);
     const found = knowledgeConsistency({
       links: [{ source_caption: "Ada", target_caption: "Old note", source_available: true, target_available: false }],
       resources: [{ title: "Map", available: false, removed_at: null }],
@@ -93,10 +126,30 @@ describe("bounded craft reports", () => {
       ],
       appearances: { scene: ["a"] },
     });
+    const accents = knowledgeConsistency({ links: [], resources: [], appearances: { scene: ["a", "b"] },
+      cast: [{ id: "a", name: "Ada", aliases: ["Jos\u00e9", "O'Neil"] }, { id: "b", name: "Bela", aliases: ["Jose\u0301", "O\u2019Neil"] }] });
+    expect(accents.map((finding) => finding.kind)).toEqual(["alias_collision", "alias_collision"]);
     expect(found.map((finding) => finding.kind)).toEqual([
       "unavailable_link", "missing_resource", "unused_entry", "alias_collision",
     ]);
     expect(found[0]?.detail).toBe("Old note");
     expect(found.every((finding) => finding.caption.length > 0)).toBe(true);
   });
+});
+
+test("an excerpt never ends or begins in the middle of a character", () => {
+  const report = createCraftReport(options());
+  // The emoji straddle both ends of the 35 units kept around the second word.
+  report.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text: "😀" + ".".repeat(30) + "one one" + ".".repeat(34) + "😀" }]) });
+  const excerpt = report.finish().findings[0]!.excerpt;
+  expect(excerpt).not.toMatch(/\p{Surrogate}/u);
+  expect(excerpt.startsWith("😀") && excerpt.endsWith("😀")).toBe(true);
+});
+
+test.each(["‘yes yes’", "'yes yes'", "yes yes-", "well-read well-read", "O'Neil O'Neil"])("the repeat in %s is found", (text) => {
+  const report = createCraftReport(options());
+  report.add({ item_id: "s1", title: "Scene", rev: 1, body: body([{ text }]) });
+  const found = report.finish();
+  expect(found.findings.map((finding) => finding.kind)).toEqual(["adjacent_word"]);
+  expect(found.coverage.words).toBe(2);
 });

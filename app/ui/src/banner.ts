@@ -144,7 +144,13 @@ export function createBanner(): Banner {
       close.addEventListener("click", () => remove(el));
       el.append(close);
     }
-    document.body.prepend(el);
+    // They share one place, and the last in the page is painted on top. The
+    // newest belongs there, but never over a failure: that one says the work is
+    // not being saved.
+    const shown = ([...document.body.children] as HTMLElement[]).filter((other) => other.matches(".app-banner"));
+    const below = shown.filter((other) => tone === "failure" || other.dataset.tone !== "failure").at(-1);
+    if (below === undefined) document.body.prepend(el);
+    else below.after(el);
     publishHeight();
     if (tone === "info" || tone === "success") {
       // Good news goes away on its own. A problem does not: the writer has to

@@ -41,7 +41,7 @@ pub(super) fn export(snapshot: &SceneSnapshot) -> Result<ReviewPackage, String> 
         entry("word/document.xml",document),entry("word/_rels/document.xml.rels",format!("<Relationships xmlns=\"{REL}\"><Relationship Id=\"settings\" Type=\"{OFFICE_REL}settings\" Target=\"settings.xml\"/><Relationship Id=\"comments\" Type=\"{OFFICE_REL}comments\" Target=\"comments.xml\"/></Relationships>")),
         entry("word/settings.xml",format!("<w:settings xmlns:w=\"{W}\"><w:trackRevisions/></w:settings>")),entry("word/comments.xml",comments),
         entry(MANIFEST_PATH,metadata::write(&manifest)?)];
-    let bytes = crate::package_format::zip(&entries);
+    let bytes = crate::package_format::zip_checked(&entries)?;
     // Both projections are checked against independent host document semantics;
     // an unrepresentable structural hunk never escapes as a misleading package.
     let plan = inspect_return(&bytes, snapshot)?;
@@ -511,19 +511,35 @@ pub(super) fn inspect_return(bytes: &[u8], snapshot: &SceneSnapshot) -> Result<R
         else {
             continue;
         };
-        let hunk = ReviewHunk {
-            from,
-            to,
-            before: slice(&rejected.tokens, from, to)?,
-            after: slice(&projection.tokens, from, new_to)?,
+        let hunk_at = |from: usize, to: usize, new_to: usize| -> Result<ReviewHunk, String> {
+            let hunk = ReviewHunk {
+                from,
+                to,
+                before: slice(&rejected.tokens, from, to)?,
+                after: slice(&projection.tokens, from, new_to)?,
+            };
+            if review_document::apply_hunk(&accepted_source, &hunk)? != candidate {
+                return Err("revision fragment differs from validated projection".into());
+            }
+            Ok(hunk)
         };
-        if review_document::apply_hunk(&accepted_source, &hunk)? != candidate {
-            return Err("revision fragment differs from validated projection".into());
+        let mut hunk = hunk_at(from, to, new_to)?;
+        // Next to repeated text one change fits several places, and the interval
+        // above is the last of them. Keep the place the reviewer edited, or a
+        // neighbouring change can land on the wrong side of this one.
+        if let Some(back) = document::first_position(&parsed.events, &keys)
+            .and_then(|at| from.checked_sub(at))
+            .filter(|back| *back > 0)
+        {
+            if let Ok(moved) = hunk_at(from - back, to - back, new_to - back) {
+                hunk = moved;
+            }
         }
+        let (from, to) = (hunk.from, hunk.to);
         for anchor in &expected.anchors {
             if !decisions.iter().any(|d|matches!(d,OldDecision::Accept(id)|OldDecision::Reject(id) if *id==anchor.hunk_id)) {
                 let (a,b)=rejected.anchors[&anchor.name];
-                if from<=b && to>=a{return Err("new revision intersects an undecided proposal".into());}
+                let pair=if (from,to)<(a,b){((from,to),(a,b))}else{((a,b),(from,to))};if review_document::ranges_collide(pair.0,pair.1){return Err("new revision intersects an undecided proposal".into());}
             }
         }
         new_hunks.push(AuthoredHunk {
@@ -535,9 +551,22 @@ pub(super) fn inspect_return(bytes: &[u8], snapshot: &SceneSnapshot) -> Result<R
     if new_hunks.len() > 500
         || new_hunks
             .windows(2)
-            .any(|h| h[0].hunk.to > h[1].hunk.from || h[0].hunk.from == h[1].hunk.from)
+            .any(|h| review_document::ranges_collide(
+                (h[0].hunk.from, h[0].hunk.to),
+                (h[1].hunk.from, h[1].hunk.to),
+            ))
     {
         return Err("new revisions overlap or cannot be separated faithfully".into());
+    }
+    // Each change was checked alone; accepting all of them must give the text
+    // the reviewer saw.
+    let mut together = accepted_source.clone();
+    for new in new_hunks.iter().rev() {
+        together = review_document::apply_hunk(&together, &new.hunk)?;
+    }
+    let without_pending = all.difference(&pending_keys).copied().collect();
+    if together != body(&document::project(&parsed.events, &without_pending)?.tokens)? {
+        return Err("new revisions cannot be separated faithfully".into());
     }
     let returned_comments = roots
         .get("word/comments.xml")

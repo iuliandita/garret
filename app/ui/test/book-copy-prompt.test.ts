@@ -133,3 +133,18 @@ describe("book copy prompt", () => {
     expect(document.getElementById("book-copy-prompt")).toBeNull();
   });
 });
+
+test("only the configured lock key gets past the question", () => {
+  const seen: string[] = []; const listen = (event: KeyboardEvent): void => { seen.push(event.key); };
+  const container = document.createElement("div"); document.body.append(container);
+  let shortcut: "ctrl_alt_l" | "ctrl_alt_p" | "off" = "ctrl_alt_l";
+  const prompt = createBookCopyPrompt(container, () => shortcut); document.addEventListener("keydown", listen);
+  const press = (key: string): void => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+  };
+  try {
+    void prompt.choose(conflict());
+    press("l"); press("p"); shortcut = "ctrl_alt_p"; press("l"); press("p"); shortcut = "off"; press("l");
+    expect(seen).toEqual(["l", "p"]); expect(panel().hidden).toBe(false);
+  } finally { document.removeEventListener("keydown", listen); prompt.destroy(); container.remove(); }
+});

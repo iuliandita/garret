@@ -492,7 +492,7 @@ fn format_gate_mobile_database_imports_store_nothing() {
                 lineage: transfer_copy::lineage(&store).unwrap(),
                 book_id,
                 title: None,
-                snapshot: format!("{:x}", Sha256::digest(
+                snapshot: crate::hex::encode(Sha256::digest(
                     std::fs::read(bundle.join(backup_bundle::INVENTORY_NAME)).unwrap(),
                 )),
             };

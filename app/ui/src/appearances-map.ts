@@ -36,7 +36,7 @@
 // separate claims about one row -- and every line's `aria-label` names its
 // own kind and bucket regardless, because a reader who cannot see which line
 // is indented under the label has no other way to know.
-import { t } from "./i18n";
+import { compareText, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { appearancesForBook, type ItemAppearances } from "./appearances";
 import { CAST_KINDS, groupKeyFor, kindIconFor } from "./cast-kinds";
@@ -68,6 +68,8 @@ export interface AppearancesMapDeps {
 export interface AppearancesMap {
   open(): Promise<void>;
   close(): void;
+  /** The outline changed: an open map is read again. */
+  itemsChanged(items: readonly ProjectItem[]): void;
   isOpen(): boolean;
   destroy(): void;
 }
@@ -156,7 +158,7 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
     heading3.className = "appears-map-members-heading";
     heading3.textContent = t("appears.map.members.heading");
     members.append(heading3);
-    const sorted = [...cast].sort((x, y) => x.name.localeCompare(y.name));
+    const sorted = [...cast].sort((x, y) => compareText(x.name, y.name));
     for (const member of sorted) {
       const p = document.createElement("p");
       p.className = "appears-map-member";
@@ -333,8 +335,8 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
       // `.sort()` orders by UTF-16 code unit, which puts every
       // capital before every lowercase letter and reads "Zoe, ada" as
       // alphabetical to nobody.
-      for (const names of hereByKind.values()) names.sort((x, y) => x.localeCompare(y));
-      for (const names of belowByKind.values()) names.sort((x, y) => x.localeCompare(y));
+      for (const names of hereByKind.values()) names.sort(compareText);
+      for (const names of belowByKind.values()) names.sort(compareText);
       const row = document.createElement("div");
       row.className = "appears-map-row";
       row.dataset.id = item.id;
@@ -371,6 +373,31 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
     paintMembers(items, members_, perItem, new Set(totals.keys()));
   }
 
+  async function load(walk: readonly ProjectItem[]): Promise<void> {
+    generation += 1;
+    const mine = generation;
+    let cast: CastMemberRow[];
+    let perItem: ItemAppearances;
+    try {
+      [cast, perItem] = await Promise.all([deps.cast(), deps.read()]);
+    } catch (err) {
+      if (destroyed || mine !== generation) return;
+      // NOT either designed empty state, for the recorded `renderImports([])`
+      // reason: a store this panel could not read must not be reported as a
+      // book nobody has been placed in.
+      rows.replaceChildren();
+      members.replaceChildren();
+      status.textContent = "";
+      deps.onNotice(t("appears.map.error.read", { error: String(err) }));
+      return;
+    }
+    if (destroyed || mine !== generation) return;
+    const held = members.contains(document.activeElement);
+    paint(walk, cast, perItem);
+    // The button that had the keyboard was made again, or is gone.
+    if (held) panel.focus();
+  }
+
   // Close, Escape and a click elsewhere (the shell's).
   const shell = createPanelShell({
     panel,
@@ -383,8 +410,6 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
 
   return {
     async open(): Promise<void> {
-      generation += 1;
-      const mine = generation;
       // Painted BEFORE the reads resolve, so the panel says what it is from the
       // moment it appears rather than after a round trip.
       status.textContent = t("appears.map.reading");
@@ -394,23 +419,10 @@ export function createAppearancesMap(deps: AppearancesMapDeps): AppearancesMap {
       // THE WALK IS READ HERE, not at construction and not held: an outline
       // edited with the panel closed must be the outline the panel shows the
       // next time it opens.
-      const walk = deps.items();
-      let members: CastMemberRow[];
-      let perItem: ItemAppearances;
-      try {
-        [members, perItem] = await Promise.all([deps.cast(), deps.read()]);
-      } catch (err) {
-        if (destroyed || mine !== generation) return;
-        // NOT either designed empty state, for the recorded `renderImports([])`
-        // reason: a store this panel could not read must not be reported as a
-        // book nobody has been placed in.
-        rows.replaceChildren();
-        status.textContent = "";
-        deps.onNotice(t("appears.map.error.read", { error: String(err) }));
-        return;
-      }
-      if (destroyed || mine !== generation) return;
-      paint(walk, members, perItem);
+      await load(deps.items());
+    },
+    itemsChanged(items): void {
+      if (!destroyed && !panel.hidden) void load(items);
     },
     close,
     isOpen(): boolean {

@@ -9,14 +9,31 @@
 // apostrophes (U+0027, U+2019) are kept only BETWEEN letters -- "O'Neil" and
 // "d'Artagnan" are one word to the checker, a trailing quote is not.
 
-const LETTER = /[\p{L}\p{M}]/u;
+const LETTER = /\p{L}/u;
+const MARK = /\p{M}/u;
 // Both written as escapes: the string guard reads a bare quote in a regex
 // as the start of a sentence.
 const APOSTROPHE = /[\u0027\u2019]/;
 
+/** The start of the character `at` falls in: a rare letter takes two offsets,
+ *  and neither half is a letter by itself. */
+function startOf(text: string, at: number): number {
+  const before = text.codePointAt(at - 1);
+  return before !== undefined && before > 0xffff ? at - 1 : at;
+}
+
+/** The character at `at`, which must be where one starts. */
+function charAt(text: string, at: number): string {
+  const code = text.codePointAt(at);
+  return code === undefined ? "" : String.fromCodePoint(code);
+}
+
+/** A letter, or a mark that belongs to one. An emoji carries a mark as well,
+ *  and that one is no part of the word beside it. */
 function letterAt(text: string, at: number): boolean {
-  const ch = text[at];
-  return ch !== undefined && LETTER.test(ch);
+  let start = at;
+  while (start > 0 && MARK.test(charAt(text, start))) start = startOf(text, start - 1);
+  return LETTER.test(charAt(text, start));
 }
 
 /** Whether `at` is part of a word given its neighbours: a letter, or an
@@ -25,7 +42,7 @@ function wordCharAt(text: string, at: number): boolean {
   if (letterAt(text, at)) return true;
   const ch = text[at];
   if (ch === undefined || !APOSTROPHE.test(ch)) return false;
-  return letterAt(text, at - 1) && letterAt(text, at + 1);
+  return letterAt(text, startOf(text, at - 1)) && letterAt(text, at + 1);
 }
 
 export interface WordRange {
@@ -38,15 +55,15 @@ export interface WordRange {
  *  the end of, which is where a caret rests after typing it. Null when there
  *  is no letter on either side. */
 export function wordAround(text: string, offset: number): WordRange | null {
-  let at = offset;
+  let at = startOf(text, offset);
   if (!wordCharAt(text, at)) {
-    if (at > 0 && wordCharAt(text, at - 1)) at -= 1;
-    else return null;
+    at = startOf(text, at - 1);
+    if (!wordCharAt(text, at)) return null;
   }
   let from = at;
-  while (from > 0 && wordCharAt(text, from - 1)) from -= 1;
-  let to = at + 1;
-  while (to < text.length && wordCharAt(text, to)) to += 1;
+  for (let before = from; wordCharAt(text, before); before = startOf(text, before - 1)) from = before;
+  let to = at;
+  while (wordCharAt(text, to)) to += charAt(text, to).length;
   return { from, to, text: text.slice(from, to) };
 }
 

@@ -1,9 +1,9 @@
 import { createDraftingTools, type MobileDrafting } from "./drafting";
 import { createEditor, schema, countWordsIn, readableBody, plaintextLabels, type Editor } from "../../ui/src/editor";
 import { flushAnchorsFor, MAX_MAPPED_COMMENTS, type CommentAnchor } from "../../ui/src/comments";
-import { parseReviewBody } from "../../ui/src/review-fragments";
+import { parseSceneBody } from "../../ui/src/review-fragments";
 import { createSession, type Session } from "../../ui/src/session";
-import { createFlushScheduler, type FlushEntry, type FlushAck, type FlushAttribution } from "../../ui/src/store/flush";
+import { createFlushScheduler, type FlushEntry, type FlushAck, type FlushAttribution, type FlushEdits } from "../../ui/src/store/flush";
 import { plaintext } from "../../ui/src/document-projections";
 import { mobileMessages } from "./messages";
 import { refusedDocumentId } from "../../ui/src/document-format";
@@ -14,8 +14,10 @@ export interface MobileDocument {
   body: string;
   rev: number;
   comments: readonly CommentAnchor[];
+  /** Notes in the scenes before this one, under the book's numbering. */
+  note_offset: number;
 }
-export interface MobileContext { id: string; title: string; kind: "part" | "chapter" }
+export interface MobileContext { id: string; title: string; kind: "part" | "chapter" | "front" | "back" | "matter" }
 export interface MobileScene { id: string; title: string; depth: number; context?: readonly MobileContext[] }
 export interface MobileWorkspaceOptions {
   figurePreview?(itemId: string, instanceId: string, assetId: string): Promise<import("../../ui/src/document-reader").FigurePreview>;
@@ -30,7 +32,7 @@ export interface MobileWorkspaceOptions {
   // The native adapter captures the project generation. Never read a later
   // global project identity when a delayed save reaches this boundary.
   loadDoc(itemId: string): Promise<MobileDocument>;
-  flush(entries: FlushEntry[], attribution?: FlushAttribution[]): Promise<FlushAck[]>;
+  flush(entries: FlushEntry[], attribution?: FlushAttribution[], edits?: FlushEdits): Promise<FlushAck[]>;
   createScene?(title: string, currentSceneId: string): Promise<{ scenes: MobileScene[]; item_id: string }>;
   drafting?: MobileDrafting;
   textSize?: number;
@@ -51,22 +53,30 @@ export interface MobileWorkspace {
 export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceOptions): MobileWorkspace {
   const m = mobileMessages(opts.locale);
   let scenes = [...opts.scenes];
+  /** The document, refused if this build cannot hold it. A comment whose
+   *  passage is gone keeps its old position, which can lie past the end of a
+   *  scene that has become shorter, so it is moved inside. */
   function checked(doc: MobileDocument, expectedId: string) {
     if (doc.item_id !== expectedId || !Number.isSafeInteger(doc.rev) || doc.rev < 0) throw new Error(m.unsupported);
     try {
       const json = readableBody(doc.body);
       if (!json) throw new Error(m.unsupported);
-      const parsed = parseReviewBody(JSON.stringify(json), schema);
+      const parsed = parseSceneBody(JSON.stringify(json), schema);
       const ids = new Set<number>();
       if (doc.comments.length > MAX_MAPPED_COMMENTS) throw new Error(m.unsupported);
-      for (const anchor of doc.comments) {
+      const end = parsed.content.size;
+      // Text typed where a passage was deleted leaves its range reversed.
+      const comments = doc.comments.map(anchor =>
+        Number.isSafeInteger(anchor.from) && Number.isSafeInteger(anchor.to) && anchor.from >= anchor.to
+          ? { ...anchor, from: Math.min(anchor.from, end), to: Math.min(anchor.to, end) } : anchor);
+      for (const anchor of comments) {
         if (!Number.isSafeInteger(anchor.id) || ids.has(anchor.id)
           || !Number.isSafeInteger(anchor.from) || !Number.isSafeInteger(anchor.to)
-          || anchor.from < 0 || anchor.to < 0 || anchor.from > parsed.content.size
-          || anchor.to > parsed.content.size || typeof anchor.resolved !== "boolean") throw new Error(m.unsupported);
+          || anchor.from < 0 || anchor.to < 0 || anchor.from > end || anchor.to > end
+          || typeof anchor.resolved !== "boolean") throw new Error(m.unsupported);
         ids.add(anchor.id);
       }
-      return parsed.toJSON();
+      return { json: parsed.toJSON(), comments };
     }
     catch { throw new Error(m.unsupported); }
   }
@@ -161,7 +171,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     }
   };
   const flusher = createFlushScheduler({
-    invoke: (entries, attribution) => opts.flush(entries, attribution),
+    invoke: (entries, attribution, edits) => opts.flush(entries, attribution, edits),
     commentsOf: id => flushAnchorsFor(session.activeDocId(), id, editor.commentsCapped(), editor.commentAnchors()),
     wordCountOf: body => countWordsIn(schema.nodeFromJSON(JSON.parse(body))),
     localDay: opts.localDay,
@@ -181,7 +191,8 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     const marks = editor.activeMarks();
     for (const [key, button] of markButtons) button.setAttribute("aria-pressed", String(marks[key as keyof typeof marks]));
   }
-  editor = createEditor(get(".mobile-prose"), { kind: "pmjson", json: initial }, {
+  editor = createEditor(get(".mobile-prose"), { kind: "pmjson", json: initial.json }, {
+    endsInText: true,
     figurePreview: opts.figurePreview ? (instanceId, assetId) => opts.figurePreview!(session?.activeDocId() ?? opts.initial.item_id, instanceId, assetId) : undefined,
     onAtomEditRefused: () => showError(m.atomsReadOnly),
     onClipboardRefused: () => showError(m.clipboardRefused),
@@ -199,13 +210,13 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     editor, flusher, docId: opts.initial.item_id,
     loadDoc: async id => {
       const doc = await opts.loadDoc(id);
-      checked(doc, id);
-      loading.incoming = doc;
+      loading.incoming = { ...doc, comments: checked(doc, id).comments };
       return doc;
     },
   });
   flusher.register(opts.initial.item_id, opts.initial.rev);
-  editor.setCommentAnchors(opts.initial.comments);
+  editor.setCommentAnchors(initial.comments);
+  editor.setNoteOffset(opts.initial.note_offset);
   save.textContent = m.saved;
   save.dataset.state = "saved";
   const actions: [string, string, () => void, string?][] = [
@@ -226,6 +237,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     tools.append(button);
   }
   const sceneButtons = new Map<string, HTMLButtonElement>();
+  const contextTitle = (parent: MobileContext) => parent.title || (parent.kind === "part" ? m.untitledPart : parent.kind === "chapter" ? m.untitledChapter : m.untitled);
   function drawScenes() {
     sceneButtons.clear();
     get(".mobile-outline nav").replaceChildren();
@@ -238,7 +250,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
       const parent = context[index];
       const label = document.createElement("h3");
       label.className = "mobile-outline-context";
-      label.textContent = parent.title || (parent.kind === "part" ? m.untitledPart : m.untitledChapter);
+      label.textContent = contextTitle(parent);
       label.style.paddingInlineStart = `${16 + Math.min(index, 4) * 12}px`;
       get(".mobile-outline nav").append(label);
     }
@@ -247,7 +259,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     button.type = "button";
     button.textContent = scene.title || m.untitled;
     if (context.length) button.setAttribute("aria-label", [
-      ...context.map(parent => parent.title || (parent.kind === "part" ? m.untitledPart : m.untitledChapter)),
+      ...context.map(parent => contextTitle(parent)),
       scene.title || m.untitled,
     ].join(", "));
     button.style.paddingInlineStart = `${16 + Math.min(Math.max(scene.depth, 0), 4) * 12}px`;
@@ -307,9 +319,21 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     root, actions: draftingActions, locale: opts.locale, host: opts.drafting, editor,
     activeId: () => session.activeDocId(), drain, localDay: opts.localDay,
     lock: setBusy, available: () => !busy && !closed,
-    reload: updated => { scenes = updated; drawScenes(); sceneChanged(); }, openScene,
+    reload: updated => { scenes = updated; drawScenes(); sceneChanged(); void renumber(); }, openScene,
     textSize: opts.textSize ?? 19, saveTextSize: opts.saveTextSize ?? (() => false),
   }) : undefined;
+  let numbering = 0;
+  /** A moved scene changes how many notes come before the open one. Only the
+   *  latest answer counts. */
+  async function renumber(): Promise<void> {
+    const id = session.activeDocId();
+    const mine = ++numbering;
+    const wanted = (): boolean => !closed && mine === numbering;
+    try {
+      const { note_offset } = await opts.loadDoc(id);
+      if (wanted()) editor.setNoteOffset(note_offset);
+    } catch { if (wanted()) showError(m.numberingFailed); }
+  }
   function sceneChanged() {
     const id = session.activeDocId();
     heading.textContent = scenes.find(scene => scene.id === id)?.title || m.untitled;
@@ -342,6 +366,8 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
       const loaded = loadedDocument();
       if (result === "switched" && loaded) {
         editor.setCommentAnchors(loaded.comments);
+        numbering += 1;
+        editor.setNoteOffset(loaded.note_offset);
         page.scrollTop = 0;
       }
       error.hidden = true;
@@ -377,7 +403,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     root.remove();
     return true;
   }
-  const onBackground = () => { finishRestore(); rememberPosition(); void drain(); };
+  const onBackground = () => { finishRestore(); rememberPosition(); drafting?.background(); void drain(); };
   const onVisibility = () => { if (document.visibilityState === "hidden") onBackground(); };
   document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("pagehide", onBackground);
@@ -392,7 +418,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
   sceneChanged();
   mount.append(root);
   const position = opts.initialPosition;
-  if (position?.sceneId === opts.initial.item_id) editor.restoreSelection(position.from, position.to);
+  if (position?.sceneId === opts.initial.item_id) editor.restoreSelection(position.from, position.to, position.atom);
   restoreFrame = requestAnimationFrame(() => {
     restoreFrame = undefined;
     if (closed) return;
@@ -404,6 +430,10 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     if (recovery?.open) recovery.close();
     else if (drafting?.back()) return;
     else if (outline.open) outline.close();
-    else books.click();
+    else {
+      const note = root.querySelector<HTMLButtonElement>('.document-endnote-reader button[aria-expanded="true"]');
+      if (note) { note.click(); note.focus(); }
+      else books.click();
+    }
   } };
 }

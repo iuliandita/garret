@@ -188,43 +188,131 @@ pub(crate) fn changed_interval(
     old: &str,
     new: &str,
 ) -> Result<Option<(usize, usize, usize)>, String> {
-    #[derive(PartialEq, Eq)]
-    enum Unit {
-        Open,
-        Close,
-        Character(char, u8),
-        Atom(Value),
+    Ok(edit_between(old, new)?.map(|edit| (edit.from, edit.old_end, edit.new_end)))
+}
+
+/// Whether two proposals, in order, overlap or meet at an insertion. Deciding
+/// one of those would leave the other without a place of its own.
+pub(crate) fn ranges_collide(a: (usize, usize), b: (usize, usize)) -> bool {
+    a.1 > b.0 || (a.1 == b.0 && (a.0 == a.1 || b.0 == b.1))
+}
+
+/// One edit: `from..old_end` of the text before it became `from..new_end`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(from = "(usize, usize, usize)")]
+pub struct Edit {
+    pub from: usize,
+    pub old_end: usize,
+    pub new_end: usize,
+    /// How far left the edit fits just as well. Only an edit worked out from
+    /// two bodies has one: beside repeated text they cannot say which copy
+    /// changed. An edit the editor reports happened where it says.
+    pub slide: usize,
+}
+
+impl From<(usize, usize, usize)> for Edit {
+    fn from((from, old_end, new_end): (usize, usize, usize)) -> Self {
+        Self { from, old_end, new_end, slide: 0 }
     }
-    fn units(body: &str) -> Result<Vec<Unit>, String> {
-        if body.len() > MAX_BODY_BYTES {
-            return Err("document exceeds review limit".into());
+}
+
+impl Edit {
+    /// Where `range` sits after this edit, or None when the edit touched it or
+    /// may have.
+    pub(crate) fn carry(&self, range: (usize, usize)) -> Option<(usize, usize)> {
+        let (from, to) = range;
+        if to < self.from || (to == self.from && from < to) {
+            if self.doubtful(range) {
+                return None;
+            }
+            Some(range)
+        } else if from > self.old_end || (from == self.old_end && from < to) {
+            let moved = |at: usize| (at - self.old_end).checked_add(self.new_end);
+            moved(from).zip(moved(to))
+        } else {
+            None
         }
-        let mut units = Vec::new();
-        for token in parse_document(body)? {
-            match token {
-                FragmentToken::Open => units.push(Unit::Open),
-                FragmentToken::Close => units.push(Unit::Close),
-                FragmentToken::Atom { node } => units.push(Unit::Atom(node)),
-                FragmentToken::Text { text, marks } => {
-                    let mask = marks.iter().fold(0u8, |mask, mark| {
-                        mask | match mark {
-                            Mark::Em => 1,
-                            Mark::Strong => 2,
-                            Mark::Underline => 4,
-                        }
-                    });
-                    units.extend(text.chars().map(|ch| Unit::Character(ch, mask)));
-                }
+    }
+
+    /// Whether `range`, left of the edit, could be text the edit moved or cut
+    /// into had it happened at an earlier place. One repeated character is a
+    /// letter doubled beside the range, which leaves it reading the same.
+    fn doubtful(&self, (from, to): (usize, usize)) -> bool {
+        let first = self.from - self.slide;
+        self.slide > 0 && (first <= from || (self.slide > 1 && first < to))
+    }
+}
+
+/// The editor's own account of a save, if it agrees with the two bodies.
+/// `between` is what comparing them found.
+pub(crate) fn account_agrees(edits: &[Edit], between: &Edit) -> bool {
+    let mut whole: Option<Edit> = None;
+    for edit in edits {
+        if edit.from > edit.old_end || edit.from > edit.new_end || edit.old_end > MAX_BODY_BYTES || edit.new_end > MAX_BODY_BYTES {
+            return false;
+        }
+        whole = Some(match whole {
+            None => *edit,
+            Some(all) => Edit {
+                from: all.from.min(edit.from),
+                old_end: all.old_end + edit.old_end.saturating_sub(all.new_end),
+                new_end: all.new_end.max(edit.old_end) - edit.old_end + edit.new_end,
+                slide: 0,
+            },
+        });
+    }
+    whole.is_some_and(|all| {
+        all.from <= between.from
+            && all.old_end >= between.old_end - between.slide
+            && all.new_end + between.old_end == between.new_end + all.old_end
+    })
+}
+
+#[derive(PartialEq, Eq)]
+enum Unit {
+    Open,
+    Close,
+    Character(char, u8),
+    Atom(Value),
+}
+fn units(body: &str) -> Result<Vec<Unit>, String> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err("document exceeds review limit".into());
+    }
+    let mut units = Vec::new();
+    for token in parse_document(body)? {
+        match token {
+            FragmentToken::Open => units.push(Unit::Open),
+            FragmentToken::Close => units.push(Unit::Close),
+            FragmentToken::Atom { node } => units.push(Unit::Atom(node)),
+            FragmentToken::Text { text, marks } => {
+                let mask = marks.iter().fold(0u8, |mask, mark| {
+                    mask | match mark {
+                        Mark::Em => 1,
+                        Mark::Strong => 2,
+                        Mark::Underline => 4,
+                    }
+                });
+                units.extend(text.chars().map(|ch| Unit::Character(ch, mask)));
             }
         }
-        Ok(units)
     }
-    fn width(unit: &Unit) -> usize {
-        match unit {
-            Unit::Character(ch, _) => ch.len_utf16(),
-            _ => 1,
-        }
+    Ok(units)
+}
+fn width(unit: &Unit) -> usize {
+    match unit {
+        Unit::Character(ch, _) => ch.len_utf16(),
+        _ => 1,
     }
+}
+
+/// Whether any of `edits` could have moved text, rather than formatted it or
+/// written over it in place.
+pub(crate) fn moves_text(edits: &[Edit]) -> bool {
+    edits.iter().any(|edit| edit.old_end != edit.new_end)
+}
+
+pub(crate) fn edit_between(old: &str, new: &str) -> Result<Option<Edit>, String> {
     let old = units(old)?;
     let new = units(new)?;
     let mut prefix = 0;
@@ -244,7 +332,22 @@ pub(crate) fn changed_interval(
     let start = old[..prefix].iter().map(width).sum();
     let old_end = old[..old.len() - suffix].iter().map(width).sum();
     let new_end = new[..new.len() - suffix].iter().map(width).sum();
-    Ok(Some((start, old_end, new_end)))
+    // Only a pure insertion or deletion can slide: a replacement differs at
+    // both of its edges.
+    let (changed, end) = if prefix == old.len() - suffix {
+        (&new, new.len() - suffix)
+    } else {
+        (&old, old.len() - suffix)
+    };
+    let slide = if prefix == old.len() - suffix || prefix == new.len() - suffix {
+        (0..prefix)
+            .take_while(|back| changed[prefix - back - 1] == changed[end - back - 1])
+            .map(|back| width(&changed[prefix - back - 1]))
+            .sum()
+    } else {
+        0
+    };
+    Ok(Some(Edit { from: start, old_end, new_end, slide }))
 }
 
 // This reader validates structure without claiming that asset IDs are registered.

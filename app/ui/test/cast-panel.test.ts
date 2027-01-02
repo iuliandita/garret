@@ -64,6 +64,7 @@ interface Rig {
   trims: boolean;
   /** Hold the next save open, so the test can act while it is in flight. */
   holdSave: { wait: Promise<void>; release: (() => void) | undefined } | null;
+  holdList: { wait: Promise<void>; release: (() => void) | undefined } | null;
   holdRestore: { wait: Promise<void>; release: (() => void) | undefined } | null;
   next: number;
 }
@@ -110,12 +111,14 @@ function rig(seed: CastMemberRow[] = []): Rig {
     holdPicture: null,
     trims: false,
     holdSave: null,
+    holdList: null,
     holdRestore: null,
     next: 100,
   };
   r.panel = createCastPanel({
     container,
     list: async () => {
+      if (r.holdList !== null) await r.holdList.wait;
       if (r.fail.list) throw new Error("could not read");
       return r.stored.map((m) => ({
         ...m,
@@ -345,6 +348,18 @@ describe("the cast panel", () => {
     expect(r.notices).toHaveLength(1);
     expect(el("cast-entries").textContent).toBe("");
     expect(el<HTMLButtonElement>("cast-new").disabled).toBe(true);
+  });
+
+  test("a second press for the same entry adds nothing, another name still does", async () => {
+    const r = rig();
+    await r.panel.open();
+    const add = (name: string): void => { type(el<HTMLInputElement>("cast-new-name"), name); el<HTMLButtonElement>("cast-new").click(); };
+    add("Ann"); add("Ann"); add("Ben");
+    await settle();
+    expect(r.creates.map((made) => made.name)).toEqual(["Ann", "Ben"]);
+    // Two people may share a name when that is what is asked for.
+    add("Ann"); await settle();
+    expect(r.creates).toHaveLength(3);
   });
 
   test("adding one sends the kind and the name and selects what came back", async () => {
@@ -607,6 +622,95 @@ describe("the cast panel", () => {
     expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("what was typed");
   });
 
+  test.each([false, true])("text put back while a save is on its way stays a draft (save fails: %s)", async (fails) => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "old" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "old");
+    entryNamed("Zoya").click();
+    r.fail.save = fails;
+    land();
+    await settle();
+    // After a failed save the store holds the same text, so nothing is unsaved.
+    expect(r.panel.hasUnsaved()).toBe(!fails);
+    entryNamed("Ilse").click();
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("old");
+  });
+
+  test("a save that landed is what a later failed one is compared with", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "old" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    const hold = (): void => { r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined }; };
+    hold();
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    const landFirst = land;
+    hold();
+    type(el<HTMLTextAreaElement>("cast-summary"), "old");
+    el<HTMLButtonElement>("cast-save").click();
+    entryNamed("Zoya").click();
+    landFirst();
+    await settle();
+    r.fail.save = true;
+    land();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(true);
+  });
+
+  test("text cancelled during its save does not come back as a draft", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "old" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    el<HTMLButtonElement>("cast-cancel").click();
+    entryNamed("Zoya").click();
+    land();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
+  test("a save that lands after the panel closed leaves nothing unsaved", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "sent");
+    el<HTMLButtonElement>("cast-save").click();
+    r.panel.close();
+    expect(r.panel.hasUnsaved()).toBe(true);
+    land();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
+  test("a name not added yet counts as unsaved and is shown again", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    await r.panel.open();
+    el<HTMLButtonElement>("cast-new-toggle").click();
+    el<HTMLInputElement>("cast-new-name").value = "Zoya";
+    expect(r.panel.hasUnsaved()).toBe(true);
+    r.panel.close();
+    await r.panel.open();
+    expect(el("cast-new-row").hidden).toBe(false);
+    el<HTMLButtonElement>("cast-new").click();
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
   test("Delete ARMS on the first press and only removes on the second", async () => {
     // Removal is recoverable through the Cast panel's Deleted entries view.
     const r = rig([member({ id: "a", name: "Ilse" })]);
@@ -632,6 +736,67 @@ describe("the cast panel", () => {
     expect(r.dones).toHaveLength(1);
     expect(entries()).toHaveLength(0);
     expect(el("cast-detail").hidden).toBe(true);
+  });
+
+  test("removing an entry saves what was typed first, and stops when that fails", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "A singer" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    el<HTMLTextAreaElement>("cast-summary").value = "A singer who lost her voice";
+    const remove = (): void => { for (let i = 0; i < 2; i++) el<HTMLButtonElement>("cast-remove").click(); };
+    r.fail.save = true;
+    remove();
+    await settle();
+    expect(r.removes).toEqual([]);
+    expect(r.notices).toHaveLength(1);
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("A singer who lost her voice");
+
+    r.fail.save = false;
+    remove();
+    await settle();
+    expect(r.removes).toEqual(["a"]);
+    expect(r.deleted[0]!.summary).toBe("A singer who lost her voice");
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
+
+  test("a removal waits for a save on its way, and nothing else can be typed until it is done", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "A singer" }), member({ id: "b", name: "Odile" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    const summary = el<HTMLTextAreaElement>("cast-summary");
+    summary.value = "A dancer";
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }), release: undefined };
+    el<HTMLButtonElement>("cast-save").click();
+    summary.value = "A singer";
+    for (let i = 0; i < 2; i++) el<HTMLButtonElement>("cast-remove").click();
+    const closed = (): boolean[] => ["cast-entries", "cast-detail"].map((id) => el(id).inert);
+    expect(closed()).toEqual([true, true]);
+    release();
+    await settle();
+    expect(r.saves.map((saved) => saved.summary)).toEqual(["A dancer", "A singer"]);
+    expect(r.deleted[0]!.summary).toBe("A singer");
+    expect(closed()).toEqual([false, false]);
+  });
+
+  test("a removal finishing after the panel was reopened leaves the list", async () => {
+    const r = rig([member({ id: "a", name: "Ilse", summary: "A singer" }), member({ id: "b", name: "Odile" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    el<HTMLTextAreaElement>("cast-summary").value = "A dancer";
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }), release: undefined };
+    for (let i = 0; i < 2; i++) el<HTMLButtonElement>("cast-remove").click();
+    r.panel.close();
+    await r.panel.open();
+    expect(el("cast-entries").textContent).toContain("Ilse");
+    release();
+    await settle();
+    expect(el("cast-entries").textContent).not.toContain("Ilse");
+    expect(el("cast-entries").textContent).toContain("Odile");
   });
 
   test("a removed entry remains available by id and restores its complete record", async () => {
@@ -993,6 +1158,43 @@ describe("the cast panel's picture", () => {
     expect(present("cast-picture")).toBe(false);
   });
 
+  test("a picture can only be changed once it is known whether there is one", async () => {
+    const r = rig([member({ picture_path: "a.jpg" })]);
+    r.views.set("m1", { state: "present", data_uri: "data:image/png;base64,AAA" });
+    let release: (() => void) | undefined;
+    r.holdPicture = { wait: new Promise<void>((resolve) => { release = resolve; }), release: undefined };
+    r.picked = null;
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    await settle();
+    const choose = el<HTMLButtonElement>("cast-picture-choose");
+    const add = el<HTMLButtonElement>("cast-sheet-picture-add");
+    expect([choose.disabled, add.disabled]).toEqual([true, true]);
+    choose.click(); add.click();
+    await settle();
+    expect(r.picks).toEqual([]);
+
+    release!();
+    await settle();
+    expect(choose.disabled).toBe(false);
+    choose.click();
+    expect([choose.disabled, el<HTMLButtonElement>("cast-picture-clear").disabled]).toEqual([true, true]);
+    await settle();
+    // Cancelled: the picture is still there and can still be changed.
+    expect(r.picks).toEqual(["m1"]);
+    expect(present("cast-picture")).toBe(true);
+    expect([choose.disabled, add.disabled, el<HTMLButtonElement>("cast-picture-clear").disabled]).toEqual([false, false, false]);
+
+    r.picked = "fail";
+    choose.click();
+    await settle();
+    expect(choose.disabled).toBe(false);
+    el("cast-picture-clear").click();
+    await settle();
+    expect(present("cast-picture")).toBe(false);
+    expect(choose.disabled).toBe(false);
+  });
+
   test("a refused file is reported and the member is left alone", async () => {
     const r = rig([member()]);
     r.picked = "fail";
@@ -1239,6 +1441,24 @@ describe("drafts across a close", () => {
     // Nothing reached the store: a draft is not a save.
     expect(r.saves).toHaveLength(0);
   });
+
+  test("opening the panel again over an edit keeps the typing, and says it is unsaved", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" }), member({ id: "b", name: "Zoya" })]);
+    await r.panel.open();
+    entryNamed("Zoya").click();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    expect(r.panel.hasUnsaved()).toBe(false);
+    type(el<HTMLInputElement>("cast-name"), "Ilse Vandermeer");
+    await r.panel.open("b");
+    await settle();
+    expect(r.panel.hasUnsaved()).toBe(true);
+    entryNamed("Ilse").click();
+    expect(el<HTMLInputElement>("cast-name").value).toBe("Ilse Vandermeer");
+    el<HTMLButtonElement>("cast-edit").click();
+    el<HTMLButtonElement>("cast-cancel").click();
+    expect(r.panel.hasUnsaved()).toBe(false);
+  });
 });
 
 describe("the sheet is read, the form is Edit", () => {
@@ -1395,6 +1615,96 @@ describe("the sheet is read, the form is Edit", () => {
     // FOCUS MOVES TO #cast-edit, the same reason Cancel's own
     // test asserts it: #cast-save is about to be hidden by the mode CSS.
     expect(document.activeElement).toBe(el("cast-edit"));
+  });
+
+  test("typing that arrives during a Save stays in the form", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "first");
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdSave;
+
+    el<HTMLButtonElement>("cast-save").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "first and second");
+    release();
+    await settle();
+
+    expect(r.saves.at(-1)!.summary).toBe("first");
+    expect(el("cast-panel").dataset.mode).toBe("edit");
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("first and second");
+  });
+
+  test("typing after a Save survives a list read that fails", async () => {
+    for (const typed of ["first and second", "first"]) {
+      const r = rig([member({ id: "a", name: "Ilse" })]);
+      await r.panel.open();
+      entryNamed("Ilse").click();
+      el<HTMLButtonElement>("cast-edit").click();
+      type(el<HTMLTextAreaElement>("cast-summary"), "first");
+      let release = (): void => {};
+      r.holdList = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdList;
+      el<HTMLButtonElement>("cast-save").click();
+      await settle();
+      type(el<HTMLTextAreaElement>("cast-summary"), typed);
+      r.fail.list = true;
+      release();
+      await settle();
+      r.fail.list = false;
+      r.holdList = null;
+      // What was saved is not held: the store's text is shown if it moves on.
+      r.stored = r.stored.map((m) => ({ ...m, summary: "from the store" }));
+      r.panel.close();
+      await r.panel.open();
+      entryNamed("Ilse").click();
+      expect(el<HTMLTextAreaElement>("cast-summary").value).toBe(typed === "first" ? "from the store" : typed);
+      r.panel.destroy();
+      r.container.remove();
+      rigs.length = 0;
+    }
+  });
+
+  test("typing that arrives during a Save survives moving to another member", async () => {
+    for (const back of ["before", "after"]) {
+      const r = rig([member({ id: "a", name: "Ilse" }), member({ id: "b", name: "Zoya" })]);
+      await r.panel.open();
+      entryNamed("Ilse").click();
+      el<HTMLButtonElement>("cast-edit").click();
+      type(el<HTMLTextAreaElement>("cast-summary"), "draft");
+      let release = (): void => {};
+      r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdSave;
+      el<HTMLButtonElement>("cast-save").click();
+      type(el<HTMLTextAreaElement>("cast-summary"), "draft plus new");
+      entryNamed("Zoya").click();
+      if (back === "before") entryNamed("Ilse").click();
+      release();
+      await settle();
+      if (back === "after") {
+        expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("");
+        entryNamed("Ilse").click();
+      }
+      expect(r.saves.at(-1)!.summary).toBe("draft");
+      expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("draft plus new");
+      r.panel.destroy();
+      r.container.remove();
+      rigs.length = 0;
+    }
+  });
+
+  test("Cancel during a Save shows what was saved", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" })]);
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el<HTMLButtonElement>("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "draft");
+    let release = (): void => {};
+    r.holdSave = { wait: new Promise<void>((resolve) => { release = resolve; }) } as typeof r.holdSave;
+    el<HTMLButtonElement>("cast-save").click();
+    el<HTMLButtonElement>("cast-cancel").click();
+    release();
+    await settle();
+    expect(el<HTMLTextAreaElement>("cast-summary").value).toBe("draft");
   });
 
   test("a failed Save stays in Edit with the writing still in the form", async () => {
@@ -1729,5 +2039,51 @@ describe("aliases (105, \"including aliases\")", () => {
 
     expect(r.notices).toHaveLength(1);
     expect(r.notices[0]).toContain("Could not save");
+  });
+});
+
+describe("answers that arrive late", () => {
+  test("a save that fails on an entry the writer has left is reported with its name", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "typed");
+    el("cast-save").click();
+    r.panel.close();
+    r.fail.save = true; land();
+    await settle();
+    expect(r.notices).toHaveLength(1);
+    expect(r.notices[0]).toStartWith("Ilse: ");
+  });
+
+  test("a picture shows though a save read the list after it", async () => {
+    const r = rig([member()]);
+    await r.panel.open();
+    entryNamed("Ilse").click(); await settle();
+    el("cast-edit").click();
+    r.picked = member({ picture_path: "new.jpg" });
+    const held: (() => void)[] = [];
+    r.holdList = { get wait() { return new Promise<void>((resolve) => { held.push(resolve); }); }, release: undefined };
+    el("cast-picture-choose").click(); await settle();
+    type(el<HTMLTextAreaElement>("cast-summary"), "typed");
+    el("cast-save").click(); await settle();
+    expect(held.length).toBe(2);
+    held[1]!(); await settle();
+    held[0]!(); await settle();
+    expect(r.viewed.length).toBeGreaterThan(1);
+    expect(present("cast-picture-full")).toBe(true);
+  });
+
+  test("two presses on a picture open it once", async () => {
+    const r = rig([member({ picture_path: "a.jpg" })]);
+    r.views.set("m1", { state: "present", data_uri: "data:image/png;base64,QUJD" });
+    await r.panel.open();
+    entryNamed("Ilse").click(); await settle();
+    el("cast-picture-full").click(); el("cast-picture-full").click();
+    await settle();
+    expect([r.fulls.length, r.shown.length]).toEqual([2, 1]);
   });
 });

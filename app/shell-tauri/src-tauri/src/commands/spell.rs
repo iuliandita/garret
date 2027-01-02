@@ -18,8 +18,8 @@ use tauri::State;
 /// by the capability ACL and needs no permission granted.
 ///
 /// BEST EFFORT throughout. A machine with no dictionary for the chosen language
-/// gets no underlines, which is exactly what it got before; a startup must not
-/// fail while turning on a convenience.
+/// gets no underlines, and `spelling_missing` lets Preferences say so; a startup
+/// must not fail while turning on a convenience.
 ///
 /// PER-PROJECT DICTIONARY. Learn Spelling still writes to enchant's personal
 /// wordlist at `~/.config/enchant/<lang>.dic`, machine-global and shared with
@@ -35,6 +35,7 @@ use tauri::State;
 #[cfg(target_os = "linux")]
 pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
     use tauri::Manager;
+    APPLIED.store(enabled, std::sync::atomic::Ordering::SeqCst);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -48,6 +49,11 @@ pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
         if let Some(context) = webview.inner().context() {
             let borrowed: Vec<&str> = languages.iter().map(String::as_str).collect();
             context.set_spell_checking_languages(&borrowed);
+            // WebKit drops every language it has no dictionary for, so what it
+            // answers here is what it can check.
+            let loaded = context.spell_checking_languages();
+            *MISSING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                loaded.is_empty().then(|| languages.join(", "));
             // AFTER the languages, so the first check runs against the list the
             // writer asked for rather than against WebKit's guess from the
             // locale and then again against ours.
@@ -56,9 +62,35 @@ pub(crate) fn apply_spell_checking(app: &tauri::AppHandle, enabled: bool) {
     });
 }
 
-// Other web engines have no application-controlled spelling integration yet.
+/// The choice this window is following. The saved one can differ: a choice that
+/// could not be written still applies until the window closes.
+#[cfg(target_os = "linux")]
+static APPLIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Make the live checker read the rendered `.dic` again, leaving it on or off.
+#[cfg(target_os = "linux")]
+pub(crate) fn reload_spell_checking(app: &tauri::AppHandle) {
+    apply_spell_checking(app, APPLIED.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn reload_spell_checking(_app: &tauri::AppHandle) {}
+
+// Other web engines have no switch the host can reach. They follow the page's
+// `spellcheck` attribute, which the page sets on every system.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn apply_spell_checking(_app: &tauri::AppHandle, _enabled: bool) {}
+
+/// The requested languages when no dictionary was found for any of them, as
+/// `apply_spell_checking` last saw it.
+static MISSING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// What Preferences names when spelling is on and nothing can be underlined.
+/// Always None where the web engine brings its own dictionaries.
+#[command_boundary::command]
+pub(crate) fn spelling_missing() -> Option<String> {
+    MISSING.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
 
 #[command_boundary::command]
 pub(crate) fn settings_set_spelling(
@@ -68,13 +100,12 @@ pub(crate) fn settings_set_spelling(
 ) -> std::result::Result<(), String> {
     let parsed = projects::Spelling::parse(&spelling)
         .ok_or_else(|| format!("{spelling:?} is not a spelling setting this application offers"))?;
-    // PERSIST FIRST, then apply. A writer whose preference reached the file and
-    // not the window sees it take effect on the next launch; one whose
-    // preference reached the window and not the file watches it revert, with
-    // nothing saying why - and would reasonably conclude the setting is broken.
-    projects::update_settings(&data_home.0, |settings| settings.spelling = parsed)?;
+    // APPLIED EITHER WAY. The switch already shows the choice, and a failed
+    // write is reported as one: this window does what the switch says, and the
+    // writer knows it may not last.
+    let saved = projects::update_settings(&data_home.0, |settings| settings.spelling = parsed);
     apply_spell_checking(&app, parsed.enabled());
-    Ok(())
+    saved.map(|_| ())
 }
 
 /// The languages to check in, most preferred first.

@@ -29,6 +29,10 @@ for provider in application.findall("provider"):
     if provider.get(f"{{{namespace}}}name") == "androidx.core.content.FileProvider":
         application.remove(provider)
 (main / "res/xml/file_paths.xml").unlink(missing_ok=True)
+# The page is served from the APK, so the app asks for no network access.
+for permission in tree.getroot().findall("uses-permission"):
+    if permission.get(f"{{{namespace}}}name") == "android.permission.INTERNET":
+        tree.getroot().remove(permission)
 application.set(f"{{{namespace}}}allowBackup", "false")
 application.set(f"{{{namespace}}}fullBackupContent", "false")
 application.set(f"{{{namespace}}}dataExtractionRules", "@xml/data_extraction_rules")
@@ -56,6 +60,18 @@ for icon in sorted(launchers.glob("mipmap-*/*.png")):
     if not target.is_file():
         raise SystemExit(f"generated Android resources have no {icon.parent.name}/{icon.name}")
     shutil.copyfile(icon, target)
+
+# The generated wrapper downloads Gradle without checking it.
+wrapper = android / "gradle/wrapper/gradle-wrapper.properties"
+wrapper_text = wrapper.read_text()
+if "gradle-8.14.3-bin.zip" not in wrapper_text:
+    raise SystemExit("generated Gradle version changed; update the pinned checksum")
+if "distributionSha256Sum=" not in wrapper_text:
+    wrapper.write_text(wrapper_text.rstrip("\n") + "\ndistributionSha256Sum="
+                       "bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531\n")
+
+# Gradle refuses any downloaded library or plugin whose checksum is not listed.
+shutil.copyfile(source / "verification-metadata.xml", android / "gradle/verification-metadata.xml")
 
 properties = android / "gradle.properties"
 lines = properties.read_text().splitlines()

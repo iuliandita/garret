@@ -122,6 +122,27 @@ pub fn zip(entries: &[Entry]) -> Vec<u8> {
     out
 }
 
+/// What one archive of this shape can count and address. Beyond it `zip` would
+/// write a directory that disagrees with the file, so a book that large is
+/// refused before a byte is written.
+pub fn zip_checked(entries: &[Entry]) -> Result<Vec<u8>, String> {
+    const MAX_ENTRIES: usize = u16::MAX as usize;
+    if entries.len() > MAX_ENTRIES {
+        return Err(format!(
+            "this book needs {} files in one package, and the format holds {MAX_ENTRIES}; nothing was written",
+            entries.len()
+        ));
+    }
+    // 30 bytes before each file, 46 in the directory, the name in both, 22 to close.
+    let size = entries.iter().fold(22u64, |total, entry| {
+        total + 76 + 2 * entry.name.len() as u64 + entry.bytes.len() as u64
+    });
+    if size > u64::from(u32::MAX) || entries.iter().any(|entry| entry.name.len() > usize::from(u16::MAX)) {
+        return Err("this book is over the 4 GB one package can hold; nothing was written".into());
+    }
+    Ok(zip(entries))
+}
+
 fn read16(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]))
 }
@@ -304,6 +325,14 @@ pub fn iso8601_utc(seconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archive_past_the_entry_counter_is_refused() {
+        let entries = |n: usize| (0..n).map(|i| Entry::text(&i.to_string(), "")).collect::<Vec<_>>();
+        assert!(zip_checked(&entries(usize::from(u16::MAX))).is_ok());
+        let refused = zip_checked(&entries(usize::from(u16::MAX) + 1)).unwrap_err();
+        assert!(refused.contains("65536") && refused.contains("nothing was written"), "{refused}");
+    }
 
     fn archive(methods: &[u16]) -> Vec<u8> {
         let mut bytes = Vec::new();

@@ -37,6 +37,15 @@ if [[ -d "$repo/docs/local" ]]; then
   container+=(--mount "type=tmpfs,dst=$build_root/docs/local,tmpfs-mode=0700")
 fi
 
+if [[ ${1:-} == --write-verification-metadata ]]; then
+  "${container[@]}" garret-android bash "$build_root/scripts/android/build-release" --write-verification-metadata
+  echo 'Review the changes to scripts/android/verification-metadata.xml before committing them.'
+  exit 0
+elif [[ $# -ne 0 ]]; then
+  echo 'usage: package-android [--write-verification-metadata]' >&2
+  exit 1
+fi
+
 if [[ ${ANDROID_SIGN_ONLY:-0} == 1 ]]; then
   [[ ${ANDROID_UNSIGNED:-0} != 1 ]] || { echo 'ANDROID_SIGN_ONLY and ANDROID_UNSIGNED are mutually exclusive' >&2; exit 1; }
   [[ -s "$out/unsigned.apk" ]] || { echo 'build an unsigned APK for this revision before signing' >&2; exit 1; }
@@ -105,6 +114,11 @@ signer=(docker run --rm --network none --cpus "$cpus" --user "$(id -u):$(id -g)"
       -alias preview -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=garret preview"
   fi
   tools=/opt/android-sdk/build-tools/36.0.0
+  # A dependency can merge its own permissions into the manifest.
+  permissions=$("$tools/aapt2" dump permissions "$1/unsigned.apk")
+  case "$permissions" in
+    *android.permission.INTERNET*) echo "the APK asks for network access" >&2; exit 1 ;;
+  esac
   "$tools/zipalign" -P 16 -f 4 "$1/unsigned.apk" "$1/aligned.apk"
   "$tools/apksigner" sign --ks /signing/preview.jks \
     --ks-pass env:APK_SIGNING_PASSWORD --key-pass env:APK_SIGNING_PASSWORD \
@@ -113,9 +127,11 @@ signer=(docker run --rm --network none --cpus "$cpus" --user "$(id -u):$(id -g)"
   "$tools/zipalign" -c -P 16 4 "$1/garret-android.apk"
 ' sh /out
 unset APK_SIGNING_PASSWORD
+# On its own: inside printf a failed check would only leave the line empty.
+version=$(python3 "$here/release.py" check)
 {
   printf 'Source revision: %s\n' "$revision"
-  printf 'Application version: %s\n' "$(python3 "$here/release.py" check)"
+  printf 'Application version: %s\n' "$version"
   printf 'Architectures: Android arm64-v8a and x86_64\n'
   printf 'Minimum Android API: 24\n'
   printf 'Built UTC: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

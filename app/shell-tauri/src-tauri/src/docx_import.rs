@@ -73,6 +73,16 @@ pub struct Losses {
     pub missing_note_bodies: u64,
     /// Notes containing drawings that could not be retained.
     pub note_drawings: u64,
+    /// `w:ruby`: the base text is kept, the reading printed above it is lost.
+    pub phonetic_guides: u64,
+    /// `w:sym` whose character is known only to its font: a placeholder stands
+    /// in the text.
+    pub symbols: u64,
+    /// `m:oMath`: the equation stands in the text on one line, as in `(a+b)/2`.
+    pub equations: u64,
+    /// `w:altChunk`, `w:subDoc` and `w:object`: content that is another file
+    /// inside the package or beside it, and is left out.
+    pub embedded: u64,
     /// `w:commentRangeStart`: the anchor is dropped. Word comments becoming
     /// this application's comments is its own slice.
     pub comments: u64,
@@ -88,6 +98,8 @@ pub struct Losses {
     /// Tracked edit wrappers and property changes in `word/document.xml`.
     /// Imported prose reflects the current text, without review history.
     pub revisions: u64,
+    /// Author lines an export printed below a title.
+    pub bylines: u64,
 }
 
 /// What `parse` answers: the same shape `import::parse` produces, plus the
@@ -379,6 +391,75 @@ fn bool_prop(attrs: &[(String, String)]) -> bool {
     }
 }
 
+/// OOXML allows UTF-8 and UTF-16, and a UTF-16 part need not carry a byte
+/// order mark: its first character is always `<`, which gives the order away.
+/// Anything else is refused, because replacing unreadable bytes loses text
+/// without saying so.
+fn decode_part(name: &str, bytes: &[u8]) -> Result<String, String> {
+    let units = |read: fn([u8; 2]) -> u16| {
+        let pairs = bytes.chunks_exact(2);
+        if !pairs.remainder().is_empty() {
+            return None;
+        }
+        String::from_utf16(&pairs.map(|pair| read([pair[0], pair[1]])).collect::<Vec<_>>()).ok()
+    };
+    let text = match bytes {
+        [0xff, 0xfe, ..] | [b'<', 0, ..] => units(u16::from_le_bytes),
+        [0xfe, 0xff, ..] | [0, b'<', ..] => units(u16::from_be_bytes),
+        _ => std::str::from_utf8(bytes).ok().map(str::to_string),
+    };
+    text.ok_or_else(|| format!("{name}: the text encoding is not UTF-8 or UTF-16"))
+}
+
+/// Content the prose walk or its loss counters can act on. A paragraph or a run
+/// is not on the list: it may hold only what this module cannot read.
+const READABLE: [&str; 11] = [
+    "t", "tbl", "sym", "br", "cr", "tab", "noBreakHyphen", "drawing", "pict",
+    "footnoteReference", "endnoteReference",
+];
+
+fn readable(nodes: &[Node]) -> bool {
+    nodes.iter().any(|node| match node {
+        Node::Element { name, children, .. } => {
+            READABLE.contains(&name.as_str()) || readable(children)
+        }
+        Node::Text(_) => false,
+    })
+}
+
+/// `mc:AlternateContent` holds one piece of content written several ways.
+/// Exactly one is kept, here, so that no later walk can count or read it
+/// twice: the first `mc:Choice` this module can read, otherwise the
+/// `mc:Fallback`. Word writes many emoji as a choice only newer readers know,
+/// with the character itself in the fallback.
+fn resolve_alternates(nodes: Vec<Node>) -> Vec<Node> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        match node {
+            Node::Element { name, children, .. } if name == "AlternateContent" => {
+                let mut picked = Vec::new();
+                for option in children {
+                    let Node::Element { name, children, .. } = option else { continue; };
+                    if (name == "Choice" && readable(&children)) || name == "Fallback" {
+                        picked = children;
+                        break;
+                    }
+                }
+                out.extend(resolve_alternates(picked));
+            }
+            Node::Element { name, attrs, children } => {
+                out.push(Node::Element { name, attrs, children: resolve_alternates(children) });
+            }
+            text => out.push(text),
+        }
+    }
+    out
+}
+
+fn read_part(name: &str, bytes: &[u8]) -> Result<Vec<Node>, String> {
+    Ok(resolve_alternates(build_tree(&decode_part(name, bytes)?)?))
+}
+
 // ------------------------------------------------------------- styles.xml
 
 /// One paragraph style: its human name (for the `heading N` / `title`
@@ -388,14 +469,16 @@ fn bool_prop(attrs: &[(String, String)]) -> bool {
 struct StyleInfo {
     name: String,
     outline_lvl: Option<u32>,
+    based_on: Option<String>,
+    numbering: Option<bool>,
 }
 
 type StyleMap = HashMap<String, StyleInfo>;
 
-fn parse_styles(xml: &str) -> Result<StyleMap, String> {
+fn parse_styles(tree: &[Node]) -> StyleMap {
     let mut out = StyleMap::new();
-    collect_styles(&build_tree(xml)?, &mut out);
-    Ok(out)
+    collect_styles(tree, &mut out);
+    out
 }
 
 fn collect_styles(nodes: &[Node], out: &mut StyleMap) {
@@ -416,11 +499,14 @@ fn collect_styles(nodes: &[Node], out: &mut StyleMap) {
                                 info.name = v.to_string();
                             }
                         }
+                        "basedOn" => info.based_on = attr_val(a2, "val").map(str::to_string),
                         "pPr" => {
                             for pc in c2 {
-                                if let Node::Element { name: n3, attrs: a3, .. } = pc {
-                                    if n3 == "outlineLvl" {
-                                        info.outline_lvl = attr_val(a3, "val").and_then(parse_outline_lvl);
+                                if let Node::Element { name: n3, attrs: a3, children: c3 } = pc {
+                                    match n3.as_str() {
+                                        "outlineLvl" => info.outline_lvl = attr_val(a3, "val").and_then(parse_outline_lvl),
+                                        "numPr" => info.numbering = numbering_in(c3),
+                                        _ => {}
                                     }
                                 }
                             }
@@ -433,6 +519,27 @@ fn collect_styles(nodes: &[Node], out: &mut StyleMap) {
         }
         collect_styles(children, out);
     }
+}
+
+/// Whether a `w:numPr` names a list. `0` takes numbering off again, and a level
+/// alone leaves the list to the style below.
+fn numbering_in(num_pr: &[Node]) -> Option<bool> {
+    num_pr.iter().find_map(|node| match node {
+        Node::Element { name, attrs, .. } if name == "numId" => attr_val(attrs, "val").map(|id| id != "0"),
+        _ => None,
+    })
+}
+
+/// The numbering a style gives its paragraphs, its own or inherited.
+fn style_numbering(style_id: Option<&str>, styles: &StyleMap) -> bool {
+    let mut style = style_id.and_then(|id| styles.get(id));
+    // A damaged file can name styles in a circle.
+    for _ in 0..styles.len() {
+        let Some(info) = style else { return false; };
+        if let Some(numbered) = info.numbering { return numbered; }
+        style = info.based_on.as_deref().and_then(|id| styles.get(id));
+    }
+    false
 }
 
 /// A style's `w:name`, lowercased and with runs of whitespace collapsed to
@@ -478,6 +585,13 @@ fn resolve_heading(style_id: Option<&str>, own_outline: Option<u32>, styles: &St
 
 // ------------------------------------------------------------- run content
 
+/// Word stores this as an element of its own rather than as text.
+const NO_BREAK_HYPHEN: char = '\u{2011}';
+
+/// A page or column break, until `settle_page_breaks` decides what it was. XML
+/// cannot carry this character, so no prose can hold one.
+const PAGE_BREAK: char = '\u{c}';
+
 /// Text and manual line breaks share the editor's supported text-node shape.
 /// A break carries its run's marks just like the surrounding text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -492,25 +606,51 @@ struct RunOut {
 struct NoteBody {
     body: String,
     formatted: bool,
+    guides: u64,
     drawings: bool,
+    symbols: u64,
+    equations: u64,
     paragraphs: usize,
+    /// The last paragraph's end is a tracked deletion, so the next one goes on
+    /// in the same line.
+    joins: bool,
+    revisions: u64,
 }
 
 type NoteBodies = HashMap<(String, String), NoteBody>;
 
 fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
     for node in nodes {
-        let Node::Element { name, children, .. } = node else { continue; };
+        let Node::Element { name, attrs, children } = node else { continue; };
         match name.as_str() {
-            "del" | "moveFrom" | "Fallback" | "footnoteRef" | "endnoteRef" => {},
-            "drawing" | "pict" => result.drawings = true,
+            "del" | "moveFrom" | "footnoteRef" | "endnoteRef" => {},
+            "ruby" => {
+                result.guides += 1;
+                for child in children {
+                    if matches!(child, Node::Element { name, .. } if name == "rubyBase") {
+                        flatten_note(std::slice::from_ref(child), result);
+                    }
+                }
+            },
+            "drawing" | "pict" | "object" => result.drawings = true,
+            "oMath" => {
+                let text = equation(children);
+                result.equations += u64::from(!text.is_empty());
+                result.body.push_str(&text);
+            },
             "t" => result.body.extend(children.iter().filter_map(text_of)),
-            "br" => result.body.push('\n'),
-            "tab" if !result.body.is_empty() => result.body.push(' '),
-            "tab" => {},
+            "br" | "cr" => result.body.push('\n'),
+            "noBreakHyphen" => result.body.push(NO_BREAK_HYPHEN),
+            "sym" | "symEx" => result.body.push(symbol(attrs).unwrap_or_else(|| {
+                result.symbols += 1;
+                char::REPLACEMENT_CHARACTER
+            })),
+            "tab" | "ptab" if !result.body.is_empty() => result.body.push(' '),
+            "tab" | "ptab" => {},
             "p" => {
-                if result.paragraphs > 0 { result.body.push('\n'); }
+                if result.paragraphs > 0 && !result.joins { result.body.push('\n'); }
                 result.paragraphs += 1;
+                result.joins = end_deleted(children);
                 flatten_note(children, result);
             },
             "r" if children.iter().any(|node| matches!(node, Node::Element { name, .. } if matches!(name.as_str(), "footnoteRef" | "endnoteRef"))) => {
@@ -532,6 +672,11 @@ fn flatten_note(nodes: &[Node], result: &mut NoteBody) {
     }
 }
 
+/// An ID is a number, and `01` is the same one as `1`.
+fn note_id(raw: &str) -> String {
+    raw.trim().parse::<i64>().map_or_else(|_| raw.to_string(), |id| id.to_string())
+}
+
 fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
     let mut result = HashMap::new();
     for (part, element, reference) in [
@@ -539,7 +684,7 @@ fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
         ("word/endnotes.xml", "endnote", "endnoteReference"),
     ] {
         let Some((_, bytes)) = entries.iter().find(|(name, _)| name == part) else { continue; };
-        let tree = build_tree(&String::from_utf8_lossy(bytes))?;
+        let tree = read_part(part, bytes)?;
         let Some(Node::Element { children, .. }) = tree.iter().find(|node| matches!(node, Node::Element { name, .. } if name == &format!("{element}s"))) else { return Err(format!("{part}: missing note root")); };
         for node in children {
             let Node::Element { name, attrs, children } = node else { continue; };
@@ -550,12 +695,12 @@ fn note_bodies(entries: &[(String, Vec<u8>)]) -> Result<NoteBodies, String> {
                 Some(_) => return Err(format!("{part}: unsupported note type")),
             }
             let Some(id) = attr_val(attrs, "id") else { return Err(format!("{part}: note without ID")); };
-            let mut note = NoteBody { body: String::new(), formatted: false, drawings: false, paragraphs: 0 };
+            let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, equations: 0, paragraphs: 0, joins: false, revisions: count_revisions(children) };
             flatten_note(children, &mut note);
             if note.body.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES {
                 return Err(format!("{part}: note {id} exceeds the plain-text note limit"));
             }
-            if result.insert((reference.to_string(), id.to_string()), note).is_some() { return Err(format!("{part}: duplicate note ID {id}")); }
+            if result.insert((reference.to_string(), note_id(id)), note).is_some() { return Err(format!("{part}: duplicate note ID {id}")); }
         }
     }
     Ok(result)
@@ -566,7 +711,7 @@ fn check_note_expansion(tree: &[Node], notes: &NoteBodies) -> Result<(), String>
         for node in nodes {
             if let Node::Element { name, attrs, children } = node {
                 if matches!(name.as_str(), "footnoteReference" | "endnoteReference") {
-                    let key = (name.clone(), attr_val(attrs, "id").unwrap_or("").to_string());
+                    let key = (name.clone(), note_id(attr_val(attrs, "id").unwrap_or("")));
                     if let Some(note) = notes.get(&key) {
                         *total = total.checked_add(note.body.len()).ok_or("note body expansion exceeds limit")?;
                         if *total > MAX_PACKAGE_EXPANDED_BYTES {
@@ -611,6 +756,41 @@ fn run_marks(children: &[Node]) -> (bool, bool, bool) {
     (strong, em, underline)
 }
 
+/// The Symbol font's characters from 0x20 and from 0xA0, as Adobe published
+/// them. A space stands where the font has a piece of a larger sign.
+const SYMBOL_LOW: &str = " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_ αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼";
+const SYMBOL_HIGH: &str = "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…  ↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈®©™∑           〉∫";
+
+/// The character of a `w:sym` or `w16se:symEx`, or None when only its font
+/// knows. A font without Unicode names keeps its signs at U+F020 to U+F0FF. Of
+/// Wingdings this reads the signs Word itself puts in for `-->` and `:)`.
+fn symbol(attrs: &[(String, String)]) -> Option<char> {
+    let code = u32::from_str_radix(attr_val(attrs, "char")?.trim(), 16).ok()?;
+    let c = char::from_u32(code)?;
+    if c.is_control() || c.is_whitespace() { return None; }
+    let font = attr_val(attrs, "font").unwrap_or_default().trim().to_ascii_lowercase();
+    let own = matches!(font.as_str(), "symbol" | "webdings" | "wingdings" | "wingdings 2" | "wingdings 3");
+    let at = match code {
+        0xF020..=0xF0FF => code - 0xF000,
+        0xE000..=0xF8FF | 0xF0000.. => return None,
+        0x20..=0xFF if own => code,
+        _ => return Some(c),
+    };
+    match (font.as_str(), at) {
+        ("symbol", 0x20..=0x7E) => SYMBOL_LOW.chars().nth(at as usize - 0x20),
+        ("symbol", 0xA0..) => SYMBOL_HIGH.chars().nth(at as usize - 0xA0),
+        ("wingdings", 0x4A) => Some('☺'),
+        ("wingdings", 0x4B) => Some('\u{1f610}'),
+        ("wingdings", 0x4C) => Some('☹'),
+        ("wingdings", 0xDF) => Some('←'),
+        ("wingdings", 0xE0) => Some('→'),
+        ("wingdings", 0xE7) => Some('⇐'),
+        ("wingdings", 0xE8) => Some('⇒'),
+        ("wingdings", 0xF3) => Some('⇔'),
+        _ => None,
+    }.filter(|c| *c != ' ')
+}
+
 fn text_of(node: &Node) -> Option<&str> {
     match node {
         Node::Text(t) => Some(t.as_str()),
@@ -618,21 +798,146 @@ fn text_of(node: &Node) -> Option<&str> {
     }
 }
 
+/// An equation on one line, the way one is typed: `(a+b)/2`, `x^2`, `√(x+1)`.
+/// Everything that stands above, below or around something else is written with
+/// signs, because without them the words of it say something different.
+fn equation(nodes: &[Node]) -> String {
+    /// One sign or one number stands alone; anything longer needs parentheses.
+    fn group(text: String) -> String {
+        let alone = text.chars().count() == 1 || text.chars().all(|c| c.is_ascii_digit());
+        let mut depth = 0;
+        let mut closed = 0;
+        for c in text.chars() {
+            depth += i32::from(c == '(') - i32::from(c == ')');
+            closed += i32::from(depth == 0);
+        }
+        // Nothing but the last sign closes the parenthesis it opens with.
+        if alone || text.starts_with('(') && closed == 1 { text } else { format!("({text})") }
+    }
+    fn script(sign: char, text: String) -> String {
+        if text.is_empty() { text } else { format!("{sign}{}", group(text)) }
+    }
+    /// Whatever this does not name is a wrapper, and its content stands beside
+    /// its neighbors.
+    fn pieces<'a>(nodes: &'a [Node], out: &mut Vec<&'a Node>) {
+        for node in nodes {
+            let Node::Element { name, children, .. } = node else { continue; };
+            match name.as_str() {
+                "r" | "f" | "sSup" | "sSub" | "sSubSup" | "sPre" | "limLow" | "limUpp" | "rad" | "nary" | "func" | "acc" | "d" | "m"
+                    | "bar" | "groupChr" | "eqArr" => out.push(node),
+                "del" | "moveFrom" => {}
+                _ if name.ends_with("Pr") => {}
+                _ => pieces(children, out),
+            }
+        }
+    }
+    let mut out = String::new();
+    // Where a fraction at the end of `out` starts, or another construct that
+    // ends in a number.
+    let mut fraction: Option<usize> = None;
+    let mut number: Option<usize> = None;
+    let mut content = Vec::new();
+    pieces(nodes, &mut content);
+    // What is typed in one go can lie in several runs, `.` in one and `5` in
+    // the next.
+    let mut said: Vec<(&str, String)> = Vec::new();
+    for node in content {
+        let Node::Element { name, children, .. } = node else { continue; };
+        let parts = |wanted: &str| children.iter().filter_map(|child| match child {
+            Node::Element { name, children, .. } if name == wanted => Some(children.as_slice()),
+            _ => None,
+        }).collect::<Vec<_>>();
+        let part = |wanted: &str| parts(wanted).first().map(|nodes| equation(nodes)).unwrap_or_default();
+        // A property of this construct, such as the sign of a sum.
+        let property = |wanted: &str| parts(&format!("{name}Pr")).into_iter().flatten().find_map(|child| match child {
+            Node::Element { name, attrs, .. } if name == wanted => Some(attr_val(attrs, "val").unwrap_or_default().to_string()),
+            _ => None,
+        });
+        let rows = |wanted: &str| parts(wanted).into_iter().map(equation).collect::<Vec<_>>();
+        let text = match name.as_str() {
+            "r" => children.iter().filter_map(|child| match child {
+                Node::Element { name, children, .. } if name == "t" => Some(children.iter().filter_map(text_of).collect::<String>()),
+                Node::Element { name, .. } if name == "br" => Some(" ".to_string()),
+                _ => None,
+            }).collect(),
+            "f" => {
+                let bar = if property("type").as_deref() == Some("noBar") { '¦' } else { '/' };
+                format!("{}{bar}{}", group(part("num")), group(part("den")))
+            }
+            "sSup" => format!("{}{}", group(part("e")), script('^', part("sup"))),
+            "sSub" => format!("{}{}", group(part("e")), script('_', part("sub"))),
+            "sSubSup" => format!("{}{}{}", group(part("e")), script('_', part("sub")), script('^', part("sup"))),
+            "sPre" => format!("{}{}{}", script('_', part("sub")), script('^', part("sup")), group(part("e"))),
+            "limLow" => format!("{}{}", part("e"), script('_', part("lim"))),
+            "limUpp" => format!("{}{}", part("e"), script('^', part("lim"))),
+            "rad" => match part("deg") {
+                degree if degree.is_empty() => format!("√{}", group(part("e"))),
+                degree => format!("{}^(1/{})", group(part("e")), group(degree)),
+            },
+            "nary" => format!("{}{}{} {}", property("chr").unwrap_or_else(|| "∫".into()),
+                script('_', part("sub")), script('^', part("sup")), part("e")),
+            "func" => format!("{} {}", part("fName"), part("e")),
+            "acc" => format!("{}{}", group(part("e")), property("chr").unwrap_or_else(|| "\u{302}".into())),
+            "d" => format!("{}{}{}", property("begChr").unwrap_or_else(|| "(".into()),
+                rows("e").join(&property("sepChr").unwrap_or_else(|| "|".into())),
+                property("endChr").unwrap_or_else(|| ")".into())),
+            "m" => parts("mr").into_iter().map(|row| row.iter().filter_map(|cell| match cell {
+                // An empty cell still has its place.
+                Node::Element { name, children, .. } if name == "e" => Some(equation(children)),
+                _ => None,
+            }).collect::<Vec<_>>().join(", ")).collect::<Vec<_>>().join("; "),
+            "bar" => {
+                let line = if property("pos").as_deref() == Some("top") { '\u{305}' } else { '\u{332}' };
+                part("e").chars().flat_map(|c| [c, line]).collect()
+            }
+            "groupChr" => format!("{}{}", property("chr").unwrap_or_else(|| "\u{23df}".into()), group(part("e"))),
+            _ => rows("e").join("; "),
+        };
+        if text.is_empty() { continue; }
+        match said.last_mut() {
+            Some((last, before)) if *last == "r" && name == "r" => before.push_str(&text),
+            _ => said.push((name, text)),
+        }
+    }
+    for (name, text) in said {
+        // `1/2` and then `x` would read as `1/(2x)`.
+        let adjoins = |c: char| c.is_alphanumeric() || matches!(c, '(' | '√');
+        // `x^2` and then `3` would read as `x^23`.
+        let digit = |c: char| c.is_numeric();
+        // `.5` goes on with a number as `5` does.
+        let goes_on = text.strip_prefix(['.', ',', '٫']).unwrap_or(&text).starts_with(digit);
+        if let Some(start) = fraction.filter(|_| goes_on || text.starts_with(adjoins)).or(number.filter(|_| goes_on)) {
+            out.insert(start, '(');
+            out.push(')');
+        }
+        let after = out.ends_with(|c: char| c.is_alphanumeric() || c == ')');
+        // So would `2` and then `10^3`, and `x` takes the signs before a letter for its own.
+        let joins = name != "r" && out.ends_with(digit) && text.starts_with(digit) || name == "sPre" && after;
+        fraction = None;
+        number = None;
+        if name == "f" && after || joins {
+            out.push_str(&format!("({text})"));
+        } else {
+            if name == "f" { fraction = Some(out.len()); }
+            else if name != "r" && text.ends_with(digit) { number = Some(out.len()); }
+            out.push_str(&text);
+        }
+    }
+    out
+}
+
 /// A whole paragraph's content, walked once: runs (their marks and their
-/// `w:t`/`w:br`/`w:tab`), transparent wrappers (`w:hyperlink`,
+/// `w:t`/`w:br`/`w:cr`/`w:tab`/`w:noBreakHyphen`), transparent wrappers (`w:hyperlink`,
 /// `w:fldSimple`, `w:ins`, and anything this walker does not name, on
 /// decision 2's rule), and the LOSS elements, counted where they are
 /// actually met -- `w:drawing`/`w:pict`/`w:footnoteReference`/
 /// `w:endnoteReference`/`w:instrText` inside a run, `w:hyperlink`/
-/// `w:fldSimple`/`w:commentRangeStart` beside one. `w:pPr` is skipped
+/// `w:fldSimple` beside one. `w:pPr` is skipped
 /// outright: it is metadata the caller has already read, never content.
 /// `w:del` and `w:moveFrom` are skipped WHOLE: deleted text stays absent,
 /// and moved text is kept only at its `w:moveTo` destination.
-/// `mc:AlternateContent`'s `mc:Fallback` child is
-/// skipped the same way its `mc:Choice` sibling already carries the real
-/// content (a drawing, most often) that the fallback restates for an older
-/// reader -- walking both would count one picture, hyperlink or field
-/// twice for the one thing Word actually put on the page.
+/// `resolve_alternates` has already reduced each `mc:AlternateContent` to one
+/// version.
 fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses, notes: Option<&NoteBodies>) {
     for node in nodes {
         let Node::Element { name, children, .. } = node else {
@@ -649,21 +954,41 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                     };
                     match n2.as_str() {
                         "rPr" => {}
-                        "t" if custom_mark => { custom_mark = false; }
+                        "t" | "sym" | "symEx" if custom_mark => { custom_mark = false; }
                         "t" => {
                             let text: String = cc.iter().filter_map(text_of).collect();
                             if !text.is_empty() {
                                 out.push(RunOut { note: None, text, strong, em, underline });
                             }
                         }
-                        "br" => out.push(RunOut {
+                        "sym" | "symEx" => out.push(RunOut {
                             note: None,
-                            text: "\n".to_string(),
+                            text: symbol(attrs).unwrap_or_else(|| {
+                                losses.symbols += 1;
+                                char::REPLACEMENT_CHARACTER
+                            }).to_string(),
                             strong,
                             em,
                             underline,
                         }),
-                        "tab" => out.push(RunOut {
+                        "noBreakHyphen" => out.push(RunOut {
+                            note: None,
+                            text: NO_BREAK_HYPHEN.to_string(),
+                            strong,
+                            em,
+                            underline,
+                        }),
+                        "br" | "cr" => out.push(RunOut {
+                            note: None,
+                            text: match attr_val(attrs, "type") {
+                                Some("page" | "column") => PAGE_BREAK.to_string(),
+                                _ => "\n".to_string(),
+                            },
+                            strong,
+                            em,
+                            underline,
+                        }),
+                        "tab" | "ptab" => out.push(RunOut {
                             note: None,
                             text: " ".to_string(),
                             strong,
@@ -671,16 +996,20 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                             underline,
                         }),
                         "drawing" | "pict" => losses.pictures += 1,
+                        "object" => losses.embedded += 1,
                         "footnoteReference" | "endnoteReference" => {
                             let Some(notes) = notes else {
                                 losses.notes += 1;
                                 continue;
                             };
                             custom_mark = attr_val(attrs, "customMarkFollows").is_some_and(|value| matches!(value, "1" | "true" | "on"));
-                            let key = (n2.clone(), attr_val(attrs, "id").unwrap_or("").to_string());
+                            let key = (n2.clone(), note_id(attr_val(attrs, "id").unwrap_or("")));
                             let body = if let Some(note) = notes.get(&key) {
                                 losses.note_formatting += u64::from(note.formatted);
+                                losses.phonetic_guides += note.guides;
                                 losses.note_drawings += u64::from(note.drawings);
+                                losses.symbols += note.symbols;
+                                losses.equations += note.equations;
                                 note.body.clone()
                             } else {
                                 losses.missing_note_bodies += 1;
@@ -689,6 +1018,14 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                             out.push(RunOut { note: Some(body), text: String::new(), strong: false, em: false, underline: false });
                         },
                         "instrText" => losses.fields += 1,
+                        "ruby" => {
+                            losses.phonetic_guides += 1;
+                            for base in cc {
+                                if matches!(base, Node::Element { name, .. } if name == "rubyBase") {
+                                    walk_para_content(std::slice::from_ref(base), out, losses, notes);
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -701,13 +1038,35 @@ fn walk_para_content(nodes: &[Node], out: &mut Vec<RunOut>, losses: &mut Losses,
                 losses.fields += 1;
                 walk_para_content(children, out, losses, notes);
             }
+            "subDoc" => losses.embedded += 1,
+            "oMath" => {
+                let text = equation(children);
+                if !text.is_empty() {
+                    losses.equations += 1;
+                    out.push(RunOut { note: None, text, strong: false, em: false, underline: false });
+                }
+            }
             "ins" => walk_para_content(children, out, losses, notes),
             "del" | "moveFrom" => {}
-            "Fallback" => {}
-            "commentRangeStart" => losses.comments += 1,
             _ => walk_para_content(children, out, losses, notes),
         }
     }
+}
+
+/// A page break at either end of a paragraph only says where the next page
+/// starts, and every chapter Word opens on a fresh page would otherwise begin
+/// with an empty line. One between words still separates them.
+fn settle_page_breaks(runs: &mut Vec<RunOut>) {
+    fn drop_edge<'a>(runs: impl Iterator<Item = &'a mut RunOut>) {
+        for run in runs {
+            if run.note.is_some() || !run.text.chars().all(|c| c == PAGE_BREAK) { return; }
+            run.text.clear();
+        }
+    }
+    drop_edge(runs.iter_mut());
+    drop_edge(runs.iter_mut().rev());
+    runs.retain(|run| run.note.is_some() || !run.text.is_empty());
+    for run in runs { run.text = run.text.replace(PAGE_BREAK, "\n"); }
 }
 
 /// Adjacent runs with identical marks, including manual breaks, merge into
@@ -779,13 +1138,32 @@ struct ParaClass {
     /// `w:numPr` was on the paragraph, and its text: what
     /// `drop_generated_contents` needs to recognise a table of contents this
     /// application (or pandoc, from this application's Markdown) generated.
+    /// None when the paragraph holds a note, which no generated list does.
     list_text: Option<String>,
+    /// The paragraph's text when its style says it is a line of a generated
+    /// contents page. None when it holds a note.
+    contents_entry: Option<String>,
+    /// Whether the style says this is the author's line of an export.
+    byline: bool,
 }
 
-fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> ParaClass {
+/// The style `docx::publication` gives an explicit scene break, by name: the
+/// id is what Word localizes.
+fn is_scene_break(style_id: Option<&str>, styles: &StyleMap, text: &str) -> bool {
+    text.trim() == crate::docx::SCENE_BREAK_TEXT && has_style(style_id, styles, crate::docx::SCENE_BREAK_STYLE_NAME)
+}
+
+fn has_style(style_id: Option<&str>, styles: &StyleMap, name: &str) -> bool {
+    style_id.and_then(|id| styles.get(id))
+        .is_some_and(|info| normalize_style_name(&info.name) == normalize_style_name(name))
+}
+
+/// `joined` is the content of the paragraphs before this one whose end was
+/// deleted: their words belong to this paragraph, which keeps its own style.
+fn parse_p(joined: &[&[Node]], children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> ParaClass {
     let mut style_id: Option<String> = None;
     let mut own_outline: Option<u32> = None;
-    let mut is_list = false;
+    let mut numbered: Option<bool> = None;
     for c in children {
         let Node::Element { name, children: pc, .. } = c else {
             continue;
@@ -794,23 +1172,34 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             continue;
         }
         for p in pc {
-            if let Node::Element { name: n2, attrs, .. } = p {
+            if let Node::Element { name: n2, attrs, children: list } = p {
                 match n2.as_str() {
                     "pStyle" => style_id = attr_val(attrs, "val").map(str::to_string),
                     "outlineLvl" => own_outline = attr_val(attrs, "val").and_then(parse_outline_lvl),
-                    "numPr" => is_list = true,
+                    "numPr" => numbered = numbering_in(list),
                     _ => {}
                 }
             }
         }
     }
+    let kind = resolve_heading(style_id.as_deref(), own_outline, styles);
+    // Heading styles often name a list that prints nothing, so only a heading's
+    // own numbering counts.
+    let is_list = numbered.unwrap_or_else(|| kind.is_none() && style_numbering(style_id.as_deref(), styles));
     if is_list {
         losses.lists += 1;
     }
-    let kind = resolve_heading(style_id.as_deref(), own_outline, styles);
     let mut runs = Vec::new();
+    for part in joined { walk_para_content(part, &mut runs, losses, notes); }
     walk_para_content(children, &mut runs, losses, notes);
+    settle_page_breaks(&mut runs);
     let merged = merge_runs(runs);
+    let plain = merged.iter().all(|run| run.note.is_none()).then(|| plain_text(&merged));
+    // The break is a node only a document with owned notes can hold; the older
+    // policy keeps the asterisks.
+    if notes.is_some() && plain.as_deref().is_some_and(|text| is_scene_break(style_id.as_deref(), styles, text)) {
+        return ParaClass { kind: None, heading_text: None, prose: Some(json!({"type": "scene_break"})), list_text: None, contents_entry: None, byline: false };
+    }
     match kind {
         Some(_) => ParaClass {
             kind,
@@ -820,13 +1209,45 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
             heading_text: Some(plain_text(&merged).trim().to_string()),
             prose: notes.and_then(|_| build_pm_paragraph(&merged.iter().filter(|run| run.note.is_some()).cloned().collect::<Vec<_>>())),
             list_text: None,
+            contents_entry: None,
+            byline: false,
         },
         None => ParaClass {
             kind: None,
             heading_text: None,
             prose: build_pm_paragraph(&merged),
-            list_text: is_list.then(|| plain_text(&merged)),
+            // A generated contents page is numbered line by line. Lines a style
+            // numbers are the writer's own, even when they match the headings.
+            list_text: plain.clone().filter(|_| numbered == Some(true)),
+            contents_entry: plain.filter(|_| has_style(style_id.as_deref(), styles, crate::docx::CONTENTS_ENTRY_STYLE_NAME)),
+            byline: has_style(style_id.as_deref(), styles, crate::docx::BYLINE_STYLE_NAME),
         },
+    }
+}
+
+/// Whether the end of the paragraph is itself a tracked deletion, which joins
+/// it to the next one. A moved paragraph's end goes the same way.
+fn end_deleted(children: &[Node]) -> bool {
+    let has = |nodes: &[Node], wanted: &[&str]| nodes.iter().any(|node|
+        matches!(node, Node::Element { name, .. } if wanted.contains(&name.as_str())));
+    children.iter().any(|node| matches!(node, Node::Element { name, children, .. } if name == "pPr"
+        && children.iter().any(|node| matches!(node, Node::Element { name, children, .. }
+            if name == "rPr" && has(children, &["del", "moveFrom"])))))
+}
+
+fn paragraphs(tree: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Option<&NoteBodies>) -> Vec<ParaClass> {
+    let mut out = Vec::new();
+    let mut joined = Vec::new();
+    walk_body(tree, styles, losses, &mut out, &mut joined, notes);
+    end_joined(&mut joined, styles, losses, &mut out, notes);
+    out
+}
+
+/// Nothing follows for these paragraphs to join, so they end here.
+fn end_joined(joined: &mut Vec<&[Node]>, styles: &StyleMap, losses: &mut Losses, out: &mut Vec<ParaClass>, notes: Option<&NoteBodies>) {
+    if let Some(last) = joined.pop() {
+        out.push(parse_p(joined, last, styles, losses, notes));
+        joined.clear();
     }
 }
 
@@ -835,27 +1256,42 @@ fn parse_p(children: &[Node], styles: &StyleMap, losses: &mut Losses, notes: Opt
 /// moved paragraphs are kept only at their destination. Every other wrapper --
 /// `w:body` itself, `w:sdt`, `w:sectPr`'s siblings -- is walked through, on
 /// decision 2's rule.
-fn walk_body(nodes: &[Node], styles: &StyleMap, losses: &mut Losses, out: &mut Vec<ParaClass>, notes: Option<&NoteBodies>) {
+fn walk_body<'a>(nodes: &'a [Node], styles: &StyleMap, losses: &mut Losses, out: &mut Vec<ParaClass>, joined: &mut Vec<&'a [Node]>, notes: Option<&NoteBodies>) {
     for node in nodes {
         let Node::Element { name, children, .. } = node else {
             continue;
         };
         match name.as_str() {
-            "p" => out.push(parse_p(children, styles, losses, notes)),
-            "tbl" => losses.tables += 1,
+            "p" if end_deleted(children) => joined.push(children),
+            "p" => {
+                out.push(parse_p(joined, children, styles, losses, notes));
+                joined.clear();
+            }
+            "tbl" => {
+                end_joined(joined, styles, losses, out, notes);
+                losses.tables += 1;
+            }
+            "altChunk" => {
+                end_joined(joined, styles, losses, out, notes);
+                losses.embedded += 1;
+            }
+            // Word keeps an equation inside a paragraph; the format also allows
+            // one beside them.
+            "oMath" | "oMathPara" => {
+                out.push(parse_p(joined, std::slice::from_ref(node), styles, losses, notes));
+                joined.clear();
+            }
             "sectPr" => {}
             "moveFrom" => {}
-            _ => walk_body(children, styles, losses, out, notes),
+            _ => walk_body(children, styles, losses, out, joined, notes),
         }
     }
 }
 
 /// Count review markup independently of the prose walk. That walk skips
 /// deleted text, move sources and tables, but their revision markers still need disclosure.
-/// AlternateContent fallback repeats its choice and must not count twice.
 fn count_revisions(nodes: &[Node]) -> u64 {
     nodes.iter().map(|node| match node {
-        Node::Element { name, .. } if name == "Fallback" => 0,
         Node::Element { name, children, .. } => {
             let here = matches!(name.as_str(),
                 "ins" | "del" | "moveFrom" | "moveTo" |
@@ -871,6 +1307,20 @@ fn count_revisions(nodes: &[Node]) -> u64 {
     }).fold(0u64, u64::saturating_add)
 }
 
+/// Each comment once. One placed at a point has a reference and no range.
+fn count_comments(tree: &[Node]) -> u64 {
+    fn visit<'a>(nodes: &'a [Node], ids: &mut std::collections::HashSet<Option<&'a str>>) {
+        for node in nodes {
+            let Node::Element { name, attrs, children } = node else { continue; };
+            if matches!(name.as_str(), "commentRangeStart" | "commentReference") { ids.insert(attr_val(attrs, "id")); }
+            visit(children, ids);
+        }
+    }
+    let mut ids = Default::default();
+    visit(tree, &mut ids);
+    ids.len() as u64
+}
+
 // ---------------------------------------------------------------- sections
 
 /// Paragraphs grouped the way `import.rs::sections` groups Markdown lines:
@@ -884,6 +1334,12 @@ struct DocxSection {
     /// paragraph in it is one. None as soon as one ordinary paragraph is in
     /// the section -- a contents section holds a list and nothing else.
     list_entries: Option<Vec<String>>,
+    /// The same for the marked lines of a collection's contents page.
+    marked_entries: Option<Vec<String>>,
+    /// The author an export printed below the heading. It is not prose.
+    byline: Option<String>,
+    /// Nothing has followed the heading yet. Its own notes do not count.
+    bare: bool,
 }
 
 fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
@@ -892,20 +1348,47 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
         heading_text: None,
         paragraphs: Vec::new(),
         list_entries: Some(Vec::new()),
+        marked_entries: Some(Vec::new()),
+        byline: None,
+        bare: true,
     }];
     for p in paras {
         match p.kind {
             Some(kind) => out.push(DocxSection {
                 kind: Some(kind),
                 heading_text: p.heading_text,
+                // A heading's own prose is its notes: written, not generated.
+                list_entries: p.prose.is_none().then(Vec::new),
+                marked_entries: p.prose.is_none().then(Vec::new),
                 paragraphs: p.prose.into_iter().collect(),
-                list_entries: Some(Vec::new()),
+                byline: None,
+                bare: true,
             }),
             None => {
                 let last = out.last_mut().expect("sections starts with the preamble");
+                // Only directly below the title: Word carries a style on to
+                // whatever is typed after it.
+                if p.byline && last.byline.is_none() && last.bare {
+                    if let Some(node) = &p.prose {
+                        last.byline = Some(words_of(node));
+                        // A note an editor put on the name was written, not
+                        // generated.
+                        if let Some(notes) = notes_of(node) {
+                            last.paragraphs.push(notes);
+                            last.list_entries = None;
+                            last.marked_entries = None;
+                        }
+                        continue;
+                    }
+                }
                 if let Some(node) = p.prose {
+                    last.bare = false;
                     last.paragraphs.push(node);
                     match (&mut last.list_entries, p.list_text) {
+                        (Some(entries), Some(text)) => entries.push(text),
+                        (entries, _) => *entries = None,
+                    }
+                    match (&mut last.marked_entries, p.contents_entry) {
                         (Some(entries), Some(text)) => entries.push(text),
                         (entries, _) => *entries = None,
                     }
@@ -927,7 +1410,20 @@ fn group_sections(paras: Vec<ParaClass>) -> Vec<DocxSection> {
 /// heading after it, with at most one heading before it (the file's title).
 /// The list paragraphs it drops were counted as list losses; they are not
 /// losses, so the count is given back.
+///
+/// A collection's page lists only some of the headings, so it is known by the
+/// style of its lines and checked by `import::lists_a_collection` instead.
 fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses) -> Option<String> {
+    let collection = (1..sections.len().min(3)).find(|&at| {
+        sections[at].marked_entries.as_deref().is_some_and(|entries| {
+            import::lists_a_collection(entries, sections[at + 1..].iter().filter_map(|s| {
+                Some((s.heading_text.clone()?, s.byline.clone().or_else(|| s.paragraphs.first().map(words_of)).unwrap_or_default()))
+            }))
+        })
+    });
+    if let Some(at) = collection {
+        return sections.remove(at).heading_text;
+    }
     let Some(at) = sections.iter().enumerate().position(|(i, s)| {
         i > 0 && s.kind.is_some() && s.list_entries.as_ref().is_some_and(|e| !e.is_empty())
     }) else {
@@ -946,6 +1442,16 @@ fn drop_generated_contents(sections: &mut Vec<DocxSection>, losses: &mut Losses)
     }
     losses.lists = losses.lists.saturating_sub(entries.len() as u64);
     sections.remove(at).heading_text
+}
+
+fn words_of(paragraph: &serde_json::Value) -> String {
+    paragraph["content"].as_array().into_iter().flatten().filter_map(|node| node["text"].as_str()).collect()
+}
+
+/// The paragraph's endnotes alone, as a paragraph.
+fn notes_of(paragraph: &serde_json::Value) -> Option<serde_json::Value> {
+    let notes: Vec<_> = paragraph["content"].as_array()?.iter().filter(|node| node["type"] == "endnote").collect();
+    (!notes.is_empty()).then(|| json!({"type": "paragraph", "content": notes}))
 }
 
 fn body_of(paragraphs: &[serde_json::Value]) -> Option<String> {
@@ -1026,16 +1532,22 @@ fn build_items(sections: Vec<DocxSection>, stem: &str) -> (String, Vec<import::I
                 // words -- and losing it would silently drop text that was
                 // never inside any chapter to begin with.
                 let title_text = s.heading_text.unwrap_or_default();
-                if name.is_none() {
+                let names_book = name.is_none() && !title_text.trim().is_empty();
+                if names_book {
                     name = Some(title_text.clone());
                 }
-                if let Some(body) = body_of(&s.paragraphs) {
+                let body = body_of(&s.paragraphs);
+                // A later title, often a subtitle, has nowhere else to go.
+                if body.is_some() || (!names_book && !title_text.is_empty()) {
                     items.push(import::ImportedItem {
                         parent: None,
-                        item_type: "scene",
+                        item_type: import::type_for(body.is_some(), 0),
                         title: title_text,
-                        body: Some(body),
+                        body,
                     });
+                    // A later heading belongs after this one, not back under
+                    // an ancestor from before it.
+                    stack.clear();
                 }
             }
             Some(HeadingKind::Level(n)) => {
@@ -1075,7 +1587,7 @@ fn build_items(sections: Vec<DocxSection>, stem: &str) -> (String, Vec<import::I
         }
     }
 
-    (name.unwrap_or_else(|| stem.to_string()), items)
+    (name.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| stem.to_string()), items)
 }
 
 // -------------------------------------------------------------------- parse
@@ -1097,28 +1609,34 @@ fn parse_with_policy(bytes: &[u8], stem: &str, allow_new: bool) -> Result<DocxIm
         .iter()
         .find(|(name, _)| name == "word/document.xml")
         .ok_or_else(|| "word/document.xml is missing from this package".to_string())?;
-    let document_text = String::from_utf8_lossy(&document.1).into_owned();
     let styles = entries
         .iter()
         .find(|(name, _)| name == "word/styles.xml")
-        .map(|(_, bytes)| parse_styles(&String::from_utf8_lossy(bytes)))
+        .map(|(_, bytes)| read_part("word/styles.xml", bytes).map(|tree| parse_styles(&tree)))
         .transpose()?
         .unwrap_or_default();
 
-    let tree = build_tree(&document_text)?;
+    let tree = read_part("word/document.xml", &document.1)?;
+    let has_body = tree.iter().any(|node| matches!(node, Node::Element { name, children, .. }
+        if name == "document" && children.iter().any(|child| matches!(child, Node::Element { name, .. } if name == "body"))));
+    if !has_body {
+        return Err("word/document.xml has no document body".into());
+    }
     let notes = if allow_new { Some(note_bodies(&entries)?) } else { None };
     if let Some(notes) = &notes { check_note_expansion(&tree, notes)?; }
     let mut losses = Losses::default();
-    losses.revisions = count_revisions(&tree);
-    let mut paras: Vec<ParaClass> = Vec::new();
-    walk_body(&tree, &styles, &mut losses, &mut paras, notes.as_ref());
+    losses.revisions = notes.iter().flat_map(|notes| notes.values()).map(|note| note.revisions)
+        .fold(count_revisions(&tree), u64::saturating_add);
+    losses.comments = count_comments(&tree);
+    let paras = paragraphs(&tree, &styles, &mut losses, notes.as_ref());
 
     let mut sections = group_sections(paras);
     let derived_contents = drop_generated_contents(&mut sections, &mut losses);
+    losses.bylines = sections.iter().filter(|section| section.byline.is_some()).count() as u64;
     let (name, items) = build_items(sections, stem);
 
     Ok(DocxImported {
-        imported: import::Imported { name, items, derived_contents },
+        imported: import::Imported { name, items, derived_contents, bylines: losses.bylines },
         losses,
     })
 }
@@ -1242,7 +1760,7 @@ mod tests {
         ]}]}).to_string())));
         let scopes = crate::publication_plan::Scopes {
             by_item: HashMap::from([("a".into(), 0), ("b".into(), 1)]),
-            rows: vec![crate::publication_plan::Scope { label: "One".into(), end: "a".into() }, crate::publication_plan::Scope { label: "Two".into(), end: "b".into() }],
+            rows: vec![crate::publication_plan::Scope { label: "One".into(), end: "a".into(), owner: None }, crate::publication_plan::Scope { label: "Two".into(), end: "b".into(), owner: None }],
         };
         let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
         let bytes = crate::docx::render_planned(&book, &bodies, "en", Some(&plan)).unwrap().bytes;
@@ -1254,6 +1772,176 @@ mod tests {
             if let Some(body) = &item.body {
                 assert_eq!(crate::store::document_text(body).as_deref(), Some("Prose"));
             }
+        }
+    }
+
+    #[test]
+    fn an_explicit_scene_break_survives_word_and_typed_asterisks_stay_text() {
+        let chapters = [("a".into(), "One".into(), 0)];
+        let book = crate::export::Book { publication: None, single_scene: false, name: "Breaks", contents_title: "Contents", front: &[], chapters: &chapters, back: &[] };
+        let text = |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+        let content = json!([text("Before."), {"type": "scene_break"}, text("* * *"), text("After.")]);
+        let bodies = HashMap::from([("a".to_string(), json!({"type": "doc", "content": content}).to_string())]);
+        let scopes = crate::publication_plan::Scopes {
+            by_item: HashMap::from([("a".into(), 0)]),
+            rows: vec![crate::publication_plan::Scope { label: "One".into(), end: "a".into(), owner: None }],
+        };
+        let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
+        let bytes = crate::docx::render_planned(&book, &bodies, "en", Some(&plan)).unwrap().bytes;
+        let read = |notes: bool| -> serde_json::Value {
+            serde_json::from_str(parse_with_policy(&bytes, "book", notes).unwrap().imported.items[0].body.as_ref().unwrap()).unwrap()
+        };
+        assert_eq!(read(true)["content"], content);
+        assert_eq!(read(false)["content"][1], text("* * *"));
+    }
+
+    #[test]
+    fn base_text_under_a_phonetic_guide_and_a_positional_tab_are_kept() {
+        let out = parse(&package(&doc(r#"<w:p><w:r><w:t xml:space="preserve">To </w:t></w:r><w:r><w:ruby><w:rubyPr/>
+            <w:rt><w:r><w:t>toukyou</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>Tokyo</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:t>!</w:t></w:r></w:p>
+            <w:p><w:r><w:t>one</w:t><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/><w:t>two</w:t></w:r></w:p>"#), None), "stem").unwrap();
+        assert_eq!(crate::store::document_text(out.imported.items[0].body.as_ref().unwrap()).as_deref(), Some("To Tokyo! one two"));
+        assert_eq!(out.losses, Losses { phonetic_guides: 1, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_phonetic_guide_in_a_note_is_counted_as_one() {
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:ruby><w:rt><w:r><w:t>toukyou</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>Tokyo</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p></w:footnote></w:footnotes>"#);
+        let bytes = crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &doc(r#"<w:p><w:r><w:t>See</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#)),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]);
+        let out = parse(&bytes, "stem").unwrap();
+        assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "Tokyo");
+        assert_eq!(out.losses, Losses { phonetic_guides: 1, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_collections_contents_is_dropped_only_when_marked_and_still_a_listing() {
+        let heading = |text: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let read = |style: &str, lines: &[&str]| {
+            let lines: String = lines.iter().map(|line| format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{line}</w:t></w:r></w:p>"#)).collect();
+            let body = format!("{}{lines}{}<w:p><w:r><w:t>Ada</w:t></w:r></w:p>{}<w:p><w:r><w:t>Drink.</w:t></w:r></w:p>", heading("Contents"), heading("Water"), heading("Salt"));
+            let styles = styles_xml(&[("Entry9", crate::docx::CONTENTS_ENTRY_STYLE_NAME, None)]);
+            let out = parse(&package(&doc(&body), Some(&styles)), "stem").unwrap().imported;
+            assert_eq!(out.items.len(), if out.derived_contents.is_some() { 2 } else { 3 });
+            out.derived_contents.is_some()
+        };
+        assert!(read("Entry9", &["Water (Ada)", "Salt"]));
+        assert!(!read("Entry9", &["Water (revised 2026)", "Salt"]));
+        // The writer's own scene, which lists the scenes after it.
+        assert!(!read("Normal", &["Water", "Salt"]));
+        // A line added to the generated page in Word takes the same style.
+        assert!(!read("Entry9", &["Water", "Salt", "Ask about the third one."]));
+    }
+
+    #[test]
+    fn a_note_on_a_story_heading_leaves_the_author_and_the_contents_recognized() {
+        let heading = |text: &str, note: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>{text}</w:t></w:r>{note}</w:p>"#);
+        let styled = |style: &str, text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let body = [heading("Contents", ""), styled("Entry9", "Arrival (Ada)"), styled("Entry9", "Salt"),
+            heading("Arrival", r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#), styled("By9", "Ada"), styled("By9", "We landed."), heading("Salt", "")].concat();
+        let styles = styles_xml(&[("Entry9", crate::docx::CONTENTS_ENTRY_STYLE_NAME, None), ("By9", crate::docx::BYLINE_STYLE_NAME, None)]);
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:t>An irreplaceable clue.</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        let out = parse(&crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &doc(&body)),
+            crate::epub::Entry::text("word/styles.xml", &styles),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]), "stem").unwrap();
+        assert_eq!(out.imported.derived_contents.as_deref(), Some("Contents"));
+        assert_eq!(out.losses.bylines, 1);
+        assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "An irreplaceable clue.");
+        let text: String = out.imported.items.iter().filter_map(|item| item.body.as_deref()).collect();
+        assert!(text.contains("We landed.") && !text.contains("Ada"), "{text}");
+    }
+
+    fn prose(document: &str) -> (String, Losses) {
+        let parsed = parse(&package(document, None), "x").unwrap();
+        let body: serde_json::Value = serde_json::from_str(parsed.imported.items[0].body.as_deref().unwrap()).unwrap();
+        (body["content"].as_array().unwrap().iter().map(words_of).collect::<Vec<_>>().join("|"), parsed.losses)
+    }
+
+    #[test]
+    fn an_equation_keeps_its_meaning_on_one_line() {
+        let r = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+        let (x, two) = (r("x"), r("2"));
+        let f = |num: &str, den: &str| format!("<m:f><m:num>{num}</m:num><m:den>{den}</m:den></m:f>");
+        let sup = |base: &str, sup: &str| format!("<m:sSup><m:e>{base}</m:e><m:sup>{sup}</m:sup></m:sSup>");
+        let round = |inner: &str| format!("<m:d><m:e>{inner}</m:e></m:d>");
+        for (math, expected) in [
+            (format!("{}{}", r("x="), f(&r("1"), &two)), "x=1/2"),
+            (f(&r("a+b"), &r("12")), "(a+b)/12"),
+            (format!("{}{x}", f(&r("1"), &two)), "(1/2)x"),
+            (format!("{x}{}", f(&r("1"), &two)), "x(1/2)"),
+            (sup(&x, &two), "x^2"),
+            (format!("{}{}", sup(&x, &two), r("3")), "(x^2)3"),
+            (format!("{two}{}", sup(&r("10"), &r("3"))), "2(10^3)"),
+            (format!("{}{}", sup(&x, &two), r(".5")), "(x^2).5"),
+            (format!("{}{}{}", sup(&x, &two), r("."), r("5")), "(x^2).5"),
+            (format!("{}{}{}", sup(&x, &two), r(" "), r("5")), "x^2 5"),
+            (format!("{}{}", f(&x, &two), r(".5")), "(x/2).5"),
+            (format!("{}{}", sup(&x, &two), r("٣")), "(x^2)٣"),
+            (format!("{}{}", sup(&x, &two), r(". So")), "x^2. So"),
+            (format!("{}{x}", sup(&x, &two)), "x^2x"),
+            (format!("<m:box><m:boxPr/><m:e>{}</m:e></m:box>{}", sup(&x, &two), r("3")), "(x^2)3"),
+            (format!("<m:box><m:e>{}</m:e></m:box>{x}", f(&r("1"), &two)), "(1/2)x"),
+            (format!("{x}<m:sPre><m:sub/><m:sup>{two}</m:sup><m:e>{x}</m:e></m:sPre>"), "x(^2x)"),
+            (sup(&round(&r("a+b")), &two), "(a+b)^2"),
+            (sup(&format!("{}{}", round(&r("a")), round(&r("b"))), &two), "((a)(b))^2"),
+            (sup(&x, &r("n+1")), "x^(n+1)"),
+            (format!("<m:sSubSup><m:e>{x}</m:e><m:sub>{}</m:sub><m:sup>{two}</m:sup></m:sSubSup>", r("i")), "x_i^2"),
+            (format!("<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/><m:e>{}</m:e></m:rad>", r("x+1")), "√(x+1)"),
+            (format!("<m:rad><m:deg>{}</m:deg><m:e>{x}</m:e></m:rad>", r("3")), "x^(1/3)"),
+            (format!("<m:nary><m:naryPr><m:chr m:val=\"∑\"/></m:naryPr><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{x}</m:e></m:nary>", r("i=1"), r("n")), "∑_(i=1)^n x"),
+            (format!("<m:d><m:dPr><m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/></m:dPr><m:e><m:m><m:mr><m:e>{x}</m:e><m:e>{two}</m:e></m:mr><m:mr><m:e>{two}</m:e><m:e>{x}</m:e></m:mr></m:m></m:e></m:d>"), "[x, 2; 2, x]"),
+            (format!("<m:m><m:mr><m:e>{two}</m:e><m:e/></m:mr><m:mr><m:e/><m:e>{two}</m:e></m:mr></m:m>"), "2, ; , 2"),
+            (format!("<m:bar><m:barPr><m:pos m:val=\"top\"/></m:barPr><m:e>{}</m:e></m:bar>", r("xy")), "x\u{305}y\u{305}"),
+            (format!("<m:bar><m:e>{x}</m:e></m:bar>"), "x\u{332}"),
+            (format!("<m:groupChr><m:e>{}</m:e></m:groupChr>", r("a+b")), "\u{23df}(a+b)"),
+            (format!("<m:acc><m:e>{}</m:e></m:acc>", r("AB")), "(AB)\u{302}"),
+        ] {
+            let (text, losses) = prose(&doc(&format!("<w:p><w:r><w:t>so </w:t></w:r><m:oMath>{math}</m:oMath><w:r><w:t>.</w:t></w:r></w:p>")));
+            assert_eq!((text.as_str(), losses), (format!("so {expected}.").as_str(), Losses { equations: 1, ..Losses::default() }));
+            let (text, _) = prose(&doc(&format!("<w:p><w:r><w:t>a</w:t></w:r></w:p><m:oMathPara><m:oMath>{math}</m:oMath></m:oMathPara>")));
+            assert_eq!(text, format!("a|{expected}"));
+        }
+    }
+
+    #[test]
+    fn content_kept_in_another_file_is_counted() {
+        let (text, losses) = prose(&doc("<w:p><w:r><w:t>a</w:t><w:object/></w:r><w:subDoc/></w:p><w:altChunk/><w:p><w:r><w:t>b</w:t></w:r></w:p>"));
+        assert_eq!((text.as_str(), losses), ("a|b", Losses { embedded: 3, ..Losses::default() }));
+    }
+
+    #[test]
+    fn a_note_is_found_by_its_number_and_keeps_an_equation() {
+        let document = doc(r#"<w:p><w:r><w:t>a</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#);
+        let note = |ids: &[&str]| format!(r#"<w:footnotes xmlns:w="{W_NS}">{}</w:footnotes>"#, ids.iter().map(|id| format!(r#"<w:footnote w:id="{id}"><w:p><w:r><w:t>is </w:t></w:r><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p></w:footnote>"#)).collect::<String>());
+        let zipped = |ids: &[&str]| crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &document),
+            crate::epub::Entry::text("word/footnotes.xml", &note(ids)),
+        ]);
+        let parsed = parse(&zipped(&["01"]), "x").unwrap();
+        assert_eq!(owned_notes(&parsed)[0]["attrs"]["body"], "is 1/2");
+        assert_eq!(parsed.losses, Losses { equations: 1, ..Losses::default() });
+        assert!(parse(&zipped(&["01", "1"]), "x").err().unwrap().contains("duplicate"));
+    }
+
+    #[test]
+    fn a_page_break_adds_a_line_only_between_words() {
+        let page = r#"<w:r><w:br w:type="page"/></w:r>"#;
+        let words = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+        for (runs, expected) in [
+            (format!("{page}{}", words("It began.")), "It began."),
+            (format!("{}{page}{page}", words("It ended.")), "It ended."),
+            (format!("{}{page}{}", words("one"), words("two")), "one\ntwo"),
+            // Shift+Enter is the writer's own line, wherever it stands.
+            (format!("<w:r><w:br/></w:r>{}", words("late")), "\nlate"),
+        ] {
+            let out = parse(&package(&doc(&format!("<w:p>{runs}</w:p>")), None), "stem").unwrap();
+            let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_ref().unwrap()).unwrap();
+            let text: String = body["content"][0]["content"].as_array().unwrap().iter().map(|node| node["text"].as_str().unwrap()).collect();
+            assert_eq!(text, expected);
         }
     }
 
@@ -1569,6 +2257,173 @@ mod tests {
         assert_eq!(out.losses.lists, 0);
     }
 
+    #[test]
+    fn a_note_on_an_author_line_is_kept() {
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:t>An irreplaceable clue.</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}"><w:style w:type="paragraph" w:styleId="StoryByline"><w:name w:val="story byline"/></w:style></w:styles>"#);
+        let document = doc(
+            r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Arrival</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="StoryByline"/></w:pPr><w:r><w:t>Ada</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>
+            <w:p><w:r><w:t>We landed.</w:t></w:r></w:p>"#,
+        );
+        let out = parse(&crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &document),
+            crate::epub::Entry::text("word/styles.xml", &styles),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]), "stem").unwrap();
+        assert_eq!(out.losses.bylines, 1);
+        assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "An irreplaceable clue.");
+        let text: String = out.imported.items.iter().filter_map(|item| item.body.as_deref()).collect();
+        assert!(text.contains("We landed.") && !text.contains("Ada"), "{text}");
+    }
+
+    /// The same shape with a note on it was written by somebody: the note has
+    /// no other copy, whether it sits on an entry or on the heading.
+    #[test]
+    fn a_contents_section_that_holds_a_note_is_kept_with_the_note() {
+        let note = r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#;
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r><w:t>An irreplaceable clue.</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        for (on_heading, on_entry) in [("", note), (note, "")] {
+            let document = doc(&format!(
+                r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Contents</w:t></w:r>{on_heading}</w:p>
+                <w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Arrival</w:t></w:r>{on_entry}</w:p>
+                <w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Arrival</w:t></w:r></w:p>
+                <w:p><w:r><w:t>We landed.</w:t></w:r></w:p>"#
+            ));
+            let bytes = crate::epub::zip(&[
+                crate::epub::Entry::text("word/document.xml", &document),
+                crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+            ]);
+            let out = parse(&bytes, "stem").unwrap();
+            assert_eq!(out.imported.derived_contents, None);
+            assert_eq!(out.imported.items[0].title, "Contents");
+            assert_eq!(owned_notes(&out)[0]["attrs"]["body"], "An irreplaceable clue.");
+            assert_eq!(out.losses.lists, 1);
+        }
+    }
+
+    #[test]
+    fn a_part_is_read_in_utf_16_and_refused_when_it_cannot_be_read() {
+        let document = doc("<w:p><w:r><w:t>The sea was still. \u{1f30a}</w:t></w:r></w:p>");
+        let encoded = |order: fn(u16) -> [u8; 2], mark: bool| -> Vec<u8> {
+            mark.then_some(0xfeff).into_iter().chain(document.encode_utf16()).flat_map(order).collect()
+        };
+        let mut odd = encoded(u16::to_le_bytes, true);
+        odd.pop();
+        let latin = [b"<w:document><w:body>".as_slice(), &[0xe9], b"</w:body></w:document>"].concat();
+        for bytes in [
+            encoded(u16::to_le_bytes, true),
+            encoded(u16::to_be_bytes, true),
+            encoded(u16::to_le_bytes, false),
+            encoded(u16::to_be_bytes, false),
+        ] {
+            let package = crate::epub::zip(&[crate::epub::Entry { name: "word/document.xml".into(), bytes }]);
+            let out = parse(&package, "stem").unwrap();
+            assert!(out.imported.items[0].body.as_deref().unwrap().contains("The sea was still. \u{1f30a}"));
+        }
+        for bytes in [odd, latin] {
+            let package = crate::epub::zip(&[crate::epub::Entry { name: "word/document.xml".into(), bytes }]);
+            assert!(parse(&package, "stem").unwrap_err().contains("not UTF-8 or UTF-16"));
+        }
+        for xml in ["", "<w:document/>", "<w:other><w:body/></w:other>"] {
+            assert!(parse(&package(xml, None), "stem").unwrap_err().contains("no document body"));
+        }
+    }
+
+    #[test]
+    fn alternate_content_is_read_once_wherever_it_sits() {
+        let alternate = |choice: &str, fallback: &str| format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="x">{choice}</mc:Choice><mc:Fallback>{fallback}</mc:Fallback></mc:AlternateContent>"#
+        );
+        let paragraph = "<w:p><w:r><w:t>Only once.</w:t></w:r></w:p>";
+        let bytes = package(&doc(&format!(
+            "<w:p><w:r><w:t>First</w:t>{}<w:t>Third</w:t>{}{}</w:r></w:p>{}",
+            alternate("<w:t>SECOND</w:t>", "<w:t>second</w:t>"),
+            // How Word stores an emoji.
+            alternate(r#"<w16se:symEx w16se:char="1F60A"/>"#, "<w:t>\u{1f60a}</w:t>"),
+            alternate("<w:drawing/>", "<w:pict/>"),
+            alternate(paragraph, paragraph),
+        )), None);
+        let out = parse(&bytes, "stem").unwrap();
+        let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+        let texts: Vec<&str> = body["content"].as_array().unwrap().iter()
+            .map(|block| block["content"][0]["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, ["FirstSECONDThird\u{1f60a}", "Only once."]);
+        assert_eq!(out.losses, Losses { pictures: 1, ..Losses::default() });
+    }
+
+    #[test]
+    fn an_alternate_whose_run_holds_nothing_readable_gives_way_to_its_fallback() {
+        let bytes = package(&doc(r#"<w:p><mc:AlternateContent><mc:Choice Requires="x"><w:r><w:rPr><w:b/></w:rPr><x:new/></w:r></mc:Choice><mc:Fallback><w:r><w:t>kept</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>"#), None);
+        let out = parse(&bytes, "stem").unwrap();
+        assert!(out.imported.items[0].body.as_deref().unwrap().contains("kept"));
+    }
+
+    #[test]
+    fn inserted_symbols_are_kept_or_leave_a_counted_placeholder() {
+        let sym = |font: &str, code: &str| format!(r#"<w:sym w:font="{font}" w:char="{code}"/>"#);
+        for (font, code, expected) in [
+            ("Symbol", "F061", Some("α")), ("Symbol", "61", Some("α")), ("Symbol", "F0F2", Some("∫")), ("Symbol", "F0B7", Some("•")),
+            ("Symbol", "F0D0", Some("∠")), ("Symbol", "F0E5", Some("∑")), ("Symbol", "F07E", Some("∼")),
+            ("Wingdings", "F0E0", Some("→")), ("Wingdings", "F04A", Some("☺")), ("Arial", "2122", Some("™")), ("Arial", "00E9", Some("é")),
+            ("Wingdings", "F0FC", None), ("Symbol", "F0F4", None), ("Odd", "F041", None), ("Arial", "0007", None), ("Arial", "zz", None),
+        ] {
+            let bytes = crate::epub::zip(&[
+                crate::epub::Entry::text("word/document.xml", &doc(&format!(
+                    r#"<w:p><w:r><w:t>a</w:t>{}<w:footnoteReference w:id="1" w:customMarkFollows="1"/>{}</w:r></w:p>"#, sym(font, code), sym("Symbol", "F02A")))),
+                crate::epub::Entry::text("word/footnotes.xml", &format!(
+                    r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p><w:r>{}</w:r></w:p></w:footnote></w:footnotes>"#, sym(font, code))),
+            ]);
+            let out = parse(&bytes, "stem").unwrap();
+            let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+            let shown = expected.unwrap_or("\u{fffd}");
+            assert_eq!(words_of(&body["content"][0]), format!("a{shown}"), "{font} {code}");
+            assert_eq!(owned_notes(&out)[0]["attrs"]["body"], shown, "{font} {code}");
+            assert_eq!(out.losses, Losses { symbols: if expected.is_some() { 0 } else { 2 }, ..Losses::default() }, "{font} {code}");
+        }
+    }
+
+    #[test]
+    fn a_note_joins_paragraphs_whose_break_was_deleted() {
+        let ended = r#"<w:pPr><w:rPr><w:del w:id="1"/></w:rPr></w:pPr>"#;
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p>{ended}<w:r><w:t>one </w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r></w:p><w:p><w:r><w:t>three</w:t></w:r></w:p></w:footnote></w:footnotes>"#);
+        let bytes = crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &doc(r#"<w:p><w:r><w:t>See</w:t><w:footnoteReference w:id="1"/></w:r></w:p>"#)),
+            crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]);
+        assert_eq!(owned_notes(&parse(&bytes, "stem").unwrap())[0]["attrs"]["body"], "one two\nthree");
+    }
+
+    #[test]
+    fn a_blank_title_leaves_the_name_to_the_next_one_or_the_file() {
+        let styled = |id: &str, text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="{id}"/></w:pPr><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#);
+        let style = |id: &str, name: &str| format!(r#"<w:style w:styleId="{id}"><w:name w:val="{name}"/></w:style>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}">{}{}</w:styles>"#, style("T", "Title"), style("H1", "heading 1"));
+        for (head, name) in [
+            (styled("T", " "), "stem"),
+            (format!("{}{}", styled("T", ""), styled("T", "The Book")), "The Book"),
+            (styled("H1", " "), "stem"),
+        ] {
+            let body = doc(&format!("{head}<w:p><w:r><w:t>Words.</w:t></w:r></w:p>"));
+            let out = parse(&package(&body, Some(&styles)), "stem").unwrap().imported;
+            assert_eq!(out.name, name);
+            assert_eq!(out.items.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_heading_after_a_later_title_stays_after_it() {
+        let styled = |id: &str, text: &str| format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="{id}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>{text} prose</w:t></w:r></w:p>"#
+        );
+        let style = |id: &str, name: &str| format!(r#"<w:style w:styleId="{id}"><w:name w:val="{name}"/></w:style>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}">{}{}{}</w:styles>"#, style("T", "Title"), style("H1", "heading 1"), style("H2", "heading 2"));
+        let document = doc(&[styled("T", "The Book"), styled("H1", "Before"), styled("T", "Interlude"), styled("H2", "After")].concat());
+        let out = parse(&package(&document, Some(&styles)), "stem").unwrap();
+        let rows: Vec<_> = out.imported.items.iter().map(|item| (item.title.as_str(), item.parent)).collect();
+        assert_eq!(rows, [("The Book", None), ("Before", None), ("Interlude", None), ("After", None)]);
+    }
+
     /// The same shape with one entry that names no heading is a real list a
     /// writer typed: kept, and counted as the list losses it is.
     #[test]
@@ -1607,6 +2462,73 @@ mod tests {
         assert_eq!(out.losses.comments, 1);
         let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
         assert!(body.to_string().contains("prose"), "{body}");
+    }
+
+    #[test]
+    fn a_comment_at_a_point_and_one_over_a_range_each_count_once() {
+        let bytes = package(&doc(r#"<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Here.</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>
+            <w:r><w:commentReference w:id="1"/></w:r><w:r><w:commentReference w:id="2"/></w:r></w:p>"#), None);
+        assert_eq!(parse(&bytes, "stem").unwrap().losses, Losses { comments: 3, ..Losses::default() });
+    }
+
+    #[test]
+    fn a_deleted_paragraph_end_joins_the_next_paragraph() {
+        let p = |mark: &str, text: &str| format!("<w:p><w:pPr><w:rPr>{mark}</w:rPr></w:pPr>{text}</w:p>");
+        let t = |text: &str| format!("<w:r><w:t>{text}</w:t></w:r>");
+        let (del, table) = (r#"<w:del w:id="1" w:author="Jo"/>"#, "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>");
+        for (body, expected) in [
+            ([p(del, &t("Some")), p(del, &t("th")), p("", &t("ing"))].concat(), vec!["Something"]),
+            // The words are gone too, so nothing is left to join.
+            ([p(del, r#"<w:del w:id="2"><w:r><w:delText>gone</w:delText></w:r></w:del>"#), p("", &t("kept"))].concat(), vec!["kept"]),
+            ([p(del, &t("before")), table.to_string(), p("", &t("after"))].concat(), vec!["before", "after"]),
+            (p(del, &t("last")), vec!["last"]),
+        ] {
+            let out = parse(&package(&doc(&body), None), "stem").unwrap();
+            let body: serde_json::Value = serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+            let read: Vec<_> = body["content"].as_array().unwrap().iter().map(|block| block["content"][0]["text"].as_str().unwrap()).collect();
+            assert_eq!(read, expected);
+        }
+    }
+
+    #[test]
+    fn numbering_from_a_style_counts_unless_it_is_taken_off_or_numbers_a_heading() {
+        let style = |id: &str, more: &str| format!(r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{id}"/>{more}</w:style>"#);
+        let list = |id: u8| format!(r#"<w:pPr><w:numPr><w:numId w:val="{id}"/></w:numPr></w:pPr>"#);
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}">{}{}{}{}{}</w:styles>"#,
+            style("List", &list(1)),
+            style("Inner", r#"<w:basedOn w:val="List"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr>"#),
+            style("Off", &format!(r#"<w:basedOn w:val="List"/>{}"#, list(0))),
+            style("Circle", r#"<w:basedOn w:val="Circle"/>"#),
+            style("heading 1", &list(1)));
+        for (style, own, expected) in [("List", "", 1), ("Inner", "", 1), ("Off", "", 0), ("Circle", "", 0), ("heading 1", "", 0),
+            ("List", r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#, 0)] {
+            let body = doc(&format!(r#"<w:p><w:pPr><w:pStyle w:val="{style}"/>{own}</w:pPr><w:r><w:t>First</w:t></w:r></w:p>"#));
+            assert_eq!(parse(&package(&body, Some(&styles)), "stem").unwrap().losses, Losses { lists: expected, ..Losses::default() }, "{style} {own}");
+        }
+    }
+
+    #[test]
+    fn a_list_numbered_by_its_style_is_never_taken_for_the_contents() {
+        let styles = format!(r#"<w:styles xmlns:w="{W_NS}"><w:style w:type="paragraph" w:styleId="List"><w:name w:val="List"/><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style></w:styles>"#);
+        let heading = |text: &str| format!(r#"<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let entry = |text: &str| format!(r#"<w:p><w:pPr><w:pStyle w:val="List"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#);
+        let body = [heading("Plan"), entry("One"), entry("Two"), heading("One"), heading("Two")].concat();
+        let out = parse(&package(&doc(&body), Some(&styles)), "stem").unwrap();
+        let titles: Vec<_> = out.imported.items.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["Plan", "One", "Two"]);
+        assert_eq!(out.losses.lists, 2);
+    }
+
+    #[test]
+    fn tracked_changes_in_a_note_are_reported_once() {
+        let document = doc(r#"<w:p><w:r><w:t>Text</w:t><w:footnoteReference w:id="1"/><w:footnoteReference w:id="1"/></w:r></w:p>"#);
+        let footnotes = format!(r#"<w:footnotes xmlns:w="{W_NS}"><w:footnote w:id="1"><w:p>
+            <w:del w:id="1" w:author="Jo"><w:r><w:delText>Before</w:delText></w:r></w:del><w:ins w:id="2" w:author="Kay"><w:r><w:t>After</w:t></w:r></w:ins></w:p></w:footnote></w:footnotes>"#);
+        let parsed = parse(&crate::epub::zip(&[
+            crate::epub::Entry::text("word/document.xml", &document), crate::epub::Entry::text("word/footnotes.xml", &footnotes),
+        ]), "notes").unwrap();
+        assert_eq!(parsed.losses, Losses { revisions: 2, ..Losses::default() });
+        assert_eq!(owned_notes(&parsed)[0]["attrs"]["body"], "After");
     }
 
     /// A `w:fldSimple` FIELD KEEPS ITS CACHED RESULT TEXT AND IS COUNTED.
@@ -1689,6 +2611,51 @@ mod tests {
         let out = parse(&bytes, "stem").unwrap();
         assert_eq!(out.imported.name, "My Novel");
         assert_eq!(titles(&out.imported), vec![("Chapter One", None, "scene")]);
+    }
+
+    #[test]
+    fn a_second_title_without_prose_stays_in_the_outline() {
+        let bytes = package(
+            &doc(
+                r#"<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>Winter Harbour</w:t></w:r></w:p>
+                   <w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>A Novel in Letters</w:t></w:r></w:p>
+                   <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Arrival</w:t></w:r></w:p>
+                   <w:p><w:r><w:t>prose</w:t></w:r></w:p>"#,
+            ),
+            Some(&styles_xml(&[("Title", "Title", None), ("Heading1", "heading 1", None)])),
+        );
+        let out = parse(&bytes, "stem").unwrap();
+        assert_eq!(out.imported.name, "Winter Harbour");
+        assert_eq!(
+            titles(&out.imported),
+            vec![("A Novel in Letters", None, "part"), ("Arrival", None, "scene")]
+        );
+    }
+
+    #[test]
+    fn hyphens_and_returns_stored_as_elements_keep_words_apart() {
+        let bytes = package(
+            &doc(
+                r#"<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>Scene</w:t></w:r></w:p>
+                   <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>mother</w:t><w:noBreakHyphen/><w:t>in</w:t><w:noBreakHyphen/><w:t>law</w:t></w:r>
+                     <w:r><w:t>First</w:t><w:cr/><w:t>Second</w:t></w:r></w:p>"#,
+            ),
+            None,
+        );
+        let out = parse(&bytes, "stem").unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(out.imported.items[0].body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body["content"][0]["content"],
+            json!([
+                {"type": "text", "text": "mother\u{2011}in\u{2011}law", "marks": [{"type": "em"}]},
+                {"type": "text", "text": "First\nSecond"}
+            ])
+        );
+        let mut note = NoteBody { body: String::new(), formatted: false, guides: 0, drawings: false, symbols: 0, equations: 0, paragraphs: 0, joins: false, revisions: 0 };
+        let nodes = build_tree("<w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t><w:cr/><w:t>end</w:t></w:r></w:p>").unwrap();
+        flatten_note(&nodes, &mut note);
+        assert_eq!(note.body, "co\u{2011}op\nend");
     }
 
     /// NO `Title` STYLE AT ALL, and the document opens with a LONE

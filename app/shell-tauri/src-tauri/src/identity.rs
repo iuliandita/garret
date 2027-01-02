@@ -194,12 +194,19 @@ pub fn pin_summary(raw: &str) -> Option<(String, String)> {
 /// pins it, and it is read by a person looking at `manifest.json` after
 /// something went wrong. `i1` is legible there and a uuid is not. It carries no
 /// meaning a writer typed, so a renamed pen name does not orphan its own books.
+///
+/// THE COUNTER ALONE COMES ROUND AGAIN. Books keep the pin of a pen name that
+/// was removed, so a number handed out twice makes those books the next
+/// writer's own, and the leak check stops looking for the one name it must
+/// find. The random tail is what keeps two pen names apart across removals,
+/// vaults and machines.
 pub fn new_id(vault: &Vault) -> String {
     let mut n = vault.identities.len() as u64 + 1;
     loop {
-        let candidate = format!("i{n}");
-        if !vault.identities.iter().any(|i| i.id == candidate) {
-            return candidate;
+        let number = format!("i{n}");
+        if !vault.identities.iter().any(|i| i.id.split('-').next() == Some(number.as_str())) {
+            let random = uuid::Uuid::now_v7().simple().to_string();
+            return format!("{number}-{}", &random[random.len() - 16..]);
         }
         n += 1;
     }
@@ -256,6 +263,10 @@ pub fn read_vault(data_home: &Path) -> Result<Vault, VaultError> {
     let body = read_vault_body(file, VAULT_LIMIT).map_err(unreadable)?;
     let vault: Vault = serde_json::from_slice(&body)
         .map_err(|e| VaultError::Unreadable(format!("{}: {e}", path.display())))?;
+    // Reading what this build knows and saving it would drop the rest.
+    if vault.version > VAULT_VERSION {
+        return Err(unreadable("it was saved by a newer version of garret".into()));
+    }
     for identity in &vault.identities {
         normalize_aliases(identity.aliases.clone()).map_err(|error| {
             VaultError::Unreadable(format!("{}: identity {:?}: {error}", path.display(), identity.id))
@@ -530,7 +541,7 @@ pub const STATE_NOT_APPLICABLE: &str = "not_applicable";
 /// what the renderer already holds when it is not. A surface that needed a
 /// second read of the store would be a surface that put a scan on the export
 /// path, and this list is short for that reason rather than by oversight.
-pub const SURFACES_CHECKED: [&str; 6] = ["project_name", "item_title", "document_body", "revision_pass_name", "revision_pass_purpose", "revision_task_body"];
+pub const SURFACES_CHECKED: [&str; 8] = ["project_name", "item_title", "story_author", "document_body", "export_metadata", "revision_pass_name", "revision_pass_purpose", "revision_task_body"];
 
 /// The surfaces it does not read, named rather than omitted.
 ///
@@ -643,6 +654,26 @@ pub struct PlanningText {
     pub text: String,
 }
 
+/// Whether `identity` is the one this pin was taken from.
+///
+/// An id with a random tail says so by itself. A bare `i1` is from a build that
+/// gave a removed pen name's id to the next one, so there the name has to match
+/// as well. Nothing stored tells a rename from a reuse, and the check must not
+/// guess in favor of printing a name: a pen name renamed since is then reported
+/// until the book is pinned to it again, or the old name is added as an alias.
+fn is_pinned(pin: &Pin, identity: &Identity, clean: impl Fn(&str) -> String) -> bool {
+    let counted = identity.id.strip_prefix('i').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let same_name = || {
+        let pinned = fold_name(&clean(&pin.public.name)).0;
+        !pinned.is_empty()
+            && [&identity.public.name, &identity.public.sort_name]
+                .into_iter()
+                .chain(identity.aliases.iter())
+                .any(|name| fold_name(&clean(name)).0 == pinned)
+    };
+    identity.id == pin.identity_id && (!counted || same_name())
+}
+
 /// Which strings count as another identity's name.
 ///
 /// WITH A PIN: every identity in the vault except the pinned one. WITHOUT A PIN:
@@ -659,22 +690,22 @@ fn needles_for(vault: &Vault, pin: Option<&Pin>, xml: bool) -> Vec<String> {
         if xml { crate::export::strip_xml_text(&mut name); }
         name.trim().to_string()
     };
-    let mine = pin.map(|p| p.identity_id.as_str());
+    let mine = |identity: &Identity| pin.is_some_and(|pin| is_pinned(pin, identity, clean));
     let mut out: Vec<String> = Vec::new();
     let owned: std::collections::HashSet<String> = vault
         .identities
         .iter()
-        .filter(|identity| Some(identity.id.as_str()) == mine)
+        .filter(|identity| mine(identity))
         .flat_map(|identity| {
             [&identity.public.name, &identity.public.sort_name]
                 .into_iter()
                 .chain(identity.aliases.iter())
         })
-        .map(|name| crate::find::fold_with_offsets(&clean(name)).0)
+        .map(|name| fold_name(&clean(name)).0)
         .collect();
     let mut seen = std::collections::HashSet::new();
     for identity in &vault.identities {
-        if Some(identity.id.as_str()) == mine {
+        if mine(identity) {
             continue;
         }
         for candidate in [&identity.public.name, &identity.public.sort_name]
@@ -686,7 +717,7 @@ fn needles_for(vault: &Vault, pin: Option<&Pin>, xml: bool) -> Vec<String> {
             // A one-character name would match half the manuscript. Two is the
             // shortest thing a person is called; below it the check would be
             // noise a writer learns to ignore, which is worse than no check.
-            let folded = crate::find::fold_with_offsets(trimmed).0;
+            let folded = fold_name(trimmed).0;
             if trimmed.chars().count() >= 2 && !owned.contains(&folded) && seen.insert(folded) {
                 out.push(trimmed.to_string());
             }
@@ -705,7 +736,7 @@ pub fn normalize_aliases(aliases: Vec<String>) -> Result<Vec<String>, String> {
         if trimmed.chars().count() < 2 || trimmed.chars().any(char::is_control) {
             return Err(format!("alias {alias:?} needs at least two visible characters on one line"));
         }
-        let folded = crate::find::fold_with_offsets(trimmed).0;
+        let folded = fold_name(trimmed).0;
         if seen.insert(folded) {
             out.push(trimmed.to_string());
         }
@@ -724,18 +755,50 @@ pub fn has_needles(vault: &Vault, pin: Option<&Pin>) -> bool {
     !needles(vault, pin).is_empty()
 }
 
+/// `find::fold_with_offsets` with accents composed first, so a name typed as
+/// letter-plus-accent and the same name typed with one accented letter match.
+/// Two spellings that look the same on the page disclose the same person.
+///
+/// `map[i]` is the start of the original letter, accents included, that
+/// produced byte `i`; one extra entry holds `original.len()`.
+fn fold_name(original: &str) -> (String, Vec<usize>) {
+    use unicode_normalization::{
+        char::canonical_combining_class, is_nfc_quick, IsNormalized, UnicodeNormalization,
+    };
+    let joins = |ch: char| {
+        !ch.is_ascii()
+            && (canonical_combining_class(ch) != 0
+                || is_nfc_quick(std::iter::once(ch)) == IsNormalized::Maybe)
+    };
+    let mut folded = String::with_capacity(original.len());
+    let mut map = Vec::with_capacity(original.len() + 1);
+    let mut chars = original.char_indices().peekable();
+    while let Some((start, first)) = chars.next() {
+        let mut end = start + first.len_utf8();
+        while let Some((at, ch)) = chars.next_if(|(_, ch)| joins(*ch)) {
+            end = at + ch.len_utf8();
+        }
+        if end - start == 1 {
+            folded.push(first.to_ascii_lowercase());
+        } else {
+            folded.extend(original[start..end].nfc().flat_map(char::to_lowercase));
+        }
+        map.resize(folded.len(), start);
+    }
+    map.push(original.len());
+    (folded, map)
+}
+
 /// Every occurrence of `needle` in `text`, as `(offset in text, matched text)`.
 ///
-/// FOLDED WITH `find::fold_with_offsets`, SHARED AND NOT RESTATED, for that
-/// function's own recorded reason: a check folding differently from the search
-/// would report a match at an offset the writer cannot find, and slicing the
-/// original at an offset the folding does not have is a PANIC that poisons the
-/// store mutex and closes the window.
+/// FOLDED WITH `fold_name`, whose map holds only character boundaries of the
+/// original: slicing at any other offset is a PANIC that poisons the store
+/// mutex and closes the window.
 fn occurrences(text: &str, needle_folded: &str) -> Vec<(usize, String)> {
     if needle_folded.is_empty() {
         return Vec::new();
     }
-    let (folded, map) = crate::find::fold_with_offsets(text);
+    let (folded, map) = fold_name(text);
     let mut out = Vec::new();
     let mut from = 0usize;
     while let Some(at) = folded[from..].find(needle_folded) {
@@ -840,7 +903,7 @@ pub fn check(subject: &Subject<'_>) -> Preflight {
             FINDING_CROSS_IDENTITY_UNPINNED
         };
         for needle in &needles {
-            let folded = crate::find::fold_with_offsets(needle).0;
+            let folded = fold_name(needle).0;
             for (offset, matched) in occurrences(subject.project_name, &folded) {
                 findings.push(Finding {
                     kind,
@@ -1127,6 +1190,14 @@ mod tests {
     }
 
     #[test]
+    fn a_vault_from_a_newer_version_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write_vault(dir.path(), &Vault { version: VAULT_VERSION + 1, identities: vec![identity("i1", "Ada Vane")] }).unwrap();
+        let VaultError::Unreadable(why) = read_vault(dir.path()).unwrap_err();
+        assert!(why.contains("newer version"), "{why}");
+    }
+
+    #[test]
     fn vault_reads_stop_after_the_limit_and_one_sentinel_byte() {
         let mut source = std::io::Cursor::new(vec![b' '; 64]);
         assert!(read_vault_body(&mut source, 32).unwrap_err().contains("too large"));
@@ -1284,8 +1355,32 @@ mod tests {
             version: VAULT_VERSION,
             identities: vec![identity("i2", "B"), identity("i3", "C")],
         };
-        assert_eq!(new_id(&vault), "i4");
-        assert_eq!(new_id(&Vault::default()), "i1");
+        assert!(new_id(&vault).starts_with("i4-"));
+        let first = new_id(&Vault::default());
+        assert!(first.starts_with("i1-"));
+        // Emptied and started again, the vault must not hand it out twice.
+        assert_ne!(new_id(&Vault::default()), first);
+    }
+
+    #[test]
+    fn a_reused_id_does_not_make_another_name_the_books_own() {
+        // Builds that counted ids gave a new pen name the one of a removed one.
+        let found = |id: &str, pinned: &str, name: &str, alias: Option<&str>, rev: u64| {
+            let mut one = identity(id, name);
+            one.rev = rev;
+            one.aliases.extend(alias.map(str::to_string));
+            let vault = Vault { version: VAULT_VERSION, identities: vec![one] };
+            needles(&vault, Some(&pin_of(&identity(id, pinned), 10)))
+        };
+        for rev in [1, 2] {
+            assert_eq!(found("i1", "Ada Vane", "Bram Kell", None, rev), ["Bram Kell"]);
+            assert_eq!(found("i1", "", "Bram Kell", None, rev), ["Bram Kell"]);
+            assert!(found("i1", "Ada Vane", "Ada Vane", None, rev).is_empty());
+            assert!(found("i1", "Ada Vane", "Ada Lane", Some("Ada Vane"), rev).is_empty());
+            // An id that is never reused names one person, whatever they are
+            // called now and whichever of the two copies is older.
+            assert!(found("i1-77b9dd9c77b9dd9c", "Ada Vane", "Ada Lane", None, rev).is_empty());
+        }
     }
 
     #[test]
@@ -1550,6 +1645,27 @@ mod tests {
         assert_eq!(f.item_id.as_deref(), Some("s2"));
         assert_eq!(f.offset, Some(9));
         assert_eq!(f.matched, "Bram Kell");
+    }
+
+    #[test]
+    fn an_accent_typed_as_its_own_character_is_the_same_name() {
+        let pin = full_pin();
+        for (stored, written, matched) in [
+            ("Ren\u{e9} Blok", "met Rene\u{301} Blok there", "Rene\u{301} Blok"),
+            ("Rene\u{301} Blok", "met Ren\u{e9} Blok there", "Ren\u{e9} Blok"),
+            ("REN\u{c9} BLOK", "met Rene\u{301} Blok there", "Rene\u{301} Blok"),
+        ] {
+            let vault = Vault { version: VAULT_VERSION, identities: vec![identity("i2", stored)] };
+            let bodies = vec![("s2", written.to_string())];
+            let report = check(&subject(Some(&pin), &vault, &[], &bodies));
+            assert_eq!(report.blockers, 1, "{stored:?} in {written:?}");
+            assert_eq!(report.findings[0].offset, Some(4));
+            assert_eq!(report.findings[0].matched, matched);
+        }
+        // A letter without its accent is a different name.
+        let vault = Vault { version: VAULT_VERSION, identities: vec![identity("i2", "Rene")] };
+        let bodies = vec![("s2", "met Rene\u{301} there".to_string())];
+        assert_eq!(check(&subject(Some(&pin), &vault, &[], &bodies)).blockers, 0);
     }
 
     #[test]

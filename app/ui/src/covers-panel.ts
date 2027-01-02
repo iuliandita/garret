@@ -113,11 +113,31 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
   /** What the host last told us this book's covers are. Null while nothing has
    *  been read, which is the only state in which a control must do nothing. */
   let current: CoversView | null = null;
-  /** An answer resolving after a newer open, after a newer act, or after the
-   *  panel closed must not repaint: the writer would be shown a book they are
-   *  no longer looking at. Every act bumps it, including a dialog, because a
-   *  writer can dismiss the panel while the OS dialog is up. */
+  /** An answer resolving after a newer open, or after the panel closed must not
+   *  repaint: the writer would be shown a book they are no longer looking at.
+   *  A writer can dismiss the panel while the OS dialog is up. */
   let generation = 0;
+  /** Changes asked for, those not answered yet, and reads after them. */
+  let asked = 0;
+  let waiting = 0;
+  let reads = 0;
+  let shown = 0;
+
+  /** Read both covers and paint them, unless a later read was faster. */
+  async function readCovers(): Promise<boolean> {
+    const mine = generation;
+    const read = ++reads;
+    const answer = await deps.read();
+    if (destroyed || mine !== generation) return false;
+    if (read > shown) {
+      shown = read;
+      current = answer;
+      paint();
+    }
+    return true;
+  }
+  /** The newest press. A full-size picture opens only for that one. */
+  let pressed = 0;
 
   function paint(): void {
     const view = current;
@@ -131,10 +151,23 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     // first one a writer meets. A cross-column condition is not something CSS
     // can ask, so the panel answers it here and the stylesheet keys on it.
     sides.dataset.anyPicture = String(view.sides.some((s) => s.view.data_uri !== null));
+    const held = heldControl();
     sides.replaceChildren();
     for (const side of view.sides) {
-      sides.append(buildSide(side));
+      const block = buildSide(side);
+      sides.append(block);
+      if (held === null || held.side !== side.side) continue;
+      const same = [...block.querySelectorAll<HTMLElement>("[data-cover-fit-side], [data-cover-action]")].find((el) => el.dataset.coverAction === held.action);
+      // A cover that is gone has no Remove; its Choose is what is left.
+      (same ?? block.querySelector("button"))?.focus();
     }
+  }
+
+  /** The control with the focus, which a repaint replaces. */
+  function heldControl(): { side: string | undefined; action: string | undefined } | null {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || !sides.contains(el)) return null;
+    return { side: el.dataset.coverSide ?? el.dataset.coverFitSide, action: el.dataset.coverAction };
   }
 
   /** One side's whole block, rebuilt per state rather than shown and hidden.
@@ -147,6 +180,8 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     const block = document.createElement("div");
     block.className = "cover-side";
     block.dataset.coverSide = side.side;
+    block.setAttribute("role", "group");
+    block.setAttribute("aria-label", sideName(side.side));
 
     const legend = document.createElement("span");
     legend.className = "cover-legend";
@@ -271,27 +306,46 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     done: string,
   ): Promise<void> {
     const mine = generation;
+    const order = ++asked;
+    const alone = waiting++ === 0;
     try {
       const landed = await run();
-      if (destroyed || mine !== generation) return;
+      if (destroyed) return;
+      if (mine !== generation) {
+        // Closed and opened again: what it shows may be from before this.
+        if (landed !== null && !panel.hidden) await readCovers();
+        return;
+      }
       // CANCELLED IS AN ANSWER. No notice, no announcement, no repaint --
       // `project_export_as`'s rule, and the writer did exactly what they
       // intended.
       if (landed === null) return;
-      current = landed;
-      paint();
+      // Each answer holds both covers as they were when it was made. With
+      // another change on its way that may be out of date by now, and the order
+      // they were asked for is not the order they were made in.
+      if (alone && order === asked) {
+        current = landed;
+        paint();
+      } else if (!await readCovers()) return;
       deps.onDone(t(done, { side: sideName(side) }));
     } catch (error: unknown) {
-      if (destroyed || mine !== generation) return;
+      if (destroyed) return;
+      // Back to what the book holds: a list still showing the refused choice
+      // would claim it was taken.
+      if (mine === generation) paint();
+      // Said even once the panel is closed: nothing else would show it.
       deps.onNotice(t("covers.error.change", { error: messageOf(error) }));
+    } finally {
+      waiting -= 1;
     }
   }
 
   async function showFull(side: string): Promise<void> {
     const mine = generation;
+    const press = pressed;
     try {
       const picture = await deps.full(side);
-      if (destroyed || mine !== generation) return;
+      if (destroyed || mine !== generation || press !== pressed) return;
       if (picture.data_uri === null) {
         // NAMED RATHER THAN SILENT. A full read can fail where the thumbnail
         // beside it succeeded -- the file can go between the two reads -- and a
@@ -314,9 +368,7 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     const action = button.dataset.coverAction;
     const side = button.dataset.coverSide;
     if (side === undefined || current === null) return;
-    // EVERY ACT BUMPS THE GENERATION, so an answer for the press before it
-    // cannot paint over the one the writer is looking at.
-    generation += 1;
+    pressed += 1;
     if (action === "pick") {
       void act(side, () => deps.pick(side), "covers.done.added");
       return;
@@ -335,7 +387,6 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     if (!(target instanceof HTMLSelectElement)) return;
     const side = target.dataset.coverFitSide;
     if (side === undefined || current === null) return;
-    generation += 1;
     void act(side, () => deps.setFit(side, target.value), "covers.done.fit");
   };
 
@@ -372,10 +423,7 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
       // the application had reached for the writer's file dialog.
       panel.focus();
       try {
-        const answer = await deps.read();
-        if (destroyed || mine !== generation) return;
-        current = answer;
-        paint();
+        await readCovers();
       } catch (error: unknown) {
         if (destroyed || mine !== generation) return;
         // NOT AN EMPTY PANEL. A catch that painted the no-cover state would

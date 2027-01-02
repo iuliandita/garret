@@ -65,7 +65,7 @@ import {
   type StyleFlag,
 } from "./preview";
 import { createProofPageSetup, type ProofPageSetup } from "./proof-page-setup";
-import type { BookDesign, BookDesignView } from "./book-design";
+import { localDecimal, type BookDesign, type BookDesignView } from "./book-design";
 import type { SaveState } from "./store/flush";
 import {
   canSnapHalf,
@@ -152,6 +152,18 @@ export interface PreviewRail {
   /** The save scheduler's transitions, for the optional refresh after a pause.
    *  Transitions only: this must never be wired to a keystroke. */
   saveStateChanged(state: SaveState): void;
+  /** Saved text changed without the editor saving it, as a book-wide replace
+   *  or a restore does. */
+  sourceChanged(): void;
+  /** The book's design changed somewhere else. A control here writes every
+   *  chapter setting it holds, so the old ones must not stay. */
+  designReplaced(): void;
+  /** The page setup or the font changed somewhere else: the proof's own controls
+   *  are read again, and the pages wait for a refresh like any other change. */
+  designChanged(): void;
+  /** A setting made here is being written, also after the rail was closed. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -682,7 +694,7 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
   paintToggle(autoToggle, autoOn);
 
   function updateStyleControls(): void {
-    const disabled = destroyed || rail.hidden || style === null || styleWrite !== null;
+    const disabled = destroyed || Boolean(rail.hidden) || style === null || styleWrite !== null;
     for (const control of options.querySelectorAll<HTMLButtonElement>("button")) control.disabled = disabled;
   }
   updateStyleControls();
@@ -742,14 +754,17 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
     }
   }
 
+  /** Each count with its own noun: one page can hold several sections. */
+  const bookSize = (view: { items: number; words: number }): { sections: string; words: string } => ({
+    sections: plural("preview.count.sections", view.items, { count: formatNumber(view.items) }),
+    words: plural("preview.count.words", view.words, { count: formatNumber(view.words) }),
+  });
+
   /** Paint the documents the host read out of the archive. */
   function paintPreview(view: EpubPreview): void {
     const position = epubWindow?.position();
     saySummary([
-      plural("preview.epub.summary", view.items, {
-        items: formatNumber(view.items),
-        words: formatNumber(view.words),
-      }),
+      t("preview.epub.summary", bookSize(view)),
     ]);
     // THE BOOK'S OWN STYLESHEET, scoped. A stylesheet this page cannot scope is
     // SAID rather than half applied -- see `scopeStylesheet`.
@@ -785,10 +800,9 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
   function paintProof(view: PdfPreview): void {
     destroyEpubWindow();
     const lines: string[] = [
-      plural("preview.pdf.summary", view.leaves, {
-        leaves: formatNumber(view.leaves),
-        items: formatNumber(view.items),
-        words: formatNumber(view.words),
+      t("preview.pdf.summary", {
+        pages: plural("preview.count.pages", view.leaves, { count: formatNumber(view.leaves) }),
+        ...bookSize(view),
       }),
     ];
     // WHAT WAS MEASURED, NOT WHAT WAS ASKED FOR. This
@@ -925,7 +939,7 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
    *  and the threshold here arrived from the host. The design panel converts the
    *  same way and neither stores what it displayed. */
   function millimetres(um: number): string {
-    return String(Math.round(um / 10) / 100);
+    return localDecimal(String(Math.round(um / 10) / 100));
   }
 
   function line(text: string): HTMLElement {
@@ -998,6 +1012,8 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
       // the recorded `renderImports([])` defect.
       destroyEpubWindow();
       pages.replaceChildren();
+      saySummary([]);
+      relayout();
       deps.onNotice(t("preview.error.load", { error: messageOf(error) }));
     }
   }
@@ -1130,6 +1146,34 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
     updateStyleControls();
   }
 
+  /** Read what the controls show, then paint the book. */
+  async function settings(format: PreviewFormat, opening: number): Promise<void> {
+    const setupReady = format === "pdf"
+      ? (pageSetup ??= createProofPageSetup(rail, {
+          readDesign: deps.readDesign,
+          writeDesign: deps.writeDesign,
+          refresh: render,
+          onNotice: deps.onNotice,
+        }, note)).show()
+      : Promise.resolve();
+    try {
+      await setupReady;
+      await styleWrite;
+      if (destroyed || rail.hidden || opening !== lifecycle) return;
+      const answer = await deps.readStyle();
+      if (destroyed || rail.hidden || opening !== lifecycle) return;
+      style = answer.style;
+      glyphs = answer.glyphs;
+      buildOrnaments();
+      paintOptions();
+      updateStyleControls();
+    } catch (error: unknown) {
+      if (destroyed || rail.hidden || opening !== lifecycle) return;
+      deps.onNotice(t("preview.error.style", { error: messageOf(error) }));
+    }
+    await render();
+  }
+
   rail.addEventListener("click", onClick);
   rail.addEventListener("keydown", onKeyDown);
 
@@ -1171,32 +1215,26 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
       // THE RAIL, not a control inside it: landing on an option would look like
       // a setting had been reached for.
       rail.focus();
-      const setupReady = format === "pdf"
-        ? (pageSetup ??= createProofPageSetup(rail, {
-            readDesign: deps.readDesign,
-            writeDesign: deps.writeDesign,
-            refresh: render,
-            onNotice: deps.onNotice,
-          }, note)).show()
-        : Promise.resolve();
-      try {
-        await setupReady;
-        await styleWrite;
-        if (destroyed || rail.hidden || opening !== lifecycle) return;
-        const answer = await deps.readStyle();
-        if (destroyed || rail.hidden || opening !== lifecycle) return;
-        style = answer.style;
-        glyphs = answer.glyphs;
-        buildOrnaments();
-        paintOptions();
-        updateStyleControls();
-      } catch (error: unknown) {
-        if (destroyed || rail.hidden || opening !== lifecycle) return;
-        deps.onNotice(t("preview.error.style", { error: messageOf(error) }));
-      }
-      await render();
+      await settings(format, opening);
     },
     close,
+    designReplaced(): void {
+      if (destroyed || rail.hidden || showing === null) return;
+      style = null;
+      updateStyleControls();
+      void settings(showing, ++lifecycle);
+    },
+    designChanged(): void {
+      if (destroyed || rail.hidden) return;
+      stale = true;
+      if (saveIdle && autoOn) armIdle();
+      if (showing === "pdf") void pageSetup?.show();
+    },
+    saving: () => styleWrite !== null || pageSetup?.saving() === true,
+    async settled(): Promise<void> {
+      await styleWrite;
+      await pageSetup?.settled();
+    },
     isOpen(): boolean {
       return !rail.hidden;
     },
@@ -1210,6 +1248,11 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
       saveIdle = false;
       cancelIdle();
       if (state === "pending") stale = true;
+    },
+    sourceChanged(): void {
+      if (destroyed || rail.hidden) return;
+      stale = true;
+      if (saveIdle && autoOn) armIdle();
     },
     format(): PreviewFormat | null {
       return rail.hidden ? null : showing;

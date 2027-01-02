@@ -38,6 +38,7 @@ function rig(
     zoomPersistence?: ZoomPersistence;
     sidebar?: (value: SidebarWordCounts) => Promise<void>;
   },
+  privacyAvailable?: boolean,
 ) {
   const container = document.createElement("div");
   const root = document.createElement("html");
@@ -50,6 +51,7 @@ function rig(
   const announced: DailyTarget[] = [];
   const writingModes: WritingModes[] = [];
   const spellings: string[] = [];
+  const spellingMarks: boolean[] = [];
   const palettes: string[] = [];
   const dismissals: string[] = [];
   const dictAdds: string[] = [];
@@ -62,6 +64,7 @@ function rig(
   const markCastNamesAnnounced: boolean[] = [];
   let reject: string | null = null;
   let dictReject: string | null = null;
+  let spellingMissing: string | null = null;
 
   const control = createPreferences({
     openPrivacy,
@@ -125,6 +128,9 @@ function rig(
       spellings.push(mode);
       if (reject !== null) throw new Error(reject);
     },
+    onSpelling: (on) => spellingMarks.push(on),
+    privacyAvailable,
+    spellingMissing: async () => spellingMissing,
     initialMarkCastNames: true,
     persistMarkCastNames: async (on) => {
       markCastNames.push(on);
@@ -194,6 +200,7 @@ function rig(
     typographies,
     targets,
     spellings,
+    spellingMarks,
     palettes,
     writingModes,
     announced,
@@ -213,6 +220,9 @@ function rig(
     startSelect,
     byId,
     panel,
+    missSpelling(language: string) {
+      spellingMissing = language;
+    },
     failWith(message: string) {
       reject = message;
     },
@@ -838,8 +848,25 @@ describe("the spelling group", () => {
     r.control.open();
     r.byId("prefs-spelling-off").click();
     expect(r.spellings).toEqual(["off"]);
+    expect(r.spellingMarks).toEqual([false]);
     expect(r.byId("prefs-spelling-off").getAttribute("aria-pressed")).toBe("true");
     expect(r.byId("prefs-spelling-on").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  test("says so when no dictionary is installed, and only while spelling is on", async () => {
+    const r = rig();
+    const note = () => r.container.querySelector<HTMLElement>("#prefs-spelling-missing")!;
+    r.control.open();
+    await new Promise((done) => setTimeout(done));
+    expect(note().hidden).toBe(true);
+    r.missSpelling("en_US");
+    r.control.open();
+    await new Promise((done) => setTimeout(done));
+    expect(note().hidden).toBe(false);
+    expect(note().textContent).toContain("en_US");
+    r.byId("prefs-spelling-off").click();
+    await new Promise((done) => setTimeout(done));
+    expect(note().hidden).toBe(true);
   });
 
   test("does NOT write an attribute on the root", () => {
@@ -916,6 +943,25 @@ describe("the project dictionary", () => {
     if (!button) throw new Error(`missing Remove for ${word}`);
     return button;
   }
+
+  test("a word typed while the last one is being added stays", async () => {
+    const add = deferred<string>();
+    const r = deferredRig({ add: () => add.promise, remove: async () => undefined });
+    r.control.open();
+    r.control.setDictionary([]);
+    r.dictInput().value = "Kethrani";
+    r.byId("prefs-dict-add").click();
+    r.dictInput().value = "Vaskmoor";
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    elsewhere.focus();
+    add.resolve("Kethrani");
+    await settle();
+    expect(r.dictWords()).toEqual(["Kethrani"]);
+    expect(r.dictInput().value).toBe("Vaskmoor");
+    expect(document.activeElement).toBe(elsewhere);
+    elsewhere.remove();
+    r.control.destroy();
+  });
 
   for (const rejectedFirst of ["add", "remove"] as const) {
     test(`dictionary drain waits for both writes when ${rejectedFirst} rejects first`, async () => {
@@ -1338,6 +1384,13 @@ test("privacy preferences routes to native settings and states the file boundary
   expect(calls).toBe(1);
 });
 
+
+test("a system without the lock says so instead of offering its settings", () => {
+  rig(undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    async () => undefined, undefined, undefined, undefined, false);
+  expect(document.getElementById("prefs-privacy-open")).toBeNull();
+  expect(document.getElementById("prefs-privacy")?.textContent).toBe(t("privacy.not-on-system"));
+});
 
 test("ambiguous writing modes describe each group once", () => {
   const r = rig();

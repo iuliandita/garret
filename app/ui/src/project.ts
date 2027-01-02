@@ -14,6 +14,8 @@ import { createBibleCreateControl } from "./bible-create-control";
 import { bibleParentFor } from "./bible-rows";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
+import { onMac } from "./editing-keys";
+import { MIN_PROSE_PANE, NAV_COLUMN_WIDTH, sideCoversWorkspace } from "./side-layout";
 import { createBanner, type Tone } from "./banner";
 import { HostCommandError } from "./command-error";
 import { refusedDocumentId } from "./document-format";
@@ -35,6 +37,7 @@ import {
   isReferencesPage,
   isTrashedIn,
   liveItemsIn,
+  manuscriptItemsIn,
   readingOrderItems,
   type MatterKind,
   type MoveDirection,
@@ -43,6 +46,7 @@ import {
 } from "./outline";
 import { createRenamePanel, type RenamePanel } from "./rename-panel";
 import { createSectionMovePrompt } from "./section-move-prompt";
+import { askUpgrade } from "./upgrade-prompt";
 import { createQuickOpen, type QuickOpen } from "./quick-open";
 import { createNavHistory, historyChordOf } from "./nav-history";
 import { createHistory, type History, type SnapshotRow, type VersionRow } from "./history";
@@ -55,6 +59,7 @@ import {
 } from "./mirror-changes";
 import { createSessionWords, type SessionWords } from "./statistics";
 import { createStatisticsPanel, type StatisticsPanel } from "./statistics-panel";
+import type { TitleDraft } from "./switcher";
 import { createAnalyticsWorkspace, type AnalyticsWorkspace } from "./analytics-workspace";
 import type { TodayFigures, SourceWordSummary } from "./statistics";
 import type { SidebarWordCounts } from "./sidebar-word-counts";
@@ -83,7 +88,7 @@ import { createAppearancesMap, type AppearancesMap } from "./appearances-map";
 import type { ItemAppearances } from "./appearances";
 import { createNavContextMenu, type NavContextMenu } from "./nav-context-menu";
 import { createCommentsPanel, type CommentsPanel } from "./comments-panel";
-import { type CommentRow, flushAnchorsFor, isAddCommentChord } from "./comments";
+import { type CommentRow, flushAnchorsFor, hasUnreadEdits, isAddCommentChord, placeUnread, type UnreadEdits } from "./comments";
 import { createSceneNotes, type SceneNotes } from "./scene-notes";
 import { castNamesFor } from "./cast-marks";
 import { createCastCard, isShowCastCardChord, type CastCard } from "./cast-card";
@@ -91,6 +96,7 @@ import { rollUpCounts, type DocumentCounts, type DocumentStatisticsCounts } from
 import { createStatusDot, type StatusDot } from "./status-dot";
 import { createTooltip } from "./tooltip";
 import { createWordCount, type WordCountView } from "./word-count";
+import { watchDay } from "./day-watch";
 import { DEFAULT_DAILY_TARGET, localDate, type DailyTarget } from "./goals";
 import { createStoryPanel, type StoryFields } from "./story-panel";
 import { storyIds } from "./collection";
@@ -130,6 +136,9 @@ import {
   type RecoveryReport,
 } from "./recovery-indicator";
 
+/** `#reference-rail`'s width, which lies over the page in a narrow window. */
+const REFERENCE_WIDTH = 380;
+
 /** Restated in app/ui/style.css as the row's `line-height`, in
  *  nav-row-type.test.ts, and in switch-cli.ts and outline-cli.ts, which press at
  *  `BAR_HEIGHT + index * ROW_HEIGHT + ROW_HEIGHT / 2`. Raised from 20 to 24 by
@@ -154,6 +163,8 @@ const ROW_HEIGHT = 24;
  *  any pause inside a sentence and shorter than a writer's attention between
  *  paragraphs. */
 const COUNT_REFRESH_MS = 4000;
+const NOTE_CONTEXT_MS = 150;
+const REREAD_MS = 250;
 const OVERSCAN = 4;
 
 export type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -199,6 +210,8 @@ export interface MountDeps {
    *  the switcher in main.ts; the status dot offers it while the folder is off. */
   openProjectPanel?: () => void;
   openEncryptedBackups?: () => void;
+  /** The title being typed in the header, which belongs to the open book. */
+  titleDraft?: () => TitleDraft | undefined;
 }
 
 export interface MountedProject {
@@ -257,6 +270,10 @@ export interface MountedProject {
   menuActions: MenuProjectActions;
   reviewPending(): boolean;
   reviewPrivacyChanged(): void;
+  /** Ask again for the figures the host refuses while locked. */
+  refreshProgress(): void;
+  /** Put the keyboard back on what the page shows, prose or not. */
+  focusText(): void;
   prepareToLeave(): Promise<boolean>;
   cancelLeave(): void;
   destroy(): void;
@@ -363,11 +380,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   const storeItems: ProjectItem[] = store.items;
   // idAt(0) is the first row of a depth-first walk, which is a part. Only
   // scenes have documents.
-  const firstScene = store.items.findIndex((i) => i.type === "scene");
-  if (firstScene < 0) {
+  // A scene of the book before one from the trash, which is opened only when
+  // the book has no other.
+  const isScene = (item: ProjectItem): boolean => item.type === "scene";
+  const liveScene = manuscriptItemsIn(storeItems).find(isScene) ?? liveItemsIn(storeItems).find(isScene);
+  const firstScene = liveScene ?? storeItems.find(isScene);
+  if (firstScene === undefined) {
     throw new Error("project has no scene: nothing to open in the editor");
   }
-  const activeDocId: string = store.idAt(firstScene);
+  const activeDocId: string = firstScene.id;
   const loadedDoc = (await invoke("doc_load", { itemId: activeDocId })) as {
     body: string;
     rev: number;
@@ -478,9 +499,25 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // mutable reference resolves the cycle without reordering page assembly. A
   // click before the session exists is a click during boot, and doing nothing
   // is the correct answer to it.
-  let openDocument: ((itemId: string) => Promise<void>) | null = null;
+  let openDocument: ((itemId: string, how?: { live?: boolean; created?: boolean; from?: Element | null; wanted?: () => boolean }) => Promise<void>) | null = null;
   let undoInFlight = false;
   let inflightOpens = 0;
+  let openRequest = 0;
+  let resultPicks = 0;
+  let opening: Promise<void> = Promise.resolve();
+  /** Where the focus was when the document now opening was asked for. */
+  let openedFrom: Element | null = null;
+  let openedRow: string | null = null;
+  let openedPicks = 0;
+  /** Rows the writer has picked in the outline. One who walked away and came
+   *  back to a row has picked it, which the row alone would not show. */
+  let outlinePicks = 0;
+  /** Opens the writer asked for, not the one that follows a create. */
+  let writerOpens = 0;
+  /** Places asked for from outside the tree, counted before any wait. */
+  let jumps = 0;
+  /** The Back or Forward now loading. The trail moves when it lands. */
+  let historyStep: { id: string; direction: "back" | "forward" } | null = null;
   /** A saved-word pause, resume or reset is settling saves and updating the
    *  host. Scene opening and mirror undo wait it out. */
   let sourceCommandInFlight = false;
@@ -531,9 +568,33 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let countsDestroyed = false;
   /** Words gained and lost since this window opened. PER MOUNT, so a project
    *  switch starts a new session - which is what a writer means by one. Fed from
-   *  the two places that already hold a word count off the keystroke path: the
-   *  scene figure's throttle, and the count refresh below. */
+   *  places off the keystroke path: each save, the scene figure's throttle, and
+   *  the count refresh below. */
   const sessionWords: SessionWords = createSessionWords();
+
+  /** Back to what the page shows: an outline view, a timeline or the prose. The
+   *  editor stays alive behind the other two, where its caret is not seen. */
+  function focusText(): void {
+    if ((outlineView?.mode() ?? "manuscript") !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
+    else if (timelineMount !== null) timelineMount.focus();
+    else editor.focus();
+  }
+
+  /** The host rewrote saved text, in one document or anywhere: everything that
+   *  shows saved text is out of date. Typing does not come through here. */
+  function savedTextChanged(itemId?: string): void {
+    if (itemId === undefined) {
+      referenceRail?.invalidateAll();
+      craftPanel?.invalidateAll();
+    } else {
+      referenceRail?.sourceChanged(itemId);
+      craftPanel?.sourceChanged(itemId);
+    }
+    continuousChapter?.sourceChanged(itemId);
+    outlineView?.sourceChanged();
+    previewRail?.sourceChanged();
+    reviewPanel?.sourceChanged(itemId);
+  }
 
   /** Read the per-document counts, roll them up the tree, and hand them to the
    *  navigator.
@@ -543,16 +604,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
    *  application interrupting them about its own bookkeeping. The rows simply
    *  keep the figures they had, which is the honest rendering of "no newer
    *  answer". */
+  let countsRead = 0;
   async function refreshCounts(): Promise<void> {
     if (invoke === undefined || countsDestroyed) return;
     try {
+      const mine = ++countsRead;
+      const asked = sessionWords.mark();
       const perDoc = (await invoke("project_word_counts")) as DocumentCounts;
-      if (countsDestroyed) return;
-      // THE OPEN DOCUMENT IS SKIPPED. This map is what the STORE holds; the open
-      // scene's live count runs ahead of it by up to a flush debounce, and the
-      // scene throttle above has already reported that. Observing both would
-      // read the lag as words deleted and then written again.
-      sessionWords.observeAll(perDoc, session?.activeDocId() ?? null);
+      if (countsDestroyed || mine !== countsRead) return;
+      // THE OPEN DOCUMENT IS SKIPPED. Its saves have already been observed, and
+      // this answer may be older than the last of them. So may it be for a
+      // scene saved and left since it was asked for.
+      sessionWords.observeAll(perDoc, session?.activeDocId() ?? null, asked);
       // The LIVE walk, for the same reason quick open reads it: a scene created
       // a moment ago exists there and nowhere else.
       outlineCounts = rollUpCounts(outline?.items() ?? latestItems, perDoc);
@@ -604,13 +667,24 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // not this function - holds the walk that the store last reported.
   let outline: Outline | null = null;
   // The LIVE walk, never a boot snapshot. Every outline mutation re-reads the
-  // whole walk, so a scene created after boot exists in `outline.items()` and
-  // nowhere else; a Map built at mount time answers `undefined` for it, and
-  // `undefined` takes the same silent early return as a part or a chapter -
-  // the row appears, clicking it does nothing, and nothing says so. Falls back
-  // to the boot walk only for the window before the outline is constructed.
-  const typeOf = (itemId: string): string | undefined =>
-    (outline?.items() ?? storeItems).find((i) => i.id === itemId)?.type;
+  // whole walk into `latestItems`; a Map built at mount time answers
+  // `undefined` for a scene created after boot, and `undefined` takes the same
+  // silent early return as a part or a chapter - the row appears, clicking it
+  // does nothing, and nothing says so.
+  //
+  // INDEXED ONCE PER WALK, because every keystroke asks.
+  let indexed: { walk: readonly ProjectItem[]; types: Map<string, string>; manuscript: Set<string> } | null = null;
+  const indexOf = (): NonNullable<typeof indexed> => {
+    if (indexed?.walk !== latestItems) {
+      indexed = {
+        walk: latestItems,
+        types: new Map(latestItems.map((i) => [i.id, i.type])),
+        manuscript: new Set(manuscriptItemsIn(latestItems).map((i) => i.id)),
+      };
+    }
+    return indexed;
+  };
+  const typeOf = (itemId: string): string | undefined => indexOf().types.get(itemId);
   // `latestItems`, not `outline.items()`: the one caller that repaints after a
   // rename runs from the outline's reload, BEFORE the unit commits the walk it
   // just handed over, so asking the unit there would paint the old title.
@@ -629,7 +703,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     const scene = persistMode === "write" && itemId !== undefined && typeOf(itemId) === "scene";
     editor.setEmptyHint(scene ? t("editor.empty-hint") : null);
   };
-  const navigator = createNavigator({
+  // Up here because the navigator can report a selection while it is built.
+  let revisionPanel: RevisionPanel | null = null;
+  const tree = createNavigator({
     sidebarWordCounts: deps.sidebarWordCounts?.(),
     container: navEl,
     source,
@@ -644,21 +720,137 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         raiseNotice(t("project.error.open-document", { error: String(err) }));
       });
     },
-    onSelect: (itemId) => outlineView?.selectById(itemId),
+    onSelect: (itemId) => {
+      outlinePicks += 1;
+      outlineView?.selectById(itemId);
+      revisionPanel?.selectionChanged();
+    },
     onMove: (itemId, direction) => moveItem?.(itemId, direction),
     onRemove: (itemId) => removeItem?.(itemId),
     onUndo: () => undoItem?.(),
     onRedo: () => redoItem?.(),
     onContextMenu: (itemId, x, y) => navContextMenu?.open(itemId, x, y),
   });
+  // `onSelect` reports only the writer's own clicks and keys in the tree. A
+  // selection moved from a panel or a menu reaches the revision panel here.
+  const treeSelection = (): string | null => tree.rows()[tree.activeIndex()]?.id ?? null;
+  // The outline views show the row that Delete and Undo act on.
+  const selectionMoved = (): void => {
+    outlineView?.selectById(treeSelection());
+    revisionPanel?.selectionChanged();
+  };
+  const navigator: ManuscriptNavigator = {
+    ...tree,
+    selectById(itemId) { tree.selectById(itemId); selectionMoved(); },
+    revealAndSelectById(itemId) { tree.revealAndSelectById?.(itemId); selectionMoved(); },
+  };
   /** Read the notes on one document into the editor. A no-op until the store is
    *  open and the comments panel is built. */
-  let loadComments: (itemId: string) => Promise<void> = async () => undefined;
+  let loadComments: (itemId: string, retry?: boolean) => Promise<void> = async () => undefined;
+  /** The newest read of notes, whoever asked. An older answer is not used: it
+   *  may be from before a note was added. */
+  let commentRead = 0;
+  let commentReading = false;
+  const supersedeCommentRead = (): number => { commentReading = false; return ++commentRead; };
+  /** Goes up whenever the prose editor is given another body. Notes read from
+   *  the store before that may name places in the old one. */
+  let proseEpoch = 0;
+  const replaceProse = (input: Parameters<typeof editor.replaceDoc>[0]): void => {
+    proseEpoch += 1;
+    editor.replaceDoc(input);
+  };
+  /** Something else owns the open document, and may be replacing it. */
+  const pageHeld = (): boolean => undoInFlight || sourceCommandInFlight || historyOperationInFlight ||
+    reviewDecisionInFlight || reviewTransportInFlight || projectLeaving;
+  /** The scene the prose editor holds. It stays there behind a timeline. */
+  let proseId = activeDocId;
+  /** Edits saved while a scene's notes were unread, by scene, for the next time
+   *  it is open. */
+  const unreadEdits = new Map<string, UnreadEdits>();
+  /** Notes whose read was given up because the page was held are read again
+   *  once it is free. Nothing else may come along to ask. */
+  let rereadTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The text a new note moved in while the page was held, by its epoch. Its
+   *  place is saved once nothing can be replacing that text. */
+  let movedNote: number | null = null;
+  const saveMovedNote = (): void => {
+    if (movedNote === null) return;
+    const owed = movedNote === proseEpoch && session?.activeDocId() === proseId;
+    movedNote = null;
+    if (owed) session?.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
+  };
+  const rereadWhenFree = (): void => {
+    if (rereadTimer !== null) return;
+    rereadTimer = setTimeout(() => {
+      rereadTimer = null;
+      if (projectDestroyed) return;
+      if (pageHeld()) { rereadWhenFree(); return; }
+      saveMovedNote();
+      if (session?.activeDocId() === proseId && editor.commentsUnread() !== null) void loadComments(proseId, true);
+    }, REREAD_MS);
+  };
   // A fixed body control, deliberately outside the fading chrome. It receives
   // only successful comment reads, so a slow outgoing scene cannot paint a
   // count over the incoming one.
   let sceneNotes: SceneNotes | null = null;
+  let openSceneBinned = liveScene === undefined;
   let projectDestroyed = false;
+  /** Typing while the notes were unread may already be saved without them. Save
+   *  once more so the store gets their places. */
+  const saveMovedNotes = (itemId: string, listed: readonly CommentRow[]): void => {
+    unreadEdits.delete(itemId);
+    const placed = new Map(editor.commentAnchors().map((anchor) => [anchor.id, anchor]));
+    const moved = listed.some((row) => {
+      const anchor = placed.get(row.id);
+      return anchor !== undefined && (anchor.from !== row.anchor_from || anchor.to !== row.anchor_to);
+    });
+    if (moved && persistMode === "write") {
+      session?.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
+    }
+  };
+  /** Before the book closes: the places of notes that were never read after the
+   *  text around them was edited and saved. Nothing later could work them out.
+   *  Answers false when some could not be. */
+  async function settleUnreadNotes(): Promise<boolean> {
+    if (invoke === undefined || persistMode !== "write" || projectDestroyed) return true;
+    const open = session?.activeDocId();
+    const unread = editor.commentsUnread();
+    if (hasUnreadEdits(unread)) {
+      if (open === proseId) await loadComments(proseId, true);
+      else unreadEdits.set(proseId, unread);
+    }
+    if (unreadEdits.size === 0 && !hasUnreadEdits(unread)) return true;
+    await flusher.drain();
+    // A failing save is reported on its own.
+    if (flusher.failed() || persistError !== null) return true;
+    for (const [itemId, edits] of [...unreadEdits]) {
+      if (itemId === open) continue;
+      try {
+        const listed = ((await invoke("comment_list", { itemId })) as CommentRow[])
+          .map((row) => ({ id: row.id, from: row.anchor_from, to: row.anchor_to, resolved: row.resolved }));
+        const placed = placeUnread(listed, edits);
+        if (placed !== null && placed.length > 0) {
+          const doc = (await invoke("doc_load", { itemId })) as { body: string; rev: number };
+          if (projectDestroyed) return true;
+          await invoke("doc_flush", {
+            entries: [{ item_id: itemId, body: doc.body, base_rev: doc.rev, comments: placed.map(({ id, from, to }) => ({ id, from, to })) }],
+            sources: [], generation: deps.generation,
+          });
+        }
+        if (projectDestroyed) return true;
+        unreadEdits.delete(itemId);
+        // Behind a timeline the editor still counts these edits, and would
+        // apply them again if the writer stays.
+        if (itemId === proseId) editor.setCommentAnchors(listed);
+      } catch {
+        // The other scenes' notes are still worth placing.
+      }
+    }
+    return unreadEdits.size === 0 && !hasUnreadEdits(editor.commentsUnread());
+  }
+  const unreadScenes = (): string =>
+    [...new Set([...unreadEdits.keys(), ...(hasUnreadEdits(editor.commentsUnread()) ? [proseId] : [])])]
+      .map((id) => titleOf(id) || id).join(", ");
   /** The count is only meaningful for the live document the editor currently
    *  names. Unlike editor anchors, it must not survive binning that document or
    *  a panel callback carrying rows from another scene. */
@@ -685,6 +877,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // Built below, after the editor it reads and the flusher whose acks refresh
   // it. Null until then.
   let wordCount: WordCountView | null = null;
+  let stopDayWatch: (() => void) | null = null;
   // Built immediately after the editor, from the editor's own commands. Null
   // until then so the onStateChange below is correctly a no-op.
   let formatBubble: FormatBubble | null = null;
@@ -697,13 +890,22 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // has one answer for focusEditor, markOpen, commentsOf and Add comment
   // alike, rather than four places that could disagree about it.
   let timelineMount: TimelineMount | null = null;
+  let noteContextRead = 0;
+  let noteContextTimer: ReturnType<typeof setTimeout> | null = null;
   async function refreshNoteContext(): Promise<void> {
     if (!invoke) return;
+    const mine = ++noteContextRead;
     const itemId = session?.activeDocId() ?? activeDocId;
     try {
       const context = await invoke("endnote_context", { itemId, generation: deps.generation }) as { offset: number };
-      if (!projectDestroyed && itemId === (session?.activeDocId() ?? activeDocId) && Number.isSafeInteger(context?.offset)) editor.setNoteOffset(context.offset);
+      if (!projectDestroyed && mine === noteContextRead && itemId === (session?.activeDocId() ?? activeDocId) && Number.isSafeInteger(context?.offset)) editor.setNoteOffset(context.offset);
     } catch { if (!projectDestroyed) raiseNotice(t("authoring.numbering-failed")); }
+  }
+  /** Moving a scene renumbers the notes after it. Debounced: a held Alt+Arrow
+   *  is a burst of moves, and the host counts the notes of every earlier scene. */
+  function scheduleNoteContext(): void {
+    if (noteContextTimer !== null) clearTimeout(noteContextTimer);
+    noteContextTimer = setTimeout(() => { noteContextTimer = null; if (!projectDestroyed) void refreshNoteContext(); }, NOTE_CONTEXT_MS);
   }
   const editor = createEditor(editorEl, editorInput, {
     authoring: persistMode === "write",
@@ -725,7 +927,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (projectDestroyed || itemId !== (session?.activeDocId() ?? activeDocId)) return { state: "missing", data_uri: null };
       return await invoke("figure_preview", { itemId, instanceId, assetId }) as PictureView;
     },
-    onAtomEditRefused: () => raiseNotice(t("document.atoms-read-only")),
+    onAtomEditRefused: () => raiseNotice(t(persistMode === "write" ? "document.atoms-protected" : "document.atoms-read-only")),
     onClipboardRefused: reason => raiseNotice(t(reason === "picture" ? "document.picture-refused" : "document.clipboard-refused")),
     onChange: (change) => {
       // Once per document-changing transaction, same as the word count
@@ -746,11 +948,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // runs and back to 1 with this. refreshScene books a repaint; it does not
       // take one. It did NOT move the 40-100 ms frame tail - that belongs to
       // the project scan below, see word-count.ts.
-      wordCount?.refreshScene();
+      //
+      // AFTER the edit is queued: the count it may take at once is a session
+      // figure only while nothing is unsaved.
       if (persistMode === "write") {
         session?.noteChange(change);
-        writingTime.touch();
+        const edited = session?.activeDocId();
+        if (edited !== undefined && indexOf().manuscript.has(edited)) writingTime.touch();
+        history?.textChanged();
       }
+      wordCount?.refreshScene();
     },
     // EVERY transaction, a caret move included: a writer who clicks into an
     // underlined word must see the control pressed, and that transaction
@@ -850,7 +1057,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     root: document.documentElement,
     body: document.body,
     pane: editorEl,
-    blocked: () => formatBubble?.shown() === true,
+    // Nor a panel of the header with the keyboard in it: it would vanish along
+    // with what is being typed there.
+    // Nor the outline while it lies over the page.
+    blocked: () => formatBubble?.shown() === true || document.getElementById("outline-backdrop")?.hidden === false ||
+      document.activeElement?.closest('#project-bar [role="dialog"], #footer [role="dialog"]') != null,
   });
 
   // NO HOST CALL ON HOVER: the card reads `castMembers`,
@@ -885,14 +1096,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
 
   /** Read the book's cast and feed both readers of it: the plugin's matcher
    *  and the hover card's lookup. Called once at mount and again whenever the
-   *  cast panel reports a change -- see `castPanel`'s own `onDone` below.
+   *  cast panel reports a change -- see `castChanged` below.
    *  SWALLOWS ITS OWN FAILURE, `loadComments`'s own rule: a book whose cast
    *  could not be read is still a book the writer can write in. */
+  let castReads = 0;
   async function loadCastNames(): Promise<void> {
     if (invoke === undefined) return;
+    const mine = ++castReads;
     try {
       const members = (await invoke("cast_list")) as CastMemberRow[];
-      if (projectDestroyed) return;
+      if (projectDestroyed || mine !== castReads) return;
       castMembers = members;
     } catch {
       return;
@@ -976,19 +1189,30 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let referenceRail: ReferenceRail | null = null;
   let previewRail: PreviewRail | null = null;
   let craftPanel: CraftPanel | null = null;
+  // A save asks twice for the same text: once for the writing record and once,
+  // when it lands, for this session.
+  let counted = { body: "", words: 0 };
+  const savedWords = (body: string): number => {
+    if (counted.body !== body) counted = { body, words: countWords(bodyText(body)) };
+    return counted.words;
+  };
   const flusher = createFlushScheduler({
-    wordCountOf: (body) => countWords(bodyText(body)),
+    wordCountOf: savedWords,
     localDay: () => localDate(new Date()),
     // The generation the page believed it was writing to. The host refuses
     // a flush that does not match, which is what makes a swap safe even
     // when the page's ordering is wrong: two projects seeded from the same
     // generator share item ids, so a stale flush would otherwise land on a
     // real row in the wrong manuscript with no error anywhere.
-    invoke: async (entries, sources) => {
-      const acks = (await invoke("doc_flush", { entries, sources, generation: deps.generation })) as {
+    invoke: async (entries, sources, edits) => {
+      const acks = (await invoke("doc_flush", { entries, sources, edits, generation: deps.generation })) as {
         item_id: string;
         rev: number;
       }[];
+      for (const entry of entries) {
+        // A timeline is saved the same way and holds no prose to count.
+        if (typeOf(entry.item_id) !== TIMELINE_TYPE) sessionWords.observe(entry.item_id, savedWords(entry.body));
+      }
       // The scheduler reports failures and nothing else - it has no
       // success hook, and adding one would put a display concern inside
       // the unit that owns the save path. Here is the least invasive
@@ -1023,6 +1247,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // structure behind a figure nobody is watching change.
       scheduleCountRefresh();
       for (const ack of acks) { referenceRail?.sourceChanged(ack.item_id); craftPanel?.sourceChanged(ack.item_id); }
+      if (acks.some((ack) => ack.item_id === session?.activeDocId())) history?.textSaved();
       return acks;
     },
     // WHERE THE OPEN SCENE'S NOTES NOW ARE, read at flush time so a
@@ -1063,11 +1288,19 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     onStateChange: (state) => {
       saveIndicator?.set(state);
       previewRail?.saveStateChanged(state);
+      // The notes of the open scene could not be read before. Saving works, so
+      // reading may too.
+      if (state === "saved" && !commentReading && editor.commentsUnread() !== null && session?.activeDocId() === proseId) {
+        if (pageHeld()) rereadWhenFree();
+        else void loadComments(proseId, true);
+      }
     },
   });
   {
     flusher.register(activeDocId, activeDocRev);
     session = createSession({
+      draftOpen: () => editor.atomDraftPending(),
+      commentSaving: () => comments?.saving() ?? null,
       // Keep the outgoing timeline visible until replaceDoc accepts the
       // prose schema. It can throw before updating the editor, and session
       // restores the outgoing id on failure. replaceDoc fires no onChange.
@@ -1075,7 +1308,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       editor: {
         serialize: () => editor.serialize(),
         replaceDoc: (input) => {
-          editor.replaceDoc(input);
+          const unread = editor.commentsUnread();
+          replaceProse(input);
+          if (hasUnreadEdits(unread)) unreadEdits.set(proseId, unread);
           void refreshNoteContext();
           timelineMount?.destroy();
           timelineMount = null;
@@ -1109,7 +1344,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           canEdit: () => !historyOperationInFlight && !historyReconcileFailed && !projectDestroyed && !projectLeaving &&
             !sourceCommandInFlight && !undoInFlight && !reviewDecisionInFlight && !reviewOpenInFlight && !reviewTransportInFlight,
           openScene: (sceneId) => {
-            void openDocument?.(sceneId).catch((err: unknown) => {
+            void jumpTo(sceneId).catch((err: unknown) => {
               raiseNotice(t("project.error.open-document", { error: String(err) }));
             });
           },
@@ -1140,14 +1375,28 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // SWALLOWS ITS OWN FAILURE with a banner and no throw: a scene whose notes
     // could not be read is still a scene the writer can write in, and turning a
     // comment listing into a failed document open would be the larger loss.
-    loadComments = async (itemId: string): Promise<void> => {
-      if (invoke === undefined) return;
+    loadComments = async (itemId: string, retry = false): Promise<void> => {
+      if (invoke === undefined) {
+        // No store, so no notes: nothing to keep edits for.
+        editor.setCommentAnchors([]);
+        return;
+      }
+      const mine = supersedeCommentRead();
+      commentReading = true;
+      const held = pageHeld();
       try {
         const listed = (await invoke("comment_list", { itemId })) as CommentRow[];
         // The document may have moved on while this was in flight. Anchors for
         // the wrong scene would underline whatever prose happens to sit at
         // those positions, which is the one failure this feature must not have.
-        if (projectDestroyed || session?.activeDocId() !== itemId) return;
+        // Nor may an older read land after a restore asked for a newer one.
+        if (projectDestroyed || mine !== commentRead || session?.activeDocId() !== itemId) return;
+        // A restore began meanwhile. Saving the notes' places now would bring
+        // back the text it is replacing; they are read again after it.
+        if (!held && pageHeld() && hasUnreadEdits(editor.commentsUnread())) {
+          rereadWhenFree();
+          return;
+        }
         editor.setCommentAnchors(
           listed.map((row) => ({
             id: row.id,
@@ -1157,11 +1406,17 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           })),
         );
         updateSceneNotes(itemId, listed);
+        saveMovedNotes(itemId, listed);
       } catch (err: unknown) {
-        if (!projectDestroyed) raiseNotice(t("comments.error.read", { error: String(err) }));
+        if (!projectDestroyed && !retry && mine === commentRead && session?.activeDocId() === itemId) {
+          raiseNotice(t("comments.error.read", { error: String(err) }));
+        }
+      } finally {
+        if (mine === commentRead) commentReading = false;
       }
     };
     void loadComments(activeDocId);
+    if (openSceneBinned) raiseNotice(t("project.all-in-trash"));
 
     const open = createDocumentOpener({
       session,
@@ -1179,20 +1434,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         //
         // A back or forward navigation also comes through here, and records
         // nothing: navHistory is already standing on the entry it just returned.
+        if (historyStep?.id === itemId) navHistory[historyStep.direction](openableIds());
         navHistory.record(itemId);
         // The new scene has no established note count until its own read
         // succeeds. Clearing before that read prevents the outgoing count from
         // being actionable during the switch.
         sceneNotes?.clear();
+        openSceneBinned = false;
+        history?.documentChanged();
         // EVERYTHING BELOW IS PROSE-ONLY. A timeline has no scene word
         // count, no comment anchors and no cast marks -- `sessionEditor`'s
-        // own `onTimelineDoc` branch is what actually mounted it, and
-        // reaching any of these three would either read the HIDDEN
-        // ProseMirror doc's stale state (word count, cast marks) or cost a
-        // round trip for a document type comment_list already refuses
-        // (comments). `markOpen`'s three lines above still ran: the row is
-        // marked open, the header names it, and it is reachable by Back.
-        if (typeOf(itemId) === TIMELINE_TYPE) return;
+        // own `onTimelineDoc` branch is what actually mounted it. What the
+        // footer and the comments panel said about the scene left goes.
+        if (typeOf(itemId) === TIMELINE_TYPE) {
+          wordCount?.refreshSceneNow();
+          comments?.documentChanged();
+          return;
+        }
         // The scene figure belongs to the OPEN document, and a switch reaches
         // the editor through replaceDoc, which uses updateState specifically so
         // no onChange fires. onChange is the only other thing that repaints the
@@ -1218,7 +1476,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         //
         // Not awaited, for the same reason the count refresh above is not: the
         // prose is what the writer is waiting for.
+        proseId = itemId;
+        const earlier = unreadEdits.get(itemId);
+        if (earlier !== undefined) editor.resumeUnreadComments(earlier);
         void loadComments(itemId);
+        comments?.documentChanged();
         // `replaceDoc` builds a fresh EditorState, so the cast-marks plugin
         // re-inits with an empty names list too - the same defect as the
         // comment anchors above, and without this line every scene switch
@@ -1230,20 +1492,81 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // A timeline is its own pane's content, not the ProseMirror editor:
       // focus goes wherever the writer can actually type or press
       // something, which `timelineMount.focus()` puts on the first event.
-      focusEditor: () => (timelineMount !== null ? timelineMount.focus() : editor.focus()),
+      focusEditor: () => {
+        // A writer who went somewhere else while it loaded is typing there.
+        const at = document.activeElement;
+        if (at !== null && at !== document.body && (at !== openedFrom || selectedId() !== openedRow || outlinePicks !== openedPicks)) return;
+        if (timelineMount !== null) timelineMount.focus();
+        else editor.focus();
+      },
       onFailure: (message) => raiseNotice(t("project.error.open-document", { error: message })),
     });
-    openDocument = async (itemId: string): Promise<void> => {
+    openDocument = async (itemId, how = {}): Promise<void> => {
+      if (how.created !== true) writerOpens += 1;
+      // An outline view still waiting to open would cover this scene.
+      if (isOpenableType(typeOf(itemId) ?? "")) outlineViewTransitions?.cancel();
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return;
       if (undoInFlight || sourceCommandInFlight || historyOperationInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || projectLeaving) return;
+      saveMovedNote();
+      if (timelineMount?.commit() === false) return;
       if (outlineView?.mode() !== "manuscript" && isOpenableType(latestItems.find((item) => item.id === itemId)?.type ?? "")) {
         showManuscript();
       }
+      // THE LAST PICK WINS, whichever surface it came from. One still loading is
+      // dropped before it reaches the editor, and of several picked meanwhile
+      // only the newest is loaded. A part or chapter opens nothing and so
+      // overtakes nothing.
+      const mine = isOpenableType(typeOf(itemId) ?? "") ? ++openRequest : openRequest;
+      const newest = (): boolean => mine === openRequest && !projectDestroyed && how.wanted?.() !== false;
+      // A scene picked while in the book must not open from the Trash. One
+      // already there may be read.
+      const live = how.live === true || liveItemsIn(latestItems).some((item) => item.id === itemId);
+      const known = (): boolean => !live || stillLive(itemId, how.created);
+      // Asked right before the swap. A Delete or Undo that is not on screen yet
+      // may be taking this scene away.
+      let unsettled = false;
+      const wanted = (): boolean => {
+        if (!newest()) return false;
+        if (live && (outline?.busy() === true || outline?.behind() === true)) {
+          unsettled = true;
+          return false;
+        }
+        return known();
+      };
+      const at = how.from !== undefined ? how.from : document.activeElement;
+      // A new scene takes the keyboard, but not from a field being typed in.
+      const typing = at !== null && !editorEl.contains(at) && at.matches("input,textarea,select,[contenteditable=true]");
+      const from = how.created === true && typing ? null : at;
+      const row = selectedId();
+      const picks = outlinePicks;
+      // The scene already open has nothing to wait for.
+      const before = inflightOpens > 0 && itemId !== session?.activeDocId() ? opening : null;
+      // The timeline stays on screen until the next page has loaded, and its
+      // forms close with it. Nothing typed there meanwhile could be kept.
+      const leaving = isOpenableType(typeOf(itemId) ?? "") && itemId !== session?.activeDocId() ? timelineMount : null;
+      leaving?.setEditable(false);
       inflightOpens += 1;
+      const run = (async (): Promise<void> => {
+        if (before !== null) await before;
+        while (newest() && known()) {
+          openedFrom = from;
+          openedRow = row;
+          openedPicks = picks;
+          unsettled = false;
+          await open(itemId, wanted);
+          if (!unsettled || !await caughtUp()) return;
+        }
+      })();
+      opening = Promise.allSettled([opening, run]).then(() => undefined);
       try {
-        await open(itemId);
+        await run;
       } finally {
         inflightOpens -= 1;
+        if (leaving !== null && leaving === timelineMount && inflightOpens === 0 && !projectDestroyed && !projectLeaving &&
+            !historyOperationInFlight && !historyReconcileFailed && !reviewReconcileFailed && !undoInFlight) {
+          leaving.setEditable(true);
+          if (document.activeElement === document.body) leaving.focus();
+        }
       }
     };
     // ONE IMMEDIATE READ at mount, so a manuscript opens with its figures rather
@@ -1287,9 +1610,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     matter: (kind) => { void outline?.createMatter(kind).catch(() => undefined); },
     returnFocus: () => {
       if (navEl.getClientRects().length > 0) navEl.focus();
-      else if ((outlineView?.mode() ?? "manuscript") !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
-      else if (timelineMount !== null) timelineMount.focus();
-      else editor.focus();
+      else focusText();
     },
     referenceTitle: preset === "nonfiction" ? () => referenceTitle(preset, latestItems.find((item) => item.parent_id === null && item.type === BIBLE_TYPE)?.title) : undefined,
     bible: () => {
@@ -1307,6 +1628,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
   });
   const bibleCreate = createBibleCreateControl(navEl, () => creationChooser.open(true), preset);
+  let storyPanel: ReturnType<typeof createStoryPanel> | null = null;
+  let appearancesMap: AppearancesMap | null = null;
   /** What the Outline menu's one context item is currently OFFERING.
    *
    *  Held rather than re-derived when the item runs, so the action taken is the
@@ -1333,7 +1656,10 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // moment ago - which painted "Delete" on a row that had just been
         // deleted. Only the graded run could see that; every unit test passed.
         latestItems = items;
-        craftPanel?.invalidateAll();
+        craftPanel?.itemsChanged();
+        storyPanel?.itemsChanged(items);
+        appearancesMap?.itemsChanged(items);
+        previewRail?.sourceChanged();
         continuousChapter?.setItems(items);
         referenceRail?.setItems(liveItemsIn(items));
         // Removing the open scene moves it under the bin without opening a
@@ -1342,9 +1668,28 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const openId = session?.activeDocId();
         if (openId !== undefined && !liveItemsIn(items).some((item) => item.id === openId)) {
           sceneNotes?.clear();
+          openSceneBinned = true;
+        } else if (openSceneBinned) {
+          openSceneBinned = false;
+          // Back from the bin with no document opened, so nothing else reads
+          // its notes. Only the count: the editor still holds their places.
+          if (openId !== undefined && typeOf(openId) !== TIMELINE_TYPE) {
+            void invoke("comment_list", { itemId: openId })
+              .then((rows) => updateSceneNotes(openId, rows as CommentRow[]))
+              .catch((err: unknown) => {
+                if (session?.activeDocId() === openId) raiseNotice(t("comments.error.read", { error: String(err) }));
+              });
+          }
         }
+        scheduleNoteContext();
+        const selected = treeSelection();
         navigator.reload(storeSourceFrom(readingOrderItems(items), deps.seed, preset));
         outlineView?.setItems(items);
+        if (treeSelection() !== selected) outlineView?.selectById(treeSelection());
+        synopsisPanel?.itemsChanged(shownTitle);
+        appearancesPanel?.itemsChanged(shownTitle);
+        revisionPanel?.itemsChanged(shownTitle);
+        reviewPanel?.itemsChanged(shownTitle);
         // The ONE place the header follows a rename. Every route to one - the
         // rename panel from the menu or the row's context menu - ends in the
         // unit's rename, and the unit re-reads on both of its outcomes, so a
@@ -1375,10 +1720,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // wrote into the PREVIOUS scene, and every writer who tried it read that
       // as a defect. A chapter or part is not openable and stays selected only,
       // by the opener's own rule.
-      onCreated: (id) => {
-        navigator.selectById(id);
-        void openDocument?.(id);
+      onCreated: (id, asked) => {
+        // The writer went somewhere else while it was being made.
+        if (asked !== outlinePicks + writerOpens) return;
+        showInOutline(id);
+        void openDocument?.(id, { live: true, created: true });
       },
+      attention: () => outlinePicks + writerOpens,
       // NOT raiseFailure. That latches, so one refused rename would suppress
       // the banner for every genuine autosave failure after it - and a failed
       // outline edit is not a failed save: nothing was lost, and the tree the
@@ -1412,11 +1760,96 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     };
     renamePanel = createRenamePanel({
       container: renameEl,
-      rename: (id, title) => unit.rename(id, title),
+      // Left as it was shown, a name the store does not hold is not a new one.
+      rename: (id, title) => title === shownTitle(id) ? Promise.resolve("inert") : unit.rename(id, title),
       // #nav, never the row: the tree is an aria-activedescendant surface and a
       // row is not a tab stop, so `.focus()` on one drops focus to <body>.
       returnFocus: () => navEl.focus(),
     });
+  }
+
+  /** What the outline calls a row. The reference root of a nonfiction book is
+   *  shown under a name of its own while it has the stored default. */
+  function shownTitle(id: string): string {
+    const row = latestItems.find((item) => item.id === id);
+    return row?.parent_id === null && row.type === BIBLE_TYPE ? referenceTitle(preset, row.title) : row?.title ?? "";
+  }
+
+  /** A jump from outside the tree: a row under a collapsed parent is opened up
+   *  to, or the next Delete would act on whatever was selected before. */
+  function showInOutline(id: string): void {
+    if (navigator.revealAndSelectById !== undefined) navigator.revealAndSelectById(id);
+    else navigator.selectById(id);
+  }
+
+  /** Whether a place named outside the tree is still in the book. Its list may
+   *  be older than the writer's last Delete. */
+  function stillLive(id: string, quiet = false): boolean {
+    if (liveItemsIn(latestItems).some((item) => item.id === id)) return true;
+    if (!quiet) raiseNotice(t("open.in-trash", { title: titleOf(id) || id }));
+    return false;
+  }
+
+  /** Reads the outline again when a change was made that it does not show. */
+  async function caughtUp(): Promise<boolean> {
+    return await outline?.settle() === "applied" && outline?.behind() === false;
+  }
+
+  /** Open a document from outside the tree, and answer whether it is now open.
+   *  The outline follows only once it is, so that Delete, a create and
+   *  Alt+Arrow always act on what the writer is looking at. A row the writer
+   *  picked in the meantime is theirs and stays. `wanted` is asked until the
+   *  scene is swapped in. */
+  async function jumpTo(id: string, wanted?: () => boolean): Promise<boolean> {
+    const turn = ++jumps;
+    const asked = outlinePicks + writerOpens;
+    const from = document.activeElement;
+    // Picking something else while the outline was read again is the newer wish.
+    if (outline?.behind() === true && (!await caughtUp() || turn !== jumps || asked !== outlinePicks + writerOpens)) return false;
+    if (!stillLive(id)) return false;
+    if (!isOpenableType(typeOf(id) ?? "")) {
+      showInOutline(id);
+      await openDocument?.(id);
+      return false;
+    }
+    const selected = selectedId();
+    const picks = outlinePicks;
+    await openDocument?.(id, { live: true, from, wanted });
+    if (projectDestroyed || session?.activeDocId() !== id) return false;
+    if (selectedId() === selected && outlinePicks === picks) showInOutline(id);
+    return true;
+  }
+
+  /** Whether what lies over the page leaves less than half a readable pane. In
+   *  a narrow window the outline and a reference each take one side of it. */
+  function pageCovered(): boolean {
+    if (sideCoversWorkspace()) return true;
+    const outlineOver = document.getElementById("outline-backdrop")?.hidden === false ? NAV_COLUMN_WIDTH : 0;
+    const over = outlineOver + (referenceRail?.isOpen() === true ? REFERENCE_WIDTH : 0);
+    return over > 0 && window.innerWidth - over < MIN_PROSE_PANE / 2;
+  }
+
+  /** In a window too narrow for both, a panel beside the text lies over it, and
+   *  a place opened from that panel would stay behind it. */
+  function uncoverText(): void {
+    if (sideCoversWorkspace()) yieldInspector();
+  }
+
+  /** Whether the open scene's text is what the writer is looking at. The editor
+   *  stays alive behind the outline views, and a command acting on it there
+   *  would change text nobody can see. */
+  function proseShown(): boolean {
+    if (timelineMount !== null) return false;
+    const covered = pageCovered();
+    if (!covered && (outlineView?.mode() ?? "manuscript") === "manuscript") return true;
+    raiseNotice(t(covered ? "side-layout.text-command" : "outline-view.text-command"));
+    return false;
+  }
+
+  /** The same, and what is selected is in that text: in the continuous chapter
+   *  it can be in a scene beside it, which the editor does not hold. */
+  function proseEditable(): boolean {
+    return proseShown() && !continuousChapter?.crossBoundarySelection();
   }
 
   function showManuscript(): void {
@@ -1429,8 +1862,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     items: latestItems,
     readSynopses: async (ids) => invoke === undefined ? [] : await invoke("synopsis_batch", { ids }) as { item_id: string; body: string }[],
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-    onSelect: (id) => navigator.revealAndSelectById?.(id),
-    onOpen: (id) => { navigator.revealAndSelectById?.(id); showManuscript(); void openDocument?.(id); },
+    onSelect: (id) => { outlinePicks += 1; tree.revealAndSelectById?.(id); revisionPanel?.selectionChanged(); },
+    onOpen: (id) => { showManuscript(); void jumpTo(id); },
     onMove: (id, direction, count) => moveItem?.(id, direction, count),
     onUndo: () => undoItem?.(),
     onRedo: () => redoItem?.(),
@@ -1443,7 +1876,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   outlineView.selectById(navigator.rows()[navigator.activeIndex()]?.id ?? null);
   outlineViewTransitions = createOutlineViewTransitions({
     mode: () => outlineView?.mode() ?? "manuscript",
-    drain: () => flusher.drain(),
+    drain: async () => {
+      // An endnote or figure left open would be saved into a scene out of sight.
+      // One may also be opened while the save runs.
+      do {
+        if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error("draft kept");
+        await flusher.drain();
+      } while (editor.atomDraftPending());
+    },
     failed: () => flusher.failed() || persistError !== null || projectDestroyed,
     show: (mode) => { continuousChapter?.exit(); editorPane.hidden = true; outlineView?.show(mode); },
     returnToEditor: () => { outlineView?.hide(); editorPane.hidden = false; if (timelineMount !== null) timelineMount.focus(); else editor.focus(); },
@@ -1456,7 +1896,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     heading: sceneHeading, editor: pmElement, items: latestItems,
     activeId: () => session?.activeDocId() ?? "",
     readDocument: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-    activate: async (id) => { await openDocument?.(id); },
+    activate: async (id) => { await jumpTo(id); },
     onReturn: showManuscript,
     onError: (error) => raiseNotice(t("continuous.error", { error: String(error) })),
   });
@@ -1465,13 +1905,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     wordCount = createWordCount({
       container: countEl,
       goalBar: goalBarEl,
-      sceneWords: () => editor.wordCount(),
+      sceneWords: () => timelineMount === null ? editor.wordCount() : null,
       // The figure this view just computed, attributed to the document it is
       // about. Keyed by id, so a switch cannot read the incoming scene's length
       // as words written into the outgoing one.
       onSceneWords: (count) => {
         const id = session?.activeDocId();
-        if (id !== undefined) sessionWords.observe(id, count);
+        if (id === undefined) return;
+        // Unsaved edits are not session words until they are saved.
+        if (flusher.saveState() === "saved") sessionWords.observe(id, count);
+        else sessionWords.seed(id, count);
       },
       dailyTarget: deps.dailyTarget?.() ?? DEFAULT_DAILY_TARGET,
       // The DATE IS THE PAGE'S, computed per call rather than at mount: a
@@ -1487,6 +1930,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // Not awaited: the count is informational, and a mount that waited on it
     // would hold the page open on a scan of every document in the manuscript.
     void wordCount.refreshProject();
+    // Yesterday's words must not be shown as today's to a writer who left the
+    // book open and has not typed yet.
+    stopDayWatch = watchDay(() => {
+      void wordCount?.refreshProject();
+      statistics?.dayChanged();
+    });
     // THE OPEN DOCUMENT'S BASELINE, at mount. `refreshCounts` deliberately skips
     // it, and `createWordCount` reads `sceneWords()` in its initializer rather
     // than through the painting path, so without this line the open scene has no
@@ -1529,6 +1978,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     makeArchive: invoke === undefined ? undefined : () => void archiveIndicator?.archiveNow(),
     openMirrorSetup: invoke === undefined ? undefined : deps.openProjectPanel,
     openEncryptedBackups: deps.openEncryptedBackups,
+    onOpen: () => {
+      recoveryIndicator?.repaint();
+      archiveIndicator?.repaint();
+      mirrorIndicator?.repaint();
+    },
   });
 
   let recoveryIndicator: RecoveryIndicator | null = null;
@@ -1537,7 +1991,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       container: recoveryEl,
       onState: (state) => statusDot.report("recovery", state),
       status: async () => (await invoke("recovery_status")) as RecoveryReport,
-      backup: () => invoke("project_backup_now"),
+      backup: async () => {
+        // The point copies the saved book, so what was just typed goes in first.
+        await session?.flushPending();
+        if (flusher?.failed() === true || persistError !== null) throw new Error(t("recovery.error.unsaved"));
+        return invoke("project_backup_now");
+      },
       // The host emits on both outcomes of every attempt, scheduled or manual.
       // No payload: the files are the source of truth and the page re-reads
       // them, rather than trusting a payload that can disagree with them.
@@ -1607,7 +2066,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // The flusher is what makes the export "as saved" mean "as the writer sees
   // it", so the command exists only where there is one to drain. On the store
   // path there always is - it is built above from the same two conditions.
-  async function drainForPublishing(kind: "export" | "preview"): Promise<void> {
+  async function drainForPublishing(kind: "export" | "preview" | "preflight"): Promise<void> {
     const unavailable = (): boolean => projectDestroyed || projectLeaving || (deps.privacyLocked?.() ?? false);
     if (unavailable()) throw new Error(t("publishing.error.unavailable"));
     await flusher.drain();
@@ -1673,12 +2132,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // FIRST, unconditionally, exactly as the prose branch does after its own
     // read succeeds: this is the fix for that half, not an afterthought.
     if (typeOf(itemId) === TIMELINE_TYPE) {
-      if (strict) {
-        const parsed = parseTimeline(doc.body);
-        if ("invalid" in parsed || "newer" in parsed) throw new Error(t("project.error.unreadable-body", { item: itemId }));
+      // One the operation left alone may be a newer version's: it was not
+      // readable before either, and the rest of the book still is.
+      if (flusher.revOf(itemId) !== doc.rev) {
+        if (strict) {
+          const parsed = parseTimeline(doc.body);
+          if ("invalid" in parsed || "newer" in parsed) throw new Error(t("project.error.unreadable-body", { item: itemId }));
+        }
+        flusher.register(itemId, doc.rev);
+        timelineMount?.setBody(doc.body);
       }
-      flusher.register(itemId, doc.rev);
-      timelineMount?.setBody(doc.body);
+      wordCount?.refreshProject();
+      await refreshCounts();
       return;
     }
     // Same question as the mount asks, and a REPORT rather than a throw: this
@@ -1694,8 +2159,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       raiseNotice(t("project.error.unreadable-body", { item: itemId }));
       return;
     }
-    editor.replaceDoc({ kind: "pmjson", json });
-    flusher.register(itemId, doc.rev);
+    // A document the operation left alone keeps its editor state: replacing it
+    // with the same text would only empty its undo history.
+    const replaced = flusher.revOf(itemId) !== doc.rev;
+    if (replaced) {
+      replaceProse({ kind: "pmjson", json });
+      flusher.register(itemId, doc.rev);
+      history?.textChanged();
+    }
+    // The same restore may have changed the notes of earlier scenes.
+    void refreshNoteContext();
     // `replaceDoc` builds a fresh EditorState, so the comment plugin's anchors
     // are gone - the same reason an activation reloads them. Without this the
     // underlines vanish until the writer switches scenes and back, and the
@@ -1704,6 +2177,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     if (strict) await loadComments(itemId);
     else void loadComments(itemId);
     if (projectDestroyed) return;
+    if (replaced) comments?.documentChanged();
     // Same fresh EditorState, same empty names list until this runs: a
     // restore or a manuscript-wide replace must not leave the marks off for
     // whatever the writer opens next.
@@ -1724,15 +2198,22 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // beside it; with that button retired there is nowhere in the bar to go,
       // and <body> is not an answer - a writer who pressed Escape wants to
       // write, not to be nowhere.
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
       // Straight onto the editor, so a replacement is an ordinary transaction:
       // it lands in the undo history that is already there and the flush
       // scheduler persists it by the same path as typing. The scope is the open
       // scene and nothing wider -- see replace.ts.
-      replaceMatch: (query, replacement) => timelineMount === null && editor.replaceMatch(query, replacement),
+      // Nor is the scene on screen the one a result was just chosen in, until
+      // that scene has opened.
+      heldBecause: () => timelineMount !== null || editor.editable() ? null
+        : t(editor.atomDraftPending() ? "find.replaced.draft" : "find.replaced.held"),
+      sceneVisible: () => inflightOpens === 0 && (outlineView?.mode() ?? "manuscript") === "manuscript",
+      sceneCovered: pageCovered,
+      outsideText: (query) => timelineMount === null && editor.matchesOutsideText(query),
+      replaceMatch: (query, replacement) => timelineMount === null ? editor.replaceMatch(query, replacement) : null,
       replaceAll: (query, replacement) => timelineMount === null
         ? editor.replaceAll(query, replacement)
-        : { replaced: 0, spanning: 0 },
+        : { replaced: 0, spanning: 0, outside: 0 },
       // THE WHOLE MANUSCRIPT, in the host, behind a second confirming press.
       // This was refused earlier because it had no inverse; the host takes a named
       // snapshot of every document in the same transaction, which is the
@@ -1741,7 +2222,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error(t("history.error.busy"));
         if (projectDestroyed || projectLeaving || outline?.busy() || historyOperationInFlight || historyReconcileFailed || reviewReconcileFailed ||
             sourceCommandInFlight || undoInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight ||
-            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) throw new Error(t("history.error.busy"));
+            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.() || timelineMount?.commit() === false) throw new Error(t("history.error.busy"));
         historyOperationInFlight = true;
         editor.setEditable(false);
         timelineMount?.setEditable(false);
@@ -1752,12 +2233,26 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           const report = (await invoke("project_replace", { query, replacement })) as {
             replaced: number;
             spanning: number;
+            outside: number;
             documents: number;
             snapshot: { label: string };
           };
-          if (report.documents > 0) { referenceRail?.invalidateAll(); craftPanel?.invalidateAll(); continuousChapter?.sourceChanged(); }
+          if (report.documents > 0) {
+            savedTextChanged();
+          }
+          // The snapshot is there even when nothing matched.
+          history?.savedTextChanged();
           try {
-            await reloadOpenDocument(true);
+            // Only for a scene that was rewritten: reloading one that was not
+            // would cost the writer its undo history.
+            const openId = session?.activeDocId();
+            const rewritten = report.documents > 0 && openId !== undefined &&
+              ((await invoke("doc_load", { itemId: openId })) as { rev: number }).rev !== flusher.revOf(openId);
+            if (rewritten) await reloadOpenDocument(true);
+            else if (report.documents > 0) {
+              wordCount?.refreshProject();
+              await refreshCounts();
+            }
           } catch (error) {
             historyReconcileFailed = true;
             throw new Error(t("history.error.reconcile"), { cause: error });
@@ -1771,7 +2266,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           }
         }
       },
-      drain: () => flusher.drain(),
+      drain: async () => {
+        await flusher.drain();
+        // The search reads the saved book, which is missing what was typed.
+        if (flusher.failed() || persistError !== null) throw new Error(t("find.error.unsearched"));
+      },
       find: async (query, limit) =>
         (await invoke("project_find", { query, limit })) as FindResults,
       // Straight through the navigator's own activation path rather than a
@@ -1779,18 +2278,40 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // order in session.switchTo, the undo scope, the word-count refresh --
       // stays true and is not restated here.
       openItem: (itemId, query, locator) => {
-        navigator.selectById(itemId);
-        void openDocument?.(itemId)
-          .then(() => {
+        const pick = ++resultPicks;
+        // Settling an open endnote or figure moves the selection, so what was
+        // selected is only known once that is done.
+        const settled = editor.atomDraftPending() ? editor.confirmAtomDraft() : null;
+        let asked = { scene: session?.activeDocId(), ...editor.selection() };
+        const jump = settled === null ? jumpTo(itemId) : settled.then((left) => {
+          asked = { scene: session?.activeDocId(), ...editor.selection() };
+          return left && pick === resultPicks && !projectDestroyed ? jumpTo(itemId) : false;
+        });
+        void jump
+          .then((opened) => {
+            // A later pick answers for the selection now.
+            if (projectDestroyed || timelineMount !== null || pick !== resultPicks) return;
+            // A refused or cancelled open leaves the previous scene in place.
+            // An earlier match still selected there is not the one chosen, and
+            // the next Replace would change it. A selection made since is the
+            // writer's own.
+            const letGo = (): void => {
+              const { from, to } = editor.selection();
+              if (session?.activeDocId() === asked.scene && from === asked.from && to === asked.to) editor.restoreSelection(from, from);
+            };
+            if (!opened) {
+              letGo();
+              return;
+            }
             // AFTER the open resolves, so the document being searched is the
             // one now in the editor. A reveal fired alongside the open would
             // race it and, on the losing side, select a word in the scene the
             // writer was leaving.
             //
-            // The return value is deliberately dropped. A miss is not something
-            // to tell the writer about: they asked to go to a scene and they
-            // are in that scene, with the caret where it was.
-            editor.revealMatch(query, locator);
+            // A miss is not something to tell the writer about: they asked to
+            // go to a scene and they are in that scene. But what was selected
+            // there is not the match they chose either.
+            if (!editor.revealMatch(query, locator)) letGo();
           })
           .catch((err: unknown) => {
             raiseNotice(t("project.error.open-document", { error: String(err) }));
@@ -1798,7 +2319,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       },
       // A part or a chapter holds no document. Selecting is the whole of what
       // can honestly happen, and it is more than hiding the row would be.
-      selectItem: (itemId) => navigator.selectById(itemId),
+      selectItem: showInOutline,
       // NOT raiseFailure, which latches: a failed search is not a failed save.
       onNotice: raiseNotice,
       onDone: announce,
@@ -1826,12 +2347,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // the page filters itself.
       items: () => liveItemsIn(outline?.items() ?? latestItems),
       openItem: (itemId) => {
-        void openDocument?.(itemId).catch((err: unknown) => {
+        void jumpTo(itemId).catch((err: unknown) => {
           raiseNotice(t("project.error.open-document", { error: String(err) }));
         });
       },
-      selectItem: (itemId) => navigator.selectById(itemId),
-      onDismiss: () => editor.focus(),
+      // The panel took the focus with it. The chosen row is where keys go next,
+      // unless the outline is out of sight.
+      selectItem: (id) => {
+        outlinePicks += 1;
+        showInOutline(id);
+        outlineView?.selectById(id);
+        navEl.focus();
+        if (document.activeElement === navEl) return;
+        if (outlineView !== null && outlineView.mode() !== "manuscript") outlineView.focusItem(id);
+        else if (timelineMount !== null) timelineMount.focus();
+        else editor.focus();
+      },
+      onDismiss: focusText,
     });
   }
 
@@ -1870,8 +2402,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   };
 
   function goHistory(direction: "back" | "forward"): void {
-    const live = openableIds();
-    const target = direction === "back" ? navHistory.back(live) : navHistory.forward(live);
+    const target = navHistory.peek(direction, openableIds());
     if (target === null) {
       // SAID, not silent. A chord and a menu item that both appear to work and
       // do nothing teach a writer the feature is broken; this is the honest
@@ -1879,14 +2410,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       inform(direction === "back" ? t("nav.history.no-back") : t("nav.history.no-forward"));
       return;
     }
-    // The selection moves first, for the reason quick open records: every
-    // selection-driven command - Delete, a create, Alt+Arrow - acts on the row
-    // the keyboard is on, so a jump that moved the open document and not the
-    // selection would leave them pointing at the scene the writer left.
-    navigator.selectById(target);
-    void openDocument?.(target).catch((err: unknown) => {
-      raiseNotice(t("project.error.open-document", { error: String(err) }));
-    });
+    const step = { id: target, direction };
+    historyStep = step;
+    void jumpTo(target)
+      .catch((err: unknown) => {
+        raiseNotice(t("project.error.open-document", { error: String(err) }));
+      })
+      .finally(() => { if (historyStep === step) historyStep = null; });
   }
 
   /** Alt+Left / Alt+Right, on the DOCUMENT.
@@ -1958,7 +2488,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error(t("history.error.busy"));
       if (projectDestroyed || projectLeaving || outline?.busy() || historyOperationInFlight || historyReconcileFailed || reviewReconcileFailed ||
           sourceCommandInFlight || undoInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight ||
-          inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) throw new Error(t("history.error.busy"));
+          inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.() || timelineMount?.commit() === false) throw new Error(t("history.error.busy"));
       historyOperationInFlight = true;
       editor.setEditable(false);
       timelineMount?.setEditable(false);
@@ -1972,12 +2502,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         }
       }
     },
-    // IDS AND NOTHING ELSE cross this boundary. No body, no path and no
+    // IDS AND THE HASHES SHOWN cross this boundary. No body, no path and no
     // revision is sent, so nothing the page holds can decide what is written --
     // only which of the rows the host itself derived is taken. The host rebuilds
-    // the change set and refuses any id whose row is not applicable.
-    accept: async (ids) =>
-      (await invoke("mirror_accept", { ids: [...ids] })) as MirrorAcceptOutcome,
+    // the change set, and refuses any id whose row is not applicable or whose
+    // file is no longer the one the writer read.
+    accept: async (ids, seen) =>
+      (await invoke("mirror_accept", { ids: [...ids], seen: { ...seen } })) as MirrorAcceptOutcome,
     // THE FOURTH `replaceDoc` PATH, and an earlier plan's write-back names it before
     // it existed: "THERE ARE NOW THREE `replaceDoc` PATHS. A
     // fourth is where this comes back." `reloadOpenDocument` is the third and
@@ -1991,7 +2522,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // anchors of every accepted body, and this reload is how the writer is told
     // which of their notes the acceptance orphaned.
     onAccepted: async (outcome) => {
-      for (const changed of outcome.report.documents) { referenceRail?.sourceChanged(changed.item_id); craftPanel?.sourceChanged(changed.item_id); continuousChapter?.sourceChanged(changed.item_id); }
+      for (const changed of outcome.report.documents) savedTextChanged(changed.item_id);
       if (outcome.report.documents.some((changed) => changed.item_id === session?.activeDocId())) {
         try {
           await reloadOpenDocument(true);
@@ -1999,7 +2530,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           historyReconcileFailed = true;
           throw new Error(t("history.error.reconcile"), { cause: error });
         }
+      } else {
+        wordCount?.refreshProject();
+        void refreshCounts();
       }
+      history?.savedTextChanged();
       announce(
         plural("mirror.changes.accepted", outcome.report.documents.length, {
           count: formatNumber(outcome.report.documents.length),
@@ -2023,7 +2558,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       }
       if (undoInFlight || sourceCommandInFlight || historyOperationInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight || projectLeaving) throw new Error(t("mirror.changes.undo.error.busy"));
       if (inflightOpens > 0) throw new Error(t("mirror.changes.undo.error.opening"));
+      if (timelineMount?.commit() === false) throw new Error(t("mirror.changes.undo.error.busy"));
       undoInFlight = true;
+      timelineMount?.setEditable(false);
       const activeTarget = session.activeDocId() === handle.itemId;
       const proseTarget = activeTarget && typeOf(handle.itemId) !== TIMELINE_TYPE;
       if (proseTarget) editor.setEditable(false);
@@ -2041,9 +2578,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           acceptedRev: handle.acceptedRev,
         })) as { rev: number; body: string };
         if (projectDestroyed) return;
-        referenceRail?.sourceChanged(handle.itemId);
-        craftPanel?.sourceChanged(handle.itemId);
-        continuousChapter?.sourceChanged(handle.itemId);
+        savedTextChanged(handle.itemId);
         flusher.register(handle.itemId, restored.rev);
         if (activeTarget && session.activeDocId() === handle.itemId) {
           if (typeOf(handle.itemId) === TIMELINE_TYPE) {
@@ -2053,20 +2588,25 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             if (json === null) {
               raiseNotice(t("project.error.unreadable-body", { item: handle.itemId }));
             } else {
-              editor.replaceDoc({ kind: "pmjson", json });
+              replaceProse({ kind: "pmjson", json });
               void loadComments(handle.itemId);
               editor.setCastNames(namesForCast(castMembers));
               wordCount?.refreshSceneNow();
             }
           }
         }
+        history?.savedTextChanged();
+        void wordCount?.refreshProject();
         void refreshCounts();
       } finally {
-        if (!projectDestroyed && !historyOperationInFlight && !historyReconcileFailed && proseTarget) editor.setEditable(true);
+        if (!projectDestroyed && !historyOperationInFlight && !historyReconcileFailed) {
+          if (proseTarget) editor.setEditable(true);
+          timelineMount?.setEditable(true);
+        }
         undoInFlight = false;
       }
     },
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
     onNotice: raiseNotice,
   });
 
@@ -2089,7 +2629,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new Error(t("history.error.busy"));
         if (projectDestroyed || projectLeaving || outline?.busy() || historyOperationInFlight || historyReconcileFailed || reviewReconcileFailed ||
             sourceCommandInFlight || undoInFlight || reviewDecisionInFlight || reviewOpenInFlight || reviewTransportInFlight ||
-            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) throw new Error(t("history.error.busy"));
+            inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.() || timelineMount?.commit() === false) throw new Error(t("history.error.busy"));
         historyOperationInFlight = true;
         try {
           editor.setEditable(false);
@@ -2104,6 +2644,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         }
       },
       activeDocId: () => theSession.activeDocId(),
+      comparable: (itemId) => typeOf(itemId) !== TIMELINE_TYPE,
       revOf: (itemId) => theFlusher.revOf(itemId),
       versions: async (itemId) =>
         (await invoke("doc_versions", { itemId })) as VersionRow[],
@@ -2127,7 +2668,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           documents: number;
           covered: number;
         };
-        if (restored.documents > 0) { referenceRail?.invalidateAll(); craftPanel?.invalidateAll(); continuousChapter?.sourceChanged(); }
+        if (restored.documents > 0) savedTextChanged();
         return restored;
       },
       // THROUGH THE EDITOR AND THE SCHEDULER TOGETHER. `replaceDoc` uses
@@ -2148,16 +2689,16 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           } else {
             const json = readableBody(body);
             if (json === null) throw new Error(t("project.error.unreadable-body", { item: itemId }));
-            editor.replaceDoc({ kind: "pmjson", json });
+            replaceProse({ kind: "pmjson", json });
             theFlusher.register(itemId, rev);
             await loadComments(itemId);
             if (projectDestroyed) return;
+            comments?.documentChanged();
             editor.setCastNames(namesForCast(castMembers));
             wordCount?.refreshSceneNow();
           }
-          referenceRail?.sourceChanged(itemId);
-          craftPanel?.sourceChanged(itemId);
-          continuousChapter?.sourceChanged(itemId);
+          savedTextChanged(itemId);
+          void wordCount?.refreshProject();
           void refreshCounts();
         } catch (error) {
           // The host changed the body; an unreconciled editor must not save over it.
@@ -2178,7 +2719,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       },
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => timelineMount !== null ? timelineMount.focus() : editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2193,9 +2734,33 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     const theFlusher = flusher;
     comments = createCommentsPanel({
       container: commentsEl,
-      drain: () => theFlusher.drain(),
+      // A note added while the others are unread would be the only one the
+      // editor follows, so they are read first.
+      // While the page is held its text may be about to be replaced: nothing
+      // is saved or read, and `blocked` says so.
+      drain: async () => {
+        // Behind a timeline the editor holds another document's notes.
+        const free = (): boolean => !pageHeld() && theSession.activeDocId() === proseId;
+        if (!free()) return;
+        await theFlusher.drain();
+        if (editor.commentsUnread() === null || !free()) return;
+        await loadComments(theSession.activeDocId(), true);
+        await theFlusher.drain();
+      },
+      blocked: () => pageHeld() ? t("comments.error.busy") : theSession.activeDocId() !== proseId ? t("comments.target-gone") : theFlusher.failed() || persistError !== null ? t("comments.error.unsaved")
+        : editor.commentsUnread() !== null ? t("comments.error.unread") : null,
       activeDocId: () => theSession.activeDocId(),
-      list: async (itemId) => (await invoke("comment_list", { itemId })) as CommentRow[],
+      // Read again when the text was replaced meanwhile: the answer may be from
+      // before a restore moved or orphaned these notes.
+      list: async (itemId) => {
+        // A timeline carries no comments.
+        if (typeOf(itemId) === TIMELINE_TYPE) return [];
+        for (;;) {
+          const epoch = proseEpoch;
+          const listed = (await invoke("comment_list", { itemId })) as CommentRow[];
+          if (epoch === proseEpoch || projectDestroyed) return listed;
+        }
+      },
       create: async (itemId, body, from, to, quote) =>
         (await invoke("comment_create", {
           itemId,
@@ -2216,7 +2781,25 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       anchorOf: (id) => editor.commentAnchors().find((a) => a.id === id),
       quoteAt: (from, to) => editor.textIn(from, to),
       selectionRange: () => editor.selection(),
+      track: (from, to) => editor.trackRange(from, to),
+      adopt: (id, sent, now) => {
+        supersedeCommentRead();
+        editor.setCommentAnchors([...editor.commentAnchors(), { id, ...now, resolved: false }]);
+        // The store has the note where it was sent. Positions travel with the
+        // scene, so a note that has moved since makes the scene owe a save.
+        if (sent.from !== now.from || sent.to !== now.to) {
+          // A restore would refuse, or be refused by, a save made now. Leaving
+          // replaces nothing, and is the last chance to save it.
+          if (pageHeld() && !projectLeaving) {
+            movedNote = proseEpoch;
+            rereadWhenFree();
+            return;
+          }
+          theSession.noteChange({ source: "typing", beforeWords: editor.wordCount(), edits: [] });
+        }
+      },
       reveal: (from, to) => {
+        uncoverText();
         const landed = editor.selectRange(from, to);
         // Focus follows the selection: a selection nobody can see the caret in
         // is a selection the next keystroke does not act on.
@@ -2228,6 +2811,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // cannot describe different sets of notes - which they would the moment a
       // create or a resolve refreshed one and not the other.
       syncEditor: (rows) => {
+        // Behind a timeline the editor holds another document's notes.
+        if (theSession.activeDocId() !== proseId) return;
+        const first = editor.commentsUnread() !== null;
+        if (pageHeld() && hasUnreadEdits(editor.commentsUnread())) {
+          rereadWhenFree();
+          return;
+        }
+        supersedeCommentRead();
         editor.setCommentAnchors(
           rows.map((row) => ({
             id: row.id,
@@ -2237,10 +2828,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           })),
         );
         updateSceneNotes(theSession.activeDocId(), rows);
+        if (first) saveMovedNotes(theSession.activeDocId(), rows);
       },
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2261,8 +2853,19 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       return;
     }
     event.preventDefault();
-    void comments?.open("compose");
+    composeComment();
   };
+  /** A timeline carries no comment (comment_create refuses the type
+   *  server-side), and a scene out of sight has no passage to point at. */
+  function composeComment(): void {
+    if (continuousChapter?.crossBoundarySelection()) return;
+    if (timelineMount !== null) {
+      raiseNotice(t("timeline.no-comments"));
+      return;
+    }
+    if (!proseShown()) return;
+    void comments?.open("compose");
+  }
   document.addEventListener("keydown", onCommentChord);
 
   const onContinuousInput = (event: Event): void => {
@@ -2277,15 +2880,27 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // or trap Tab/menu navigation. Only mutations aimed at the writer need this
     // guard; read-only neighbors cannot edit through their own DOM.
     if (!(event.target instanceof Node) || !pmElement.contains(event.target) || !continuousChapter.crossBoundarySelection()) return;
+    // The editor would copy its own selection. Left alone, the browser copies
+    // the one on screen.
+    if (event.type === "copy") {
+      event.stopPropagation();
+      return;
+    }
     if (event instanceof KeyboardEvent) {
       const copy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c";
-      const navigation = event.key === "Tab" || event.altKey || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
+      // Option+D deletes forward on macOS, where the key itself reads as another
+      // letter.
+      const deletes = ["Backspace", "Delete", "Enter"].includes(event.key) || (onMac() && (event.key.toLowerCase() === "d" || event.keyCode === 68));
+      // Ctrl+Alt+N puts an endnote where the editor's own selection is.
+      const inserts = event.ctrlKey && event.key.toLowerCase() === "n";
+      const navigation = event.key === "Tab" || (event.altKey && !deletes && !inserts) || event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape" || event.key === "Home" || event.key === "End";
       if (copy || navigation) return;
     }
     event.preventDefault();
     event.stopPropagation();
   };
-  for (const type of ["beforeinput", "paste", "keydown", "cut", "drop"] as const) document.addEventListener(type, onContinuousInput, true);
+  const continuousInputs = ["beforeinput", "paste", "keydown", "copy", "cut", "drop"] as const;
+  for (const type of continuousInputs) document.addEventListener(type, onContinuousInput, true);
 
   // Statistics. Every figure is arithmetic over the host's per-document word
   // index.
@@ -2328,15 +2943,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     }
   };
 
+  /** A drain resolves also when the save failed, and the counts the host would
+   *  answer with are then older than the text on screen. */
+  const drainForFigures = async (): Promise<void> => {
+    await flusher.drain();
+    if (flusher.failed() || persistError !== null) throw new Error(t("stats.error.unsaved"));
+  };
+
   const statsEl = document.getElementById("stats-controls");
   if (statsEl === null) {
     throw new Error("page shell is missing #stats-controls: index.html and project.ts disagree");
   }
   {
-    const theFlusher = flusher;
     statistics = createStatisticsPanel({
       container: statsEl,
-      drain: () => theFlusher.drain(),
+      drain: drainForFigures,
       // The LIVE walk, for the same reason quick open and the count refresh read
       // it: a scene created a moment ago exists there and nowhere else.
       items: () => outline?.items() ?? latestItems,
@@ -2353,7 +2974,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         sourceWordsCommand("project_source_words_collecting", { collecting }),
       resetSources: () => sourceWordsCommand("project_source_words_reset", {}),
       exportFile: invoke === undefined ? undefined : (kind) => statisticsExport?.run(kind),
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
   {
@@ -2363,16 +2984,15 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       drain: () => theFlusher.drain(),
       bookWords: async () => (await invoke("project_word_count")) as number,
       openStatistics: () => void statistics?.open(),
-      onDismiss: () => (timelineMount !== null ? timelineMount.focus() : editor.focus()),
+      onDismiss: focusText,
     });
   }
   // The same figures as a file. Same deps as the panel, read the same way, so
   // the file and the panel cannot disagree about what was measured.
   let statisticsExport: StatisticsExport | null = null;
   {
-    const theFlusher = flusher;
     statisticsExport = createStatisticsExport({
-      drain: () => theFlusher.drain(),
+      drain: drainForFigures,
       items: () => outline?.items() ?? latestItems,
       documentCounts,
       openItemId: () => session?.activeDocId() ?? null,
@@ -2388,15 +3008,25 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
 
   // A panel naming an item opens it through openDocument, which refuses while
   // an unsaved atom draft is unconfirmed or another operation holds the page.
-  const openFromPanel = (itemId: string): void => {
+  const openFromPanel = (itemId: string, from: Element | null = document.activeElement): void => {
+    const turn = ++jumps;
+    if (outline?.behind() === true) {
+      const asked = outlinePicks + writerOpens;
+      void caughtUp().then((known) => {
+        if (known && !projectDestroyed && turn === jumps && asked === outlinePicks + writerOpens) openFromPanel(itemId, from);
+      });
+      return;
+    }
+    if (!stillLive(itemId)) return;
     navigator.revealAndSelectById?.(itemId);
-    void openDocument?.(itemId).catch((err: unknown) => {
+    void openDocument?.(itemId, { live: true, from }).then(() => {
+      if (session?.activeDocId() === itemId) uncoverText();
+    }).catch((err: unknown) => {
       raiseNotice(t("project.error.open-document", { error: String(err) }));
     });
   };
 
   // Revision states. The state lives on a store item.
-  let revisionPanel: RevisionPanel | null = null;
   const stateEl = document.getElementById("state-controls");
   if (stateEl === null) {
     throw new Error("page shell is missing #state-controls: index.html and project.ts disagree");
@@ -2406,13 +3036,12 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       container: stateEl,
       // READ LIVE, at every paint. Both halves matter: the selection moves while
       // the panel is open (an arrow key still reaches the navigator), and the
-      // state moves when the panel itself sets it. The walk is the outline
-      // unit's own, for the same reason quick open and the count refresh read
-      // it - a row marked a moment ago is current there and nowhere else.
+      // state moves when the panel itself sets it, or an undo takes it back. The
+      // page's own walk: a fresh one reaches it before the outline unit keeps it.
       selected: () => {
         const id = selectedId();
         if (id === null) return null;
-        const row = (outline?.items() ?? latestItems).find((item) => item.id === id);
+        const row = latestItems.find((item) => item.id === id);
         if (row === undefined) return null;
         return { id: row.id, title: row.title, state: row.state, type: row.type };
       },
@@ -2433,8 +3062,40 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         deleteTask: (id) => invoke("revision_task_delete", { id }),
       },
       openTarget: openFromPanel,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
+  }
+
+  /** The panels holding typing that leaves with the book. Review asks for its
+   *  own drafts. */
+  function unsavedPanels(): { name: string; open: () => void }[] {
+    return [
+      { name: t("planning.heading"), unsaved: revisionPanel?.hasUnsaved(), open: () => revisionPanel?.open() },
+      { name: t("cast.heading"), unsaved: castPanel?.hasUnsaved(), open: () => void castPanel?.open().catch(() => undefined) },
+      { name: t("appears.heading"), unsaved: appearancesPanel?.hasUnsaved(), open: () => appearancesPanel?.reopen() },
+      { name: t("craft.heading"), unsaved: craftPanel?.hasUnsaved(), open: () => void craftPanel?.open().catch(() => undefined) },
+      { name: t("collection.fields"), unsaved: storyPanel?.hasUnsaved(), open: () => storyPanel?.focus() },
+      { name: t("timeline.untitled"), unsaved: timelineMount?.hasUnsaved(), open: () => undefined },
+      { name: t("synopsis.heading"), unsaved: synopsisPanel?.unsavedItem() != null, open: () => {
+        const id = synopsisPanel?.unsavedItem();
+        if (id != null) void synopsisPanel?.open(id, titleOf(id)).catch(() => undefined);
+      } },
+      { name: t("comments.heading"), unsaved: comments?.hasUnsaved(), open: () => void comments?.open("list").catch(() => undefined) },
+      { name: t("identity.heading"), unsaved: identityPanel?.hasUnsaved(), open: () => void identityPanel?.open().catch(() => undefined) },
+      { name: t("analytics.title"), unsaved: analytics?.hasUnsaved(), open: () => void analytics?.open().catch(() => undefined) },
+      { name: t("switcher.rename.label"), unsaved: deps.titleDraft?.()?.hasUnsaved(), open: () => deps.titleDraft?.()?.focus() },
+    ].filter((panel) => panel.unsaved === true);
+  }
+
+  /** What a departure waits for: sent, and not answered yet. */
+  const savingUnits = () => [castPanel, identityPanel, analytics, deps.titleDraft?.()];
+
+  /** Once the writer has answered, nothing more may be typed there: the last
+   *  writes are still running and the answer covered only what was there. */
+  function setPanelsInert(inert: boolean): void {
+    for (const id of ["state-panel", "synopsis-panel", "cast-panel", "appears-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card", "identity-panel", "analytics-workspace", "project-name-field"]) {
+      document.getElementById(id)?.toggleAttribute("inert", inert);
+    }
   }
 
   async function openReviewProposals(): Promise<void> {
@@ -2540,11 +3201,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           }
           // The host computed the only accepted body. Install it with its revision
           // before yielding so an edit cannot be saved against the old pair.
-          if (activeTarget && session?.activeDocId() === itemId) editor.replaceDoc({ kind: "pmjson", json });
+          if (activeTarget && session?.activeDocId() === itemId) replaceProse({ kind: "pmjson", json });
           flusher.register(itemId, result.doc_rev);
-          referenceRail?.sourceChanged(itemId);
-          craftPanel?.sourceChanged(itemId);
-          continuousChapter?.sourceChanged(itemId);
+          savedTextChanged(itemId);
           if (activeTarget && session?.activeDocId() === itemId) {
             await loadComments(itemId);
             editor.setCastNames(namesForCast(castMembers));
@@ -2565,7 +3224,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         (await invoke("review_export_save", { token })) as boolean),
       returnPreview: (itemId) => withReviewTransport(itemId, async () =>
         (await invoke("review_return_preview", { generation: deps.generation, itemId })) as ReviewReturnPreview | null),
-      returnApply: (request: ReviewReturnRequest, itemId) => withReviewTransport(itemId, async () => {
+      returnApply: async (request: ReviewReturnRequest, itemId) => {
+       // An open draft belongs to the text this is about to replace. Saving it
+       // moves the revision, and the host then asks for a fresh preview.
+       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) throw new ReviewBusyError(t("history.error.busy"));
+       return withReviewTransport(itemId, async () => {
         const activeTarget = session?.activeDocId() === itemId;
         const result = (await invoke("review_return_apply", { request })) as { item_id: string; doc_rev: number; body: string | null };
         if (projectDestroyed) return;
@@ -2575,11 +3238,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           if (result.body !== null) {
             const json = readableBody(result.body);
             if (json === null) throw new Error(t("review.invalid-result"));
-            if (activeTarget && session?.activeDocId() === itemId) editor.replaceDoc({ kind: "pmjson", json });
+            if (activeTarget && session?.activeDocId() === itemId) replaceProse({ kind: "pmjson", json });
             flusher.register(itemId, result.doc_rev);
-            referenceRail?.sourceChanged(itemId);
-            craftPanel?.sourceChanged(itemId);
-            continuousChapter?.sourceChanged(itemId);
+            savedTextChanged(itemId);
             if (activeTarget && session?.activeDocId() === itemId) {
               await loadComments(itemId);
               editor.setCastNames(namesForCast(castMembers));
@@ -2592,7 +3253,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           reviewReconcileFailed = true;
           throw new ReviewAppliedViewError(String(error));
         }
-      }),
+       });
+      },
       cancel: async (token) => { await invoke("review_transport_cancel", { token }); },
       isLocked: () => deps.privacyLocked?.() ?? false,
       onNotice: raiseNotice,
@@ -2601,7 +3263,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     isLocked: () => deps.privacyLocked?.() ?? false,
     onDone: () => announce(t("review.saved")),
     onNotice: raiseNotice,
-    onDismiss: () => { if (!projectLeaving && !projectDestroyed) editor.focus(); },
+    onDismiss: () => { if (!projectLeaving && !projectDestroyed) focusText(); },
   });
 
   // The synopsis. A row in a table of its own, keyed on the item -- not a second
@@ -2629,10 +3291,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // The mark on the row follows the save, not a timer: one query, and
         // the navigator repaints what is mounted.
         void refreshSynopses();
+        outlineView?.synopsisChanged(itemId);
       },
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2648,20 +3311,31 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     throw new Error("page shell is missing #cast-controls: index.html and project.ts disagree");
   }
   {
+    // A create, a save, a remove or a picture edit can all change what the
+    // plugin should be looking for or what the card should show. Heard from the
+    // command and not from the panel, which says nothing once it is closed.
+    const castChanged = <T>(answer: T): T => {
+      if (!projectDestroyed) {
+        craftPanel?.invalidateAll();
+        void loadCastNames();
+        void refreshAppearanceMarks();
+      }
+      return answer;
+    };
     castPanel = createCastPanel({
       container: castEl,
       list: async () => (await invoke("cast_list")) as CastMemberRow[],
       listDeleted: async () => (await invoke("cast_deleted")) as CastMemberRow[],
-      restore: async (id) => (await invoke("cast_restore", { id })) as CastMemberRow,
+      restore: async (id) => castChanged((await invoke("cast_restore", { id })) as CastMemberRow),
       create: async (kind, name) =>
-        (await invoke("cast_create", { kind, name })) as CastMemberRow,
+        castChanged((await invoke("cast_create", { kind, name })) as CastMemberRow),
       // The WHOLE record, because the host writes it in one transaction: a
       // command per field would make one press of Save several writes with
       // several chances to half-apply.
       save: async (id, kind, name, summary, fields, aliases) =>
-        (await invoke("cast_set", { id, kind, name, summary, fields, aliases })) as CastMemberRow,
+        castChanged((await invoke("cast_set", { id, kind, name, summary, fields, aliases })) as CastMemberRow),
       remove: async (id) => {
-        await invoke("cast_remove", { id });
+        castChanged(await invoke("cast_remove", { id }));
       },
       // THE PICTURE IS THREE COMMANDS OF ITS OWN AND NOT PART OF `cast_set`.
       // The page never names a path in either direction: it sends an id, the
@@ -2671,26 +3345,18 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // value that goes into the database rather than onto the disk.
       picture: async (id) => (await invoke("cast_picture_view", { id })) as PictureView,
       pickPicture: async (id) =>
-        (await invoke("cast_picture_pick", { id })) as CastMemberRow | null,
+        castChanged((await invoke("cast_picture_pick", { id })) as CastMemberRow | null),
       clearPicture: async (id) =>
-        (await invoke("cast_picture_clear", { id })) as CastMemberRow,
+        castChanged((await invoke("cast_picture_clear", { id })) as CastMemberRow),
       // A FOURTH COMMAND, and it is the one recorded as missing: there was
       // no way to see a picture full size at all. It is a separate read and not
       // a bigger thumbnail on the panel's own read, because it is megabytes
       // rather than kilobytes and nobody should pay for it by opening a panel.
       fullPicture: async (id) => (await invoke("cast_picture_full", { id })) as PictureView,
       showFullSize: (dataUri, label) => pictureViewer?.show(dataUri, label),
-      // EVERY "DONE" FROM THIS PANEL IS A CAST CHANGE: a
-      // create, a save, a remove or a picture edit can all change what the
-      // plugin should be looking for or what the card should show, and the
-      // panel reports every one of them through this one channel.
-      onDone: (message) => {
-        announce(message);
-        craftPanel?.invalidateAll();
-        void loadCastNames();
-      },
+      onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2709,7 +3375,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   }
   pictureViewer = createPictureViewer({
     container: viewerEl,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
 
   // HOW THE BOOK IS SET WHEN IT LEAVES: the body font, the page and the four
@@ -2749,9 +3415,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       exportDesign: async () => (await invoke("design_export_as")) as string | null,
       previewDesign: async () => (await invoke("design_import_preview")) as DesignTransferPreview | null,
       applyDesign: async (token) => (await invoke("design_import_apply", { token })) as DesignTransferPreview,
+      onApplied: () => previewRail?.designReplaced(),
+      onSaved: () => previewRail?.designChanged(),
       onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2771,20 +3439,21 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   if (coversEl === null) {
     throw new Error("page shell is missing #covers-controls: index.html and project.ts disagree");
   }
+  const coverChanged = <T>(view: T): T => { if (view !== null) previewRail?.sourceChanged(); return view; };
   coversPanel = createCoversPanel({
     container: coversEl,
     // READ ON EVERY OPEN, for the design panel's reason and one of its own: the
     // findings are computed against the page size, which the writer can have
     // changed in the other panel since this one last looked.
     read: async () => (await invoke("covers_get")) as CoversView,
-    pick: async (side) => (await invoke("covers_pick", { side })) as CoversView | null,
-    clear: async (side) => (await invoke("covers_clear", { side })) as CoversView,
-    setFit: async (side, fit) => (await invoke("covers_fit_set", { side, fit })) as CoversView,
+    pick: async (side) => coverChanged((await invoke("covers_pick", { side })) as CoversView | null),
+    clear: async (side) => coverChanged((await invoke("covers_clear", { side })) as CoversView),
+    setFit: async (side, fit) => coverChanged((await invoke("covers_fit_set", { side, fit })) as CoversView),
     full: async (side) => (await invoke("cover_full", { side })) as CoverPicture,
     showFullSize: (dataUri, label) => pictureViewer?.show(dataUri, label),
     onDone: announce,
     onNotice: raiseNotice,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
 
   // PEN NAMES, AND THE REPORT THE EXPORT CHECKS PRODUCE. Two panels and
@@ -2806,16 +3475,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   }
   preflightPanel = createPreflightPanel({
     container: preflightEl,
-    read: async (format) => (await invoke("preflight_get", { format })) as Preflight,
-    append: async (format, token, reason) =>
-      (await invoke("preflight_reason_add", {
+    // THE HOST CHECKS THE SAVED BOOK, so a check over unsaved prose would call
+    // clean a manuscript that is not the one on the screen.
+    read: async (format) => {
+      await drainForPublishing("preflight");
+      return (await invoke("preflight_get", { format })) as Preflight;
+    },
+    append: async (format, token, reason) => {
+      await drainForPublishing("preflight");
+      return (await invoke("preflight_reason_add", {
         format,
         token,
         reason,
         generation: deps.generation,
-      })) as Preflight,
+      })) as Preflight;
+    },
     onNotice: raiseNotice,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
   const identityEl = document.getElementById("identity-controls");
   if (identityEl === null) {
@@ -2844,7 +3520,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     onDone: announce,
     onNotice: raiseNotice,
-    onDismiss: () => editor.focus(),
+    onDismiss: focusText,
   });
 
   // THE EPUB RAIL. NOT A PANEL, and mounted here rather than beside them for
@@ -2893,7 +3569,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // happened to the writer's file.
       saveAs: (format) => exportBar?.runAs(format),
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
@@ -2905,12 +3581,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       drain: () => flusher.drain(),
       failed: () => flusher.failed() || persistError !== null || projectDestroyed,
       load: async (id) => (await invoke("doc_load", { itemId: id })) as { body: string; rev: number },
-      openSource: (id) => { showManuscript(); navigator.revealAndSelectById?.(id); void openDocument?.(id); },
-      onDismiss: () => {
-        if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
-        else if (timelineMount !== null) timelineMount.focus();
-        else editor.focus();
+      openSource: (id) => {
+        showManuscript();
+        // The scene would open, and take the keyboard, behind the reference.
+        if (pageCovered()) referenceRail?.close();
+        void jumpTo(id);
       },
+      onDismiss: focusText,
       onNotice: raiseNotice,
     });
     referenceRail.setItems(liveItemsIn(latestItems));
@@ -2923,8 +3600,53 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       previewRail?.close();
       referenceRail?.close();
     },
-    focusProse: () => editor.focus(),
+    focusProse: focusText,
   });
+
+  /** Open a place recorded in saved text and select it, unless the scene has
+   *  changed since, was deleted, or is no longer the one open. */
+  let savedPicks = 0;
+  async function selectSaved(place: { item_id: string; from: number; to: number }, rev: number, text: string): Promise<boolean> {
+    if (projectDestroyed) return false;
+    const id = place.item_id;
+    // A caret placed, a scene picked or another passage asked for meanwhile is
+    // the newer wish. Giving way to it is no failure, so there is nothing to
+    // report.
+    const pick = ++savedPicks;
+    // And this is newer than a scene still on its way from an earlier pick.
+    openRequest += 1;
+    jumps += 1;
+    resultPicks += 1;
+    const caret = (): string => {
+      const { from, to } = editor.selection();
+      return [session?.activeDocId(), from, to].join(" ");
+    };
+    const where = (): string => [caret(), outlinePicks + writerOpens].join(" ");
+    let asked = where();
+    const overtaken = (): boolean => pick !== savedPicks || where() !== asked;
+    await flusher.drain();
+    if (flusher.failed() || projectDestroyed) return false;
+    const live = (): boolean => liveItemsIn(latestItems).some((item) => item.id === id);
+    if (!live()) return false;
+    const savedRev = async (): Promise<number> => (await invoke!("doc_load", { itemId: id }) as { rev: number }).rev;
+    if (await savedRev() !== rev || projectDestroyed || !live()) return false;
+    if (overtaken()) return true;
+    showManuscript();
+    const left = caret();
+    const opens = writerOpens;
+    // The jump itself counts as one opening; a second is the writer's.
+    const kept = (): boolean => pick === savedPicks && caret() === left && writerOpens <= opens + 1;
+    const sameScene = session?.activeDocId() === id;
+    if (!(await jumpTo(id, kept))) return !kept();
+    if (sameScene && !kept()) return true;
+    asked = where();
+    const current = await savedRev() === rev;
+    if (overtaken()) return true;
+    if (!current || projectDestroyed || !live() || session?.activeDocId() !== id || flusher.saveState() !== "saved"
+      || editor.textIn(place.from, place.to) !== text) return false;
+    uncoverText();
+    return editor.selectRange(place.from, place.to);
+  }
 
   const craftEl = document.getElementById("craft-controls");
   if (craftEl === null) throw new Error("page shell is missing #craft-controls");
@@ -2935,6 +3657,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       generation: deps.generation,
       items: () => outline?.items() ?? latestItems,
       selectedId,
+      openItemId: () => session?.activeDocId() ?? null,
       drain: () => flusher.drain(),
       failed: () => flusher.failed() || persistError !== null || projectDestroyed,
       anchor: () => {
@@ -2942,45 +3665,24 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const range = editor.selection();
         if (item_id === null || item_id === undefined || range.from >= range.to) return null;
         const quote = editor.textIn(range.from, range.to);
-        return quote ? { item_id, from: range.from, to: range.to, quote } : null;
+        if (quote === "") return null;
+        const passage = editor.trackRange(range.from, range.to);
+        return {
+          saved: () => {
+            const at = passage.current();
+            const doc_rev = flusher.revOf(item_id);
+            if (at === null || doc_rev === undefined || session?.activeDocId() !== item_id || flusher.saveState() !== "saved") return null;
+            // Other words can stand there now: a replaced passage is not the one selected.
+            return editor.textIn(at.from, at.to) === quote ? { item_id, doc_rev, ...at, quote } : null;
+          },
+          release: () => passage.release(),
+        };
       },
-      openPassage: async (link) => {
-        const anchor = link.anchor;
-        if (anchor === null || projectDestroyed) return false;
-        await flusher.drain();
-        if (flusher.failed() || projectDestroyed) return false;
-        const saved = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
-        if (link.anchor_stale || saved.rev !== anchor.doc_rev) return false;
-        showManuscript();
-        navigator.revealAndSelectById?.(anchor.item_id);
-        await openDocument?.(anchor.item_id);
-        if (projectDestroyed || session?.activeDocId() !== anchor.item_id) return false;
-        const current = await invoke("doc_load", { itemId: anchor.item_id }) as { rev: number };
-        return current.rev === anchor.doc_rev && flusher.saveState() === "saved"
-          && editor.textIn(anchor.from, anchor.to) === anchor.quote
-          && editor.selectRange(anchor.from, anchor.to);
-      },
-      openFinding: async (finding) => {
-        if (projectDestroyed) return false;
-        await flusher.drain();
-        if (flusher.failed() || projectDestroyed) return false;
-        const saved = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
-        if (saved.rev !== finding.rev) return false;
-        showManuscript();
-        navigator.revealAndSelectById?.(finding.item_id);
-        await openDocument?.(finding.item_id);
-        if (projectDestroyed || session?.activeDocId() !== finding.item_id) return false;
-        const current = await invoke("doc_load", { itemId: finding.item_id }) as { rev: number };
-        return current.rev === finding.rev && flusher.saveState() === "saved"
-          && editor.textIn(finding.from, finding.to) === finding.matched
-          && editor.selectRange(finding.from, finding.to);
-      },
+      openPassage: async ({ anchor, anchor_stale }) =>
+        anchor !== null && !anchor_stale && await selectSaved(anchor, anchor.doc_rev, anchor.quote),
+      openFinding: (finding) => selectSaved(finding, finding.rev, finding.matched),
       onNotice: raiseNotice,
-      onDismiss: () => {
-        if (outlineView?.mode() !== "manuscript") outlineView?.element.querySelector<HTMLElement>("h1")?.focus();
-        else if (timelineMount !== null) timelineMount.focus();
-        else editor.focus();
-      },
+      onDismiss: focusText,
     });
   }
 
@@ -2992,7 +3694,6 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // there is nothing to invalidate on a move, a create, a delete, a restore or
   // an adoption.
   let appearancesPanel: AppearancesPanel | null = null;
-  let appearancesMap: AppearancesMap | null = null;
   const appearsEl = document.getElementById("appears-controls");
   const appearsMapEl = document.getElementById("appears-map-controls");
   if (appearsEl === null || appearsMapEl === null) {
@@ -3015,10 +3716,11 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       write: async (itemId, memberIds) => {
         await invoke("appearances_set", { itemId, memberIds });
         void refreshAppearanceMarks();
+        craftPanel?.invalidateAll();
       },
-      onDone: (message) => { announce(message); craftPanel?.invalidateAll(); },
+      onDone: announce,
       onNotice: raiseNotice,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
     appearancesMap = createAppearancesMap({
       container: appearsMapEl,
@@ -3030,16 +3732,22 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       read: readAll,
       onNotice: raiseNotice,
       openItem: openFromPanel,
-      onDismiss: () => editor.focus(),
+      onDismiss: focusText,
     });
   }
 
-  const storyPanel = preset === "collection" ? createStoryPanel({
+  storyPanel = preset === "collection" ? createStoryPanel({
     read: async (id) => await invoke("story_get", { id, generation: deps.generation }) as StoryFields,
     save: async (story) => {
-      if (projectDestroyed || projectLeaving || deps.privacyLocked?.()) throw new Error("the book is no longer available");
-      await invoke("story_save", { id: story.id, title: story.title, author: story.author ?? "", status: story.state, baseRev: story.rev, generation: deps.generation });
-      await outline?.refresh();
+      // The outcome alone cannot say it: a failed read before the save and one
+      // after it are both "failed", and only the first leaves the story unsaved.
+      let saved = false;
+      const write = async (): Promise<void> => {
+        await invoke!("story_save", { id: story.id, title: story.title, author: story.author ?? "", status: story.state, baseRev: story.rev, generation: deps.generation });
+        saved = true;
+      };
+      const outcome = await outline?.saveFields(story.id, story, write);
+      if (!saved) throw new Error(t(outcome === "failed" ? "collection.error.outline" : "collection.error.closed"));
     },
     export: (id, format) => exportBar?.runAs(format, id),
     notice: raiseNotice,
@@ -3085,7 +3793,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // field prefilled with nothing, which reads as a title that has been
         // erased.
         if (row === undefined) return;
-        renamePanel?.open(row.id, row.title);
+        renamePanel?.open(row.id, shownTitle(row.id));
       },
       remove: (itemId) => void unit.remove(itemId).catch(() => undefined),
       restore: (itemId) => void unit.restore(itemId).catch(() => undefined),
@@ -3152,20 +3860,53 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
-    reviewPending: () => historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false),
+    reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false) ||
+      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || (previewRail?.saving() ?? false) || unsavedPanels().length > 0 || savingUnits().some((unit) => unit?.saving()) ||
+      unreadEdits.size > 0 || hasUnreadEdits(editor.commentsUnread()),
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
+    refreshProgress: () => {
+      void wordCount?.refreshProject();
+      scheduleCountRefresh();
+      void mirrorIndicator?.refresh();
+    },
+    focusText,
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
-      if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || deps.privacyLocked?.()) return false;
+      if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
+      timelineMount?.commit();
+      saveMovedNote();
       projectLeaving = true;
       editor.setEditable(false);
+      setPanelsInert(true);
       try {
+        if (designPanel?.saving()) await designPanel.settled();
+        if (previewRail?.saving()) await previewRail.settled();
+        if (synopsisPanel?.saving()) await synopsisPanel.settled();
+        if (appearancesPanel?.saving()) await appearancesPanel.settled();
+        if (comments?.saving()) await comments.saving();
+        for (const unit of savingUnits()) if (unit?.saving()) await unit.settled();
+        const unsaved = unsavedPanels();
+        if (unsaved.length > 0 && !await askUpgrade(
+          t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),
+          t("review.keep"), t("review.discard"),
+        )) {
+          mounted.cancelLeave();
+          if (!projectDestroyed && !deps.privacyLocked?.()) unsaved[0]!.open();
+          return false;
+        }
         const allowed = await reviewPanel?.confirmLeave() ?? true;
         if (!allowed || projectDestroyed || deps.privacyLocked?.()) {
           mounted.cancelLeave();
           return false;
         }
         reviewPanel?.setLeaving(true);
+        const settled = await settleUnreadNotes().catch(() => false);
+        if (projectDestroyed || deps.privacyLocked?.() || (!settled && !await askUpgrade(
+          t("leave.unread-comments", { scenes: unreadScenes() }), t("review.keep"), t("leave.anyway"),
+        ))) {
+          mounted.cancelLeave();
+          return false;
+        }
         return true;
       } catch {
         mounted.cancelLeave();
@@ -3174,6 +3915,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     cancelLeave(): void {
       projectLeaving = false;
+      setPanelsInert(false);
       reviewPanel?.setLeaving(false);
       if (!projectDestroyed && !reviewDecisionInFlight && !reviewOpenInFlight && !reviewTransportInFlight && !undoInFlight && !sourceCommandInFlight && !historyOperationInFlight && !historyReconcileFailed && inflightOpens === 0 && !reviewReconcileFailed) editor.setEditable(true);
     },
@@ -3181,12 +3923,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // reimplementing it. The menu is a second SURFACE, not a second
     // implementation.
     menuActions: {
-      editFigure: () => { if (!timelineMount) editor.editFigure(); },
-      editEndnote: () => { if (!timelineMount) editor.editEndnote(); },
-      insertSceneBreak: () => { if (!timelineMount) editor.insertSceneBreak(); },
-      deleteSelectedAtom: () => { if (!timelineMount) editor.deleteSelectedAtom(); },
+      editFigure: () => { if (proseEditable()) editor.editFigure(); },
+      editEndnote: () => { if (proseEditable()) editor.editEndnote(); },
+      insertSceneBreak: () => { if (proseEditable()) editor.insertSceneBreak(); },
+      deleteSelectedAtom: () => { if (proseEditable()) editor.deleteSelectedAtom(); },
       setEndnoteNumbering: mode => {
-        void invoke("endnote_numbering_set", { generation: deps.generation, numbering: mode }).then(refreshNoteContext)
+        void invoke("endnote_numbering_set", { generation: deps.generation, numbering: mode })
+          .then(() => { previewRail?.sourceChanged(); return refreshNoteContext(); })
           .catch(() => raiseNotice(t("authoring.numbering-failed")));
       },
       exportProject: () => exportBar?.run("markdown"),
@@ -3208,20 +3951,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // failure in its own status line, and a rejection escaping a synchronous
       // menu handler would be unhandled.
       openComments: () => void comments?.open("list"),
-      // A timeline carries no comment (comment_create refuses the type
-      // server-side); the format bubble's own Comment cannot reach this
-      // state at all, since it shows only over a ProseMirror selection and
-      // that view is hidden while a timeline is open. The menu item is the
-      // one route left, so it is the one that raises the sentence.
-      addComment: () => {
-        if (continuousChapter?.crossBoundarySelection()) return;
-        if (timelineMount !== null) {
-          raiseNotice(t("timeline.no-comments"));
-          return;
-        }
-        void comments?.open("compose");
-      },
+      addComment: composeComment,
       addToDictionary: () => {
+        if (timelineMount === null && !proseShown()) return;
         const word = timelineMount === null ? editor.wordAtCaret() : null;
         if (word === null) {
           raiseNotice(t("dict.no-word"));
@@ -3339,8 +4071,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       navForward: () => goHistory("forward"),
       canNavBack: () => navHistory.canGoBack(openableIds()),
       canNavForward: () => navHistory.canGoForward(openableIds()),
-      undo: () => { if (timelineMount === null && !continuousChapter?.crossBoundarySelection()) editor.undo(); },
-      redo: () => { if (timelineMount === null && !continuousChapter?.crossBoundarySelection()) editor.redo(); },
+      undo: () => { if (proseEditable()) editor.undo(); },
+      redo: () => { if (proseEditable()) editor.redo(); },
       // The outline's structural stack, distinct from the editor's prose undo above.
       // Swallowed like every other outline call from a synchronous menu
       // handler: the unit banners its own failures.
@@ -3400,7 +4132,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const id = selectedId();
         // Nothing selected is not an error - there is simply no row to name.
         if (id === null) return;
-        renamePanel?.open(id, navigator.activeTitle());
+        renamePanel?.open(id, shownTitle(id));
       },
       // THE ACTION TAKEN IS THE ONE THE WRITER READ. `offering` is written by
       // `selectedTrashed` below, which the menu calls when it PAINTS the item's
@@ -3425,6 +4157,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     destroy(): void {
       projectDestroyed = true;
+      if (noteContextTimer !== null) clearTimeout(noteContextTimer);
       timelineMount?.destroy();
       timelineMount = null;
       uninstallInspector();
@@ -3461,7 +4194,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       sceneNotes?.destroy();
       sceneNotes = null;
       document.removeEventListener("keydown", onCommentChord);
-      for (const type of ["beforeinput", "paste", "keydown", "cut", "drop"] as const) document.removeEventListener(type, onContinuousInput, true);
+      for (const type of continuousInputs) document.removeEventListener(type, onContinuousInput, true);
       continuousChapter?.destroy();
       // Latches and unregisters its document-level outside-click listener, which
       // would otherwise outlive every element this mount owns and accumulate one
@@ -3518,6 +4251,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // Latches too: a project_word_count issued before this and answered after
       // it would otherwise paint a dead project's total into the element the
       // next mount has already taken over.
+      stopDayWatch?.();
       wordCount?.destroy();
       // Latches for the same reason: an export issued before this and answered
       // after it would re-enable and report through a dead project's callbacks,

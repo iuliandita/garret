@@ -19,6 +19,7 @@ import {
 import { createLibraryBookActions } from "../src/library-book-actions";
 import { askUpgrade } from "../src/upgrade-prompt";
 import type { BookStats, LibraryMembership, MembershipEdit } from "../src/library-summary";
+import { t } from "../src/i18n";
 import { reportSide } from "../src/side-layout";
 
 function book(over: Partial<LibraryBook> = {}): LibraryBook {
@@ -41,7 +42,7 @@ function book(over: Partial<LibraryBook> = {}): LibraryBook {
 }
 
 function overview(books: LibraryBook[], over: Partial<LibraryOverview> = {}): LibraryOverview {
-  return { identities: [], selected_identity: null, vault_error: null, books, more: 0, took_ms: 12, ...over };
+  return { identities: [], selected_identity: null, vault_error: null, settings_error: null, books, more: 0, took_ms: 12, ...over };
 }
 
 interface Rig {
@@ -256,9 +257,9 @@ describe("createLibrary", () => {
     await flush();
     const tile = document.querySelector<HTMLButtonElement>('#library-shelf button[data-path="b"]')!;
     expect(tile.getAttribute("aria-label")).toContain("Dracula · by Bram Stoker ·");
-    r.wordResolvers.get("a")!.resolve({ words: 1, took_ms: 1 });
+    r.wordResolvers.get("a")!.resolve({ words: 1, unreadable_documents: 0, took_ms: 1 });
     await flush();
-    r.wordResolvers.get("b")!.resolve({ words: 42, took_ms: 1 });
+    r.wordResolvers.get("b")!.resolve({ words: 42, unreadable_documents: 0, took_ms: 1 });
     await flush();
     expect(tile.getAttribute("aria-label")).toContain(" · 42 words");
   });
@@ -428,6 +429,44 @@ describe("createLibrary", () => {
     expect(r.library.isOpen()).toBe(false);
   });
 
+  test("a count that misses unreadable documents says so on the desk and the shelf", async () => {
+    const r = rig();
+    r.answer = overview([book({ path: "a", name: "A", opened_at: 9 }), book({ path: "b", name: "B" })]);
+    r.library.open();
+    await flush();
+    r.wordResolvers.get("a")?.resolve({ words: 42, unreadable_documents: 1, took_ms: 5 });
+    await flush();
+    r.wordResolvers.get("b")?.resolve({ words: 1, unreadable_documents: 2, took_ms: 5 });
+    await flush();
+    expect(document.querySelector("#library-desk .desk-meta")?.textContent).toContain("42 words without 1 unreadable document");
+    const tile = document.querySelector("#library-shelf .shelf-tile");
+    expect(tile?.textContent).toContain("1 word without 2 unreadable documents");
+    expect(tile?.getAttribute("aria-label")).toContain("1 word without 2 unreadable documents");
+  });
+
+  test("a typed book name and its kind outlast a pen name choice, and not the screen", async () => {
+    const r = rig();
+    r.currentPath = "/open/book.db";
+    r.answer = overview([book()], { identities: [{ id: "i1", name: "Ada", sort_name: "Ada", bio: "" }] });
+    r.library.open();
+    // No book can be made before the saved pen name is known.
+    expect(document.getElementById("library-new-book-tile") === null).toBe(true);
+    await flush();
+    document.getElementById("library-new-book-tile")?.click();
+    (document.getElementById("library-new-book-name") as HTMLInputElement).value = "The Harb";
+    const kind = () => document.querySelector<HTMLElement>('#library-new-book-preset [aria-pressed="true"]')?.dataset.preset;
+    document.querySelector<HTMLElement>('#library-new-book-preset [data-preset="collection"]')?.click();
+    document.querySelector<HTMLElement>('[data-identity-id="i1"]')?.click();
+    await flush();
+    expect((document.getElementById("library-new-book-name") as HTMLInputElement).value).toBe("The Harb");
+    expect(kind()).toBe("collection");
+    r.library.close();
+    r.library.open();
+    expect(document.getElementById("library-new-book-name") === null).toBe(true);
+    await flush();
+    expect(document.getElementById("library-new-book-tile") instanceof HTMLButtonElement).toBe(true);
+  });
+
   test("a word count arrives late and paints into the tile", async () => {
     const r = rig();
     r.answer = overview([book({ path: "a", name: "A" })]);
@@ -435,7 +474,7 @@ describe("createLibrary", () => {
     await flush();
     const resolver = r.wordResolvers.get("a");
     expect(resolver).toBeDefined();
-    resolver?.resolve({ words: 42, took_ms: 5 });
+    resolver?.resolve({ words: 42, unreadable_documents: 0, took_ms: 5 });
     await flush();
     const meta = document.querySelector("#library-desk .desk-meta");
     expect(meta?.textContent).toContain("42");
@@ -450,7 +489,7 @@ describe("createLibrary", () => {
     const before = document.querySelector("#library-desk .desk-meta")?.textContent;
     const resolver = r.wordResolvers.get("a");
     r.library.close();
-    resolver?.resolve({ words: 42, took_ms: 5 });
+    resolver?.resolve({ words: 42, unreadable_documents: 0, took_ms: 5 });
     await flush();
     // Reopen with a fresh, empty answer: if the stale resolve above had been
     // painted into anything, it could only have landed on the DOM this
@@ -528,9 +567,9 @@ describe("createLibrary", () => {
     r.answer = overview([book({ path: "a", name: "A" }), book({ path: "b", name: "B", opened_at: 1 })]);
     r.library.open();
     await flush();
-    r.wordResolvers.get("a")?.resolve({ words: 10, took_ms: 5 });
+    r.wordResolvers.get("a")?.resolve({ words: 10, unreadable_documents: 0, took_ms: 5 });
     await flush();
-    r.wordResolvers.get("b")?.resolve({ words: 20, took_ms: 40 });
+    r.wordResolvers.get("b")?.resolve({ words: 20, unreadable_documents: 0, took_ms: 40 });
     await flush();
     const timing = document.getElementById("library-timing");
     expect(timing?.textContent).toContain("40");
@@ -578,7 +617,7 @@ describe("createLibrary", () => {
     r.answer = overview([book({ path: "a", name: "A" })]);
     r.library.open();
     await flush();
-    r.wordResolvers.get("a")?.resolve({ words: 16319, took_ms: 8 });
+    r.wordResolvers.get("a")?.resolve({ words: 16319, unreadable_documents: 0, took_ms: 8 });
     await flush();
     const meta = document.querySelector("#library-desk .desk-meta");
     expect(meta?.textContent).toContain("16,319");
@@ -608,6 +647,59 @@ describe("createLibrary", () => {
     expect(r.membershipSaves[0]).toEqual({
       generation: 1, edit: { series: { kind: "new", name: "Harbour" }, universe: { kind: "none" } },
     });
+  });
+
+  async function dirtyMembership(r: Rig): Promise<HTMLInputElement> {
+    r.currentPath = "/lib/a.db";
+    r.answer = overview([book(), book({ path: "/lib/b.db", name: "B" })]);
+    r.library.open();
+    await flush();
+    document.getElementById("library-membership-open")?.click();
+    await flush();
+    const choice = document.querySelector<HTMLSelectElement>("#library-membership select")!;
+    choice.value = "__new__";
+    choice.dispatchEvent(new Event("change", { bubbles: true }));
+    const name = document.querySelector<HTMLInputElement>("#library-membership input")!;
+    name.value = "Harbour";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    return name;
+  }
+  const openOther = (): void => document.querySelector<HTMLElement>('[data-path="/lib/b.db"]')!.click();
+
+  test("another book does not open over an unsaved membership draft", async () => {
+    const r = rig();
+    const name = await dirtyMembership(r);
+    openOther();
+    await flush();
+    expect(r.opened).toEqual([]);
+    expect(document.getElementById("library-membership-discard")).not.toBeNull();
+    expect(name.isConnected && name.value).toBe("Harbour");
+  });
+
+  test("a membership draft cannot change while it is being saved", async () => {
+    let finish: (error?: Error) => void = () => {};
+    const r = rig({ saveMembership: () => new Promise((resolve, reject) => {
+      finish = (error) => error ? reject(error) : resolve({ version: 1, series: null, universe: null });
+    }) });
+    const name = await dirtyMembership(r);
+    const save = document.querySelector<HTMLButtonElement>("#library-membership > button")!;
+    save.click();
+    expect(name.disabled).toBe(true);
+    openOther();
+    document.getElementById("library")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(r.opened).toEqual([]);
+    expect(document.getElementById("library-membership-discard")).toBeNull();
+    finish(new Error("full"));
+    await flush();
+    expect(name.disabled).toBe(false);
+    expect(r.notices).toHaveLength(1);
+    save.click();
+    finish();
+    await flush();
+    expect(document.getElementById("library-membership")!.hidden).toBe(true);
+    openOther();
+    await flush();
+    expect(r.opened).toEqual(["/lib/b.db"]);
   });
 
   test("summary reads saved books sequentially and a close drops a late answer", async () => {
@@ -1076,6 +1168,7 @@ for (const result of ["unopened", "failure"] as const) {
     await flush();
     expect(document.activeElement?.id).toBe(result === "failure" ? "library-new-book-name" : "library-new-book-tile");
     if (result === "failure") expect((document.activeElement as HTMLInputElement).value).toBe("  Dracula  ");
+    expect(document.getElementById("library-new-book-name") !== null).toBe(result === "failure");
     expect(r.created).toEqual([{ name: "Dracula", identityId: null }]);
   });
 }
@@ -1264,6 +1357,25 @@ test("Library menu closes before actions, Escape returns to its opener, and glob
   expect(document.getElementById("library-menu-panel")?.hidden).toBe(true);
 });
 
+test("leaving garret asks about a series typed in the Library", async () => {
+  const r = rig();
+  r.currentPath = "/lib/a.db";
+  r.answer = overview([book()]);
+  r.library.open();
+  await flush();
+  expect(await r.library.confirmLeave()).toBe(true);
+  document.getElementById("library-membership-open")?.click();
+  await flush();
+  const choice = document.querySelector<HTMLSelectElement>("#library-membership select")!;
+  choice.value = "__new__";
+  choice.dispatchEvent(new Event("change", { bubbles: true }));
+  const answer = (at: number): void => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const staying = r.library.confirmLeave(); answer(0);
+  expect([await staying, r.library.hasUnsaved()]).toEqual([false, true]);
+  const leaving = r.library.confirmLeave(); answer(1);
+  expect([await leaving, r.library.hasUnsaved()]).toEqual([true, false]);
+});
+
 test("Library menu preserves dirty membership drafts and labels the identity choices", async () => {
   let called = false;
   const r = rig({ openHelp: () => { called = true; return null; } });
@@ -1374,4 +1486,54 @@ test("the format upgrade prompt stays usable over the library", async () => {
   dialog.querySelectorAll("button")[1].click();
   expect(await answer).toBe(true);
   bystander.remove();
+});
+
+test("a list that could not be read is not called empty, and a file date is not called an opening", async () => {
+  const r = rig();
+  r.answer = overview([], { settings_error: "cannot parse settings.json" });
+  r.library.open();
+  await flush();
+  const said = (id: string): HTMLElement => document.getElementById(id)!;
+  expect(said("library-empty").hidden).toBe(true);
+  expect(said("library-vault-error").hidden).toBe(false);
+  expect(said("library-vault-error").textContent).toContain("cannot parse settings.json");
+  r.library.close();
+  r.answer = overview([book({ path: "/new.db", opened_at: null, modified_at: Math.floor(Date.now() / 1000) })]);
+  r.library.open();
+  await flush();
+  expect(said("library-vault-error").hidden).toBe(true);
+  expect(document.body.textContent).toContain("last changed just now");
+  expect(document.body.textContent).not.toContain("last opened");
+});
+
+test("leaving garret asks about a pen name typed in the Library", async () => {
+  const r = rig(); r.library.open(); await flush();
+  document.getElementById("library-new-pen-name")!.click();
+  const bio = document.getElementById("library-pen-name-bio") as HTMLTextAreaElement;
+  expect(r.library.hasUnsaved()).toBe(false);
+  bio.value = "Born by the sea";
+  expect(r.library.hasUnsaved()).toBe(true);
+  const answer = (at: number): void => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const staying = r.library.confirmLeave(); answer(0);
+  expect([await staying, bio.isConnected, bio.value]).toEqual([false, true, "Born by the sea"]);
+  const leaving = r.library.confirmLeave(); answer(1);
+  expect([await leaving, r.library.hasUnsaved()]).toEqual([true, false]);
+});
+
+test("leaving garret waits for a series being saved instead of asking", async () => {
+  let land = (): void => undefined;
+  const r = rig({ saveMembership: () => new Promise((resolve) => { land = () => resolve(undefined as never); }) });
+  r.currentPath = "/lib/a.db"; r.answer = overview([book()]);
+  r.library.open(); await flush();
+  document.getElementById("library-membership-open")?.click(); await flush();
+  const choice = document.querySelector<HTMLSelectElement>("#library-membership select")!;
+  choice.value = "__new__"; choice.dispatchEvent(new Event("change", { bubbles: true }));
+  const name = document.querySelector<HTMLInputElement>("#library-membership input")!;
+  name.value = "Harbour"; name.dispatchEvent(new Event("input", { bubbles: true }));
+  [...document.querySelectorAll<HTMLButtonElement>("#library-membership button")].find((entry) => entry.textContent === t("library.membership.save"))!.click();
+  let left: boolean | null = null;
+  const leaving = r.library.confirmLeave().then((answer) => { left = answer; }); await flush();
+  expect([left, document.querySelector("dialog.upgrade-prompt") === null]).toEqual([null, true]);
+  land(); await leaving;
+  expect(left!).toBe(true);
 });

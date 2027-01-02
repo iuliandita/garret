@@ -296,3 +296,14 @@ describe("the dot", () => {
     container.remove();
   });
 });
+
+test("opening asks for current ages before the popover shows, closing does not", () => {
+  const seen: boolean[] = [];
+  const r = rig(undefined, { onOpen: () => seen.push(Boolean(r.popover.hidden)) });
+  const button = r.container.querySelector<HTMLButtonElement>("#status-dot")!;
+  button.click();
+  button.click();
+  expect(seen).toEqual([true]);
+  r.dot.destroy();
+  r.container.remove();
+});

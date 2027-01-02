@@ -1,4 +1,4 @@
-import { createRelationshipView } from "./relationship-view";
+import { createRelationshipView, distinctions, relationshipKey, type RelationshipPoint } from "./relationship-view";
 import { createHelpTip } from "./help-tip";
 import { formatNumber, plural, t } from "./i18n";
 import { liveItemsIn, manuscriptItemsIn } from "./outline";
@@ -14,6 +14,11 @@ interface Link { id: string; source: Endpoint; target: Endpoint; source_caption:
   source_available: boolean; target_available: boolean; label: string; note: string; citation: string;
   anchor: { item_id: string; doc_rev: number; from: number; to: number; quote: string } | null; anchor_stale: boolean }
 interface Cast { id: string; name: string; aliases: string[] }
+
+export interface PassageDraft {
+  saved(): NonNullable<Link["anchor"]> | null;
+  release(): void;
+}
 
 /** What an imported copy stores when the writer names no file type: the
  *  host requires one, and "some bytes" is the honest default. */
@@ -39,6 +44,10 @@ export interface CraftPanel {
   open(tab?: "knowledge" | "reports" | "relationships"): Promise<void>;
   sourceChanged(id: string): void;
   invalidateAll(): void;
+  /** The outline changed: what an open panel lists may be gone or renamed. */
+  itemsChanged(): void;
+  /** A source or link typed here and not added yet. */
+  hasUnsaved(): boolean;
   close(): void;
   destroy(): void;
 }
@@ -49,9 +58,15 @@ export function createCraftPanel(deps: {
   generation: number;
   items(): readonly ProjectItem[];
   selectedId(): string | null;
+  /** The document the writer has open, which the outline's selection need not
+   *  be. "Current" in a report means this one. */
+  openItemId(): string | null;
   drain(): Promise<void>;
   failed(): boolean;
-  anchor(): { item_id: string; from: number; to: number; quote: string } | null;
+  /** The selected passage, followed through later edits. `saved` answers where
+   *  it is in the document as the book now holds it, and null once it is gone
+   *  or the document on screen is ahead of the book. */
+  anchor(): PassageDraft | null;
   openPassage(link: Link): Promise<boolean>;
   openFinding(finding: ReportFinding): Promise<boolean>;
   onNotice(message: string): void;
@@ -141,6 +156,7 @@ export function createCraftPanel(deps: {
   // paragraph under every report.
   const exports = doc.createElement("div"); exports.className = "craft-exports";
   const addWatch = button("craft.watch-add", () => { void addWatchTerm(); });
+  addWatch.disabled = true;
   const run = button("craft.run", () => { void runReport(); }); run.id = "craft-run-report";
   // The reports view's one primary: the reason the view exists.
   run.dataset.weight = "primary";
@@ -158,12 +174,29 @@ export function createCraftPanel(deps: {
   let lifecycle = 0;
   let runGeneration = 0;
   let watchPending = false;
+  let watchLoaded = false;
+  let watchRead = 0;
+  let watchReading: Promise<void> = Promise.resolve();
   let resources: Resource[] = [];
   let links: Link[] = [];
   let casts: Cast[] = [];
   let watchlist: WatchTerm[] = [];
   let report: CraftReport | null = null;
   const changed = new Set<string>();
+  /** Every scene a report has read, also the one that no longer fitted. */
+  const read = new Set<string>();
+  /** Something a report was made from changed, which need not be a text. */
+  let outdated = false;
+  // The fields keep their text after an add, for the next one like it. Only
+  // what was typed since is unsaved.
+  const resourceFields = [resourceTitle, resourceType, resourceNote, resourceCitation];
+  const linkFields = [label, note, citation];
+  const typed = (fields: readonly (HTMLInputElement | HTMLTextAreaElement)[]): string => {
+    const values = fields.map((control) => control.value.trim());
+    return values.some((value) => value !== "") ? JSON.stringify(values) : "";
+  };
+  let addedResource = "";
+  let addedLink = "";
 
   function show(tab: "knowledge" | "reports" | "relationships"): void {
     knowledge.hidden = tab !== "knowledge"; reports.hidden = tab !== "reports"; relationships.hidden = tab !== "relationships";
@@ -172,18 +205,33 @@ export function createCraftPanel(deps: {
     reportsTab.setAttribute("aria-pressed", String(tab === "reports"));
   }
   const active = (ticket: number): boolean => !destroyed && !panel.hidden && ticket === lifecycle;
-  const error = (value: unknown): void => { status.textContent = t("craft.error", { error: String(value) }); deps.onNotice(status.textContent); };
+  const error = (value: unknown): void => { status.textContent = t("craft.error", { error: value instanceof Error ? value.message : String(value) }); deps.onNotice(status.textContent); };
   const currentError = (value: unknown, ticket: number): void => { if (active(ticket)) error(value); };
   async function mutateAndRefresh(cmd: string, args: Record<string, unknown>, invalidates = true): Promise<void> {
     const ticket = lifecycle;
     try {
       await deps.invoke(cmd, { ...args, generation: deps.generation });
-      if (!active(ticket)) return;
-      if (invalidates) api.invalidateAll();
-      await refresh();
+      if (invalidates) await changedInBook();
+      else if (active(ticket)) await refresh();
     } catch (reason) { currentError(reason, ticket); }
   }
+  /** What a report and the lists are made from changed. Also while the panel is
+   *  closed, or was opened again before the change was through. */
+  async function changedInBook(): Promise<void> {
+    if (destroyed) return;
+    api.invalidateAll();
+    if (!panel.hidden) await refresh();
+  }
   function endpoint(value: string): Endpoint { const [kind, id] = value.split(":", 2); return { kind: kind ?? "", id: id ?? "" }; }
+  function paintLinkDetail(row: Element, link: Link): void {
+    row.querySelector(".craft-row-detail")?.remove();
+    const extra = [sourceLine(link.note, link.citation),
+      !link.source_available || !link.target_available ? t("craft.unavailable") : "",
+      link.anchor_stale ? t("craft.anchor-stale") : ""].filter((part) => part.trim() !== "").join(" ");
+    if (extra === "") return;
+    const line = doc.createElement("span"); line.className = "craft-row-detail"; line.textContent = extra;
+    row.insertBefore(line, row.firstElementChild);
+  }
   function renderKnowledge(): void {
     const query = search.value.toLocaleLowerCase();
     resourcesList.replaceChildren(); linksList.replaceChildren();
@@ -192,8 +240,9 @@ export function createCraftPanel(deps: {
       if (query && !text.toLocaleLowerCase().includes(query)) continue;
       const row = doc.createElement("p");
       row.textContent = t("craft.resource-row", { title: resource.title, name: resource.original_name,
-        size: fileSize(resource.bytes), state: resource.removed_at === null ?
-          (resource.available ? t("craft.included") : t("craft.missing")) : t("craft.removed") });
+        size: fileSize(resource.bytes), state: t(resource.removed_at === null
+          ? (resource.available ? "craft.included" : "craft.missing")
+          : (resource.available ? "craft.removed" : "craft.removed-missing")) });
       const source = sourceLine(resource.source_note, resource.citation);
       if (source !== "") {
         const line = doc.createElement("span"); line.className = "craft-row-detail"; line.textContent = source;
@@ -207,47 +256,73 @@ export function createCraftPanel(deps: {
       }
       resourcesList.append(row);
     }
+    const points = linkPoints();
+    const names = new Map(points.map((point) => [relationshipKey(point), point.caption]));
     for (const link of links) {
-      const text = [link.source_caption, link.target_caption, link.label, link.note, link.citation].join(" ");
+      const from = names.get(relationshipKey(link.source)) ?? link.source_caption;
+      const to = names.get(relationshipKey(link.target)) ?? link.target_caption;
+      const text = [from, to, link.label, link.note, link.citation].join(" ");
       if (query && !text.toLocaleLowerCase().includes(query)) continue;
       const row = doc.createElement("p");
       row.textContent = t(link.label.trim() === "" ? "craft.link-row.plain" : "craft.link-row", {
-        source: link.source_caption, target: link.target_caption, label: link.label });
-      const extra = [sourceLine(link.note, link.citation),
-        !link.source_available || !link.target_available ? t("craft.unavailable") : "",
-        link.anchor_stale ? t("craft.anchor-stale") : ""].filter((part) => part.trim() !== "").join(" ");
-      if (extra !== "") {
-        const line = doc.createElement("span"); line.className = "craft-row-detail"; line.textContent = extra;
-        row.append(line);
-      }
+        source: from, target: to, label: link.label });
+      row.dataset.linkId = String(link.id);
       if (link.anchor !== null) {
         const quote = doc.createElement("span"); quote.className = "craft-saved-quote";
         quote.textContent = link.anchor.quote;
         row.append(quote, button("craft.open-passage", () => {
           const ticket = lifecycle;
-          void deps.openPassage(link).then((opened) => {
+          // As it is now: an edit since this row was made leaves the quote behind.
+          void deps.openPassage(links.find((now) => now.id === link.id) ?? link).then((opened) => {
             if (active(ticket) && !opened) status.textContent = t("craft.anchor-stale");
           }).catch((reason) => currentError(reason, ticket));
         }));
       }
       row.append(button("craft.remove", () => { void mutateAndRefresh("knowledge_link_remove", { id: link.id }); }));
+      paintLinkDetail(row, link);
       linksList.append(row);
     }
     const previousSource = source.value;
     const previousTarget = target.value;
     source.replaceChildren(); target.replaceChildren();
-    const endpoints = [
-      ...liveItemsIn(deps.items()).map((item) => ({ value: `item:${item.id}`, title: item.title })),
-      ...casts.map((cast) => ({ value: `cast:${cast.id}`, title: cast.name })),
-      ...resources.filter((resource) => resource.removed_at === null).map((resource) => ({ value: `resource:${resource.id}`, title: resource.title })),
-    ];
-    for (const point of endpoints) {
+    for (const point of points) {
       for (const control of [source, target]) {
-        const option = doc.createElement("option"); option.value = point.value; option.textContent = point.title; control.append(option);
+        const option = doc.createElement("option"); option.value = `${point.kind}:${point.id}`; option.textContent = point.caption; control.append(option);
       }
     }
     source.value = previousSource || ["item", deps.selectedId() ?? ""].join(":");
     target.value = previousTarget;
+  }
+  /** What a link can join, each under a name that says which one it is: every
+   *  chapter may have its own "Scene 1". */
+  function linkPoints(): RelationshipPoint[] {
+    const items = liveItemsIn(deps.items());
+    const titles = new Map(items.map((item) => [item.id, item.title]));
+    const points: RelationshipPoint[] = [
+      ...items.map((item) => ({ kind: "item", id: item.id, caption: item.title, available: true })),
+      ...casts.map((cast) => ({ kind: "cast", id: cast.id, caption: cast.name, available: true })),
+      ...resources.filter((resource) => resource.removed_at === null)
+        .map((resource) => ({ kind: "resource", id: resource.id, caption: resource.title, available: true })),
+    ];
+    const shared = (list: readonly RelationshipPoint[]): Set<string> => {
+      const seen = new Set<string>(), twice = new Set<string>();
+      for (const { caption } of list) (seen.has(caption) ? twice : seen).add(caption);
+      return twice;
+    };
+    const parents = new Map(items.map((item) => [item.id, item.parent_id]));
+    const alike = shared(points);
+    const placed = points.map((point) => {
+      const parent = point.kind === "item" ? titles.get(parents.get(point.id) ?? "") : undefined;
+      return alike.has(point.caption) && parent !== undefined
+        ? { ...point, caption: t("craft.endpoint.in", { title: point.caption, parent }) } : point;
+    });
+    const still = shared(placed), ends = distinctions(placed);
+    return placed.map((point) => {
+      if (!still.has(point.caption)) return point;
+      const id = ends.get(relationshipKey(point));
+      return { ...point, caption: t("relationships.endpoint", { caption: point.caption, kind: t(`relationships.kind.${point.kind}`),
+        distinction: id === undefined ? "" : t("relationships.distinction", { id }), state: "" }).trim() };
+    });
   }
   async function refresh(): Promise<void> {
     const request = ++generation;
@@ -274,34 +349,40 @@ export function createCraftPanel(deps: {
     const ticket = lifecycle;
     const args = { generation: deps.generation, title: resourceTitle.value, mediaType: resourceType.value.trim() || UNKNOWN_FILE_TYPE,
       sourceNote: resourceNote.value, citation: resourceCitation.value };
+    const sent = typed(resourceFields);
     importFile.disabled = true;
     try {
       const result = await deps.invoke("research_import_pick", args);
-      if (active(ticket) && result !== null) { status.textContent = t("craft.imported"); api.invalidateAll(); await refresh(); }
+      if (result !== null) addedResource = sent;
+      if (result === null) return;
+      if (active(ticket)) status.textContent = t("craft.imported");
+      await changedInBook();
     } catch (reason) { currentError(reason, ticket); } finally { importFile.disabled = false; }
   }
   async function createLink(): Promise<void> {
     const ticket = lifecycle;
     const draft = { source: endpoint(source.value), target: endpoint(target.value),
-      label: label.value, note: note.value, citation: citation.value,
-      anchor: anchor.checked ? deps.anchor() : null };
+      label: label.value, note: note.value, citation: citation.value };
+    const linked = anchor.checked;
+    const selected = linked ? deps.anchor() : null;
+    const sent = typed(linkFields);
     addLink.disabled = true;
     try {
       let passage: Link["anchor"] = null;
-      if (anchor.checked) {
-        const selected = draft.anchor;
+      if (linked) {
         if (selected === null) throw new Error(t("craft.no-passage"));
         await deps.drain();
         if (!active(ticket)) return;
         if (deps.failed()) throw new Error(t("craft.unsaved"));
-        const saved = await deps.invoke("doc_load", { itemId: selected.item_id }) as { rev: number };
-        if (!active(ticket)) return;
-        passage = { ...selected, doc_rev: saved.rev };
+        passage = selected.saved();
+        if (passage === null) throw new Error(t("craft.passage-moved"));
       }
       if (!active(ticket)) return;
       await deps.invoke("knowledge_link_create", { generation: deps.generation, draft: { ...draft, anchor: passage } });
-      if (active(ticket)) { status.textContent = t("craft.linked"); api.invalidateAll(); await refresh(); }
-    } catch (reason) { currentError(reason, ticket); } finally { addLink.disabled = false; }
+      addedLink = sent;
+      if (active(ticket)) status.textContent = t("craft.linked");
+      await changedInBook();
+    } catch (reason) { currentError(reason, ticket); } finally { selected?.release(); addLink.disabled = false; }
   }
   function renderWatch(): void {
     watchList.replaceChildren();
@@ -313,13 +394,27 @@ export function createCraftPanel(deps: {
       watchList.append(row);
     }
   }
+  /** Read the saved list. Nothing may be changed before it is known: a save
+   *  replaces the whole list, and one built on an unread list loses the rest. */
+  async function loadWatch(ticket: number): Promise<void> {
+    const mine = ++watchRead;
+    watchLoaded = false; addWatch.disabled = true;
+    try {
+      const loaded = await deps.invoke("craft_watchlist_get") as WatchTerm[];
+      if (!active(ticket) || mine !== watchRead) return;
+      watchlist = loaded; watchLoaded = true; addWatch.disabled = watchPending; renderWatch();
+    } catch (reason) { currentError(reason, ticket); }
+  }
   async function saveWatch(next: WatchTerm[]): Promise<boolean> {
-    if (watchPending) return false;
+    if (watchPending || !watchLoaded) return false;
+    ++watchRead;
     const ticket = lifecycle;
     watchPending = true; addWatch.disabled = true; renderWatch();
     try {
       await deps.invoke("craft_watchlist_set", { generation: deps.generation, terms: next });
-      if (!active(ticket)) return false;
+      if (destroyed) return false;
+      // Opened again meanwhile: that list may have been read before this save.
+      if (!active(ticket)) { api.invalidateAll(); if (!panel.hidden) await loadWatch(lifecycle); return true; }
       watchlist = next; api.invalidateAll();
       return true;
     } catch (reason) { currentError(reason, ticket); return false; }
@@ -334,10 +429,9 @@ export function createCraftPanel(deps: {
     const saved = await saveWatch([...watchlist, { text, mode: watchMode.value as WatchTerm["mode"] }]);
     if (saved && watchText.value.trim() === text) watchText.value = "";
   }
-  function sourcesFor(scopeValue: ReportOptions["scope"]): ProjectItem[] {
+  function sourcesFor(scopeValue: ReportOptions["scope"], selected: string | null): ProjectItem[] {
     const items = manuscriptItemsIn(deps.items()).filter((item) => proseItem(item.type));
     if (scopeValue === "book") return items;
-    const selected = deps.selectedId();
     if (scopeValue === "document") return items.filter((item) => item.id === selected);
     const byId = new Map(deps.items().map((item) => [item.id, item]));
     let cursor = selected; let chapter: string | null = null;
@@ -360,9 +454,17 @@ export function createCraftPanel(deps: {
     summary.textContent = t("craft.coverage", {
       documents: plural("craft.count.documents", report.coverage.documents, { count: formatNumber(report.coverage.documents) }),
       words: plural("craft.count.words", report.coverage.words, { count: formatNumber(report.coverage.words) }),
-      findings: plural("craft.count.findings", report.findings.length, { count: formatNumber(report.findings.length) }),
+      findings: plural("craft.count.findings", report.findings.length + report.knowledge.length,
+        { count: formatNumber(report.findings.length + report.knowledge.length) }),
     });
+    // On the report itself: one that found nothing has no row to say it on.
+    if (outdated) {
+      const note = doc.createElement("p"); note.id = "craft-report-outdated"; note.textContent = t("craft.outdated");
+      reportBody.append(note);
+    }
     if (report.coverage.truncated_by !== null) summary.append(" ", t(`craft.truncated.${report.coverage.truncated_by}`));
+    const unreadable = report.coverage.unreadable_documents.length;
+    if (unreadable > 0) summary.append(" ", plural("craft.unreadable", unreadable, { count: formatNumber(unreadable) }));
     reportBody.append(summary);
     // THE FIGURES, EACH WITH ITS RULE ONE QUESTION MARK AWAY: the six
     // definitions used to run together as one paragraph under the summary.
@@ -410,25 +512,32 @@ export function createCraftPanel(deps: {
   }
   async function runReport(): Promise<void> {
     const ticket = ++runGeneration;
+    // What was asked for, whatever is opened or picked while the save runs.
+    const scopeValue = scope.value as ReportOptions["scope"];
+    const openItemId = deps.openItemId();
     run.disabled = true;
-    report = null; changed.clear(); renderReport();
+    report = null; changed.clear(); read.clear(); outdated = false; renderReport();
     try {
-      await deps.drain();
+      await Promise.all([deps.drain(), watchReading]);
       if (deps.failed()) throw new Error(t("craft.unsaved"));
+      if (!watchLoaded && !watchPending) await (watchReading = loadWatch(lifecycle));
       if (ticket !== runGeneration || destroyed) return;
-      changed.clear();
-      const scopeValue = scope.value as ReportOptions["scope"];
+      if (!watchLoaded) throw new Error(t("craft.watch-unread"));
+      changed.clear(); outdated = false;
       const options: ReportOptions = { scope: scopeValue, language: language.value,
         quote_convention: quotes.value as ReportOptions["quote_convention"], watchlist,
         max_documents: Number(documentLimit.value), max_words: Number(wordLimit.value), max_findings: Number(findingLimit.value) };
       const analyzer = createCraftReport(options);
-      const sources = sourcesFor(scopeValue);
+      const sources = sourcesFor(scopeValue, openItemId);
       if (sources.length === 0) throw new Error(t("craft.no-sources"));
       for (const item of sources) {
         if (ticket !== runGeneration || destroyed) return;
-        status.textContent = t("craft.reading", { title: item.title });
+        if (!analyzer.room()) break;
+        status.textContent = t("craft.reading", { title: item.title }); read.add(item.id);
         const saved = await deps.invoke("doc_load", { itemId: item.id }) as { body: string; rev: number };
         if (ticket !== runGeneration || destroyed) return;
+        // The one that met a word or findings limit was looked into, so a change
+        // to it still makes the report outdated.
         if (!analyzer.add({ item_id: item.id, title: item.title, rev: saved.rev, body: saved.body })) break;
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
@@ -439,16 +548,23 @@ export function createCraftPanel(deps: {
         deps.invoke("cast_list"), deps.invoke("appearances_list"),
       ]);
       if (ticket !== runGeneration || destroyed) return;
-      built.knowledge = knowledgeConsistency({ links: linkRows as Link[], resources: resourceRows as Resource[],
-        cast: castRows as Cast[], appearances: appearances as Record<string, string[]> },
-      Math.max(0, options.max_findings - built.findings.length));
-      report = built; status.textContent = changed.size > 0 ? t("craft.stale") : t("craft.ready"); renderReport();
+      // A scene in the trash is not where an entry appears.
+      const manuscript = new Set(manuscriptItemsIn(deps.items()).map((item) => item.id));
+      const printed = Object.fromEntries(Object.entries(appearances as Record<string, string[]>).filter(([id]) => manuscript.has(id)));
+      // One more than fits, so a report that leaves some out can say so.
+      const room = Math.max(0, options.max_findings - built.findings.length);
+      const knowledge = knowledgeConsistency({ links: linkRows as Link[], resources: resourceRows as Resource[],
+        cast: castRows as Cast[], appearances: printed },
+      room + 1);
+      built.knowledge = knowledge.slice(0, room);
+      if (knowledge.length > room) built.coverage.truncated_by ??= "findings";
+      report = built; status.textContent = t(outdated ? "craft.outdated" : "craft.ready"); renderReport();
     } catch (reason) { if (ticket === runGeneration && !destroyed) error(reason); }
     finally { if (ticket === runGeneration && !destroyed) run.disabled = false; }
   }
   async function exportReport(kind: "json" | "csv"): Promise<void> {
     if (report === null) { status.textContent = t("craft.no-report"); return; }
-    if (changed.size > 0) { status.textContent = t("craft.stale"); return; }
+    if (outdated) { status.textContent = t("craft.outdated"); return; }
     const ticket = lifecycle;
     const text = kind === "json" ? JSON.stringify(report, null, 2) : craftReportCsv(report);
     try { await deps.invoke("craft_report_export_as", { generation: deps.generation, kind, text }); }
@@ -463,25 +579,37 @@ export function createCraftPanel(deps: {
       if (destroyed) return;
       const ticket = ++lifecycle;
       panel.hidden = false; show(tab); panel.focus();
+      watchReading = loadWatch(ticket);
       await refresh();
-      if (!active(ticket)) return;
-      try {
-        const loaded = await deps.invoke("craft_watchlist_get") as WatchTerm[];
-        if (active(ticket)) { watchlist = loaded; renderWatch(); }
-      } catch (reason) { currentError(reason, ticket); }
+      await watchReading;
     },
     sourceChanged(id) {
       if (links.some((link) => link.anchor?.item_id === id && !link.anchor_stale)) {
         links = links.map((link) => link.anchor?.item_id === id ? { ...link, anchor_stale: true } : link);
+        // Row by row: the form beside them may hold typing and the keyboard.
+        const rows = new Map([...linksList.children].map((el) => [(el as HTMLElement).dataset.linkId, el as HTMLElement]));
+        for (const link of links) {
+          if (link.anchor?.item_id !== id) continue;
+          const row = rows.get(String(link.id));
+          if (row !== undefined) paintLinkDetail(row, link);
+        }
         renderRelationships();
       }
-      if (run.disabled || report?.sources.some((source) => source.item_id === id)) { changed.add(id); renderReport(); } },
+      if (run.disabled || (report !== null && read.has(id))) {
+        changed.add(id); outdated = true;
+        if (report !== null) status.textContent = t("craft.outdated");
+        renderReport();
+      } },
     invalidateAll() {
-      if (run.disabled) { ++runGeneration; run.disabled = false; status.textContent = t("craft.stale"); }
+      if (run.disabled) { ++runGeneration; run.disabled = false; status.textContent = t("craft.outdated"); }
       for (const source of report?.sources ?? []) changed.add(source.item_id);
-      if (report !== null) status.textContent = t("craft.stale");
+      outdated = report !== null;
+      if (report !== null) status.textContent = t("craft.outdated");
       renderReport();
     },
+    itemsChanged() { api.invalidateAll(); if (!destroyed && !panel.hidden) void refresh(); },
+    hasUnsaved: () => !["", addedResource].includes(typed(resourceFields)) || !["", addedLink].includes(typed(linkFields)) ||
+      watchText.value.trim() !== "",
     close() { hide(); deps.onDismiss(); },
     destroy() { destroyed = true; ++lifecycle; ++generation; ++runGeneration; shell.destroy(); panel.remove(); },
   };

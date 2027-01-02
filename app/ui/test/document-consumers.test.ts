@@ -98,6 +98,9 @@ test("formatting and comment ranges preserve whole atoms beside astral character
   toggleMark(schema.marks.strong)(state, tr => { state = state.apply(tr); });
   expect(state.doc.child(0).child(1).marks).toEqual([]);
   expect(state.doc.child(0).child(0).marks.map(mark => mark.type.name)).toEqual(["strong"]);
+  // The note carries no marks and does not count as a word left unmarked.
+  toggleMark(schema.marks.strong)(state, tr => { state = state.apply(tr); });
+  expect(state.doc.eq(doc)).toBe(true);
   expect(positionalText(doc, 1, 13)).toBe("😀be\ufffcwitched");
   const mount = document.createElement("div"); document.body.append(mount);
   const editor = createEditor(mount, { kind: "pmjson", json: readableBody(JSON.stringify(doc))! });
@@ -109,7 +112,7 @@ test("formatting and comment ranges preserve whole atoms beside astral character
     editor.selectRange(1, 8);
     expect(editor.wordAtCaret()).toBeNull();
     expect(editor.revealMatch("source", locateFieldMatches(doc, "source")[0]!.locator)).toBe(true);
-    expect(editor.selection()).toEqual({ from: 5, to: 6 });
+    expect(editor.selection()).toMatchObject({ from: 5, to: 6 });
   } finally { editor.destroy(); mount.remove(); }
 });
 

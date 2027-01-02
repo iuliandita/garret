@@ -45,15 +45,20 @@ describe("createTimelineScalePanel", () => {
   let panel: TimelineScalePanel;
   let saved: TimelineScale[];
   let dismissed: number;
+  let refuse: boolean;
 
   beforeEach(() => {
     container = document.createElement("div");
     document.body.append(container);
     saved = [];
+    refuse = false;
     dismissed = 0;
     panel = createTimelineScalePanel({
       container,
-      onSave: (scale) => saved.push(scale),
+      onSave: (scale) => {
+        if (refuse) return false;
+        saved.push(scale);
+      },
       onDismiss: () => {
         dismissed += 1;
       },
@@ -116,6 +121,18 @@ describe("createTimelineScalePanel", () => {
     expect(saved).toEqual([]);
     expect(document.getElementById("timeline-scale-error")).not.toBeNull();
     expect(panel.isOpen()).toBe(true);
+  });
+
+  test("a year that is not a whole number is refused and stays in its field", () => {
+    panel.open(baseScale(), ANCHOR, PANE);
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "+ Era")!.click();
+    const from = container.querySelector<HTMLInputElement>(".timeline-scale-era-row input[type='number']")!;
+    from.value = "-12.5";
+    from.dispatchEvent(new Event("input", { bubbles: true }));
+    saveButton().click();
+    expect([saved.length, from.isConnected, from.value]).toEqual([0, true, "-12.5"]);
+    const error = document.getElementById("timeline-scale-error")!;
+    expect([error.hidden, error.textContent]).toEqual([false, "Enter a whole number."]);
   });
 
   test("Save is refused when the calendar is on with an empty month table", () => {
@@ -206,6 +223,94 @@ describe("createTimelineScalePanel", () => {
     expect(saved).toEqual([]);
     expect(dismissed).toBe(1);
     expect(panel.isOpen()).toBe(false);
+  });
+
+  const press = (label: string): void =>
+    [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!.click();
+  const type = (input: HTMLInputElement, value: string): void => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const clickAway = (): void => {
+    document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  };
+
+  test("clicking away saves what was typed, and a form that cannot be saved stays", () => {
+    panel.open(baseScale(), ANCHOR, PANE);
+    expect(panel.hasUnsaved()).toBe(false);
+    clickAway();
+    expect([panel.isOpen(), saved.length]).toEqual([false, 0]);
+
+    panel.open(baseScale(), ANCHOR, PANE);
+    type(document.getElementById("timeline-scale-zero") as HTMLInputElement, "the flood");
+    expect(panel.hasUnsaved()).toBe(true);
+    refuse = true;
+    clickAway();
+    expect([panel.isOpen(), panel.commit(), panel.hasUnsaved()]).toEqual([true, false, true]);
+    refuse = false;
+    clickAway();
+    expect([panel.isOpen(), panel.hasUnsaved(), saved.at(-1)?.zero]).toEqual([false, false, "the flood"]);
+  });
+
+  test("a number that is not whole survives every repaint, in its own field only", () => {
+    panel.open(baseScale({ eras: [{ id: "e1", name: "War", from: 5, to: 10, tint: 1 }, { id: "e2", name: "Peace", from: 11, to: 20, tint: 2 }] }), ANCHOR, PANE);
+    const numbers = (): string[] => [...container.querySelectorAll<HTMLInputElement>(".timeline-scale-era-row input[type='number']")].map((i) => i.value);
+    type(container.querySelectorAll<HTMLInputElement>(".timeline-scale-era-row input[type='number']")[3]!, "20.5");
+    expect(panel.hasUnsaved()).toBe(true);
+    press("+ Era");
+    expect(numbers()).toEqual(["5", "10", "11", "20.5", "0", "0"]);
+    expect([panel.commit(), saved.length]).toEqual([false, 0]);
+    container.querySelector<HTMLButtonElement>(".timeline-scale-era-row button")!.click();
+    expect(numbers().slice(0, 2)).toEqual(["11", "20.5"]);
+    container.querySelector<HTMLButtonElement>(".timeline-scale-era-row button")!.click();
+    expect(numbers()).toEqual(["0", "0"]);
+    expect([panel.commit(), saved.length]).toEqual([true, 1]);
+
+    // The next form starts clean.
+    panel.open(baseScale({ eras: [{ id: "e1", name: "War", from: 5, to: 10, tint: 1 }] }), ANCHOR, PANE);
+    type(container.querySelector<HTMLInputElement>(".timeline-scale-era-row input[type='number']")!, "1e");
+    press("Cancel");
+    panel.open(baseScale({ eras: [{ id: "e1", name: "War", from: 5, to: 10, tint: 1 }] }), ANCHOR, PANE);
+    expect([numbers(), panel.hasUnsaved()]).toEqual([["5", "10"], false]);
+  });
+
+  test("the keyboard keeps its place while months are added, moved and removed", () => {
+    panel.open(baseScale(), ANCHOR, PANE);
+    calendarToggle().click();
+    expect(document.activeElement).toBe(calendarToggle());
+    const field = (row: number, column: number): Element =>
+      container.querySelectorAll(".timeline-scale-month-row")[row]!.querySelectorAll("input")[column]!;
+    press("+ Month");
+    press("+ Month");
+    press("+ Month");
+    expect(document.activeElement).toBe(field(2, 0));
+    for (const [from, key, to] of [[0, "ArrowDown", 1], [1, "ArrowDown", 2], [2, "ArrowUp", 1]] as const) {
+      (field(from, 1) as HTMLInputElement).focus();
+      field(from, 1).dispatchEvent(new KeyboardEvent("keydown", { key, altKey: true, bubbles: true }));
+      expect(document.activeElement).toBe(field(to, 1));
+    }
+    const removes = (): HTMLButtonElement[] => [...container.querySelectorAll<HTMLButtonElement>(".timeline-scale-month-row button")];
+    removes()[0]!.click();
+    expect(document.activeElement).toBe(removes()[0]!);
+    removes()[1]!.click();
+    removes()[0]!.click();
+    expect(document.activeElement?.textContent).toBe("+ Month");
+
+    // A month that is gone takes its unfinished number with it.
+    press("+ Month");
+    type(field(0, 1) as HTMLInputElement, "3.5");
+    removes()[0]!.click();
+    calendarToggle().click();
+    expect(panel.hasUnsaved()).toBe(false);
+  });
+
+  test("Save hands the keyboard back, and a refused save keeps it on the form", () => {
+    panel.open(baseScale({ eras: [{ id: "e1", name: "War", from: 5, to: 1, tint: 1 }] }), ANCHOR, PANE);
+    press("Save");
+    expect([saved.length, dismissed, document.activeElement?.textContent]).toEqual([0, 0, "Save"]);
+    panel.open(baseScale(), ANCHOR, PANE);
+    press("Save");
+    expect([saved.length, dismissed]).toEqual([1, 1]);
   });
 
   test("Escape closes and calls onDismiss without saving", () => {

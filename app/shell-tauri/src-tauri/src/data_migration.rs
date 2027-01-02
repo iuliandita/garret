@@ -41,15 +41,11 @@ fn real_directory(path: &Path) -> Result<bool, String> {
             path.display()
         ));
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x400 != 0 {
-            return Err(format!(
-                "application data is a reparse point: {}",
-                path.display()
-            ));
-        }
+    if crate::private_fs::is_reparse_point(&meta) {
+        return Err(format!(
+            "application data is a reparse point: {}",
+            path.display()
+        ));
     }
     Ok(true)
 }
@@ -64,7 +60,7 @@ fn bytes(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 fn digest(body: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(body))
+    crate::hex::encode(Sha256::digest(body))
 }
 
 fn write_new(path: &Path, body: &[u8]) -> Result<(), String> {
@@ -175,7 +171,7 @@ fn source_identity(root: &Path) -> Result<Option<(u64, u64)>, String> {
         let file = OpenOptions::new()
             .read(true)
             .share_mode(0x0000_0007)
-            .custom_flags(0x0200_0000 | 0x0020_0000)
+            .custom_flags(0x0200_0000 | crate::private_fs::OPEN_REPARSE_POINT)
             .open(root)
             .map_err(|error| error.to_string())?;
         let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
@@ -454,7 +450,7 @@ fn harmless_folder(root: &Path) -> Result<bool, String> {
         } else {
             match path.file_name().and_then(|name| name.to_str()) {
                 Some("settings.json") => harmless_settings(root)?,
-                Some("instance.lock" | "focus.request") => true,
+                Some("instance.lock" | "focus.request" | "settings.json.lock") => true,
                 Some(
                     "hsts-storage.sqlite" | "hsts-storage.sqlite-wal" | "hsts-storage.sqlite-shm",
                 ) => true,
@@ -849,7 +845,7 @@ fn file_digest(path: &Path) -> Result<String, String> {
         }
         hash.update(&buffer[..length]);
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(crate::hex::encode(hash.finalize()))
 }
 
 #[cfg(any(windows, test))]
@@ -1379,6 +1375,7 @@ mod tests {
                         "hsts-storage.sqlite-shm",
                         "instance.lock",
                         "focus.request",
+                        "settings.json.lock",
                     ] {
                         fs::write(new.join(name), b"").unwrap();
                     }

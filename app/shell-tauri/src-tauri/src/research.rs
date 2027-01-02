@@ -82,7 +82,7 @@ fn digest_file(path: &Path, max: u64) -> Result<(u64, String), String> {
         }
         digest.update(&buffer[..n]);
     }
-    Ok((bytes, format!("{:x}", digest.finalize())))
+    Ok((bytes, crate::hex::encode(digest.finalize())))
 }
 
 pub fn verify_original(project_db: &Path, hash: &str, expected_bytes: u64) -> Result<(), String> {
@@ -130,7 +130,7 @@ pub fn copy_checked(
             digest.update(&buffer[..n]);
         }
         if let Some((hash, expected_bytes)) = expected {
-            if bytes != expected_bytes || format!("{:x}", digest.finalize()) != hash {
+            if bytes != expected_bytes || crate::hex::encode(digest.finalize()) != hash {
                 return Err("research original differs from its recorded hash or size".into());
             }
         }
@@ -144,6 +144,18 @@ pub fn copy_checked(
     result
 }
 
+/// One import publishes at a time, so a refused one cannot remove an original
+/// that another import of the same file has just recorded.
+static PUBLISHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn unreferenced(project_db: &Path, hash: &str) -> bool {
+    crate::validation::readonly_conn(project_db).is_ok_and(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM research_resource WHERE sha256=?1", [hash], |row| row.get::<_, i64>(0),
+        ).is_ok_and(|count| count == 0)
+    })
+}
+
 /// Explicit import only. The source is opened for reading and never renamed,
 /// truncated or written. A failed operation removes only its own staging file.
 pub fn import_copy(
@@ -155,6 +167,7 @@ pub fn import_copy(
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("research source has no usable filename")?;
+    crate::private_fs::refuse_held(source)?;
     let dir = dir_for(project_db);
     private_dir(&dir)?;
     let stage = dir.join(format!(".import-{}.partial", uuid::Uuid::now_v7()));
@@ -189,17 +202,26 @@ pub fn import_copy(
             return Err("empty research files are not imported".into());
         }
         staged.sync_all().map_err(|e| e.to_string())?;
-        let hash = format!("{:x}", digest.finalize());
+        let hash = crate::hex::encode(digest.finalize());
         let destination = path_for(project_db, &hash)?;
-        match fs::hard_link(&stage, &destination) {
-            Ok(()) => {}
+        let _publishing = PUBLISHING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let created = match fs::hard_link(&stage, &destination) {
+            Ok(()) => true,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 verify_original(project_db, &hash, bytes)?;
+                false
             }
             Err(error) => return Err(format!("research original could not be published: {error}")),
+        };
+        let committed = crate::backup_bundle::sync_directory(&dir)
+            .and_then(|()| commit(original_name, bytes, &hash));
+        // A refused import leaves nothing behind. The book itself has to say
+        // that no entry names the file: a failed answer can follow a write.
+        if committed.is_err() && created && unreferenced(project_db, &hash) {
+            fs::remove_file(&destination).map_err(|error|
+                format!("research import was refused, and its copy could not be removed: {error}"))?;
         }
-        crate::backup_bundle::sync_directory(&dir)?;
-        commit(original_name, bytes, &hash)
+        committed
     })();
     drop(staged);
     match fs::remove_file(&stage) {
@@ -253,7 +275,7 @@ pub fn save_copy(
             digest.update(&buffer[..n]);
             output.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
         }
-        if copied != bytes || format!("{:x}", digest.finalize()) != hash {
+        if copied != bytes || crate::hex::encode(digest.finalize()) != hash {
             return Err("research original changed during copy".into());
         }
         output.sync_all().map_err(|e| e.to_string())?;
@@ -291,11 +313,34 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_import_leaves_no_copy_unless_the_book_names_it() {
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("book.db");
+        let store = crate::store::Store::open(&db).unwrap();
+        let source = root.path().join("notes.txt");
+        fs::write(&source, b"field notes").unwrap();
+        let add = |title: &str, name: &str, bytes: u64, hash: &str|
+            store.research_resource_add(title, name, "text/plain", bytes, hash, "", "");
+        let originals = || fs::read_dir(dir_for(&db)).unwrap().count();
+
+        import_copy(&db, &source, |name, bytes, hash| add("", name, bytes, hash)).unwrap_err();
+        assert_eq!(originals(), 0);
+        // The write landed and only its answer was lost.
+        import_copy(&db, &source, |name, bytes, hash| {
+            add("Notes", name, bytes, hash)?;
+            Err("could not be read back".into())
+        }).unwrap_err();
+        assert_eq!(originals(), 1);
+        import_copy(&db, &source, |name, bytes, hash| add("", name, bytes, hash)).unwrap_err();
+        assert_eq!(originals(), 1);
+    }
+
+    #[test]
     fn late_publication_refusal_keeps_destination_absent_and_cleans_stage() {
         let root = tempfile::tempdir().unwrap();
         let db = root.path().join("book.db");
         let original = b"field notes";
-        let hash = format!("{:x}", Sha256::digest(original));
+        let hash = crate::hex::encode(Sha256::digest(original));
         private_dir(&dir_for(&db)).unwrap();
         fs::write(path_for(&db, &hash).unwrap(), original).unwrap();
         let destination = root.path().join("exported.txt");

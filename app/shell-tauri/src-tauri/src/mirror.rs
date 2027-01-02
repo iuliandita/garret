@@ -33,6 +33,11 @@ fn is_bidi_control(ch: char) -> bool {
 /// "Untitled" would put a word in the file that the manuscript does not
 /// contain.
 pub fn segment(title: &str) -> String {
+    segment_for(title, cfg!(windows))
+}
+
+/// `windows` is a parameter so the Windows rule is tested on every platform.
+fn segment_for(title: &str, windows: bool) -> String {
     let mut out = String::new();
     let mut pending_gap = false;
     for ch in title.chars() {
@@ -47,7 +52,7 @@ pub fn segment(title: &str) -> String {
             pending_gap = !out.is_empty();
             continue;
         }
-        if is_removed(ch) {
+        if is_removed(ch) || (windows && matches!(ch, '\\' | ':' | '?' | '*' | '"' | '<' | '>' | '|')) {
             continue;
         }
         if std::mem::take(&mut pending_gap) {
@@ -58,7 +63,9 @@ pub fn segment(title: &str) -> String {
     truncate_on_boundary(&mut out, SEGMENT_MAX);
     // The cap can land immediately after a gap hyphen, which would leave a name
     // ending in `-`. `projects::slugify` trims twice for the same reason.
-    while out.ends_with('-') {
+    // Windows drops trailing dots from a folder name, so the recorded path would
+    // no longer match the folder.
+    while out.ends_with('-') || (windows && out.ends_with('.')) {
         out.pop();
     }
     out
@@ -367,6 +374,9 @@ pub struct PassReport {
     pub removed: u64,
     pub entries: Vec<MirrorEntry>,
     pub paused: bool,
+    /// Entries this pass found edited outside before any scan reported them.
+    /// They are already in the persisted record; the caller owes the RAM set.
+    pub newly_paused: Vec<String>,
     /// What happened to `wordlist.txt`, after the scenes and the manifest.
     pub wordlist: crate::mirror_wordlist::Outcome,
     /// The desired wordlist's bytes, so a later identity check can reject a
@@ -417,8 +427,11 @@ fn pass_inner(
     now_ms: i64,
     paused: &std::collections::HashSet<String>,
 ) -> Result<PassReport, String> {
-    let (items, bodies, doc_revs, texts, schema_version, dictionary, plan) = {
+    let (items, bodies, doc_revs, texts, schema_version, dictionary, projection) = {
         let store = crate::store::Store::open_readonly(source).map_err(|e| e.to_string())?;
+        // One moment of the book: a save between two reads would record new
+        // revisions for older prose.
+        let _view = store.read_view().map_err(|e| e.to_string())?;
         if let Some(expected) = expected_book_id {
             if store.book_id().map_err(|error| error.to_string())?.as_deref() != Some(expected) {
                 return Err("the source book changed; the readable folder was not updated".into());
@@ -442,52 +455,96 @@ fn pass_inner(
             .dict_words()
             .map(|words| words.into_iter().map(|w| w.word).collect::<Vec<_>>())
             .map_err(|e| format!("{}: {e}", crate::mirror_wordlist::WORDLIST_NAME));
-        let plan = if bodies.values().any(|body| crate::figure_salvage::has_new_nodes(body)) {
-            if schema_version != crate::store::READ_SCHEMA_VERSION { return Err("new-format mirror requires the matching book schema".into()); }
-            let walk = crate::store::book_walk(store.items().map_err(|error| error.to_string())?);
-            let tuples = |items: &[crate::store::Item]| items.iter().map(|item| (item.id.clone(), item.title.clone(), item.depth)).collect::<Vec<_>>();
-            let front = tuples(&walk.front); let chapters = tuples(&walk.chapters); let back = tuples(&walk.back);
-            let book = crate::export::Book { publication: None, single_scene: false, name, contents_title: "", front: &front, chapters: &chapters, back: &back };
-            let collection = store.project_preset().map_err(|error| error.to_string())? == "collection";
-            let mode = store.get_meta("notes.numbering").map_err(|error| error.to_string())?;
-            let scopes = crate::publication_plan::Scopes::of(&walk, crate::publication_plan::Numbering::parse(mode.as_deref(), collection)?, collection);
-            Some(crate::publication_plan::Plan::for_copy(&book, &bodies, scopes, &store, source)?)
-        } else { None };
-        (items, bodies, doc_revs, texts, schema_version, dictionary, plan)
+        let projection = Projection::of(&store, source, name, &bodies)?;
+        (items, bodies, doc_revs, texts, schema_version, dictionary, projection)
     };
 
     io::create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut effective_pauses = persisted_pauses(dir)?;
     effective_pauses.extend(paused.iter().cloned());
-    let paused = &effective_pauses;
+    let mut paused = effective_pauses;
+    let mut newly_paused: Vec<String> = Vec::new();
 
     // What the last pass left, by id. `rev` AND `path`, because either can move
     // without the other: an edit changes the rev, a reorder changes the path.
-    let previous: Vec<MirrorEntry> = if paused.is_empty() {
-        read_manifest(dir)?.map(|manifest| manifest.entries).unwrap_or_default()
+    let mut previous: Vec<MirrorEntry> = if paused.is_empty() {
+        match read_manifest(dir)? {
+            Some(manifest) => manifest.entries,
+            None => with_journal(dir, Vec::new())?,
+        }
     } else {
         strict_entries(dir)?
     };
     let was: std::collections::HashMap<&str, &MirrorEntry> =
         previous.iter().map(|e| (e.id.as_str(), e)).collect();
+    let leftovers = leftovers(dir, &previous);
 
     let placed = layout(&items);
-    let mut entries = Vec::with_capacity(placed.len());
+    // A MOVE TAKES THE OLD FILE AWAY, so an edit nobody has scanned yet has to
+    // be looked for before anything is placed: the file stays where the writer
+    // left it, and its path is not available to a sibling that moved onto it.
+    for (item, place) in items.iter().zip(placed.iter()) {
+        let Some(old) = was.get(item.id.as_str()) else { continue };
+        if old.path == place.path || paused.contains(&item.id) { continue; }
+        let edited = match on_disk(dir, &old.path) {
+            Ok(OnDisk::Missing) => false,
+            Ok(OnDisk::Hash(hash)) => hash != old.hash,
+            Ok(OnDisk::TooLarge) | Err(_) => true,
+        };
+        if edited {
+            paused.insert(item.id.clone());
+            newly_paused.push(item.id.clone());
+        }
+    }
+    let targets = targets(dir, &items, &placed, &was, &paused)?;
+    // A name that changed only in case is ONE file on Windows and macOS, and a
+    // file written over it would keep the old spelling.
+    let target_of: std::collections::HashMap<&str, &String> =
+        items.iter().zip(&targets).map(|(item, target)| (item.id.as_str(), target)).collect();
+    for old in &mut previous {
+        let Some(target) = target_of.get(old.id.as_str()).copied() else { continue };
+        if old.path != *target
+            && fold(&old.path) == fold(target)
+            && !paused.contains(&old.id)
+            && holds(dir, &old.path, &old.hash)
+            && (same_file(dir, &old.path, target) || vacant(dir, target).unwrap_or(false))
+            && journal(dir, Written { id: old.id.clone(), path: target.clone(), hash: old.hash.clone(), copy: false, stuck: false })
+                .and_then(|()| io::rename(dir, &old.path, target))
+                .is_ok()
+        {
+            old.path = target.clone();
+        }
+    }
+    let was: std::collections::HashMap<&str, &MirrorEntry> =
+        previous.iter().map(|e| (e.id.as_str(), e)).collect();
+    let owner: std::collections::HashMap<String, &MirrorEntry> =
+        previous.iter().map(|entry| (fold(&entry.path), entry)).collect();
+
+    let mut entries: Vec<MirrorEntry> = Vec::with_capacity(placed.len());
     let mut written = 0u64;
     let mut unreadable_bodies = 0u64;
     let mut documents_with_prose = 0u64;
-    // Every preserved copy this pass still wants, by relative path.
-    let mut sidecars: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    for (item, place) in items.iter().zip(placed.iter()) {
+    // Whether the text landed. Not when the file is no longer what was `found`:
+    // somebody saved it in the meantime.
+    let replace = |id: &str, path: &str, content: &str, hash: &str, found: &OnDisk, copy: bool| {
+        journal(dir, Written { id: id.into(), path: path.into(), hash: hash.into(), copy, stuck: false })
+            .map_err(|e| format!("{}: {e}", dir.join(JOURNAL_NAME).display()))?;
+        io::write_if(dir, path, content.as_bytes(), || {
+            #[cfg(test)]
+            during_write(dir);
+            Ok(on_disk(dir, path)? == *found)
+        })
+        .map_err(|e| format!("{}: {e}", dir.join(path).display()))
+    };
+
+    let mut place_all = || -> Result<(), String> {
+    'items: for (item, target) in items.iter().zip(targets.iter()) {
         let body = bodies.get(&item.id).map(String::as_str);
-        let planned = if body.is_some_and(crate::figure_salvage::has_new_nodes) {
-            Some(planned_file(item, schema_version, plan.as_ref().ok_or("missing mirror plan")?)?)
-        } else { None };
-        let content = if let Some(copy) = &planned { String::from_utf8(copy.bytes.clone()).map_err(|error| error.to_string())? } else { file_body(item, body) };
+        let Projected { content, assets, planned } = projection.file(item, body)?;
         let content_hash = format!("{:016x}", hash64(content.as_bytes()));
         if let Some(b) = body {
-            if planned.is_none() && crate::export::document_markdown(b).is_none() {
+            if !planned && crate::export::document_markdown(b).is_none() {
                 unreadable_bodies += 1;
             }
         }
@@ -519,101 +576,157 @@ fn pass_inner(
         // CONFLICT, and a conflict owes the writer the book's side as a file.
         let doc_rev = doc_revs.get(&item.id).copied().unwrap_or(0);
 
-        if paused.contains(item.id.as_str()) {
-            if let Some(old) = was.get(item.id.as_str()) {
-                // BOTH SIDES MOVED AND NEITHER IS STALE (design section 7).
-                // The file on disk is the writer's and is not touched; the
-                // book's side is written BESIDE it, so the preservation is an
-                // artifact rather than a promise. Only on a conflict: an
-                // ordinary external edit has one version worth keeping, and a
-                // second file for every pause would put a duplicate of every
-                // reviewed scene in the writer's folder.
-                if old.doc_rev != doc_rev || old.hash != content_hash {
-                    let rel = from_project_path(&old.path);
-                    let full = dir.join(&rel);
-                    if let Some(copy) = &planned { retain_mirror_assets(dir, &rel, &copy.assets)?; }
-                    io::write(dir, &rel, content.as_bytes())
-                        .map_err(|e| format!("{}: {e}", full.display()))?;
-                    sidecars.insert(rel);
+        let old = was.get(item.id.as_str()).copied();
+        // Again whenever the file changed while its replacement was written.
+        loop {
+        let mut found = OnDisk::Missing;
+        if !paused.contains(item.id.as_str()) {
+            // UNCHANGED means both revisions, the path, and rendered content match.
+            // Each condition covers a change the others cannot see: `rev` is the
+            // item row (a rename, a move, a revision state), `doc_rev` is the
+            // document row (every keystroke the writer has ever typed), and `path`
+            // is the layout (a sibling whose ordinal moved carries neither
+            // revision's change). Dropping any of the three leaves a class of edit
+            // permanently absent from the writer's folder. A copied database can
+            // carry matching revisions with different prose, so the rendered hash
+            // is the final condition. And the file has to BE there: a file deleted
+            // from the folder comes back, because the book still has the words.
+            if let Some(old) = old {
+                // Only a file that was seen counts: one that cannot be examined
+                // goes on to the read below, which reports why.
+                let present = || io::metadata(dir, &old.path).is_ok();
+                if old.rev == item.rev
+                    && old.doc_rev == doc_rev
+                    && old.path == *target
+                    && old.hash == content_hash
+                    && present()
+                {
+                    // The scene's pictures are files of their own.
+                    retain_mirror_assets(dir, target, &assets)?;
+                    entries.push(MirrorEntry { copy_hash: None, ..old.clone() });
+                    continue 'items;
                 }
-                entries.push((*old).clone());
-                continue;
             }
+            // READ BEFORE WRITING, every time. The watcher is late by design and
+            // may be off, so a pass that trusted its silence would overwrite an
+            // edit made a moment ago.
+            let full = dir.join(target);
+            found = on_disk(dir, target).map_err(|e| format!("{}: {e}", full.display()))?;
+            let described = owner.get(&fold(target)).copied().filter(|row| same_file(dir, &row.path, target));
+            let ours = match &found {
+                OnDisk::Missing => true,
+                OnDisk::Hash(hash) => *hash == content_hash
+                    || described.is_some_and(|row| row.hash == *hash)
+                    || leftovers.iter().any(|(path, left)| left == hash && fold(path) == fold(target)),
+                OnDisk::TooLarge => false,
+            };
+            if !ours {
+                if described.is_some_and(|row| row.id == item.id) {
+                    paused.insert(item.id.clone());
+                    newly_paused.push(item.id.clone());
+                } else {
+                    set_aside(dir, target).map_err(|e| format!("{}: {e}", full.display()))?;
+                    found = OnDisk::Missing;
+                }
+            }
+        }
+
+        if paused.contains(item.id.as_str()) {
             // Paused with no previous row cannot happen through the shipped
             // path -- a pause is only ever raised for an entry the manifest
             // describes -- but if it ever does, writing the file would be the
             // one unrecoverable choice. Skip it and describe nothing.
-            continue;
-        }
-
-        if let Some(copy) = &planned {
-            retain_mirror_assets(dir, &place.path, &copy.assets)?;
-        }
-
-        // UNCHANGED means both revisions, the path, and rendered content match.
-        // Each condition covers a change the others cannot see: `rev` is the
-        // item row (a rename, a move, a revision state), `doc_rev` is the
-        // document row (every keystroke the writer has ever typed), and `path`
-        // is the layout (a sibling whose ordinal moved carries neither
-        // revision's change). Dropping any of the three leaves a class of edit
-        // permanently absent from the writer's folder. A copied database can
-        // carry matching revisions with different prose, so the rendered hash
-        // is the final condition.
-        if let Some(old) = was.get(item.id.as_str()) {
-            if old.rev == item.rev
-                && old.doc_rev == doc_rev
-                && old.path == place.path
-                && old.hash == content_hash
-            {
-                entries.push((*old).clone());
-                continue;
+            let Some(old) = old else { continue 'items };
+            let mut row = MirrorEntry { copy_hash: None, ..old.clone() };
+            // BOTH SIDES MOVED AND NEITHER IS STALE (design section 7).
+            // The file on disk is the writer's and is not touched; the
+            // book's side is written BESIDE it, so the preservation is an
+            // artifact rather than a promise. Only on a conflict: an
+            // ordinary external edit has one version worth keeping, and a
+            // second file for every pause would put a duplicate of every
+            // reviewed scene in the writer's folder.
+            //
+            // The scene's pictures are the application's files in every case,
+            // and both versions sit beside the same ones.
+            retain_mirror_assets(dir, &old.path, &assets)?;
+            if old.doc_rev != doc_rev || old.book_hash() != content_hash {
+                let rel = from_project_path(&old.path);
+                let full = dir.join(&rel);
+                loop {
+                let mut found = on_disk(dir, &rel).map_err(|e| format!("{}: {e}", full.display()))?;
+                let same = matches!(&found, OnDisk::Hash(hash) if *hash == content_hash);
+                let ours = matches!(&found, OnDisk::Missing)
+                    || matches!(&found, OnDisk::Hash(hash) if old.copy_hash.as_ref() == Some(hash));
+                if same { break; }
+                // The writer may have worked in the copy, or own the name.
+                if !ours {
+                    set_aside(dir, &rel).map_err(|e| format!("{}: {e}", full.display()))?;
+                    found = OnDisk::Missing;
+                }
+                if replace(&item.id, &rel, &content, &content_hash, &found, true)? { break; }
+                }
+                row.copy_hash = Some(content_hash);
             }
+            entries.push(row);
+            continue 'items;
         }
 
-        let full = dir.join(&place.path);
-        io::write(dir, &place.path, content.as_bytes()).map_err(|e| format!("{}: {e}", full.display()))?;
+        retain_mirror_assets(dir, target, &assets)?;
+        if replace(&item.id, target, &content, &content_hash, &found, false)? { break; }
+        }
         written += 1;
         entries.push(MirrorEntry {
             id: item.id.clone(),
-            path: place.path.clone(),
+            path: target.clone(),
             rev: item.rev,
             doc_rev,
             bytes: content.len() as u64,
             hash: content_hash,
-            mtime_ms: mirror_mtime_ms(dir, &place.path).unwrap_or(now_ms),
+            mtime_ms: mirror_mtime_ms(dir, target).unwrap_or(now_ms),
             words,
+            copy_hash: None,
+            accepted_hash: None,
         });
+    }
+    Ok(())
+    };
+    let placed_all = place_all();
+    let project = || crate::recovery::ProjectRef {
+        slug: slug.to_string(),
+        name: name.to_string(),
+        schema_version,
+    };
+    if let Err(error) = placed_all {
+        // THE MANIFEST HAS TO KNOW WHAT DID LAND. Left alone it would describe
+        // files this pass has already replaced, and the next one would read the
+        // application's own writes as edits made outside.
+        let rows = rows_after_failure(&previous, entries);
+        // Nothing would say whose they are once it is written.
+        let (_, stuck) = remove_stale(dir, &previous, &leftovers, &rows);
+        let completeness = crate::recovery::Completeness {
+            items_total: items.len() as u64,
+            entries_written: rows.len() as u64,
+            documents_with_prose,
+            unreadable_bodies,
+            pictures: 0,
+            covers: 0,
+        };
+        let _ = write_manifest(dir, &crate::recovery::Manifest::mirror(project(), now_ms, completeness, rows), &stuck);
+        if !newly_paused.is_empty() { let _ = persist_pauses(dir, &paused); }
+        return Err(error);
     }
 
     // WHAT IS GONE, by path. A pass that only ever wrote would leave the old
     // file beside the new one after a rename, and the writer would find two
     // copies of one scene in their manuscript folder.
-    let kept: std::collections::HashSet<&str> = entries.iter().map(|e| e.path.as_str()).collect();
-    let mut removed = 0u64;
-    for old in &previous {
-        if kept.contains(old.path.as_str()) {
-            continue;
-        }
-        let stale = dir.join(&old.path);
-        match io::remove(dir, &old.path, false) {
-            Ok(()) => removed += 1,
-            // Recorded, never fatal, for `take_point`'s reason: a file that
-            // could not be removed is a directory with one stale scene in it,
-            // which is a better outcome than a manifest that stops describing
-            // the files that are there.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => eprintln!("mirror: could not remove {}: {e}", stale.display()),
-        }
-    }
-    reap_sidecars(dir, &sidecars);
+    //
+    // ONLY WHAT THE APPLICATION WROTE. A file edited outside is the writer's
+    // draft even when its scene has left the book, and it stays.
+    let (removed, stuck) = remove_stale(dir, &previous, &leftovers, &entries);
     prune_empty_dirs(dir);
 
     let manifest = crate::recovery::Manifest::mirror(
-        crate::recovery::ProjectRef {
-            slug: slug.to_string(),
-            name: name.to_string(),
-            schema_version,
-        },
+        project(),
         now_ms,
         crate::recovery::Completeness {
             items_total: items.len() as u64,
@@ -634,7 +747,8 @@ fn pass_inner(
         },
         entries.clone(),
     );
-    write_manifest(dir, &manifest)?;
+    write_manifest(dir, &manifest, &stuck)?;
+    if !newly_paused.is_empty() { persist_pauses(dir, &paused)?; }
     let wordlist_hash = dictionary.as_ref().ok()
         .and_then(|words| crate::mirror_wordlist::render(words).ok())
         .map(|text| format!("{:016x}", hash64(text.as_bytes())));
@@ -645,9 +759,351 @@ fn pass_inner(
         removed,
         entries,
         paused: !paused.is_empty(),
+        newly_paused,
         wordlist,
         wordlist_hash,
     })
+}
+
+/// Remove the files of `previous` and `leftovers` that no row describes now.
+/// What could not be removed is returned, for the next pass to try again.
+fn remove_stale(
+    dir: &std::path::Path,
+    previous: &[MirrorEntry],
+    leftovers: &[(String, String)],
+    rows: &[MirrorEntry],
+) -> (u64, Vec<(String, String)>) {
+    let kept = standing(dir, rows);
+    let mut removed = 0u64;
+    let mut stuck = Vec::new();
+    let files = previous.iter().map(|old| (old.path.clone(), old.hash.clone()));
+    // BY RECORD, NEVER BY NAME, also for the book's side of a conflict that is
+    // over: the writer may own a file of that name, or have worked in the copy.
+    let copies = previous
+        .iter()
+        .filter_map(|old| old.copy_hash.clone().map(|hash| (from_project_path(&old.path), hash)));
+    for (path, hash) in files.chain(copies).chain(leftovers.iter().cloned()) {
+        if kept(&path) {
+            continue;
+        }
+        match remove_unedited(dir, &path, &hash) {
+            Ok(gone) => removed += u64::from(gone && !path.ends_with(FROM_PROJECT_SUFFIX)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            // Recorded, never fatal: a folder with one stale scene in it is
+            // better than one that stops describing the files that are there.
+            Err(e) => {
+                eprintln!("mirror: could not remove {}: {e}", dir.join(&path).display());
+                stuck.push((path, hash));
+            }
+        }
+    }
+    (removed, stuck)
+}
+
+/// The application's own files a row stands for.
+fn row_paths(row: &MirrorEntry) -> impl Iterator<Item = String> {
+    [Some(row.path.clone()), row.copy_hash.as_ref().map(|_| from_project_path(&row.path))].into_iter().flatten()
+}
+
+/// Whether a path is a file one of `rows` stands for, under any spelling.
+fn standing<'a>(dir: &'a std::path::Path, rows: &[MirrorEntry]) -> impl Fn(&str) -> bool + 'a {
+    let kept: std::collections::HashMap<String, String> =
+        rows.iter().flat_map(row_paths).map(|path| (fold(&path), path)).collect();
+    move |path| kept.get(&fold(path)).is_some_and(|own| same_file(dir, own, path))
+}
+
+/// `fold` says which names can be one file. Whether they are is the file
+/// system's to say: some tell apart what others do not.
+fn same_file(dir: &std::path::Path, a: &str, b: &str) -> bool {
+    a == b || crate::projects::physical_same_file(&dir.join(a), &dir.join(b)).unwrap_or(false)
+}
+
+/// What is at a mirrored path now, as far as overwriting it is concerned.
+#[derive(PartialEq)]
+enum OnDisk {
+    Missing,
+    Hash(String),
+    /// Larger than this application reads, so never something it wrote.
+    TooLarge,
+}
+
+fn on_disk(dir: &std::path::Path, path: &str) -> std::io::Result<OnDisk> {
+    match io::read(dir, path, crate::MAX_IMPORT_BYTES) {
+        Ok(bytes) => Ok(OnDisk::Hash(format!("{:016x}", hash64(&bytes)))),
+        // Or a file where its folder was.
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(OnDisk::Missing),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Ok(OnDisk::TooLarge),
+        Err(error) => Err(error),
+    }
+}
+
+/// Two paths that name one file where the filesystem ignores case, or treats
+/// two Unicode spellings of one letter as equal, as macOS does.
+fn fold(path: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    // By way of upper case, where both forms of a Greek sigma are one letter,
+    // and of lower case before it, where both forms of a sharp s are.
+    path.nfc().flat_map(char::to_lowercase).flat_map(char::to_uppercase).flat_map(char::to_lowercase).nfc().collect()
+}
+
+/// Remove a file only while it still holds what the application wrote.
+fn remove_unedited(dir: &std::path::Path, path: &str, hash: &str) -> std::io::Result<bool> {
+    match on_disk(dir, path)? {
+        OnDisk::Hash(found) if found == hash => io::remove(dir, path, false).map(|()| true),
+        _ => Ok(false),
+    }
+}
+
+fn numbered(stem: &str, n: u32, suffix: &str) -> String {
+    if n == 1 { format!("{stem}{suffix}") } else { format!("{stem}-{n}{suffix}") }
+}
+
+/// How many numbered names are tried before giving up.
+const MAX_NUMBERED: u32 = 10_000;
+
+/// Whether nothing is at a path. A folder that cannot be read is an error and
+/// not a taken name: every other name in it would fail the same way.
+fn vacant(dir: &std::path::Path, path: &str) -> std::io::Result<bool> {
+    let error = match io::metadata(dir, path) {
+        Ok(_) => return Ok(false),
+        Err(error) => error,
+    };
+    if error.kind() == std::io::ErrorKind::NotFound { return Ok(true); }
+    // Something that is not a plain file is there, and takes the name.
+    match std::fs::symlink_metadata(dir.join(path)) {
+        Ok(_) => Ok(false),
+        Err(_) => Err(error),
+    }
+}
+
+/// Keep somebody else's file under another name, so its place can be written.
+fn set_aside(dir: &std::path::Path, path: &str) -> std::io::Result<()> {
+    let stem = path.strip_suffix(".md").unwrap_or(path);
+    for n in 1..=MAX_NUMBERED {
+        let name = numbered(stem, n, ".outside.md");
+        if vacant(dir, &name)? { return io::rename(dir, path, &name); }
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
+
+/// Where each item is written: its place in the layout, unless a paused file
+/// is still sitting there, in which case a numbered name until that is settled.
+fn targets(
+    dir: &std::path::Path,
+    items: &[crate::store::Item],
+    placed: &[Entry],
+    was: &std::collections::HashMap<&str, &MirrorEntry>,
+    paused: &std::collections::HashSet<String>,
+) -> Result<Vec<String>, String> {
+    let reserved: std::collections::HashMap<String, &str> = was
+        .values()
+        .filter(|old| paused.contains(&old.id))
+        .map(|old| (fold(&old.path), old.id.as_str()))
+        .collect();
+    let mut taken: std::collections::HashSet<String> =
+        placed.iter().map(|place| fold(&place.path)).collect();
+    items
+        .iter()
+        .zip(placed)
+        .map(|(item, place)| {
+            if paused.contains(&item.id)
+                || reserved.get(&fold(&place.path)).is_none_or(|id| *id == item.id)
+            {
+                return Ok(place.path.clone());
+            }
+            let own = was.get(item.id.as_str()).map(|old| old.path.as_str());
+            let stem = place.path.strip_suffix(".md").unwrap_or(&place.path);
+            for n in 2..=MAX_NUMBERED {
+                let name = numbered(stem, n, ".md");
+                let free = own == Some(name.as_str())
+                    || vacant(dir, &name).map_err(|e| format!("{}: {e}", dir.join(&name).display()))?;
+                if free && !reserved.contains_key(&fold(&name)) && taken.insert(fold(&name)) {
+                    return Ok(name);
+                }
+            }
+            Err(format!("{}: no free name beside it", dir.join(&place.path).display()))
+        })
+        .collect()
+}
+
+/// A file the application wrote whose pass never finished. No revision may
+/// match it, so the next pass compares its text.
+fn unfinished_row(dir: &std::path::Path, id: String, path: String, hash: String) -> Option<MirrorEntry> {
+    let meta = io::metadata(dir, &path).ok()?;
+    Some(MirrorEntry {
+        id,
+        path,
+        rev: -1,
+        doc_rev: -1,
+        bytes: meta.len(),
+        hash,
+        mtime_ms: metadata_mtime_ms(&meta).unwrap_or(i64::MIN),
+        words: 0,
+        copy_hash: None,
+        accepted_hash: None,
+    })
+}
+
+/// What the running pass has written and its manifest does not say yet. Without
+/// it, a pass the system stopped leaves the application's own files looking
+/// like edits made outside. Not synced: after a power cut the worst is that.
+const JOURNAL_NAME: &str = ".readable-mirror-written";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Written {
+    id: String,
+    path: String,
+    hash: String,
+    /// The book's side of a conflict, beside the scene's own file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    copy: bool,
+    /// No scene's file any more, and still to be removed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stuck: bool,
+}
+
+/// Said before the file is written, because nothing can be said after a crash.
+fn journal(dir: &std::path::Path, row: Written) -> std::io::Result<()> {
+    // The line before may have been cut short.
+    io::append(dir, JOURNAL_NAME, format!("\n{}", serde_json::to_string(&row)?).as_bytes())
+}
+
+/// What a pass that never finished said it would write, in order. A line cut
+/// short, inside a letter even, costs itself and no other.
+fn journaled(dir: &std::path::Path) -> Result<Vec<Written>, String> {
+    let bytes = match io::read(dir, JOURNAL_NAME, crate::MAX_IMPORT_BYTES) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("{}: {error}", dir.join(JOURNAL_NAME).display())),
+    };
+    Ok(bytes.split(|byte| *byte == b'\n').filter_map(|line| serde_json::from_slice(line).ok()).collect())
+}
+
+fn holds(dir: &std::path::Path, path: &str, hash: &str) -> bool {
+    matches!(on_disk(dir, path), Ok(OnDisk::Hash(found)) if found == hash)
+}
+
+/// `rows`, corrected by the files an interrupted pass did write. One row for
+/// each scene, as a finished pass leaves it: see `leftovers` for the rest.
+///
+/// A file that cannot be read is an error. Taken for one that was not written,
+/// it would be forgotten with the record, and come back as an outside edit.
+fn with_journal(dir: &std::path::Path, mut rows: Vec<MirrorEntry>) -> Result<Vec<MirrorEntry>, String> {
+    let said = journaled(dir)?;
+    if said.is_empty() { return Ok(rows); }
+    let look = |path: &str| match on_disk(dir, path) {
+        Ok(found) => Ok(found),
+        // A folder or a link that somebody put there.
+        Err(_) if std::fs::symlink_metadata(dir.join(path)).is_ok_and(|meta| !meta.is_file()) => Ok(OnDisk::TooLarge),
+        Err(error) => Err(format!("{}: {error}", dir.join(path).display())),
+    };
+    let mut landed = Vec::new();
+    for line in &said {
+        if matches!(look(&line.path)?, OnDisk::Hash(found) if found == line.hash) { landed.push(line); }
+    }
+    // A file the writer went on in after the pass wrote it has neither hash.
+    // Whose it is, it says itself.
+    let mut claimed: std::collections::HashMap<String, MirrorEntry> = Default::default();
+    for line in said.iter().rev().filter(|line| !line.copy && !line.stuck) {
+        let place = fold(&line.path);
+        if claimed.contains_key(&place)
+            || landed.iter().any(|other| fold(&other.path) == place)
+            || rows.iter().any(|old| fold(&old.path) == place && (old.id == line.id || holds(dir, &old.path, &old.hash)))
+            || claimed.values().any(|row| row.id == line.id)
+        {
+            continue;
+        }
+        let Ok(text) = io::read_text(dir, &line.path) else { continue };
+        if read_file(&text).ok().and_then(|file| file.id).as_ref() != Some(&line.id) { continue; }
+        let Some(row) = unfinished_row(dir, line.id.clone(), line.path.clone(), line.hash.clone()) else { continue };
+        // Its size and time are the edit's: a scan has to compare the text.
+        claimed.insert(place, MirrorEntry { mtime_ms: i64::MIN, ..row });
+    }
+    // ALL OF THEM AT ONCE: two scenes that changed places each sit where the
+    // other one was, and neither is an edit of the writer's.
+    let mut kept = Vec::with_capacity(rows.len());
+    let mut edited: std::collections::HashSet<String> = claimed.values().map(|row| row.id.clone()).collect();
+    for old in rows.drain(..) {
+        if claimed.contains_key(&fold(&old.path)) || claimed.values().any(|row| row.id == old.id) { continue; }
+        let place = fold(&old.path);
+        let found = look(&old.path)?;
+        let now = match &found {
+            OnDisk::Hash(hash) => landed.iter().rev().find(|line| line.hash == *hash && fold(&line.path) == place),
+            _ => None,
+        };
+        match (now, &found) {
+            (Some(line), _) if line.id != old.id => continue,
+            (Some(_), _) | (None, OnDisk::Missing) => {}
+            (None, OnDisk::Hash(hash)) if *hash == old.hash => {}
+            // The writer went on in the file the scene moved from. That is the
+            // one to ask about.
+            (None, _) => { edited.insert(old.id.clone()); }
+        }
+        kept.push(old);
+    }
+    kept.extend(claimed.into_values());
+    for line in landed.iter().filter(|line| !line.copy && !line.stuck && !edited.contains(&line.id)) {
+        let old = kept.iter().position(|old| old.id == line.id);
+        if old.is_some_and(|at| kept[at].path == line.path && kept[at].hash == line.hash) { continue; }
+        let Some(mut new) = unfinished_row(dir, line.id.clone(), line.path.clone(), line.hash.clone()) else { continue };
+        match old {
+            Some(at) => {
+                if fold(&kept[at].path) == fold(&line.path) { new.copy_hash = kept[at].copy_hash.take(); }
+                kept[at] = new;
+            }
+            None => kept.push(new),
+        }
+    }
+    for copy in landed.iter().filter(|line| line.copy) {
+        if let Some(row) = kept.iter_mut().find(|row| fold(&from_project_path(&row.path)) == fold(&copy.path)) {
+            row.copy_hash = Some(copy.hash.clone());
+        }
+    }
+    Ok(kept)
+}
+
+/// Files of an interrupted pass, by path and hash, that none of `rows` stands
+/// for: where a scene was before it moved. The next pass takes them away.
+fn leftovers(dir: &std::path::Path, rows: &[MirrorEntry]) -> Vec<(String, String)> {
+    let written = journaled(dir).unwrap_or_default();
+    if written.is_empty() { return Vec::new(); }
+    let kept = standing(dir, rows);
+    let before = crate::recovery::read_manifest(dir).map(|m: crate::recovery::Manifest<MirrorEntry>| m.entries);
+    let before = before.unwrap_or_default().into_iter().flat_map(|row| {
+        let copy = row.copy_hash.map(|hash| (from_project_path(&row.path), hash));
+        std::iter::once((row.path, row.hash)).chain(copy)
+    });
+    written
+        .into_iter()
+        .map(|row| (row.path, row.hash))
+        .chain(before)
+        .filter(|(path, hash)| !kept(path) && holds(dir, path, hash))
+        .collect()
+}
+
+/// The rows that still describe the folder after a pass stopped part way. A
+/// file whose write failed is still the old one.
+fn rows_after_failure(previous: &[MirrorEntry], mut rows: Vec<MirrorEntry>) -> Vec<MirrorEntry> {
+    let ids: std::collections::HashSet<String> = rows.iter().map(|row| row.id.clone()).collect();
+    let paths: std::collections::HashSet<String> = rows.iter().map(|row| fold(&row.path)).collect();
+    rows.extend(
+        previous
+            .iter()
+            .filter(|old| !ids.contains(&old.id) && !paths.contains(&fold(&old.path)))
+            .cloned(),
+    );
+    rows
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once, after a replacement is ready and before it takes its place.
+    static DURING_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce(&std::path::Path)>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn during_write(dir: &std::path::Path) {
+    if let Some(run) = DURING_WRITE.take() { run(dir); }
 }
 
 /// What a stat pass over the mirror found.
@@ -684,7 +1140,20 @@ pub fn scan(dir: &std::path::Path, entries: &[MirrorEntry]) -> ScanReport {
     use std::collections::HashSet;
 
     let mut report = ScanReport::default();
-    let known: HashSet<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    // The copy beside a conflict is the application's own file, never a stray.
+    // One it did not write under that name is the writer's.
+    let copies: Vec<String> = entries
+        .iter()
+        .filter(|e| e.copy_hash.is_some())
+        .map(|e| from_project_path(&e.path))
+        .collect();
+    let leftovers = leftovers(dir, entries);
+    let known: HashSet<&str> = entries
+        .iter()
+        .map(|e| e.path.as_str())
+        .chain(copies.iter().map(String::as_str))
+        .chain(leftovers.iter().map(|(path, _)| path.as_str()))
+        .collect();
 
     for entry in entries {
         match io::metadata(dir, &entry.path) {
@@ -702,7 +1171,7 @@ pub fn scan(dir: &std::path::Path, entries: &[MirrorEntry]) -> ScanReport {
         }
     }
 
-    walk_for_unmatched(dir, dir, &known, &mut report.unmatched);
+    walk_for_unmatched(dir, &known, &mut report.unmatched);
     report.unmatched.sort();
     report
 }
@@ -810,9 +1279,8 @@ fn detect_entries_with(
     // files. This path has now read the candidate, so keep only real missing
     // ids in `deleted_outside`; otherwise the change set would produce both a
     // deleted and unreadable row for one inaccessible file.
-    stage1
-        .deleted_outside
-        .retain(|id| missing.iter().any(|missing| missing == id));
+    let missing: std::collections::HashSet<String> = missing.into_iter().collect();
+    stage1.deleted_outside.retain(|id| missing.contains(id));
     changed.extend(unreadable);
     changed.sort();
     changed.dedup();
@@ -1106,40 +1574,64 @@ pub fn watch_dirs(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
         .map(|(path, _)| dir.join(path)).collect()
 }
 
-/// Depth-first walk collecting files the manifest never wrote.
+/// Collect the files under `root` that the manifest never wrote.
 ///
 /// SKIPS `manifest.json`, which the application writes into the mirror
 /// directory itself -- without that it would report its own bookkeeping as the
 /// writer's stray file on every open.
 fn walk_for_unmatched(
     root: &std::path::Path,
-    _dir: &std::path::Path,
     known: &std::collections::HashSet<&str>,
     out: &mut Vec<String>,
 ) {
     let Ok(entries) = io::walk(root) else { return; };
-    for (rel, directory) in entries {
-        if directory { continue; }
-        // Both application-owned names. The tmp one matters because a crash
-        // mid-write leaves it behind, and without this the writer would be told
-        // about the application's own debris on every open, forever.
+    let files: Vec<String> = entries.into_iter().filter(|(_, directory)| !directory).map(|(path, _)| path).collect();
+    out.extend(unmatched(files, known, |path| io::metadata(root, path).is_ok()));
+}
+
+/// The files nothing known accounts for.
+fn unmatched(
+    files: Vec<String>,
+    known: &std::collections::HashSet<&str>,
+    opens: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    // A known path that opens and is not listed is listed under another
+    // spelling: renaming a chapter only in case leaves its folder as it was
+    // where the filesystem ignores case.
+    let respelled: std::collections::HashSet<String> = {
+        let listed: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+        known.iter().filter(|path| !listed.contains(**path) && opens(path)).map(|path| fold(path)).collect()
+    };
+    files.into_iter().filter(|rel| {
         // Three application-owned names. The tmp one matters because a crash
         // mid-write leaves it behind; the preserved side of a conflict matters
         // because the mirror wrote it itself, and reporting it as the writer's
         // stray file would offer them an `added` row for their own book.
-        if rel == crate::recovery::MANIFEST_NAME
+        !(rel == crate::recovery::MANIFEST_NAME
             || rel == crate::recovery::MANIFEST_TMP_NAME
             || rel == PAUSE_STATE_NAME
-            || crate::mirror_identity::is_reserved(&rel)
-            || is_pause_temp(&rel)
-            || crate::mirror_wordlist::is_reserved(&rel)
-            || rel.ends_with(FROM_PROJECT_SUFFIX)
+            || crate::mirror_identity::is_reserved(rel)
+            || rel == JOURNAL_NAME
+            || rel == io::WRITE_TEMP
+            || is_pause_temp(rel)
+            || crate::mirror_wordlist::is_reserved(rel)
+            || is_figure_asset(rel)
             || known.contains(rel.as_str())
-        {
-            continue;
-        }
-        out.push(rel);
-    }
+            || (!respelled.is_empty() && respelled.contains(&fold(rel))))
+    }).collect()
+}
+
+/// A figure's original, under the name its contents gave it. By name alone:
+/// the next pass compares the contents, and refuses a file that differs.
+fn is_figure_asset(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or_default();
+    parts.next() == Some("assets")
+        && name.split_once('.').is_some_and(|(hash, extension)| {
+            hash.len() == 64
+                && hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                && [crate::pictures::Format::Png, crate::pictures::Format::Jpeg].iter().any(|format| format.extension() == extension)
+        })
 }
 
 #[cfg(test)]
@@ -1215,6 +1707,54 @@ fn retain_mirror_assets(root: &std::path::Path, document: &str, assets: &std::co
     Ok(())
 }
 
+/// What a pass writes for each item. The pen name check reads the same text,
+/// so nothing reaches the folder that it has not seen.
+pub(crate) struct Projection {
+    schema_version: i64,
+    plan: Option<crate::publication_plan::Plan>,
+}
+
+pub(crate) struct Projected {
+    pub content: String,
+    /// The scene's pictures, by the path its text links to.
+    assets: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Written from the plan, in the form that holds notes, figures and breaks.
+    planned: bool,
+}
+
+impl Projection {
+    pub(crate) fn of(
+        store: &crate::store::Store,
+        source: &std::path::Path,
+        name: &str,
+        bodies: &std::collections::HashMap<String, String>,
+    ) -> Result<Self, String> {
+        let schema_version = store.user_version().unwrap_or(0);
+        if !bodies.values().any(|body| crate::figure_salvage::has_new_nodes(body)) {
+            return Ok(Self { schema_version, plan: None });
+        }
+        if schema_version != crate::store::READ_SCHEMA_VERSION { return Err("new-format mirror requires the matching book schema".into()); }
+        let walk = crate::store::book_walk(store.items().map_err(|error| error.to_string())?);
+        let tuples = |items: &[crate::store::Item]| items.iter().map(|item| (item.id.clone(), item.title.clone(), item.depth)).collect::<Vec<_>>();
+        let front = tuples(&walk.front); let chapters = tuples(&walk.chapters); let back = tuples(&walk.back);
+        let book = crate::export::Book { publication: None, single_scene: false, name, contents_title: "", front: &front, chapters: &chapters, back: &back };
+        let collection = store.project_preset().map_err(|error| error.to_string())? == "collection";
+        let mode = store.get_meta("notes.numbering").map_err(|error| error.to_string())?;
+        let scopes = crate::publication_plan::Scopes::of(&walk, crate::publication_plan::Numbering::parse(mode.as_deref(), collection)?, collection);
+        let plan = crate::publication_plan::Plan::for_copy(&book, bodies, scopes, store, source)?;
+        Ok(Self { schema_version, plan: Some(plan) })
+    }
+
+    pub(crate) fn file(&self, item: &crate::store::Item, body: Option<&str>) -> Result<Projected, String> {
+        if !body.is_some_and(crate::figure_salvage::has_new_nodes) {
+            return Ok(Projected { content: file_body(item, body), assets: Default::default(), planned: false });
+        }
+        let copy = planned_file(item, self.schema_version, self.plan.as_ref().ok_or("missing mirror plan")?)?;
+        let content = String::from_utf8(copy.bytes).map_err(|error| error.to_string())?;
+        Ok(Projected { content, assets: copy.assets, planned: true })
+    }
+}
+
 pub(crate) fn planned_file(item: &crate::store::Item, schema: i64, plan: &crate::publication_plan::Plan) -> Result<crate::export::Manuscript, String> {
     if schema != crate::store::READ_SCHEMA_VERSION { return Err("new-format mirror requires the matching book schema".into()); }
     let doc = plan.documents.get(&item.id).ok_or("missing planned mirror document")?;
@@ -1252,24 +1792,6 @@ pub const FROM_PROJECT_SUFFIX: &str = ".from-project.md";
 pub fn from_project_path(path: &str) -> String {
     let stem = path.strip_suffix(".md").unwrap_or(path);
     format!("{stem}{FROM_PROJECT_SUFFIX}")
-}
-
-/// Remove every preserved copy the mirror is no longer holding.
-///
-/// A sidecar describes a STATE -- both sides moved and neither is stale -- so it
-/// must not outlive it. One left behind is a stale second draft in the writer's
-/// manuscript folder that they cannot tell from the one they are working in.
-///
-/// A WALK, and it costs nothing new: `prune_empty_dirs` already walks this tree
-/// at the end of every pass. Reaping by name from the entry list instead would
-/// miss the copy left at a path a resumed entry has since moved away from.
-fn reap_sidecars(dir: &std::path::Path, wanted: &std::collections::HashSet<String>) {
-    let Ok(entries) = io::walk(dir) else { return; };
-    for (path, directory) in entries {
-        if !directory && path.ends_with(FROM_PROJECT_SUFFIX) && !wanted.contains(&path) {
-            let _ = io::remove(dir, &path, false);
-        }
-    }
 }
 
 /// A front-matter VALUE, flattened to one line.
@@ -1343,12 +1865,31 @@ pub struct Change {
     /// bring them back. The figure is on the ROW so the writer is told before
     /// they press; a notice afterwards is an apology.
     pub store_underlined: u64,
-    /// Hash of the exact source bytes parsed for this row, kept inside the host.
+    /// Why a change of words has no control: `NO_DOCUMENT` or `UNSUPPORTED`.
+    pub blocked: Option<&'static str>,
+    /// The exact file and document revision this row was read from. The page
+    /// returns it with an acceptance, so the host can tell that either side has
+    /// moved on since the writer read it.
+    pub seen: Option<String>,
+    /// Hash of the exact source bytes parsed for this row.
     #[serde(skip)]
     pub file_hash: Option<String>,
     #[serde(skip)]
     pub file_bytes: u64,
+    /// The document revision `store_body` was read at.
+    #[serde(skip)]
+    pub doc_rev: i64,
+    /// Hash of the book's own rendering of `file_body`.
+    #[serde(skip)]
+    pub accepted_hash: Option<String>,
 }
+
+/// The book keeps no words for this item: a part's or chapter's own file.
+pub const NO_DOCUMENT: &str = "no-document";
+/// The book's side holds content the folder's format cannot carry back.
+pub const UNSUPPORTED: &str = "unsupported";
+/// Both sides changed, and the book's current text is not beside the file yet.
+pub const COPY_PENDING: &str = "copy-pending";
 
 /// The prose changed and the book has not moved under it. **The only
 /// applicable row**, and the whole reason this design needs no merge
@@ -1423,8 +1964,12 @@ pub fn change_set(
         error: None,
         can_accept: false,
         store_underlined: 0,
+        blocked: None,
+        seen: None,
         file_hash: None,
         file_bytes: 0,
+        doc_rev: 0,
+        accepted_hash: None,
     };
 
     let mut rows: Vec<Change> = Vec::new();
@@ -1523,7 +2068,8 @@ pub fn change_set(
 
         // TITLE OUTRANKS PROSE. Accepting the prose from a file whose heading
         // also changed would silently discard the rename.
-        if file.title != item.title {
+        // Compared as the file holds it: a heading has no space at its ends.
+        if !read_file(&file_body(item, None)).is_ok_and(|own| own.title == file.title) {
             let mut row = blank(id.clone(), entry.path.clone(), TITLE, title);
             row.file_title = Some(file.title);
             rows.push(row);
@@ -1533,16 +2079,17 @@ pub fn change_set(
         // Both moved, neither is stale. A copied book can carry the same
         // revisions with different prose, so the rendered bytes are the second
         // store-side comparison beside the document revision.
-        let store_hash = format!(
-            "{:016x}",
-            hash64(file_body(item, bodies.get(id.as_str()).map(String::as_str)).as_bytes())
-        );
-        let store_moved = doc_revs.get(id.as_str()).copied().unwrap_or(0) != entry.doc_rev
-            || store_hash != entry.hash;
+        let rendered = |body: Option<&str>| format!("{:016x}", hash64(file_body(item, body).as_bytes()));
+        let doc_rev = doc_revs.get(id.as_str()).copied();
+        let book_side = rendered(bodies.get(id.as_str()).map(String::as_str));
+        let store_moved = doc_rev.unwrap_or(0) != entry.doc_rev || book_side != entry.book_hash();
         let state = if store_moved { CONFLICT } else { PROSE };
         let mut row = blank(id.clone(), entry.path.clone(), state, title);
         row.store_body = bodies.get(id.as_str()).cloned();
+        row.accepted_hash = file.body.as_deref().map(|body| rendered(Some(body)));
         row.file_body = file.body;
+        row.doc_rev = doc_rev.unwrap_or(0);
+        row.seen = file_hash.as_ref().map(|hash| format!("{hash}.{}", row.doc_rev));
         row.file_hash = file_hash;
         row.file_bytes = file_bytes;
         // A prose row is applicable outright. A conflict is applicable only
@@ -1550,13 +2097,13 @@ pub fn change_set(
         // honours the pause writes it, and until it has, the accept would be
         // the writer choosing one of two versions with nothing holding the
         // other. The check is the FILE and not a flag: a promise nobody can
-        // open is not a preservation.
+        // open is not a preservation. Nor is a copy of text the book has since
+        // moved on from.
+        let preserved = || matches!(on_disk(dir, &from_project_path(&entry.path)), Ok(OnDisk::Hash(hash)) if hash == book_side);
         let unsupported = row.store_body.as_deref().is_some_and(crate::figure_salvage::has_new_nodes);
-        row.can_accept = !unsupported && row.file_body.is_some()
-            && (state == PROSE || io::metadata(dir, &from_project_path(&entry.path)).is_ok());
-        if unsupported {
-            row.error = Some("This document contains content that cannot be accepted from the readable folder".into());
-        }
+        row.blocked = if doc_rev.is_none() { Some(NO_DOCUMENT) } else if unsupported { Some(UNSUPPORTED) }
+            else if state == CONFLICT && !preserved() { Some(COPY_PENDING) } else { None };
+        row.can_accept = row.blocked.is_none() && row.file_body.is_some();
         row.store_underlined = row
             .store_body
             .as_deref()
@@ -1572,6 +2119,29 @@ pub fn change_set(
     // arrived first.
     rows.sort_by(|a, b| a.path.cmp(&b.path));
     rows
+}
+
+/// The rows that name an item, which has one each.
+fn rows_by_id(rows: &[Change]) -> std::collections::HashMap<&str, &Change> {
+    rows.iter().filter(|row| !row.id.is_empty()).map(|row| (row.id.as_str(), row)).collect()
+}
+
+/// Refuse an acceptance of words the writer has not seen.
+///
+/// `seen` can only stop a write. It never chooses what is written: the body
+/// still comes from the file the host has just read.
+pub fn require_seen(
+    rows: &[Change],
+    ids: &[String],
+    seen: &std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    let ids: std::collections::HashSet<&String> = ids.iter().collect();
+    for row in rows.iter().filter(|row| ids.contains(&row.id)) {
+        if row.seen.is_some() && seen.get(&row.id) != row.seen.as_ref() {
+            return Err(format!("{} changed again after it was shown here, in the folder or in your book; compare it once more", row.path));
+        }
+    }
+    Ok(())
 }
 
 /// What an acceptance is about to do, derived from the rows the writer saw.
@@ -1612,8 +2182,9 @@ pub fn accept_plan(
         return Err("no change was named".to_string());
     }
     let mut plan = AcceptPlan::default();
+    let by_id = rows_by_id(rows);
     for id in ids {
-        let Some(row) = rows.iter().find(|r| !r.id.is_empty() && r.id == *id) else {
+        let Some(row) = by_id.get(id.as_str()) else {
             return Err(format!("{id} is not a change in this folder"));
         };
         if !row.can_accept {
@@ -1631,6 +2202,9 @@ pub fn accept_plan(
         let Some(rev) = doc_revs.get(id).copied() else {
             return Err(format!("{id} has no document in this book"));
         };
+        if rev != row.doc_rev {
+            return Err(format!("{} changed in your book while its file was being read; compare it once more", row.path));
+        }
         plan.accepts.push((id.clone(), rev, body));
         plan.paths.push(row.path.clone());
         plan.underlined += row.store_underlined;
@@ -1660,6 +2234,10 @@ pub fn accept_plan(
 /// The preserved copy goes with the choice: once the writer has taken the file,
 /// the side they did not take lives in the snapshot the accept created, which
 /// is somewhere the application can put back.
+///
+/// The book can render what it took differently from the file it came from (a
+/// file with other line endings), so its rendering is recorded beside the
+/// file's own hash. Compared with the file's alone, the book would look edited.
 pub fn settle_accepted(
     dir: &std::path::Path,
     rows: &[Change],
@@ -1675,6 +2253,7 @@ pub fn settle_accepted(
     let mut resolved = std::collections::HashSet::new();
     let by_id: std::collections::HashMap<&str, &crate::store::history::AcceptedDoc> =
         accepted.iter().map(|a| (a.item_id.as_str(), a)).collect();
+    let row_of = rows_by_id(rows);
     for entry in &mut manifest.entries {
         let Some(landed) = by_id.get(entry.id.as_str()) else {
             continue;
@@ -1682,7 +2261,7 @@ pub fn settle_accepted(
         let full = dir.join(&entry.path);
         let bytes = io::read(dir, &entry.path, crate::MAX_IMPORT_BYTES).map_err(|e| format!("{}: {e}", full.display()))?;
         let hash = format!("{:016x}", hash64(&bytes));
-        let Some(row) = rows.iter().find(|row| row.id == entry.id && row.path == entry.path) else {
+        let Some(row) = row_of.get(entry.id.as_str()).filter(|row| row.path == entry.path) else {
             continue;
         };
         let Some(accepted_hash) = &row.file_hash else { continue; };
@@ -1691,6 +2270,7 @@ pub fn settle_accepted(
         entry.doc_rev = landed.rev;
         entry.bytes = row.file_bytes;
         entry.hash = accepted_hash.clone();
+        entry.accepted_hash = row.accepted_hash.clone().filter(|hash| hash != accepted_hash);
         // Force a scan when a newer save differs, even if its size/time match an older baseline.
         entry.mtime_ms = if unchanged { mirror_mtime_ms(dir, &entry.path).unwrap_or(now_ms) } else { i64::MIN };
         entry.words = crate::store::document_text(&landed.body)
@@ -1698,12 +2278,15 @@ pub fn settle_accepted(
             .unwrap_or(0);
     }
     manifest.generated_at = now_ms;
-    for entry in &manifest.entries {
-        if resolved.contains(&entry.id) {
-            let _ = io::remove(dir, &from_project_path(&entry.path), false);
-        }
+    // Writing the manifest ends the record of a stopped pass, and only that
+    // says its leftovers are the application's.
+    let leftovers = leftovers(dir, &manifest.entries);
+    let before = manifest.entries.clone();
+    for entry in manifest.entries.iter_mut().filter(|entry| resolved.contains(&entry.id)) {
+        entry.copy_hash = None;
     }
-    write_manifest(dir, &manifest)?;
+    let (_, stuck) = remove_stale(dir, &before, &leftovers, &manifest.entries);
+    write_manifest(dir, &manifest, &stuck)?;
     Ok(resolved)
 }
 
@@ -1760,7 +2343,8 @@ pub struct MirrorFile {
 /// document's metadata and which are its prose, so any answer would be a guess
 /// about the writer's file.
 pub fn read_file(source: &str) -> Result<MirrorFile, String> {
-    let mut lines = source.lines();
+    // An outside editor may have added a byte order mark.
+    let mut lines = source.strip_prefix('\u{feff}').unwrap_or(source).lines();
     match lines.next() {
         Some(first) if first.trim_end() == "---" => {}
         _ => return Err("the file does not open with a front-matter fence".to_string()),
@@ -1875,6 +2459,21 @@ pub struct MirrorEntry {
     pub hash: String,
     pub mtime_ms: i64,
     pub words: u64,
+    /// Hash of the book's side written beside this file during a conflict.
+    /// None when there is no such copy. It is what tells the application's own
+    /// copy, which it may replace and remove, from one the writer worked in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_hash: Option<String>,
+    /// Hash of the book's rendering of an accepted file, where the two differ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_hash: Option<String>,
+}
+
+impl MirrorEntry {
+    /// What the book's side hashed to when this entry was recorded.
+    fn book_hash(&self) -> &str {
+        self.accepted_hash.as_deref().unwrap_or(&self.hash)
+    }
 }
 
 fn read_entry_path<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
@@ -1891,17 +2490,35 @@ pub(crate) fn read_manifest(dir: &std::path::Path) -> Result<Option<crate::recov
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("readable-folder manifest: {error}")),
     };
-    let manifest: crate::recovery::Manifest<MirrorEntry> = serde_json::from_slice(&bytes)
+    let mut manifest: crate::recovery::Manifest<MirrorEntry> = serde_json::from_slice(&bytes)
         .map_err(|error| format!("readable-folder manifest: {error}"))?;
     if manifest.manifest_version != 1 || manifest.kind != crate::recovery::KIND_MIRROR {
         return Err("unrecognized readable-folder manifest".into());
     }
+    manifest.entries = with_journal(dir, manifest.entries)?;
     Ok(Some(manifest))
 }
 
-fn write_manifest(dir: &std::path::Path, manifest: &crate::recovery::Manifest<MirrorEntry>) -> Result<(), String> {
+/// The journal ends here, but for the files that are still to be removed.
+fn write_manifest(
+    dir: &std::path::Path,
+    manifest: &crate::recovery::Manifest<MirrorEntry>,
+    stuck: &[(String, String)],
+) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(manifest).map_err(|error| error.to_string())?;
-    io::atomic(dir, crate::recovery::MANIFEST_NAME, crate::recovery::MANIFEST_TMP_NAME, &bytes)
+    // A crash can leave the last one behind, and its name is this application's.
+    io::discard(dir, crate::recovery::MANIFEST_TMP_NAME)
+        .and_then(|()| io::atomic(dir, crate::recovery::MANIFEST_NAME, crate::recovery::MANIFEST_TMP_NAME, &bytes))
+        .and_then(|()| {
+            if stuck.is_empty() { return io::discard(dir, JOURNAL_NAME); }
+            let mut lines = String::new();
+            for (path, hash) in stuck {
+                let line = Written { id: String::new(), path: path.clone(), hash: hash.clone(), copy: false, stuck: true };
+                lines.push_str(&serde_json::to_string(&line)?);
+                lines.push('\n');
+            }
+            io::write(dir, JOURNAL_NAME, lines.as_bytes())
+        })
         .map_err(|error| format!("readable-folder manifest: {error}"))
 }
 
@@ -1957,7 +2574,12 @@ pub fn layout(items: &[crate::store::Item]) -> Vec<Entry> {
 
         let is_container = parents.contains(item.id.as_str());
         let path = if is_container {
-            let dir = format!("{prefix}{name}");
+            let mut dir = format!("{prefix}{name}");
+            // A scene's file may have this very name, and nothing can be
+            // written into a folder whose place a file has.
+            if dir.to_lowercase().ends_with(".md") {
+                dir.replace_range(dir.len() - 3..dir.len() - 2, "-");
+            }
             let index = format!("{dir}/index.md");
             dir_of.insert(&item.id, dir);
             index
@@ -1999,6 +2621,8 @@ mod tests {
             hash: format!("{:016x}", hash64(body.as_bytes())),
             mtime_ms: file_mtime_ms(&path).unwrap_or(0),
             words: 0,
+            copy_hash: None,
+            accepted_hash: None,
         }
     }
 
@@ -2105,7 +2729,7 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(watch_dirs(&root), vec![root.clone()]);
         assert_eq!(scan(&root, &[]).unmatched, vec!["stray.md"]);
-        reap_sidecars(&root, &HashSet::new());
+        remove_stale(&root, &[], &[], &[]);
         prune_empty_dirs(&root);
         assert_eq!(std::fs::read_to_string(preserved).unwrap(), "outside writing");
         assert!(outside.join("empty").is_dir());
@@ -3193,6 +3817,7 @@ mod tests {
                 }])
                 .unwrap();
         }
+        let ours = std::fs::read(out.join(&edited.path)).unwrap();
         std::fs::write(out.join(&edited.path), "mine now").unwrap();
 
         let paused: HashSet<String> = [edited.id.clone()].into_iter().collect();
@@ -3213,8 +3838,9 @@ mod tests {
             "nor may it follow prose the paused file was never given",
         );
 
-        // AND THE RESUME, which is what the stale baseline is FOR. Lift the
-        // pause and the entry is written, carrying the prose typed above.
+        // AND THE RESUME, which is what the stale baseline is FOR. Put the
+        // file back and the entry is written, carrying the prose typed above.
+        std::fs::write(out.join(&edited.path), ours).unwrap();
         let third = pass(
             &src,
             "my-book",
@@ -3377,11 +4003,13 @@ mod tests {
                 }])
                 .unwrap();
         }
+        let ours = std::fs::read(out.join(&edited.path)).unwrap();
         std::fs::write(out.join(&edited.path), "rewritten outside").unwrap();
         let paused: HashSet<String> = [edited.id.clone()].into_iter().collect();
         pass(&src, "my-book", "My Book", &out, NOW + 20_000, &paused).unwrap();
         let beside = out.join(from_project_path(&edited.path));
         assert!(beside.exists(), "the conflict never wrote its second file");
+        std::fs::write(out.join(&edited.path), ours).unwrap();
 
         pass(
             &src,
@@ -3396,6 +4024,362 @@ mod tests {
             !beside.exists(),
             "the resolved conflict left its second file behind"
         );
+    }
+
+    fn retype(src: &Path, id: &str, text: &str) {
+        let store = crate::store::Store::open(src).unwrap();
+        let base_rev = store.load_doc(id).unwrap().rev;
+        store.flush(&[crate::store::FlushEntry {
+            item_id: id.into(), body: doc(text), base_rev, comments: None,
+        }]).unwrap();
+    }
+
+    /// Two scenes with one title, so a reorder swaps their file names exactly.
+    fn twins(tmp: &Path) -> (std::path::PathBuf, std::path::PathBuf, Vec<crate::store::ItemCreated>) {
+        let src = tmp.join("twins.db");
+        let store = crate::store::Store::open(&src).unwrap();
+        let made: Vec<_> = (0..2).map(|_| store.item_create(None, "scene", "Night").unwrap()).collect();
+        drop(store);
+        retype(&src, &made[0].id, "the first night");
+        retype(&src, &made[1].id, "the second night");
+        (src, tmp.join("mirror"), made)
+    }
+
+    fn swap(src: &Path) {
+        let store = crate::store::Store::open(src).unwrap();
+        let last = store.items().unwrap().pop().unwrap();
+        store.item_move(&last.id, None, None, last.rev).unwrap();
+    }
+
+    fn folder(out: &Path) -> std::collections::BTreeMap<String, String> {
+        io::walk(out).unwrap().into_iter()
+            .filter(|(path, directory)| !directory && path.ends_with(".md"))
+            .map(|(path, _)| { let text = std::fs::read_to_string(out.join(&path)).unwrap(); (path, text) })
+            .collect()
+    }
+
+    fn run(src: &Path, out: &Path, paused: &HashSet<String>) -> PassReport {
+        pass(src, "book", "Book", out, NOW, paused).unwrap()
+    }
+
+    #[test]
+    fn a_pass_never_overwrites_an_edit_no_scan_has_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, made) = twins(tmp.path());
+        let first = run(&src, &out, &HashSet::new());
+        let path = first.entries[0].path.clone();
+        std::fs::write(out.join(&path), "an outside draft").unwrap();
+        retype(&src, &made[0].id, "typed in the book");
+        let second = run(&src, &out, &HashSet::new());
+        assert_eq!(second.newly_paused, [made[0].id.clone()]);
+        assert_eq!(folder(&out)[&path], "an outside draft");
+        assert!(folder(&out)[&from_project_path(&path)].contains("typed in the book"));
+        assert!(persisted_pauses(&out).unwrap().contains(&made[0].id));
+    }
+
+    #[test]
+    fn a_reorder_leaves_an_outside_draft_where_it_is() {
+        for (scanned, edited) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (src, out, made) = twins(tmp.path());
+            let first = run(&src, &out, &HashSet::new());
+            let path = first.entries[edited].path.clone();
+            std::fs::write(out.join(&path), "an outside draft").unwrap();
+            swap(&src);
+            let paused: HashSet<String> = if scanned { [made[edited].id.clone()].into() } else { HashSet::new() };
+            let second = run(&src, &out, &paused);
+            let files = folder(&out);
+            assert_eq!(files[&path], "an outside draft");
+            let other = second.entries.iter().find(|e| e.id == made[1 - edited].id).unwrap();
+            assert_ne!(other.path, path);
+            assert!(files[&other.path].contains(["the first night", "the second night"][1 - edited]));
+            // Stable while the draft is unresolved, and back in place after.
+            assert_eq!(run(&src, &out, &paused).written, 0);
+            std::fs::remove_file(out.join(&path)).unwrap();
+            run(&src, &out, &HashSet::new());
+            persist_pauses(&out, &HashSet::new()).unwrap();
+            run(&src, &out, &HashSet::new());
+            assert_eq!(folder(&out).len(), 2, "{:?}", folder(&out).keys());
+        }
+    }
+
+    #[test]
+    fn a_clean_reorder_swaps_the_files_and_leaves_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, _) = twins(tmp.path());
+        run(&src, &out, &HashSet::new());
+        swap(&src);
+        run(&src, &out, &HashSet::new());
+        let files: Vec<String> = folder(&out).into_values().collect();
+        assert_eq!(files.len(), 2);
+        assert!(files[0].contains("the second night") && files[1].contains("the first night"));
+    }
+
+    #[test]
+    fn an_outside_draft_survives_its_scene_leaving_the_book() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, made) = twins(tmp.path());
+        let first = run(&src, &out, &HashSet::new());
+        std::fs::write(out.join(&first.entries[0].path), "an outside draft").unwrap();
+        {
+            let store = crate::store::Store::open(&src).unwrap();
+            let bin = store.item_create(None, crate::store::TRASH_TYPE, crate::store::TRASH_TITLE).unwrap();
+            let item = store.items().unwrap().into_iter().find(|i| i.id == made[0].id).unwrap();
+            store.item_move(&item.id, Some(&bin.id), None, item.rev).unwrap();
+        }
+        run(&src, &out, &HashSet::new());
+        assert!(folder(&out).values().any(|text| text == "an outside draft"), "{:?}", folder(&out));
+        assert!(folder(&out).values().any(|text| text.contains("the second night")));
+    }
+
+    #[test]
+    fn only_an_untouched_copy_of_the_books_side_is_replaced_or_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, made) = twins(tmp.path());
+        let first = run(&src, &out, &HashSet::new());
+        let path = first.entries[0].path.clone();
+        let ours = std::fs::read(out.join(&path)).unwrap();
+        std::fs::write(out.join("notes.from-project.md"), "a file of the writer's").unwrap();
+        std::fs::write(out.join(&path), "an outside draft").unwrap();
+        retype(&src, &made[0].id, "one");
+        let paused: HashSet<String> = [made[0].id.clone()].into();
+        run(&src, &out, &paused);
+        retype(&src, &made[0].id, "two");
+        run(&src, &out, &paused);
+        let copy = from_project_path(&path);
+        assert!(folder(&out)[&copy].contains("two"));
+        assert_eq!(folder(&out).len(), 4, "an untouched copy is replaced in place");
+        std::fs::write(out.join(&copy), "worked on in the copy").unwrap();
+        retype(&src, &made[0].id, "three");
+        run(&src, &out, &paused);
+        assert!(folder(&out)[&copy].contains("three"));
+        assert!(folder(&out).values().any(|text| text == "worked on in the copy"));
+        std::fs::write(out.join(&path), ours).unwrap();
+        persist_pauses(&out, &HashSet::new()).unwrap();
+        run(&src, &out, &HashSet::new());
+        let files = folder(&out);
+        assert!(!files.contains_key(&copy));
+        assert_eq!(files["notes.from-project.md"], "a file of the writer's");
+        assert!(files.values().any(|text| text == "worked on in the copy"));
+        assert!(detect(&out).unmatched.contains(&"notes.from-project.md".to_string()));
+    }
+
+    #[test]
+    fn a_file_deleted_from_the_folder_comes_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, _) = twins(tmp.path());
+        let first = run(&src, &out, &HashSet::new());
+        std::fs::remove_file(out.join(&first.entries[0].path)).unwrap();
+        assert_eq!(run(&src, &out, &HashSet::new()).written, 1);
+        assert!(folder(&out)[&first.entries[0].path].contains("the first night"));
+    }
+
+    #[test]
+    fn a_name_that_changes_only_in_case_keeps_its_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, made) = twins(tmp.path());
+        run(&src, &out, &HashSet::new());
+        {
+            let store = crate::store::Store::open(&src).unwrap();
+            let item = store.items().unwrap().into_iter().find(|i| i.id == made[0].id).unwrap();
+            store.item_rename(&item.id, "NIGHT", item.rev).unwrap();
+        }
+        let renamed = run(&src, &out, &HashSet::new());
+        assert_eq!(folder(&out).len(), 2);
+        assert!(folder(&out)[&renamed.entries[0].path].contains("the first night"));
+    }
+
+    #[test]
+    fn a_folder_that_kept_an_older_spelling_is_not_an_addition() {
+        let known = HashSet::from(["0001-NIGHT/0001-One.md", "0001-NIGHT/_index.md"]);
+        let listed = || ["0001-Night/0001-One.md", "0001-Night/_index.md", "0001-Night/stray.md"].map(String::from).to_vec();
+        // One file under two spellings, where the filesystem ignores case.
+        assert_eq!(unmatched(listed(), &known, |_| true), ["0001-Night/stray.md"]);
+        // Two different files where it does not.
+        assert_eq!(unmatched(listed(), &known, |_| false), listed());
+        let mut both = listed();
+        both.extend(known.iter().map(|path| path.to_string()));
+        assert_eq!(unmatched(both, &known, |_| true), listed());
+    }
+
+    #[test]
+    fn two_spellings_of_one_letter_are_one_path() {
+        assert_eq!(fold("Caf\u{e9}/Night.md"), fold("CAFE\u{301}/night.md"));
+        assert_ne!(fold("Caf\u{e9}"), fold("Cafe"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_chapter_folder_that_cannot_be_read_stops_the_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("book.db");
+        let out = tmp.path().join("mirror");
+        let store = crate::store::Store::open(&src).unwrap();
+        let chapter = store.item_create(None, "chapter", "One").unwrap();
+        store.item_create(Some(&chapter.id), "scene", "Night").unwrap();
+        drop(store);
+        run(&src, &out, &HashSet::new());
+        // A link is refused like a folder without permission, also for root.
+        let folder = out.join("0000-One");
+        assert!(folder.is_dir());
+        std::fs::rename(&folder, tmp.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("nowhere"), &folder).unwrap();
+        // Also while nothing in the book has changed.
+        assert!(pass(&src, "book", "Book", &out, NOW, &HashSet::new()).is_err());
+        let store = crate::store::Store::open(&src).unwrap();
+        let added = store.item_create(Some(&chapter.id), "scene", "Night").unwrap();
+        store.item_move(&added.id, Some(&chapter.id), None, added.rev).unwrap();
+        drop(store);
+        let error = pass(&src, "book", "Book", &out, NOW, &HashSet::new()).unwrap_err();
+        assert!(!error.contains("no free name"), "{error}");
+        assert!(set_aside(&out, "0000-One/0000-Night.md").is_err());
+    }
+
+    #[test]
+    fn an_unchanged_scene_still_has_its_pictures_checked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, made) = twins(tmp.path());
+        let source = tmp.path().join("selected.png");
+        std::fs::write(&source, include_bytes!("../fixtures/two-halves.png")).unwrap();
+        let store = crate::store::Store::open(&src).unwrap();
+        let asset = crate::figures::test_support::import(&src, &store, &source);
+        drop(store);
+        rusqlite::Connection::open(&src).unwrap().execute(
+            "UPDATE doc SET body=?1 WHERE item_id=?2",
+            rusqlite::params![crate::figures::tests::body(&asset), made[0].id],
+        ).unwrap();
+        run(&src, &out, &HashSet::new());
+        let (picture, _) = io::walk(&out).unwrap().into_iter().find(|(path, _)| path.ends_with(".png")).unwrap();
+        let bytes = std::fs::read(out.join(&picture)).unwrap();
+        std::fs::remove_file(out.join(&picture)).unwrap();
+        assert_eq!(run(&src, &out, &HashSet::new()).written, 0);
+        assert_eq!(std::fs::read(out.join(&picture)).unwrap(), bytes);
+
+        // Also beside a file edited outside, which stays as it is.
+        let path = run(&src, &out, &HashSet::new()).entries.iter().find(|e| e.id == made[0].id).unwrap().path.clone();
+        std::fs::write(out.join(&path), "an outside draft").unwrap();
+        std::fs::remove_file(out.join(&picture)).unwrap();
+        run(&src, &out, &HashSet::from([made[0].id.clone()]));
+        assert_eq!(std::fs::read(out.join(&picture)).unwrap(), bytes);
+        assert_eq!(folder(&out)[&path], "an outside draft");
+
+        // A write a full disk cut short is finished, not refused.
+        std::fs::write(out.join(&picture), &bytes[..bytes.len() / 2]).unwrap();
+        run(&src, &out, &HashSet::new());
+        assert_eq!(std::fs::read(out.join(&picture)).unwrap(), bytes);
+
+        // The folder's own pictures are not additions; any other file is.
+        let beside = picture.rsplit_once('/').unwrap().0;
+        for name in ["photo.png", &format!("{}.txt", "a".repeat(64))] {
+            std::fs::write(out.join(beside).join(name), "the writer's").unwrap();
+        }
+        let mut unmatched = detect(&out).unmatched;
+        unmatched.sort();
+        assert_eq!(unmatched, [format!("{beside}/{}.txt", "a".repeat(64)), format!("{beside}/photo.png")]);
+
+        std::fs::write(out.join(&picture), "another picture").unwrap();
+        assert!(pass(&src, "book", "Book", &out, NOW, &HashSet::new()).unwrap_err().contains("differs"));
+    }
+
+    #[test]
+    fn a_file_the_folder_already_held_is_moved_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, _) = twins(tmp.path());
+        std::fs::create_dir(&out).unwrap();
+        std::fs::write(out.join("0000-Night.md"), "somebody else's").unwrap();
+        run(&src, &out, &HashSet::new());
+        assert!(folder(&out)["0000-Night.md"].contains("the first night"));
+        assert_eq!(folder(&out)["0000-Night.outside.md"], "somebody else's");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pass_that_fails_part_way_does_not_mistake_its_own_writes_for_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, out, made) = twins(tmp.path());
+        let first = run(&src, &out, &HashSet::new());
+        let blocked = out.join(&first.entries[1].path);
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        retype(&src, &made[0].id, "written before the failure");
+        retype(&src, &made[1].id, "not written yet");
+        assert!(pass(&src, "book", "Book", &out, NOW, &HashSet::new()).is_err());
+        std::fs::remove_dir(&blocked).unwrap();
+        retype(&src, &made[0].id, "typed after the failure");
+        let after = run(&src, &out, &HashSet::new());
+        assert!(after.newly_paused.is_empty());
+        assert!(folder(&out)[&first.entries[0].path].contains("typed after the failure"));
+    }
+
+    #[test]
+    fn an_acceptance_needs_the_version_the_writer_saw() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        rewrite_prose(&m, &entry, "the version on screen");
+        let shown = changes_now(&m);
+        let ids = [entry.id.clone()];
+        let seen = [(entry.id.clone(), shown[0].seen.clone().unwrap())].into();
+        assert!(require_seen(&shown, &ids, &seen).is_ok());
+        assert!(require_seen(&shown, &ids, &Default::default()).is_err());
+        rewrite_prose(&m, &entry, "a newer version");
+        assert!(require_seen(&changes_now(&m), &ids, &seen).is_err());
+        rewrite_prose(&m, &entry, "the version on screen");
+        assert!(require_seen(&changes_now(&m), &ids, &seen).is_ok());
+
+        // The book's side counts as much: the row said only the file had moved.
+        retype(&m.src, &entry.id, "typed in the book since");
+        let now = changes_now(&m);
+        assert!(require_seen(&now, &ids, &seen).is_err());
+        let revs = crate::store::Store::open_readonly(&m.src).unwrap().document_revs().unwrap();
+        assert!(accept_plan(&shown, &revs, &ids).unwrap_err().contains("changed in your book"));
+    }
+
+    #[test]
+    fn a_file_with_other_line_endings_is_not_a_conflict_after_it_was_taken_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        let save = |prose: &str| {
+            rewrite_prose(&m, &entry, prose);
+            let text = std::fs::read_to_string(m.out.join(&entry.path)).unwrap();
+            std::fs::write(m.out.join(&entry.path), text.replace("\r\n", "\n").replace('\n', "\r\n")).unwrap();
+        };
+        save("the first save");
+        accept_all(&m, std::slice::from_ref(&entry.id));
+        save("the second save");
+        let rows = changes_now(&m);
+        assert_eq!((rows[0].state, rows[0].can_accept), (PROSE, true));
+        let paused = HashSet::from([entry.id.clone()]);
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 50_000, &paused).unwrap();
+        assert!(!m.out.join(from_project_path(&entry.path)).exists());
+
+        retype(&m.src, &entry.id, "typed in the book since");
+        assert_eq!(changes_now(&m)[0].state, CONFLICT);
+
+        // Left alone, the next pass writes the book's own rendering again.
+        let other = tempfile::tempdir().unwrap();
+        let m = mirrored(other.path());
+        let entry = prose_entry(&m);
+        rewrite_prose(&m, &entry, "one save");
+        let path = m.out.join(&entry.path);
+        std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace('\n', "\r\n")).unwrap();
+        accept_all(&m, std::slice::from_ref(&entry.id));
+        let after = pass(&m.src, "my-book", "My Book", &m.out, NOW + 40_000, &HashSet::new()).unwrap();
+        assert_eq!(after.written, 1);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains('\r'));
+        assert!(after.entries.iter().all(|entry| entry.accepted_hash.is_none()));
+    }
+
+    #[test]
+    fn words_in_a_containers_own_file_are_shown_and_cannot_be_taken() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = m.entries.iter().find(|entry| entry.doc_rev == 0).unwrap().clone();
+        rewrite_prose(&m, &entry, "a line about the part");
+        let rows = changes_now(&m);
+        assert_eq!(rows[0].id, entry.id);
+        assert_eq!((rows[0].can_accept, rows[0].blocked), (false, Some(NO_DOCUMENT)));
     }
 
     #[test]
@@ -4326,14 +5310,16 @@ mod tests {
         let mut bodies = store.documents().unwrap();
         let revisions = store.document_revs().unwrap();
         let found = detect(&m.out);
-        std::fs::write(m.out.join(from_project_path(&entry.path)), "preserved book copy").unwrap();
-        bodies.insert(entry.id.clone(), doc("changed in the book"));
+        let changed = doc("changed in the book");
+        let item = items.iter().find(|item| item.id == entry.id).unwrap();
+        std::fs::write(m.out.join(from_project_path(&entry.path)), file_body(item, Some(&changed))).unwrap();
+        bodies.insert(entry.id.clone(), changed);
         let control = change_set(&m.out, &m.entries, &items, &bodies, &revisions, &found);
         assert!(control[0].can_accept);
         bodies.insert(entry.id.clone(), crate::store::document_fields::tests::mixed().to_string());
         let rows = change_set(&m.out, &m.entries, &items, &bodies, &revisions, &found);
         assert!(!rows[0].can_accept);
-        assert!(rows[0].error.as_deref().unwrap().contains("cannot be accepted"));
+        assert_eq!(rows[0].blocked, Some(UNSUPPORTED));
         assert!(accept_plan(&rows, &revisions, &[entry.id.clone()]).is_err());
     }
 
@@ -4441,6 +5427,417 @@ mod tests {
         assert_ne!(updated.hash, entry.hash);
         assert_ne!(after, before);
         assert!(after.contains("copied prose has diverged"));
+    }
+
+    /// The book's own next text, as the pass would write it.
+    fn next_file(m: &Mirrored, id: &str) -> String {
+        let store = crate::store::Store::open_readonly(&m.src).unwrap();
+        let item = store.items().unwrap().into_iter().find(|item| item.id == id).unwrap();
+        file_body(&item, store.documents().unwrap().get(id).map(String::as_str))
+    }
+
+    #[test]
+    fn a_pass_stopped_after_a_write_leaves_no_edit_of_the_writers() {
+        // Moved as well, or only rewritten, before the pass that was stopped.
+        for moved in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let m = mirrored(tmp.path());
+            let entry = prose_entry(&m);
+            replace_body_without_revision(&m.src, &entry.id, "the words of the stopped pass");
+            let text = next_file(&m, &entry.id);
+            let path = if moved { entry.path.replace(".md", "-again.md") } else { entry.path.clone() };
+            journal(&m.out, said(&entry.id, &path, &text)).unwrap();
+            // Cut in the middle of a letter.
+            io::append(&m.out, JOURNAL_NAME, b"\n{\"id\":\"cut \xc3").unwrap();
+            // Said, and stopped before the write: the old file is still the old file.
+            assert_eq!(read_manifest(&m.out).unwrap().unwrap().entries.iter().find(|row| row.id == entry.id).unwrap().hash, entry.hash);
+            io::write(&m.out, &path, text.as_bytes()).unwrap();
+            std::fs::write(m.out.join(io::WRITE_TEMP), "half").unwrap();
+            std::fs::write(m.out.join(crate::recovery::MANIFEST_TMP_NAME), "{").unwrap();
+            replace_body_without_revision(&m.src, &entry.id, "what was typed after it");
+
+            let found = detect_with_paused(&m.out, &HashSet::new());
+            assert!(found.changed.is_empty() && found.deleted_outside.is_empty() && found.unmatched.is_empty(), "{found:?}");
+            let report = pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new()).unwrap();
+            assert!(!report.paused && report.newly_paused.is_empty(), "{report:?}");
+            assert!(std::fs::read_to_string(m.out.join(&entry.path)).unwrap().contains("what was typed after it"));
+            let files: Vec<String> = io::walk(&m.out).unwrap().into_iter().map(|(path, _)| path).collect();
+            assert!(!files.iter().any(|path| path.contains("again") || path.contains("outside") || path.ends_with(".tmp") || path == JOURNAL_NAME), "{files:?}");
+        }
+    }
+
+    fn said(id: &str, path: &str, text: &str) -> Written {
+        Written { id: id.into(), path: path.into(), hash: format!("{:016x}", hash64(text.as_bytes())), copy: false, stuck: false }
+    }
+
+    fn files(m: &Mirrored) -> Vec<String> {
+        let mut files: Vec<String> = io::walk(&m.out).unwrap().into_iter().filter(|(path, directory)| !directory && path != JOURNAL_NAME).map(|(path, _)| path).collect();
+        files.sort();
+        files
+    }
+
+    fn again(m: &Mirrored) -> Result<PassReport, String> {
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new())
+    }
+
+    #[test]
+    fn words_saved_while_a_file_is_replaced_are_kept() {
+        // Saved over the scene's file, over the copy beside it, and where no
+        // file was.
+        for case in ["file", "copy", "new"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let m = mirrored(tmp.path());
+            let entry = prose_entry(&m);
+            if case == "copy" {
+                rewrite_prose(&m, &entry, "an edit made outside");
+                replace_body_without_revision(&m.src, &entry.id, "the book's first words");
+                again(&m).unwrap();
+            }
+            if case == "new" { std::fs::remove_file(m.out.join(&entry.path)).unwrap(); }
+            replace_body_without_revision(&m.src, &entry.id, "the book's new words");
+            let path = if case == "copy" { from_project_path(&entry.path) } else { entry.path.clone() };
+            DURING_WRITE.set(Some(Box::new(move |dir| std::fs::write(dir.join(path), "saved just now").unwrap())));
+            let report = again(&m).unwrap();
+            assert!(DURING_WRITE.take().is_none(), "{case}");
+            assert_eq!(report.newly_paused.is_empty(), case == "copy", "{case}");
+            assert_eq!(files(&m).iter().filter(|path| std::fs::read(m.out.join(path)).unwrap() == b"saved just now").count(), 1, "{case}");
+            assert!(std::fs::read_to_string(m.out.join(from_project_path(&entry.path))).unwrap().contains("the book's new words"), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_move_that_was_stopped_leaves_one_file_to_ask_about() {
+        // The writer went on in the new file, in the old one, or in neither.
+        for edited in ["new", "old", "none"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let m = mirrored(tmp.path());
+            let entry = prose_entry(&m);
+            let moved = entry.path.replace(".md", "-moved.md");
+            let text = next_file(&m, &entry.id);
+            journal(&m.out, said(&entry.id, &moved, &text)).unwrap();
+            io::write(&m.out, &moved, text.as_bytes()).unwrap();
+            let rows = read_manifest(&m.out).unwrap().unwrap().entries;
+            assert_eq!(rows.iter().filter(|row| row.id == entry.id).map(|row| row.path.as_str()).collect::<Vec<_>>(), [moved.as_str()]);
+            let at = if edited == "old" { &entry.path } else { &moved };
+            if edited != "none" { std::fs::write(m.out.join(at), text.replace("four words", "FOUR words")).unwrap(); }
+
+            let found = detect_with_paused(&m.out, &HashSet::new());
+            assert!(found.unmatched.len() <= usize::from(edited == "new"), "{edited}: {found:?}");
+            if edited == "old" {
+                assert_eq!(found.changed, [entry.id.clone()]);
+                let row = read_manifest(&m.out).unwrap().unwrap().entries.into_iter().find(|row| row.id == entry.id).unwrap();
+                assert_eq!(row.path, entry.path);
+            }
+            again(&m).unwrap();
+            assert_eq!(files(&m).iter().filter(|path| std::fs::read_to_string(m.out.join(path)).unwrap().contains("FOUR")).count(), usize::from(edited != "none"), "{edited}");
+            if edited != "new" { assert!(!files(&m).iter().any(|path| path.contains("moved")), "{edited}: {:?}", files(&m)); }
+            assert!(!files(&m).iter().any(|path| path.contains("outside")), "{edited}: {:?}", files(&m));
+        }
+    }
+
+    #[test]
+    fn a_pass_that_failed_after_a_move_leaves_no_second_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        let before = files(&m);
+        {
+            let store = crate::store::Store::open(&m.src).unwrap();
+            let scene = store.items().unwrap().into_iter().find(|item| item.id == entry.id).unwrap();
+            store.item_rename(&scene.id, "Another Name", scene.rev).unwrap();
+        }
+        // The pass stops at the file after the renamed one.
+        let rows = read_manifest(&m.out).unwrap().unwrap().entries;
+        let next = rows.iter().skip_while(|row| row.id != entry.id).nth(1).unwrap().clone();
+        replace_body_without_revision(&m.src, &next.id, "new words here too");
+        std::fs::remove_file(m.out.join(&next.path)).unwrap();
+        std::fs::create_dir(m.out.join(&next.path)).unwrap();
+        assert!(again(&m).is_err());
+        assert!(!m.out.join(&entry.path).exists());
+        std::fs::remove_dir(m.out.join(&next.path)).unwrap();
+        let report = again(&m).unwrap();
+        assert!(!report.paused);
+        assert_eq!(files(&m).len(), before.len(), "{:?}", files(&m));
+    }
+
+    /// Two scenes, both with prose, one after the other.
+    fn two(m: &Mirrored) -> [MirrorEntry; 2] {
+        let first = prose_entry(m);
+        let second = m.entries.iter().find(|row| row.path.contains("Lantern")).unwrap().clone();
+        replace_body_without_revision(&m.src, &second.id, "the second scene");
+        again(m).unwrap();
+        let rows = read_manifest(&m.out).unwrap().unwrap().entries;
+        [first, second].map(|old| rows.iter().find(|row| row.id == old.id).unwrap().clone())
+    }
+
+    fn rename(m: &Mirrored, id: &str, title: &str) {
+        let store = crate::store::Store::open(&m.src).unwrap();
+        let item = store.items().unwrap().into_iter().find(|item| item.id == id).unwrap();
+        store.item_rename(id, title, item.rev).unwrap();
+    }
+
+    /// Write a scene where the stopped pass would have, and say so first.
+    fn land(m: &Mirrored, id: &str, path: &str) {
+        let text = next_file(m, id);
+        journal(&m.out, said(id, path, &text)).unwrap();
+        io::write(&m.out, path, text.as_bytes()).unwrap();
+    }
+
+    #[test]
+    fn two_scenes_that_changed_places_in_a_stopped_pass_are_nobodys_edit() {
+        for both in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let m = mirrored(tmp.path());
+            let [a, b] = two(&m);
+            land(&m, &a.id, &b.path);
+            if both { land(&m, &b.id, &a.path); }
+            let found = detect_with_paused(&m.out, &HashSet::new());
+            assert!(found.changed.is_empty() && found.unmatched.is_empty(), "{both}: {found:?}");
+            let before = files(&m).len();
+            let report = again(&m).unwrap();
+            assert!(!report.paused && report.written > 0, "{both}: {report:?}");
+            assert_eq!(files(&m).len(), before, "{both}: {:?}", files(&m));
+            assert_eq!(std::fs::read_to_string(m.out.join(&b.path)).unwrap(), next_file(&m, &b.id));
+        }
+    }
+
+    #[test]
+    fn an_edit_after_a_stopped_swap_is_of_the_scene_the_file_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let [a, b] = two(&m);
+        land(&m, &a.id, &b.path);
+        land(&m, &b.id, &a.path);
+        let text = std::fs::read_to_string(m.out.join(&a.path)).unwrap();
+        std::fs::write(m.out.join(&a.path), text.replace("the second scene", "the writer's own")).unwrap();
+        assert_eq!(detect_with_paused(&m.out, &HashSet::new()).changed, [b.id.clone()]);
+        let report = again(&m).unwrap();
+        assert_eq!(report.newly_paused, [b.id]);
+        assert!(files(&m).iter().any(|path| std::fs::read_to_string(m.out.join(path)).unwrap().contains("the writer's own")));
+    }
+
+    #[test]
+    fn a_name_changed_only_in_case_keeps_its_file_all_along() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        let before = files(&m).len();
+        rename(&m, &entry.id, "LETTER Storm");
+        // Nothing new can be written.
+        std::fs::create_dir(m.out.join(io::WRITE_TEMP)).unwrap();
+        assert!(again(&m).is_err());
+        let spelled = entry.path.replace("Letter", "LETTER");
+        assert!(files(&m).contains(&spelled), "{:?}", files(&m));
+        let found = detect_with_paused(&m.out, &HashSet::new());
+        assert!(found.deleted_outside.is_empty() && found.changed.is_empty() && found.unmatched.is_empty(), "{found:?}");
+        std::fs::remove_dir(m.out.join(io::WRITE_TEMP)).unwrap();
+        assert!(!again(&m).unwrap().paused);
+        assert_eq!(files(&m).len(), before);
+        assert_eq!(std::fs::read_to_string(m.out.join(&spelled)).unwrap(), next_file(&m, &entry.id));
+    }
+
+    #[test]
+    fn a_rename_in_case_that_was_stopped_is_the_same_scene() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        let spelled = entry.path.replace("Letter", "LETTER");
+        journal(&m.out, Written { hash: entry.hash.clone(), ..said(&entry.id, &spelled, "") }).unwrap();
+        io::rename(&m.out, &entry.path, &spelled).unwrap();
+        let found = detect_with_paused(&m.out, &HashSet::new());
+        assert!(found.deleted_outside.is_empty() && found.changed.is_empty() && found.unmatched.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn a_name_that_only_folds_alike_is_another_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        rename(&m, &entry.id, "I");
+        again(&m).unwrap();
+        rename(&m, &entry.id, "\u{131}");
+        let target = entry.path.replace("Letter-Storm", "\u{131}");
+        std::fs::write(m.out.join(&target), "somebody's notes").unwrap();
+        assert!(!again(&m).unwrap().paused);
+        assert!(!again(&m).unwrap().paused);
+        assert_eq!(std::fs::read_to_string(m.out.join(&target)).unwrap(), next_file(&m, &entry.id));
+        assert!(!m.out.join(entry.path.replace("Letter-Storm", "I")).exists());
+        assert!(files(&m).iter().any(|path| std::fs::read(m.out.join(path)).unwrap() == b"somebody's notes"));
+    }
+
+    #[test]
+    fn a_chapter_named_like_a_file_takes_the_place_of_a_scene() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("my-book.db");
+        let store = crate::store::Store::open(&src).unwrap();
+        let scene = store.item_create(None, "scene", "Night").unwrap();
+        let chapter = store.item_create(None, "chapter", "Night.MD").unwrap();
+        store.item_create(Some(&chapter.id), "scene", "Morning").unwrap();
+        let m = Mirrored { src, out: tmp.path().join("mirror"), entries: Vec::new() };
+        again(&m).unwrap();
+        let rev = store.items().unwrap().into_iter().find(|item| item.id == scene.id).unwrap().rev;
+        store.item_move(&scene.id, None, Some(&chapter.id), rev).unwrap();
+        again(&m).unwrap();
+        assert!(files(&m).iter().any(|path| path.starts_with("0000-Night-MD/")), "{:?}", files(&m));
+        assert!(!m.out.join("0000-Night.md").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_keeps_the_record_of_a_stopped_pass() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        replace_body_without_revision(&m.src, &entry.id, "the words of the stopped pass");
+        land(&m, &entry.id, &entry.path);
+        let mode = |mode| std::fs::set_permissions(m.out.join(&entry.path), std::fs::Permissions::from_mode(mode)).unwrap();
+        mode(0);
+        // Root reads everything.
+        if std::fs::read(m.out.join(&entry.path)).is_ok() { return; }
+        assert!(again(&m).is_err());
+        mode(0o644);
+        assert!(detect_with_paused(&m.out, &HashSet::new()).changed.is_empty());
+        assert!(!again(&m).unwrap().paused);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_removed_goes_with_a_later_pass() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        let folder = m.out.join(&entry.path).parent().unwrap().to_path_buf();
+        // To another chapter, so that nothing is left to write in this one.
+        {
+            let store = crate::store::Store::open(&m.src).unwrap();
+            let chapter = store.item_create(None, "part", "Elsewhere").unwrap();
+            let item = store.items().unwrap().into_iter().find(|item| item.id == entry.id).unwrap();
+            store.item_move(&entry.id, Some(&chapter.id), None, item.rev).unwrap();
+        }
+        again(&m).unwrap();
+        let text = "a file of an earlier pass";
+        std::fs::write(m.out.join(&entry.path), text).unwrap();
+        journal(&m.out, Written { stuck: true, ..said("", &entry.path, text) }).unwrap();
+        let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        for _ in 0..2 {
+            mode(0o555);
+            again(&m).unwrap();
+            mode(0o755);
+            // Root removes it all the same.
+            if !m.out.join(&entry.path).exists() { return; }
+            assert!(detect_with_paused(&m.out, &HashSet::new()).unmatched.is_empty());
+        }
+        again(&m).unwrap();
+        assert!(!m.out.join(&entry.path).exists());
+        assert!(!m.out.join(JOURNAL_NAME).exists());
+    }
+
+    #[test]
+    fn taking_an_edit_leaves_no_copy_from_a_stopped_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let [a, _] = two(&m);
+        rename(&m, &a.id, "Dawn");
+        land(&m, &a.id, &a.path.replace("Letter-Storm", "Dawn"));
+        settle_accepted(&m.out, &[], &[], NOW).unwrap();
+        again(&m).unwrap();
+        assert!(!m.out.join(&a.path).exists(), "{:?}", files(&m));
+        assert!(detect_with_paused(&m.out, &HashSet::new()).unmatched.is_empty());
+    }
+
+    #[test]
+    fn the_books_side_of_a_conflict_is_still_its_own_after_a_stopped_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        rewrite_prose(&m, &entry, "an edit made outside");
+        replace_body_without_revision(&m.src, &entry.id, "the book's first words");
+        again(&m).unwrap();
+        let copy = from_project_path(&entry.path);
+        replace_body_without_revision(&m.src, &entry.id, "the book's second words");
+        let text = next_file(&m, &entry.id);
+        journal(&m.out, Written { copy: true, ..said(&entry.id, &copy, &text) }).unwrap();
+        io::write(&m.out, &copy, text.as_bytes()).unwrap();
+        replace_body_without_revision(&m.src, &entry.id, "the book's third words");
+        again(&m).unwrap();
+        assert!(std::fs::read_to_string(m.out.join(&copy)).unwrap().contains("third"));
+        assert!(!files(&m).iter().any(|path| path.contains("outside")), "{:?}", files(&m));
+    }
+
+    #[test]
+    fn a_first_pass_that_was_stopped_is_taken_up_by_the_next() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        std::fs::remove_file(m.out.join(crate::recovery::MANIFEST_NAME)).unwrap();
+        journal(&m.out, Written { id: entry.id.clone(), path: entry.path.clone(), hash: entry.hash.clone(), copy: false, stuck: false }).unwrap();
+        replace_body_without_revision(&m.src, &entry.id, "what was typed after it");
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new()).unwrap();
+        assert!(!io::walk(&m.out).unwrap().iter().any(|(path, _)| path.contains("outside")));
+    }
+
+    #[test]
+    fn an_edit_over_a_file_a_stopped_pass_wrote_is_still_the_writers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let m = mirrored(tmp.path());
+        let entry = prose_entry(&m);
+        journal(&m.out, said(&entry.id, &entry.path, "something else")).unwrap();
+        rewrite_prose(&m, &entry, "the writer's own words");
+        assert_eq!(detect_with_paused(&m.out, &HashSet::new()).changed, [entry.id.clone()]);
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 1, &HashSet::new()).unwrap();
+        assert!(std::fs::read_to_string(m.out.join(&entry.path)).unwrap().contains("the writer's own words"));
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_the_old_file_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("mirror");
+        io::create(&root).unwrap();
+        io::write(&root, "a/one.md", b"old words").unwrap();
+        std::fs::create_dir(root.join(io::WRITE_TEMP)).unwrap();
+        assert!(io::write(&root, "a/one.md", b"new").is_err());
+        assert_eq!(io::read_text(&root, "a/one.md").unwrap(), "old words");
+        std::fs::remove_dir(root.join(io::WRITE_TEMP)).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("a/one.md"), root.join("link.md")).unwrap();
+            assert!(io::write(&root, "link.md", b"new").is_err());
+            assert!(root.join("link.md").is_symlink());
+        }
+        io::write(&root, "a/one.md", b"new").unwrap();
+        assert_eq!(io::read_text(&root, "a/one.md").unwrap(), "new");
+        assert!(!root.join(io::WRITE_TEMP).exists());
+    }
+
+    #[test]
+    fn names_one_file_answers_to_are_one_name() {
+        assert_eq!(fold("0000-\u{3bf}\u{3c2}.md"), fold("0000-\u{39f}\u{3a3}.md"));
+        assert_eq!(fold("0000-\u{3bf}\u{3c2}.md"), fold("0000-\u{3bf}\u{3c3}.md"));
+        assert_eq!(fold("0000-Stra\u{df}e.md"), fold("0000-STRA\u{1e9e}E.md"));
+        assert_ne!(fold("0000-a.md"), fold("0000-b.md"));
+    }
+
+    #[test]
+    fn spaces_around_a_title_are_not_a_rename_outside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("my-book.db");
+        let store = book(&src);
+        let scene = store.items().unwrap().into_iter().find(|item| item.title == "Letter Storm").unwrap();
+        store.item_rename(&scene.id, " Night ", scene.rev).unwrap();
+        drop(store);
+        let out = tmp.path().join("mirror").join("my-book");
+        let entries = pass(&src, "my-book", "My Book", &out, NOW, &HashSet::new()).unwrap().entries;
+        age_manifest(&out);
+        let m = Mirrored { src, out, entries };
+        let entry = m.entries.iter().find(|entry| entry.id == scene.id).unwrap().clone();
+        rewrite_prose(&m, &entry, "changed outside");
+        let rows = changes_now(&m);
+        assert!(rows.len() == 1 && rows[0].state == PROSE && rows[0].can_accept, "{rows:?}");
+        let path = m.out.join(&entry.path);
+        std::fs::write(&path, std::fs::read_to_string(&path).unwrap().replace("Night", "Day")).unwrap();
+        assert_eq!(changes_now(&m)[0].state, TITLE);
     }
 
     #[test]
@@ -4629,6 +6026,13 @@ mod tests {
             rows[0].can_accept,
             "with the book's side preserved beside it, the writer may choose the file"
         );
+
+        // The book moves on again: that copy is no longer what an accept replaces.
+        retype(&m.src, &entry.id, "a third version nobody has copied out");
+        let rows = changes_now(&m);
+        assert_eq!((rows[0].can_accept, rows[0].blocked), (false, Some(COPY_PENDING)));
+        pass(&m.src, "my-book", "My Book", &m.out, NOW + 40_000, &paused).unwrap();
+        assert!(changes_now(&m)[0].can_accept);
     }
 
     #[test]
@@ -5152,8 +6556,9 @@ mod tests {
             rusqlite::params![crate::store::document_fields::tests::mixed().to_string(), entry.id]).unwrap();
         std::fs::write(m.out.join(from_project_path(&entry.path)), "preserved book copy").unwrap();
         let rows = changes_now(&m);
-        assert!(!rows[0].can_accept);
-        assert!(rows[0].error.as_deref().unwrap().contains("cannot be accepted"));
+        let row = rows.iter().find(|row| row.id == entry.id).unwrap();
+        assert!(!row.can_accept);
+        assert_eq!(row.blocked, Some(UNSUPPORTED));
         assert!(accept_plan(&rows, &store.document_revs().unwrap(), &[entry.id.clone()]).is_err());
         let sibling = m.entries.iter().find(|row| row.id != entry.id && !row.path.ends_with("index.md")).unwrap();
         rewrite_prose(&m, sibling, "ordinary sibling remains bidirectional");
@@ -5645,6 +7050,8 @@ mod tests {
             hash: "b1946ac92492d234".into(),
             mtime_ms: 1_771_599_990_123,
             words: 131,
+            copy_hash: None,
+            accepted_hash: None,
         }
     }
 
@@ -5683,6 +7090,7 @@ mod tests {
                 hash: "b1946ac92492d234".into(),
                 verified: true,
                 database_verified: false,
+                unrestorable: false,
                 verified_at: Some(NOW),
                 bundle: false,
                 errors: Vec::new(),
@@ -5912,6 +7320,22 @@ mod tests {
         // truncates a path at the syscall boundary.
         assert_eq!(segment("a/b"), "ab");
         assert_eq!(segment("a\0b"), "ab");
+    }
+
+    #[test]
+    fn names_windows_refuses_are_cleaned_only_there() {
+        for (title, windows) in [
+            ("Who is there?", "Who-is-there"),
+            ("Part 1: Dawn", "Part-1-Dawn"),
+            (r#"a\b*c"d<e>f|g"#, "abcdefg"),
+            ("And then...", "And-then"),
+            ("Well - ...", "Well"),
+            ("St. Ives", "St.-Ives"),
+        ] {
+            assert_eq!(segment_for(title, true), windows);
+        }
+        assert_eq!(segment_for("Who is there?", false), "Who-is-there?");
+        assert_eq!(segment_for("And then...", false), "And-then...");
     }
 
     #[test]

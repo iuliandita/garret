@@ -15,9 +15,18 @@ pub struct Field {
 }
 
 impl Field {
-    pub(crate) fn position(&self, byte: usize, end: bool) -> usize {
-        let offset = self.text[..byte].encode_utf16().count();
-        if end { self.positions[offset] } else { self.starts[offset] }
+    /// The absolute positions of byte ranges given in reading order, in one pass
+    /// over the text. A range may start inside the one before it, where one
+    /// letter folds to two.
+    pub(crate) fn places(&self, ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+        let (mut byte, mut offset) = (0, 0);
+        let mut unit = |at: usize| {
+            if at < byte { offset -= self.text[at..byte].encode_utf16().count(); }
+            else { offset += self.text[byte..at].encode_utf16().count(); }
+            byte = at;
+            offset
+        };
+        ranges.iter().map(|&(from, to)| (self.starts[unit(from)], self.positions[unit(to)])).collect()
     }
 
     fn prose(position: usize) -> Self {
@@ -236,6 +245,15 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn matches_sharing_a_letter_that_folds_to_two_are_each_placed() {
+        let body = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"aİİİİ"}]}]}).to_string();
+        let field = &fields(&body).unwrap()[0];
+        let (folded, map) = crate::find::fold_with_offsets(&field.text);
+        let ranges: Vec<_> = folded.match_indices("\u{307}i").map(|(at, m)| (map[at], crate::find::match_end(&map, at + m.len()))).collect();
+        assert_eq!(field.places(&ranges), [(2, 4), (3, 5), (4, 6)]);
+    }
+
+    #[test]
     fn adjacent_paragraph_search_maps_positions_and_reports_spanning_replacements() {
         let body = json!({"type":"doc","content":[
             {"type":"paragraph","content":[{"type":"text","text":"İ😀cat"}]},
@@ -386,10 +404,9 @@ pub(crate) mod tests {
         let unchanged = crate::replace::replace_in_body(&body, "bewitched", "other").unwrap();
         assert_eq!((unchanged.replaced, unchanged.spanning), (0, 0));
         assert!(unchanged.body.is_none());
-        assert!(crate::replace::replace_in_body(&body, "secret", "public")
-            .unwrap()
-            .body
-            .is_none());
+        assert_eq!(unchanged.outside, 0);
+        let unchanged = crate::replace::replace_in_body(&body, "secret", "public").unwrap();
+        assert_eq!((unchanged.spanning, unchanged.outside, unchanged.body), (0, 3, None));
         assert!(crate::replace::replace_in_field(
             &body,
             "0199ed16-8c00-7000-8000-000000000002",

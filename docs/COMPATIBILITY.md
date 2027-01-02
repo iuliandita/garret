@@ -18,6 +18,11 @@ an upgrade copy; existing schema-18 books remain 18. Android transfer imports
 preserve the source schema (17 stays 17; 18 stays 18), without modifying the archive.
 Android has no upgrade consent prompt.
 
+A synopsis that cannot be read from a damaged book is reported as an error and
+is never replaced by what is typed in its place. The phone refuses to import a
+book with no scene outside the trash, and applies the 512 MiB limit to the packed
+copy rather than to the size of the working database.
+
 Before an older book opens for writing on desktop, an app-owned dialog explains
 the format change and requires an upgrade decision. Startup defers that opening
 until the interface can ask. Consent first retains a complete verified `.point`
@@ -42,7 +47,7 @@ isolated undo step; Cancel or Escape discards the draft. A failed save keeps the
 draft available. Leaving a scene or book requires Save, Discard or Cancel.
 Edit > Endnote numbering chooses book, chapter or story; editor and publication
 numbers derive from that scope and the manuscript reading order. Collections
-default to story numbering. Identifiers remain stable through edit and undo.
+default to story numbering. Android shows the same numbers. Identifiers remain stable through edit and undo.
 
 Edit > Insert scene break creates an explicit block rendered as `* * *`.
 Literal typed asterisks remain ordinary prose. Select a note or break and choose
@@ -52,7 +57,12 @@ each insertion retains an independent, durable original and registers it before
 placing the figure. Cancel leaves no placement and retains an already copied
 original. Figure properties are available on the figure and through the Edit
 menu. Full text width, half text width and a separate interior page are supported,
-with caption and alternative text. Saving or editing is one isolated undo step.
+with caption and alternative text. The figure and its caption can each be placed
+left, center or right; the editor, the phone, PDF, EPUB and Word show it. Centered
+is the default and is not stored, so a book without other placements opens in
+0.0.12 as before. Version 0.0.12 and earlier cannot open a scene with a figure
+placed left or right, and refuse a Markdown package holding one; choose Center for
+both before sharing with an older version. Saving or editing is one isolated undo step.
 Empty alternative text may be saved as a draft, but blocks publication.
 Properties estimate print DPI from the oriented pixels and book dimensions;
 the PDF proof measures the actual placed size, including caption space. Below
@@ -78,6 +88,8 @@ the receiving app before retrying. The host checks the source schema before
 preset support and before opening destination pickers. The 0.0.6 capability
 supports format 18 and all four current book types; the legacy capability stops
 at 17 and novels. These are manual version checks, not device discovery or sync.
+The receiving app opens up to 512 MiB of book data, so a larger book is refused
+before anything is saved.
 Ordinary recovery and encrypted backup creation remain available independently.
 The recipient rechecks the staged database before publishing a separate book.
 
@@ -87,6 +99,9 @@ DOCX and PDF use the shared publication plan. Empty figure alternative text
 blocks publication; missing or changed originals refuse. DOCX and marked
 Markdown imports preserve plain-text endnotes and explicit breaks. Figure-package
 import verifies and retains relative originals before publishing the separate book.
+A figure without a caption has no caption line in the package; 0.0.12 and earlier
+refuse such a package, while older packages still open. The same goes for a
+caption with spaces around it, which now leaves them out of the visible line.
 New-format readable-folder copies require schema 18 and carry `document_format: 18`,
 notes, captions and relative hashed originals beside each scene. They are one-way:
 marker removal does not allow inbound replacement of atom-bearing scenes. Ordinary
@@ -120,7 +135,8 @@ Batch saves and retained-document validation share one schema/registry read.
 Cast and cover pictures are regular files in a real adjacent
 `<stem>.pictures` directory. The app refuses symlinked or non-regular originals
 and thumbnail entries, and a symlinked pictures directory; a missing thumbnail
-is regenerated. Hard-linked originals that the app shared between equal
+is regenerated, and so is one made before its original last changed. It names the size and date of that
+original, so a change in either is noticed. Hard-linked originals that the app shared between equal
 attachments stay readable. Existing books need no changes and no database
 migration runs. Salvage records unreadable cast pictures and covers as losses and keeps the
 other readable content. Keep the closed database, adjacent originals and
@@ -210,6 +226,8 @@ renderer's hyphenation dictionaries are not guaranteed, and says so in its note;
 EPUB paragraphs request hyphenation from the reading system. New fiction designs
 default to Crimson Pro, which garret ships and embeds in the proof. Stored
 designs keep their chosen face; EPUB names the face but does not embed it.
+After release 0.0.12 every offered book font ships with garret and is embedded in
+the proof, so page breaks can move where a substitute was used before.
 
 An advisory native Windows CI probe exercises the existing GUI PDF renderer and
 destination writer on a disposable seeded sample. It records page and leaf
@@ -245,10 +263,61 @@ the book. Import creates a separate current-format
 book. Back up closed books and adjacent originals; rollback uses the previous
 package with a separate complete pre-upgrade copy.
 
+After release 0.0.12, DOCX import reads UTF-8 and UTF-16 parts and refuses other
+encodings and packages without a document body, instead of making an empty book.
+Where Word stores one piece of content in several versions, one is imported. A
+numbered list that matches the later headings but carries a note is kept as
+prose. Headings after a second title stay in file order. Markdown import takes
+the book name from the first heading only when that is also the single top one;
+otherwise the file name is used and every heading stays. The CLI JSON result
+adds `derived_contents`, the heading of a generated contents page left out, and
+always prints the full path of the new book. Books imported earlier do not
+change; import the file again to get text an older version left out.
+
+Word import also keeps the base text under a phonetic guide and counts the
+dropped readings (`phonetic_guides` in the CLI loss object), reads a positional
+tab as a space, and ignores a page or column break at the edge of a paragraph.
+A character inserted from a symbol font is kept where its Unicode form is known:
+all of Symbol, and the arrows and faces Word puts in from Wingdings. Any other
+leaves U+FFFD in the text and is counted as `symbols` in the CLI loss object.
+An equation is written on one line with signs for its layout, as in `(a+b)/2` or
+`x^2`, and counted as `equations`. An empty cell of a matrix keeps its place, and
+a bar stays over or under its letters. Parentheses keep a power or a fraction
+apart from a number beside it, as in `(x^2)3`. A file embedded in or linked from the document
+is left out and counted as `embedded`. Two note numbers that differ only in
+leading zeros name the same note.
+A paragraph whose end is a tracked deletion joins the next one, as it does in
+Word once the change is accepted, in notes too. A blank title or first heading
+leaves the book named after the file. The import report also counts tracked changes
+inside notes, comments placed at a point, and numbering that comes from a
+paragraph's style; a heading style's own numbering is not counted.
+Word exports that hold notes, pictures or explicit scene breaks mark each scene
+break with a `scene break` paragraph style, which import turns back into a scene
+break; asterisks typed by hand stay text. The contents page of an exported collection
+carries a mark: a `contents entry` paragraph style in Word, a hidden comment in
+Markdown. Import leaves a marked page out while its lines still match the
+headings below it, and each name in brackets the line printed under that heading; a page you wrote or added to, or one exported by an older
+version, stays. Markdown
+exports separate touching bold and italic text with `*` and `_`, and escape a
+colon after a note that opens a line.
+
+The contents of an EPUB, PDF or Word file leaves out scenes without a title.
+
+An EPUB or Word file that would need more than 65,535 parts or 4 GB is refused
+before anything is written. PDF proofs are made on Linux and Windows only; on
+macOS the app says so before asking for a file name. On Windows they need the
+app window, so the command line refuses them.
+
+New pen names get an id with a random ending, so no later pen name can take the
+id of a removed one. Older ids could be reused, so a book pinned to one is tied
+to its pen name only while the name, its sort form or an alias still matches.
+After renaming such a pen name, pin the book again or add the old name as an
+alias; until then the check reports the new name. The pen name check also covers
+the rights and imprint lines an export writes. Existing ids are not changed.
+
 Prepared DOCX publication uses the shared plan for native endnotes, scoped
 numbering, inline pictures, captions, alternative text, and scene breaks. Legacy
-DOCX bytes remain unchanged. Existing schema-18 books can publish these nodes;
-new-node conversion and authoring remain disabled. Scoped publications include section restart settings and native
+DOCX bytes remain unchanged. Scoped publications include section restart settings and native
 custom note marks so readers that ignore those settings still display the plan's
 numbers. Those custom labels are fixed at export; after editing notes, export
 again to derive their numbering. LibreOffice opens native notes with these
@@ -266,8 +335,9 @@ remains external. The CLI JSON loss object adds `note_formatting`,
 `missing_note_bodies`, and `note_drawings`; human-readable notices name each loss.
 
 Restoring a backup or transferring a book preserves legacy document bodies and
-history, including empty text runs. The copy is refused if a stored document or
-version contains the new node types, and the refusal names its item ID. History
+history, including empty text runs. Endnotes, scene breaks and figures in a
+schema-18 book are kept. A schema-17 copy that contains them is refused, and the
+refusal names the item ID. History
 restores normalize empty runs before validating the body being written. Unchanged
 snapshot rows and documents untouched by replace-all are left alone.
 
@@ -281,15 +351,12 @@ recorded separately; a change on develop is not a published download.
 
 New and changed prose bodies are validated before saving or restoring a
 batch. Unsupported nodes, marks, and attributes are refused without changing
-the book. New-node authoring remains disabled. Schema-17 books retain the
-strict write refusal; existing schema-18 books use the preservation policy above.
+the book. Schema-17 books refuse endnotes, scene breaks and figures; existing schema-18 books use the preservation policy above.
 This adds no migration or upgrade. Existing supported
 documents remain compatible. Keep closed-book backups using the steps below;
 rollback uses the previous application and a complete backup copy.
 
-Figure-original retention is prepared without enabling figure authoring or a
-schema upgrade. The proposed registry migration runs only in isolated tests.
-Shared backup checks include every registered original, even when abandoned or
+Schema 18 registers every figure original. Shared backup checks include every registered original, even when abandoned or
 referenced only by the bin or automatic history, and compare its SHA-256 against
 the copied database. Missing mappings, unreadable references, missing files, and
 hash mismatches make a copy incomplete. Cast and cover deletion cannot remove
@@ -302,15 +369,24 @@ Legacy bodies retain the existing readable Markdown fallback, including unknown
 marks. Read-only database integrity checks accept retained unknown text marks
 and empty runs without rewriting the bodies. Atom shapes and note formats remain
 strict; figure mapping and original completeness are checked separately against
-the copied database. Production writes and database restoration still enforce
-the disabled new-node policy. A damaged original is copied with a
+the copied database. Writes to a schema-17 book and restores of a schema-17 copy
+still refuse the new node types. A damaged original is copied with a
 `corrupt_figure_original` loss and its recorded hash kept for diagnosis. An unreadable registry row or directory records
-a loss without stopping the remaining recovery. The salvage manifest adds
+a loss without stopping the remaining recovery. A `-wal` or `-journal` file that
+cannot be read records an `unreadable_log` loss, because the newest writing can be
+in it alone. So does a `-wal` file with a damaged entry that SQLite would skip
+without an error. Text with bytes that are not text is written with each of them
+replaced by a mark, its stored bytes are kept beside it, and `damaged_text` names it.
+A file whose version number is lower than its tables show is read by its tables and
+records `damaged_schema_version`. An outline entry that lost its text records
+`missing_doc`; the read-only check reports it too, so a copy of such a book counts as
+incomplete and restoring it is refused with the entry's title. A body with parts that cannot be written as text, in the book or in a
+named snapshot, keeps its raw bytes
+beside the Markdown and records `unknown_content`. The salvage manifest adds
 `figure_assets_recovered` and `figure_originals_recovered` counts, plus `figures`
 for the relative registry filename, or null when no registry was recovered.
 
-Consumers are prepared for endnotes, figures, and scene breaks using isolated
-fixtures. Search keeps prose, note bodies, captions, and alternative text in
+Search keeps prose, note bodies, captions, and alternative text in
 separate fields. Adjacent prose paragraphs retain their searchable space;
 atoms and attribute fields stop a match. Replacement refuses matches spanning
 paragraph breaks and never edits attributes. Word counts
@@ -320,12 +396,14 @@ Review proposals retain complete atoms and refuse affected review Word handoffs.
 Clipboard copies remint instance IDs and reject duplicate IDs; figure pastes and
 copied atom drops are refused until original transfer is available. Phone recovery
 copies retain note text, captions, alternative text, and figure placeholders, and
-state that formatting, structure, and originals are omitted. These reader changes
-keep the schema-17 creation target and the schema-aware preservation policy
-described above.
+state that formatting, structure, and originals are omitted.
 
-EPUB export prepares scoped endnotes, figures, and scene breaks through isolated
-fixtures. Notes use book, typed chapter, or collection-story numbering; selected
+On desktop, a copied passage pastes with its endnotes, scene breaks and blank
+paragraphs; each pasted endnote is a separate copy. Pasting over an existing
+endnote, figure or scene break is still refused. Inserting a scene break places it
+after the selected text and deletes nothing.
+
+EPUB export includes endnotes, figures, and scene breaks. Notes use book, typed chapter, or collection-story numbering; selected
 stories include only their own notes and verified originals. Figure media uses
 relative hashed names and declared MIME types. Endnotes include reference links,
 backlinks, and contents entries; a page-width preference is a reflowable break
@@ -335,23 +413,25 @@ alternative text. Direct publication-plan inputs still refuse XML-forbidden
 characters; EPUB/DOCX export copies clean them before building that plan. Bodies without new nodes keep the existing tolerant EPUB renderer, including
 empty bodies, missing content, inline breaks, and paragraph attributes. Unknown
 note-numbering metadata does not block legacy exports or preflight. Existing
-sample and classic Markdown, Word, and EPUB exports retain their byte hashes. This does not enable
-new-node authoring, Markdown conversion, or new-format readable-folder output,
-and adds no production migration. Existing schema-18 atoms can be saved unchanged. Keep the closed-book backups described below;
+sample and classic Markdown, Word, and EPUB exports retain their byte hashes. Keep the closed-book backups described below;
 rollback uses the previous build and complete copy. Reader popup behavior and
 native reading-system qualification remain unverified.
 
-Markdown publication fixtures reuse the scoped publication plan for footnote
+Markdown publication reuses the scoped publication plan for footnote
 references and definitions, relative hashed PNG/JPEG assets, captions, scene
 breaks, and bounded figure placement metadata. Literal footnote syntax remains
 escaped prose. The matching package reader remints instance and asset IDs and
 resolves originals only below the selected Markdown file's parent directory;
 the selected parent is canonicalized once, so a symlinked user folder works,
 while absolute paths, traversal, URLs, and symbolic links below it are refused. The desktop and
-CLI refuse marked new-format conversion before creating a book while authoring
-is disabled, including marked files with a leading UTF-8 BOM or CRLF line endings.
-Ordinary Markdown keeps its existing BOM and line-ending behavior, and ordinary
-Markdown and Word output retains its existing byte hashes.
+CLI import marked files with their endnotes, scene breaks and figures, including
+files with a leading UTF-8 BOM or CRLF line endings. A marked file with content
+they do not know is refused before a book is created.
+Ordinary Markdown keeps its line-ending behavior, and a leading BOM is dropped on
+import. Word output retains its existing byte hashes. Markdown output changes only
+where emphasis begins or ends with a space, which now sits outside the markers, and
+where a title ends in a separate run of `#`, which is escaped. Older Markdown files
+still import, and older builds read the new output.
 
 Keep a Markdown file and its adjacent `assets` folder together when sharing.
 A package export stages originals beside the destination, publishes them before
@@ -362,15 +442,11 @@ A failure after staging keeps the stage and reports its location and any partial
 published assets folder; preserve both until the
 outcome is known. It never overwrites an existing package to resolve a collision.
 
-Readable-folder output refuses the entire pass before writing any files when
-any stored document contains endnotes, figures or scene breaks. The background
-caller records one persistent failing-folder status; it does not emit repeated
-notices or save-failure banners. An explicit enable attempt reports its refusal
-once. Subsequent scheduled attempts may retry and log the same failure, leaving
-the folder stale and the book untouched. Turn the folder off until authoring
-activation provides this output. Production emits no `document_format: 18`
-front matter. Matching-schema output with relative hashed assets exists only
-in isolated tests. The existing inbound reader retains unknown keys and refuses
+Readable folders work with endnotes, figures and scene breaks in schema-18 books.
+Scenes that contain them carry `document_format: 18` front matter and relative
+hashed assets, and are written one way: edit them in garret, not in the folder.
+A pass that fails leaves the book untouched and the folder's status says so until
+a later pass succeeds; it does not raise save-failure banners. The inbound reader retains unknown keys and refuses
 every document-format marker; stored atoms also prevent acceptance after marker
 removal. Ordinary books keep their existing bidirectional, pause, conflict-copy
 and undo behavior. Removing a marker and importing as ordinary Markdown is a
@@ -385,6 +461,76 @@ reduce or move the external file before reviewing it again. These checks do
 not change the book schema or valid mirror format. Complete backups and
 separate-copy rollback instructions still apply.
 
+An update checks each file before it writes, moves or removes it. A file edited
+outside stays as it is and waits for review, even when its scene moved, was
+renamed or went to the trash. While such a file holds a name, another scene that
+belongs there gets a numbered name (`0000-Night-2.md`). A file the application did
+not write is renamed to `<name>.outside.md` before its place is used. Copies named
+`.from-project.md` are replaced and removed only while they are unedited. A file
+deleted from the folder is written again on the next update. Accepting a change
+refuses when the file, or the scene in the book, changed after it was shown. The folder's manifest gains an
+optional `copy_hash`; older versions ignore it. Pictures are checked on every
+update, also for a scene paused by an outside edit: a missing one is written
+again, and a changed one stops the update. A
+chapter folder that cannot be read also stops it, with the error. A `.from-project.md` left by an
+older version may need to be deleted by hand once its conflict is settled.
+
+Text typed into a part's or chapter's own file is shown and cannot be taken,
+because the book keeps no words there. After the words of a file with other line
+endings were taken, the next update writes that file again with garret's own. Until
+then the manifest's optional `accepted_hash` keeps a second save from being
+reported as a conflict; an older version ignores it.
+
+A new or restored book does not use a name that already has a pictures or research
+folder. It gets the next free number instead.
+
+On macOS, Quit in the application menu closes the window first, so unsaved work
+is written or asked about. Quit from the Dock, logging out and shutting down
+still end the application without that question.
+
+Leaving a book asks before it discards text typed but not saved in the revision
+plan, the cast, who appears in a scene or the comment box, and accepts no more typing there while it
+closes. A research import that is refused leaves no
+copy behind. Recovery reports damaged text or damaged document fields and keeps
+the original body beside what it could write. A recovery point is offered without
+its missing pictures only when its documents can be restored, and the recovery
+status says when that is the best one there is. A point damaged after it was checked
+can be restored the same way. Salvage also
+writes out text whose scene it cannot tell, under a made-up name, and says so.
+
+Before the readable folder is turned on, its pen name check reads the same text
+the folder will hold, including scenes with endnotes, figures or scene breaks.
+Figure originals in the folder keep what is stored inside them, such as where a
+photo was taken. When both the book and a file changed, the file's words can be
+taken only while the copy beside it holds the book's current text.
+
+A file in the folder is replaced whole, so a stop in the middle of an update
+leaves the old text or the new one. `.readable-mirror-written` notes what the
+running update has written and goes when it ends; the next update uses it to know
+its own files again. Older versions ignore it. A file saved by another program while
+its replacement is being written is kept and its scene waits for your review.
+
+A chapter's folder never ends in `.md`: one titled `Night.md` is `Night-md` there.
+The folder is updated once each time a book opens.
+
+On Windows, file and folder names in the readable folder leave out the
+characters Windows does not allow (`\ : ? * " < > |`) and dots at the end of a
+title. The next update renames files written under an older name. A title with a
+colon may have left an empty file without an extension; it can be deleted.
+Titles inside the book do not change, and other systems keep their names.
+
+Photos that a camera stored sideways are shown and exported upright. EPUB and
+PDF receive a turned copy when the picture is a PNG, Word receives one for JPEG
+photos too, as a PNG of at most 2400 pixels on its longest side. The original
+stays unchanged in the book. A small preview made by an older version may stay
+sideways; choose the picture again to refresh it.
+
+Reviewed Word files with changes next to repeated words now put each change
+where the reviewer made it. If the changes cannot be combined into the text the
+reviewer saw, the import is refused and the scene stays as it was. The name
+check before an export finds a pen name whether an accent was typed as one
+character or two, so a book that passed before can report a finding now.
+
 The default `garret search book.db QUERY --json` result adds a `locators` array
 to each hit, retaining the existing keys. Each locator contains `field`,
 `item_id`, `instance_id`, `from`, and `to`. Consumers that require an exact key
@@ -393,12 +539,29 @@ inclusive `from` and exclusive `to`. Prose ranges are absolute document position
 including structural positions, rather than offsets into flattened text or the
 snippet; prose locators have a null `instance_id`. Attribute ranges for `note`,
 `caption`, and `alt` are relative to the start of that field, and `instance_id`
-identifies the endnote or figure. This changes CLI output without a schema
+identifies the endnote or figure. The first match of every further field or note
+also has a `snippet` with its own words. This changes CLI output without a schema
 migration or book conversion.
 
 The command-line `design-apply` operation requires the exact current SQLite
 schema. Open older books in the application to upgrade them before applying a
-design; a preview token cannot bypass that requirement.
+design; a preview token cannot bypass that requirement. It refuses the database
+inside a recovery point before changing it.
+
+Commands refuse repeated options, options without their value, and options and
+extra arguments that do not apply to them, with exit code 1 and before opening a
+file. Older versions ignored them, so a script that
+passed `--json` to `export` or `restore` has to drop it. `garret import` adds
+`registration_warning` to its JSON and exits with 3 when the book was saved but
+the library could not record it. Do not import again in that case: the book is
+at the printed path.
+
+`garret export` exits with 3 when the stored text of a page could not be read,
+and names each such page on standard error. The file is still written, with the
+page's heading and nothing under it; older versions exited with 0.
+
+A pen name file (`identities.json`) saved by a newer version of garret is
+refused and left alone.
 
 ## Before upgrading
 
@@ -431,6 +594,52 @@ Book-wide replacement with an empty value removes the matched text runs and
 keeps empty paragraphs readable. Scenes containing empty text runs left by
 0.0.3 reopen automatically: the editor normalizes them on load, without changing
 the stored body until the next save. This requires no schema migration.
+Matches that already equal the replacement are not counted, and a scene where
+nothing changes keeps its comment positions. In one scene, Replace and Replace All
+leave such a match alone too, with its formatting. Book-wide replacement changes
+only the matches Find reports; one that crosses a formatting edge is left alone and
+counted, and so is any text overlapping it. The open scene keeps its undo history
+when it was not rewritten. Matches in endnotes, captions and alt texts are left
+alone too, and the message names how many there are.
+
+A comment moves with text that is dragged. When its whole passage is deleted or
+replaced, the comment is kept and marked as having lost its passage, and undoing
+the change puts it back.
+
+Book-wide replacement rewrites scenes outside the editor, so every comment in a scene
+it changes loses its passage, also where other words were replaced. The comment and
+the words it was about are kept. Restoring the automatic snapshot brings the text
+back, not the comments' places in it.
+
+Restoring a version with the same text as the scene keeps comment positions and
+pending proposals. Each save says which places the editor changed, so a pending
+proposal follows its own text and conflicts when that text was edited or removed.
+A save without that account marks every pending proposal in the scene as
+conflicting when it replaced text, since the text beside it may have moved. In a returned
+review, a deletion followed directly by the same author's insertion is one
+replacement, whatever their times; separate changes that meet at an insertion
+are refused in the preview.
+
+Before recovery cleanup deletes a verified point, it checks the newest verified one
+again. If that one was damaged since, it is listed as incomplete and the next intact
+point is kept instead. Verifying an encrypted archive also checks that this version
+can restore it, and says so when the archive is intact but holds a document that
+restore refuses. An archive or a recovery point with such a document is not counted as verified
+and never pushes out an older point that can be restored; the recovery status names
+the document. The point stays on disk for salvage, and its manifest entry gains an
+optional `unrestorable` field, which older versions ignore. Restoring a named
+snapshot changes nothing when the stored text of
+any document in it is missing.
+
+If garret is stopped while it makes a recovery point, the next one lists the copy
+that was left, provided it belongs to this book and still verifies. Any other
+unlisted point folder stops further copies until it is inspected, and is never
+deleted. Scene history also keeps the text a scene arrived with, such as an
+imported chapter, when the first change to it is saved.
+
+If the computer's clock ran ahead and was corrected, recovery points and scene
+versions dated in the future stay listed, but they are the first to go when the
+retention limits are reached. New ones are kept and dated normally.
 
 New desktop books can start as a novel, short fiction, nonfiction, or collection. The
 optional `project.preset` metadata key adds no schema migration: a missing or
@@ -476,11 +685,15 @@ omit story authors from exports. Older Android builds can refuse collections;
 update before transferring one to the phone.
 
 Whole-collection exports list stories and their explicit authors in contents,
-with each explicit author below the story heading. Collection front/back matter
+with each explicit author below the story heading. A collection whose only scene
+sits under an automatic title such as "Story 1" prints neither that title nor its
+author; give the story a title to print both. Collection front/back matter
 and covers appear once. Exporting one story uses its title and its author, or
 the book's pinned pen name when the story author is empty. It inherits book
 typography, but omits collection covers, front/back matter, and other stories.
 A one-scene story has no generated contents page or default scaffold headings.
+Markdown and Word exports mark author lines, so importing such a file leaves them
+out of the text and says so; files from older versions import them as text.
 EPUB stores its effective author as creator; all four formats print its byline.
 An explicit story author omits the book pin's other identity and publishing
 fields. Falling back to the book author retains that pin's export fields.
@@ -517,6 +730,8 @@ carries them.
 
 The desktop profile now uses `garret` instead of `cc.local.app`, preserving a
 compatibility link after migration. Close older versions before first launch.
+The move refuses an application data directory that is a symbolic link or a
+Windows junction; put a real directory there first.
 On Linux, macOS and Windows, an unused newer folder is kept as a dated sibling
 named `garret.set-aside-...` before normal migration continues. Only settings
 without non-temporary book references, lock/focus files and explicitly
@@ -534,6 +749,8 @@ the existing folders and counts of books found on disk in English or German, wit
 explanation when books cannot be counted. Missing paths on disconnected storage
 still stop migration; only missing paths whose nearest resolvable ancestor is
 temporary qualify. Temporary storage must not contain the home or profile folder.
+Where Windows has to copy the profile, the SHA-256 of every copied file is compared
+with its original; a difference stops the move and keeps both folders.
 A completed Windows migration is never set aside again. Keep both folders and
 request recovery help at the address shown. When the newer folder does not exist,
 the message names only the older folder and asks you to keep that folder.
@@ -694,7 +911,8 @@ never upgrades a book and needs no upgrade consent or private rollback copy. Old
 and is not reclassified as typed progress. Daily targets use the desktop
 `daily_target` string encoding in application settings; they are device preferences
 and do not travel with a book. Text size is stored with Android appearance settings.
-Synopsis edits the desktop synopsis panel field with explicit Save; closing the dialog discards unsaved drafts.
+Synopsis edits the desktop synopsis panel field; Save, closing the dialog and leaving the app all store the text it shows.
+A comment whose passage is gone opens at the end of a scene that has become shorter, still marked as orphaned.
 Only scene mutations are exposed; parts and chapters remain read-only on mobile.
 Unsupported project presets remain refused before opening. Android relies on the
 system lock screen for device privacy; an application privacy lock is not provided.
@@ -750,3 +968,42 @@ SQLite WAL and shared-memory files inherit the book database's permissions.
 Existing file and directory permissions are preserved; this does not change
 permissions on older installations. Exports saved to user-chosen destinations
 keep their ordinary permissions. Windows behavior is unchanged.
+
+A book whose file or disk cannot be written is refused when it is opened, with
+a message that says so, instead of opening and then failing to save. It is not
+upgraded and no copy is made beside it. Exporting and checking such a book from
+the command line still works. When the book opened last cannot be found, for
+example because its drive is not connected, garret says so and offers the
+Library; it no longer opens another book and remembers that one instead. Entries
+in `settings.json` that a newer version added are kept when this version changes
+a setting. The copy made before an upgrade shortens a very long book name.
+
+An edited timeline scale is saved when the writer clicks elsewhere or leaves the
+timeline, as an edited event already was; Escape and Cancel still drop it. Each
+number in it has to be a whole number.
+
+An export, a statistics file or a copied note never replaces a file that is a
+book database, or one of its log files, even when the writer confirms the
+replacement in the save dialog. Exports, previews and encrypted backups are
+refused when another program has put a different book, or another copy of the
+same one, at the open book's path. A review copy follows the same rule, and so
+do a move, recovery points, archives, the readable folder, search and analytics.
+On Linux and macOS the file of an open book cannot be picked as an import,
+research file, picture, key or archive either, under any name.
+
+While a book is being moved, an `unfinished-move-` file beside `settings.json`
+says from where to where. If garret or the computer stops during the move, the
+next start reunites the database with its pictures and research folders and
+remembers the new place. Nothing is overwritten; what cannot be finished,
+because a drive is away or the book is now in both places, is left alone and
+tried again at the next start. An older version ignores the file, so start this
+version once after an interrupted move before going back. Only the folders the
+move named count, not others that are at their paths by then. A link to a book is no
+longer moved in place of the book.
+
+On Linux and macOS, `window.lock` beside `settings.json` marks the library as
+open, so a launch from a shell without the desktop's environment also finds the
+open window. It can stay there; an older version ignores it.
+
+In EPUB, an untitled scene that starts a page gives it the book's name as page
+title and writes no empty heading, and a figure caption keeps its line breaks.

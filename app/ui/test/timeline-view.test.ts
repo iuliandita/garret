@@ -109,6 +109,43 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("a second event on the same day opens for its title, and saving returns the keyboard to it", () => {
+    const { mount: m, dirty } = mount(baseBody({ events: [] }));
+    const card = (): HTMLElement => document.querySelector<HTMLElement>("#timeline-card")!;
+    const add = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "+ Event")!;
+    for (const title of ["first", "second"]) {
+      add.click();
+      expect(card().hidden).toBe(false);
+      const field = card().querySelector<HTMLInputElement>("input")!;
+      field.value = title; field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      expect(card().hidden).toBe(true);
+      expect(document.activeElement?.matches(title === "first" ? ".tl-event" : ".tl-dot")).toBe(true);
+    }
+    expect((JSON.parse(dirty.at(-1)!).events as { title: string }[]).map((event) => event.title)).toEqual(["first", "second"]);
+    m.destroy();
+  });
+
+  test("deleting from the card keeps the keyboard on the way", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".tl-event")!.click();
+    const remove = (): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>("#timeline-card button")].at(-1)!;
+    remove().click();
+    expect(document.activeElement).toBe(remove());
+    remove().click();
+    expect(dirty).toHaveLength(1);
+    expect(document.activeElement?.id).toBe("timeline-lanes");
+    m.destroy();
+  });
+
+  test("a track that is an event's only lane is kept, and the page says why", () => {
+    const { mount: m, dirty, notices } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".timeline-lane-action")!.click();
+    document.querySelector<HTMLButtonElement>("#timeline-track-delete")!.click();
+    expect(dirty).toEqual([]);
+    expect(notices).toEqual(["1 event is only on this track. Move or delete it first."]);
+    m.destroy();
+  });
+
   test("adds and removes the timeline-open class on #editor", () => {
     const { mount: m } = mount(baseBody());
     expect(container.classList.contains("timeline-open")).toBe(true);
@@ -233,6 +270,41 @@ describe("mountTimeline", () => {
   // CAPTURE-FOUND: "Kellstide 1, year 1 after Kell" ticks overlapped
   // their neighbours at every zoom; with a calendar a tick reads month and
   // day only (the band row names the year) and ticks stand 130px apart.
+  test("zooming out never zooms in once a far event is deleted", () => {
+    const at = (id: string, day: number) => ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m } = mount(baseBody({ events: [at("v1", 0), at("v2", 3_000_000)] }));
+    const fitted = m.view().pxPerUnit;
+    for (let i = 0; i < 2; i++) {
+      const far = container.querySelector<HTMLElement>('[data-event-id="v2"]')!;
+      far.focus(); far.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    }
+    expect(container.querySelectorAll(".tl-event")).toHaveLength(1);
+    container.querySelector<HTMLElement>("#timeline-view")!.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+    expect(m.view().pxPerUnit).toBeCloseTo(fitted, 9);
+    m.destroy();
+  });
+
+  test("a long timeline shows every event after Fit, with a bounded number of bands", () => {
+    const calendar = { yearLabel: "Year {n}", epochYear: 1, months: [{ name: "Frost", days: 30, season: "Winter" }] };
+    const at = (id: string, day: number) => ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    for (const far of [3_000_000, 1e300]) {
+      const { mount: m } = mount(baseBody({ scale: { unit: "day", zero: "", calendar, eras: [] }, events: [at("v1", 0), at("v2", far)] }));
+      expect(container.querySelectorAll(".tl-event")).toHaveLength(2);
+      const bands = container.querySelectorAll(".timeline-calendar-band-item").length;
+      expect(bands).toBeGreaterThan(0);
+      expect(bands).toBeLessThan(60);
+      // Zooming goes on from there instead of jumping to the usual floor.
+      const fitted = m.view().pxPerUnit;
+      const root = container.querySelector<HTMLElement>("#timeline-view")!;
+      root.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+      expect(m.view().pxPerUnit / fitted).toBeCloseTo(1.15, 5);
+      root.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+      root.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+      expect(m.view().pxPerUnit / fitted).toBeCloseTo(1, 5);
+      m.destroy();
+    }
+  });
+
   test("calendar ticks read month and day, at least 130px apart", () => {
     const calendar = {
       months: Array.from({ length: 10 }, (_, i) => ({ name: `M${i + 1}`, days: 36, season: "S" })),
@@ -363,6 +435,25 @@ describe("mountTimeline", () => {
     }
   });
 
+  test("opening draws each event once", () => {
+    const original = document.createElement;
+    const made: HTMLElement[] = [];
+    document.createElement = function (this: Document, tag: string) {
+      const element = original.call(this, tag) as HTMLElement;
+      made.push(element);
+      return element;
+    } as Document["createElement"];
+    try {
+      const { mount: m } = mount(baseBody());
+      const shown = container.querySelectorAll("[data-event-id]").length;
+      expect(shown).toBeGreaterThan(0);
+      expect(made.filter((element) => element.dataset.eventId !== undefined)).toHaveLength(shown);
+      m.destroy();
+    } finally {
+      document.createElement = original;
+    }
+  });
+
   // RIG-FOUND (review): the scale strip positioned ticks from the pane's
   // own x=0 while events start 140px later, so every tick sat 140px left
   // of the unit it labelled.
@@ -444,6 +535,79 @@ describe("mountTimeline", () => {
     m.destroy();
   });
 
+  test("holding Delete removes nothing more", () => {
+    const at = (id: string, day: number): Record<string, unknown> =>
+      ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m, dirty } = mount(baseBody({ events: [at("v1", 0), at("v2", 50), at("v3", 100)] }));
+    container.querySelector<HTMLButtonElement>(".tl-event")!.focus();
+    const press = (repeat: boolean): void =>
+      void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, repeat }));
+    press(false);
+    for (let i = 0; i < 5; i++) press(true);
+    expect(dirty).toEqual([]);
+    press(false);
+    for (let i = 0; i < 5; i++) press(true);
+    expect(JSON.parse(dirty.at(-1)!).events).toHaveLength(2);
+    expect(container.querySelector(".tl-event[data-armed]")).toBeNull();
+    m.destroy();
+  });
+
+  test("clicking another event saves the edited one and opens the other as it is now", () => {
+    const at = (id: string, day: number): Record<string, unknown> =>
+      ({ id, title: id, at: day, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m, dirty } = mount(baseBody({ events: [at("v1", 0), at("v2", 100)] }));
+    const button = (id: string): HTMLButtonElement => container.querySelector(`.tl-event[data-event-id=${id}]`)!;
+    const card = document.getElementById("timeline-card")!;
+    const edit = (): void => [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    button("v1").click();
+    edit();
+    card.querySelector("textarea")!.value = "typed";
+    button("v2").click();
+    expect(JSON.parse(dirty.at(-1)!).events[0].note).toBe("typed");
+    expect(card.querySelector("h2")!.textContent).toBe("v2");
+    edit();
+    card.querySelector("textarea")!.value = "second";
+    button("v2").click();
+    expect(card.textContent).toContain("second");
+    m.destroy();
+  });
+
+  test("nothing else changes under a form that cannot be saved", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".tl-event")!.click();
+    const card = document.getElementById("timeline-card")!;
+    [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+    card.querySelector("textarea")!.value = "typed";
+    const box = card.querySelector<HTMLInputElement>("[data-track-id]")!;
+    box.checked = false;
+    const addTrack = [...container.querySelectorAll("button")].find((b) => b.textContent === "+ Event")!;
+    addTrack.click();
+    expect(dirty).toEqual([]);
+    expect(card.querySelector("textarea")!.value).toBe("typed");
+    box.checked = true;
+    expect(m.commit()).toBe(true);
+    expect(JSON.parse(dirty.at(-1)!).events[0].note).toBe("typed");
+    m.destroy();
+  });
+
+  test("an open form closes when the timeline is locked", () => {
+    const { mount: m } = mount(baseBody());
+    container.querySelector<HTMLButtonElement>(".tl-event")!.click();
+    const card = document.getElementById("timeline-card")!;
+    expect(card.hidden).toBe(false);
+    m.setEditable(false);
+    expect(card.hidden).toBe(true);
+    m.destroy();
+  });
+
+  test("a stored day past the safe range still paints", () => {
+    const { mount: m } = mount(baseBody({ events: [
+      { id: "v1", title: "far", at: 1e18, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" },
+    ] }));
+    expect(container.querySelectorAll(".tl-event")).toHaveLength(1);
+    m.destroy();
+  });
+
   test("deleting the last event returns focus to the programmatically focusable lanes", () => {
     const { mount: m } = mount(baseBody());
     container.querySelector<HTMLButtonElement>(".tl-event")!.focus();
@@ -463,6 +627,47 @@ describe("mountTimeline", () => {
     const root = container.querySelector<HTMLElement>("#timeline-view")!;
     root.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
     expect(dirty).toEqual([]);
+    m.destroy();
+  });
+
+  test("an event deleted or undone takes its open card along", () => {
+    const { mount: m, dirty } = mount(baseBody({ events: [] }));
+    const root = container.querySelector<HTMLElement>("#timeline-view")!;
+    const create = (): void => { container.querySelector<HTMLElement>(".timeline-lane-events")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 })); };
+    const card = document.getElementById("timeline-card")!;
+    for (const remove of [
+      () => { root.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true })); },
+      () => {
+        for (let i = 0; i < 2; i++) {
+          const event = container.querySelector<HTMLElement>(".tl-event")!;
+          event.focus(); event.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+        }
+      },
+    ]) {
+      create(); expect(card.hidden).toBe(false);
+      remove();
+      expect([JSON.parse(dirty.at(-1)!).events, card.hidden]).toEqual([[], true]);
+    }
+    m.destroy();
+  });
+
+  test("a new event under a deleted one's id is not already agreed to", () => {
+    const { mount: m, dirty } = mount(baseBody({ events: [] }));
+    const root = container.querySelector<HTMLElement>("#timeline-view")!;
+    const create = (): void => { container.querySelector<HTMLElement>(".timeline-lane-events")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 })); };
+    const press = (): void => {
+      const event = container.querySelector<HTMLElement>(".tl-event")!;
+      event.focus(); event.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    };
+    create(); press();
+    root.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+    container.querySelector<HTMLElement>(".timeline-lane-events")!.focus();
+    const buttons = (): HTMLButtonElement[] => [...document.querySelectorAll<HTMLButtonElement>("#timeline-card button")];
+    container.querySelector<HTMLElement>(".tl-event")!.click();
+    for (let i = 0; i < 2; i++) buttons().find((b) => b.textContent === (i === 0 ? "Delete" : "Delete for good?"))!.click();
+    expect(JSON.parse(dirty.at(-1)!).events).toEqual([]);
+    create(); press();
+    expect(JSON.parse(dirty.at(-1)!).events).toHaveLength(1);
     m.destroy();
   });
 
@@ -500,6 +705,65 @@ describe("mountTimeline", () => {
       allowed = true;
       root.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
       expect(JSON.parse(dirty.at(-1)!).tracks.length).toBe(0);
+    } finally { m.destroy(); }
+  });
+
+  test("an edited scale is unsaved work, and committing it saves it", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    try {
+      container.querySelector<HTMLButtonElement>("#timeline-toolbar button")!.click();
+      expect([m.hasUnsaved(), m.commit()]).toEqual([false, true]);
+      const input = document.querySelector<HTMLInputElement>("#timeline-scale-panel input")!;
+      input.value = "hour"; input.dispatchEvent(new Event("input"));
+      expect([m.hasUnsaved(), dirty.length]).toEqual([true, 0]);
+      expect([m.commit(), m.hasUnsaved(), JSON.parse(dirty.at(-1)!).scale.unit]).toEqual([true, false, "hour"]);
+    } finally { m.destroy(); }
+  });
+
+  test("Edit scale again keeps a form that could not be saved", () => {
+    const { mount: m, dirty } = mount(baseBody());
+    try {
+      const edit = container.querySelector<HTMLButtonElement>("#timeline-toolbar button")!;
+      const unit = () => document.querySelector<HTMLInputElement>("#timeline-scale-panel input")!;
+      edit.click();
+      unit().value = "hour"; unit().dispatchEvent(new Event("input"));
+      document.getElementById("timeline-scale-calendar-toggle")!.click();
+      edit.click();
+      expect([unit().value, m.hasUnsaved(), dirty.length]).toEqual(["hour", true, 0]);
+      document.getElementById("timeline-scale-calendar-toggle")!.click();
+      edit.click();
+      expect([unit().value, m.hasUnsaved(), dirty.length]).toEqual(["hour", false, 1]);
+    } finally { m.destroy(); }
+  });
+
+  test("a readable timeline put in place of a newer one takes its warning away", () => {
+    const { mount: m } = mount(baseBody({ version: 99 }));
+    try {
+      const notice = container.querySelector<HTMLElement>("#timeline-notice")!;
+      const toolbar = container.querySelector<HTMLElement>("#timeline-toolbar")!;
+      expect([notice.hidden, toolbar.hidden]).toEqual([false, true]);
+      m.setBody(baseBody());
+      expect([notice.hidden, toolbar.hidden, container.querySelectorAll(".tl-event").length]).toEqual([true, false, 1]);
+    } finally { m.destroy(); }
+  });
+
+  test("the arrows pass over a track with nothing on it", () => {
+    const track = (id: string) => ({ id, name: id, kind: "thread", colour: 1 });
+    const event = (id: string, on: string) => ({ id, title: id, at: 10, until: null, tracks: [on], branch: null, scene: null, cast: [], note: "" });
+    const { mount: m } = mount(baseBody({ tracks: ["t1", "t2", "t3", "t4"].map(track), events: [event("v1", "t1"), event("v2", "t4")] }));
+    try {
+      const root = container.querySelector<HTMLElement>("#timeline-view")!;
+      const at = () => document.activeElement!.outerHTML;
+      const go = (key: string) => root.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      container.querySelector<HTMLButtonElement>(".tl-event")!.focus();
+      const first = at();
+      go("ArrowDown");
+      const second = at();
+      expect(second).toContain("v2");
+      go("ArrowDown");
+      expect(at()).toBe(second);
+      go("ArrowUp");
+      expect(at()).toBe(first);
     } finally { m.destroy(); }
   });
 
@@ -706,6 +970,21 @@ describe("mountTimeline", () => {
       m.destroy();
     });
 
+    test("a branch is not forked at a day that is not a whole number", () => {
+      const { mount: m, dirty } = mount(branchBody());
+      [...container.querySelectorAll<HTMLButtonElement>("#timeline-toolbar button")].find((b) => b.textContent === "+ Branch")!.click();
+      const dialog = document.getElementById("timeline-branch-form")!;
+      const at = dialog.querySelector<HTMLInputElement>("input[type=number]")!;
+      const create = [...dialog.querySelectorAll("button")].find((b) => b.textContent === "Create")!;
+      at.value = "3.5";
+      create.click();
+      expect([dialog.hidden, dirty.length]).toEqual([false, 0]);
+      at.value = "3";
+      create.click();
+      expect([dialog.hidden, JSON.parse(dirty[0]!).branches.at(-1).forkAt]).toEqual([true, 3]);
+      m.destroy();
+    });
+
     test("draws a lane group under the main lanes with the header sentence", () => {
       const { mount: m } = mount(branchBody());
       const group = container.querySelector(".timeline-branch-group");
@@ -726,6 +1005,7 @@ describe("mountTimeline", () => {
       const parsed = JSON.parse(dirty[0]!);
       expect(parsed.branches).toHaveLength(1);
       expect(parsed.branches[0].writing).toBe(true);
+      expect(document.activeElement?.id).toBe("timeline-lanes");
       m.destroy();
     });
 
@@ -748,6 +1028,54 @@ describe("mountTimeline", () => {
       expect(parsed.events.find((e: { id: string }) => e.id === "v2")).toBeUndefined();
       expect(parsed.events.find((e: { id: string }) => e.id === "v1")).toBeDefined();
       expect(dones).toEqual(["Deletes 1 event with it.", "Deletes 1 event with it."]);
+      m.destroy();
+    });
+
+    test("a branch that changed since the first press is announced again", () => {
+      const { mount: m, dirty, dones } = mount(branchBody());
+      const armed = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".timeline-branch-delete")!;
+      armed().click();
+      container.querySelector<HTMLElement>(".timeline-branch-group .timeline-lane-events")!
+        .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 }));
+      const before = dirty.length;
+      armed().click();
+      expect([dirty.length, dones.at(-1)]).toEqual([before, "Deletes 2 events with it."]);
+      armed().click();
+      expect(JSON.parse(dirty.at(-1)!).branches).toEqual([]);
+      m.destroy();
+    });
+
+    test("another event in place of the announced one is announced again", () => {
+      const { mount: m, dirty } = mount(branchBody());
+      const armed = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".timeline-branch-delete")!;
+      armed().click();
+      container.querySelector<HTMLElement>('[data-event-id="v2"]')!.click();
+      for (const label of ["Delete", "Delete for good?"]) [...document.querySelectorAll<HTMLButtonElement>("#timeline-card button")].find((b) => b.textContent === label)!.click();
+      container.querySelector<HTMLElement>(".timeline-branch-group .timeline-lane-events")!
+        .dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 50, clientY: 5 }));
+      expect(JSON.parse(dirty.at(-1)!).events.map((e: { id: string }) => e.id)).toEqual(["v1", "v2"]);
+      armed().click();
+      expect(JSON.parse(dirty.at(-1)!).branches).toHaveLength(1);
+      m.destroy();
+    });
+
+    test("a body put in place asks again before anything in it is deleted", () => {
+      const { mount: m, dirty } = mount(branchBody());
+      const armed = (): HTMLButtonElement => container.querySelector<HTMLButtonElement>(".timeline-branch-delete")!;
+      armed().click();
+      expect(document.activeElement).toBe(armed());
+      const event = container.querySelector<HTMLButtonElement>('[data-event-id="v1"]')!;
+      event.focus(); event.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+      m.setBody(branchBody());
+      expect(armed().textContent).toBe("Delete branch");
+      expect(container.querySelector("[data-armed]")).toBeNull();
+      armed().click();
+      const again = container.querySelector<HTMLButtonElement>('[data-event-id="v1"]')!;
+      again.focus(); again.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+      expect(dirty).toEqual([]);
+      armed().click();
+      expect(dirty).toHaveLength(1);
+      expect(document.activeElement?.id).toBe("timeline-lanes");
       m.destroy();
     });
 
@@ -809,6 +1137,20 @@ describe("mountTimeline", () => {
       m.destroy();
     });
 
+    test("the card and the branch header call a cast track by the member's name now", () => {
+      const body = JSON.parse(castTrackBody()) as Record<string, unknown>;
+      body.branches = [{ id: "b1", name: "What if", forkAt: 0, forkTrack: "t1", writing: false }];
+      body.events = [{ id: "v1", title: "Landing", at: 0, until: null, tracks: ["t1"], branch: null, scene: null, cast: [], note: "" }];
+      const { mount: m } = mount(JSON.stringify(body), { cast: () => [{ id: "c1", name: "Threnody" } as CastMemberRow] });
+      expect(container.querySelector(".timeline-branch-header span")?.textContent).toContain("Threnody");
+      container.querySelector<HTMLButtonElement>('[data-event-id="v1"]')!.click();
+      const card = document.getElementById("timeline-card")!;
+      expect(card.textContent).toContain("Threnody");
+      [...card.querySelectorAll("button")].find((button) => button.textContent === "Edit")!.click();
+      expect(card.querySelector("[data-track-id='t1']")!.parentElement!.textContent).toBe("Threnody");
+      m.destroy();
+    });
+
     // Mutation target 5: a cast track with a gone member is deleted on paint.
     test("a cast track whose member is gone keeps its lane, in muted ink, and is not deleted", () => {
       const { mount: m } = mount(castTrackBody(), { cast: () => [] });
@@ -865,6 +1207,46 @@ describe("mountTimeline", () => {
       } finally {
         m.destroy();
       }
+    });
+
+    test("a name being typed outlives a scroll, a zoom and a drag inside the field", async () => {
+      const { mount: m, dirty } = mount(baseBody());
+      const field = (): HTMLInputElement => container.querySelector<HTMLInputElement>(".timeline-lane-rename")!;
+      const painted = (): Promise<unknown> => new Promise((resolve) => requestAnimationFrame(resolve));
+      const root = container.querySelector<HTMLElement>("#timeline-view")!;
+      try {
+        container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        await Promise.resolve();
+        field().value = "The harbour"; field().setSelectionRange(3, 5);
+        // A browser blurs a field that leaves the page, and may forget its selection.
+        const lanes = field().closest<HTMLElement>(".timeline-lane")!.parentElement!;
+        const clear = lanes.replaceChildren.bind(lanes);
+        lanes.replaceChildren = (...nodes) => {
+          const input = field();
+          input?.dispatchEvent(new FocusEvent("blur"));
+          input?.setSelectionRange(0, 0);
+          clear(...nodes);
+        };
+        for (const ctrlKey of [false, true]) {
+          root.dispatchEvent(new WheelEvent("wheel", { deltaY: 40, ctrlKey, bubbles: true, cancelable: true }));
+          await painted();
+          expect([field().value, field().selectionStart, field().selectionEnd, document.activeElement === field()]).toEqual(["The harbour", 3, 5, true]);
+        }
+        const before = m.view();
+        field().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 10 }));
+        field().dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 90 }));
+        field().dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 90 }));
+        expect(m.view()).toEqual(before);
+        expect(dirty).toEqual([]);
+        field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        expect(JSON.parse(dirty.at(-1)!).tracks[0].name).toBe("The harbour");
+        // The next rename starts from the stored name.
+        container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        expect(field().value).toBe("The harbour");
+        field().value = "No"; field().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        container.querySelector<HTMLElement>(".timeline-lane .timeline-lane-header")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        expect(field().value).toBe("The harbour");
+      } finally { m.destroy(); }
     });
 
     test("double-click on a thread track's header opens an inline field; Enter commits", () => {
@@ -1190,6 +1572,26 @@ describe("mountTimeline", () => {
       m.destroy();
     });
 
+    test("a drag moves the event as its open form has it", () => {
+      const body = JSON.parse(dragBody());
+      body.events[0].until = 12;
+      const { mount: m, dirty } = mount(JSON.stringify(body));
+      const btn = container.querySelector<HTMLButtonElement>(".tl-event")!;
+      btn.click();
+      const card = document.getElementById("timeline-card")!;
+      [...card.querySelectorAll("button")].find((b) => b.textContent === "Edit")!.click();
+      const until = [...card.querySelectorAll<HTMLInputElement>("input")].find((input) => input.value === "12")!;
+      until.value = "20";
+      stubCapture(btn);
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 300, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+      const ev = JSON.parse(dirty.at(-1)!).events[0];
+      expect(ev.at).not.toBe(10);
+      expect(ev.until - ev.at).toBe(10);
+      m.destroy();
+    });
+
     // MAJOR (review): the move/up listeners must live on `lanes`, not the
     // button, so a pointer that leaves the small pill before the 4px
     // threshold (no capture yet) still reaches them.
@@ -1228,6 +1630,49 @@ describe("mountTimeline", () => {
       const ev = JSON.parse(dirty[0]!).events.find((e: { id: string }) => e.id === "v1");
       expect(ev.at).toBe(50);
       m.destroy();
+    });
+
+    test("dragging an event with an end moves both dates in one undo entry", () => {
+      const body = JSON.parse(dragBody());
+      body.events[0].until = 12;
+      const { mount: m, dirty } = mount(JSON.stringify(body));
+      const btn = container.querySelector<HTMLButtonElement>(".tl-event")!;
+      stubCapture(btn);
+      const x = 500 + 5 * m.view().pxPerUnit;
+      btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 500, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: 0, pointerId: 1 }));
+      btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+      const dates = () => { const ev = JSON.parse(dirty.at(-1)!).events[0]; return [ev.at, ev.until]; };
+      expect(dates()).toEqual([15, 17]);
+      container.querySelector<HTMLElement>("#timeline-view")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true }));
+      expect(dates()).toEqual([10, 12]);
+      m.destroy();
+    });
+
+    test("events at the same moment are offered by their dot", () => {
+      const body = JSON.parse(dragBody());
+      body.events[0].tracks = ["t1"];
+      body.events.push({ ...body.events[0], id: "v2", title: "Storm" });
+      const { mount: m } = mount(JSON.stringify(body));
+      const before = m.view().pxPerUnit;
+      const dot = container.querySelector<HTMLButtonElement>(".tl-dot")!;
+      const menu = document.getElementById("timeline-dot-menu")!;
+      dot.focus();
+      dot.click();
+      expect(m.view().pxPerUnit).toBe(before);
+      expect([...menu.querySelectorAll("button")].map((item) => item.textContent)).toEqual(["Meeting", "Storm"]);
+      expect(menu.contains(document.activeElement)).toBe(true);
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(menu.hidden).toBe(true);
+      expect(document.activeElement).toBe(dot);
+      dot.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      menu.querySelectorAll("button")[1]!.click();
+      const card = container.querySelector<HTMLElement>(".timeline-card") ?? document.querySelector<HTMLElement>("#timeline-card");
+      expect(card?.hidden).toBe(false);
+      expect(card?.textContent).toContain("Storm");
+      m.destroy();
+      expect(document.getElementById("timeline-dot-menu")).toBeNull();
     });
 
     // RIG-FOUND: the flag that swallows the browser's click after a drag
@@ -1302,6 +1747,49 @@ describe("mountTimeline", () => {
         expect(dirty).toHaveLength(1);
         const ev = JSON.parse(dirty[0]!).events.find((e: { id: string }) => e.id === "v1");
         expect(ev.branch).toBe("b1");
+        m.destroy();
+      });
+
+      // With a branch being written, the two show each other's events after the fork.
+      test.each([[null, 110, 10, "b1"], ["b1", 10, 110, null]] as const)("dragging across the writing branch changes the event's line (%s)", (from, startY, endY, to) => {
+        const parsed = JSON.parse(branchDragBody(from)) as { branches: { writing: boolean }[] };
+        parsed.branches[0]!.writing = true;
+        const { mount: m, dirty } = mount(JSON.stringify(parsed));
+        const laneRows = [...container.querySelectorAll<HTMLElement>(".timeline-lane")];
+        laneRows[0]!.getBoundingClientRect = () => rect(800, 44, 0, 0);
+        laneRows[1]!.getBoundingClientRect = () => rect(800, 44, 0, 100);
+        const btn = container.querySelector<HTMLButtonElement>(".tl-event")!;
+        stubCapture(btn);
+        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 0, clientY: startY, pointerId: 1 }));
+        btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 0, clientY: endY, pointerId: 1 }));
+        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientY: endY, pointerId: 1 }));
+        expect(dirty).toHaveLength(1);
+        expect(JSON.parse(dirty[0]!).events[0].branch).toBe(to);
+        m.destroy();
+      });
+
+      test("an event of the writing branch keeps it while it moves between main lanes", () => {
+        const parsed = JSON.parse(branchDragBody("b1")) as { branches: { writing: boolean }[]; tracks: unknown[] };
+        parsed.branches[0]!.writing = true;
+        parsed.tracks.push({ id: "t2", name: "Danse", kind: "thread", colour: 2 });
+        const { mount: m, dirty } = mount(JSON.stringify(parsed));
+        const laneRows = [...container.querySelectorAll<HTMLElement>(".timeline-lane")];
+        laneRows.forEach((row, at) => { row.getBoundingClientRect = () => rect(800, 44, 0, at * 100); });
+        const btn = laneRows[0]!.querySelector<HTMLButtonElement>(".tl-event")!;
+        stubCapture(btn);
+        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: 0, clientY: 10, pointerId: 1 }));
+        btn.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 0, clientY: 110, pointerId: 1 }));
+        btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientY: 110, pointerId: 1 }));
+        expect(JSON.parse(dirty.at(-1)!).events[0]).toMatchObject({ tracks: ["t2"], branch: "b1" });
+        m.destroy();
+      });
+
+      test("an event added to a shared lane after the fork belongs to the writing branch", () => {
+        const parsed = JSON.parse(branchDragBody(null)) as { branches: { writing: boolean }[] };
+        parsed.branches[0]!.writing = true;
+        const { mount: m, dirty } = mount(JSON.stringify(parsed));
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "+ Event")!.click();
+        expect(JSON.parse(dirty.at(-1)!).events[1].branch).toBe("b1");
         m.destroy();
       });
 
@@ -1405,7 +1893,7 @@ describe("mountTimeline", () => {
       const layer = container.querySelector<HTMLElement>(".timeline-lane-events")!;
       layer.getBoundingClientRect = () => rect(800, 32, 0, 0);
       const anchor = dot.closest<HTMLElement>(".tl-dot-anchor")!;
-      anchor.getBoundingClientRect = () => rect(20, 20, 100, 12);
+      anchor.getBoundingClientRect = () => rect(20, 20, Number.parseFloat(anchor.style.left), 12);
       const before = m.view().pxPerUnit;
       dot.focus();
       const root = container.querySelector<HTMLElement>("#timeline-view")!;

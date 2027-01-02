@@ -16,6 +16,16 @@ test("projection preserves kind and ID identity and unavailable canonical endpoi
   expect(relationshipPoints([focus], [missing, link("b")])[0]?.available).toBe(false);
 });
 
+test("a long caption is cut between whole characters", () => {
+  const container = document.createElement("div"); document.body.append(container);
+  try {
+    const long = { ...focus, caption: "A".repeat(32) + "\u{1f600}Z" };
+    createRelationshipView(container).update([long], [link("a")], long);
+    const text = container.querySelector(".relationship-focus")!.textContent!;
+    expect(text).toBe("A".repeat(32) + "\u{1f600}\u2026");
+  } finally { container.remove(); }
+});
+
 test("semantic list retains incoming, outgoing, notes, citations, missing references and stale quotes", () => {
   const container = document.createElement("div"); document.body.append(container);
   try {

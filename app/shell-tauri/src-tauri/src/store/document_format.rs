@@ -123,7 +123,7 @@ pub fn validate(value: &Value, allow_new: bool, assets: &HashSet<String>) -> Res
                 object(block, &["type", "attrs"])?;
                 object(
                     &block["attrs"],
-                    &["id", "asset_id", "width", "caption", "alt"],
+                    &["id", "asset_id", "width", "caption", "alt", "align", "caption_align"],
                 )?;
                 if !ids.insert(uuid(&block["attrs"]["id"])?) {
                     return Err(invalid("duplicate instance ID"));
@@ -137,6 +137,13 @@ pub fn validate(value: &Value, allow_new: bool, assets: &HashSet<String>) -> Res
                     Some("full" | "half" | "page")
                 ) {
                     return Err(invalid("invalid figure width"));
+                }
+                // Centered is the absence of the field, so a book without other
+                // alignments stays readable by versions that only center.
+                for key in ["align", "caption_align"] {
+                    if block["attrs"].get(key).is_some_and(|side| !matches!(side.as_str(), Some("left" | "right"))) {
+                        return Err(invalid("invalid figure alignment"));
+                    }
                 }
                 bounded_text(&block["attrs"]["caption"])?;
                 bounded_text(&block["attrs"]["alt"])?;

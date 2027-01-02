@@ -320,6 +320,7 @@ export function computeStatistics(input: StatisticsInput): Statistics {
     if (own.words === 0) empty += 1;
   }
 
+  const ownWords = new Map(Object.entries(input.perDoc).map(([id, own]) => [id, own.words]));
   sceneWords.sort((a, b) => a - b);
   const manuscriptUnits = counted
     ? {
@@ -333,9 +334,11 @@ export function computeStatistics(input: StatisticsInput): Statistics {
     : null;
 
   return {
+    // ITS OWN WORDS, like its sentences and paragraphs: a scene can have others
+    // indented under it, and those are not this one.
     scene: scopeOf(
       input.openItemId === null ? null : (byId.get(input.openItemId) ?? null),
-      totals,
+      ownWords,
     ),
     chapter: scopeOf(nearestOfType(byId, input.openItemId, CHAPTER_TYPE), totals),
     part: scopeOf(nearestOfType(byId, input.openItemId, PART_TYPE), totals),
@@ -379,13 +382,19 @@ export interface SessionWords {
    *  baseline and moves nothing: a manuscript that was already 80,000 words
    *  when the window opened was not written this session. */
   observe(itemId: string, words: number): void;
+  /** Set a document's baseline if it has none, and move nothing. For a count
+   *  that includes unsaved edits. */
+  seed(itemId: string, words: number): void;
   /** Every document in one map, optionally skipping one.
    *
-   *  `skip` is the OPEN document, and skipping it is load-bearing. This map is
-   *  what the store holds; the open scene's live count runs ahead of it by up to
-   *  a flush debounce, and feeding both would read that lag as words deleted and
-   *  then written again. */
-  observeAll(counts: DocumentCounts, skip?: string | null): void;
+   *  `skip` is the OPEN document, and skipping it is load-bearing. An answer
+   *  asked for before a save can arrive after it, and would read that save as
+   *  words deleted and then written again. `since` does the same for a scene
+   *  left open no longer: what was observed after that `mark` is newer than the
+   *  answer. */
+  observeAll(counts: DocumentCounts, skip?: string | null, since?: number): void;
+  /** This moment, for a later `observeAll`. Taken before asking. */
+  mark(): number;
   totals(): SessionTotals;
 }
 
@@ -397,8 +406,8 @@ export interface SessionWords {
  * true for a writer who leaves the application open for a week. This dies with
  * the project, which is a definition anybody can check against their own memory.
  *
- * SAMPLED, NOT KEYSTROKE-BY-KEYSTROKE, and the honest consequence is stated in
- * the panel: a word typed and removed again between two samples cancels out and
+ * MEASURED ON SAVED TEXT, and the honest consequence is stated in the panel: a
+ * word typed and removed again between two saves cancels out and
  * appears in neither figure. Observing every keystroke is the one thing this
  * measurement is forbidden to do.
  *
@@ -410,12 +419,15 @@ export interface SessionWords {
  */
 export function createSessionWords(): SessionWords {
   const baseline = new Map<string, number>();
+  const observedAt = new Map<string, number>();
+  let observations = 0;
   let added = 0;
   let deleted = 0;
 
   function observe(itemId: string, words: number): void {
     const before = baseline.get(itemId);
     baseline.set(itemId, words);
+    observedAt.set(itemId, ++observations);
     if (before === undefined) return;
     const delta = words - before;
     if (delta > 0) added += delta;
@@ -424,9 +436,17 @@ export function createSessionWords(): SessionWords {
 
   return {
     observe,
-    observeAll(counts: DocumentCounts, skip?: string | null): void {
+    seed(itemId: string, words: number): void {
+      if (baseline.has(itemId)) return;
+      baseline.set(itemId, words);
+      observedAt.set(itemId, ++observations);
+    },
+    mark: () => observations,
+    observeAll(counts: DocumentCounts, skip?: string | null, since = Infinity): void {
+      const at = Math.min(since, observations);
       for (const [id, words] of Object.entries(counts)) {
         if (skip !== undefined && skip !== null && id === skip) continue;
+        if ((observedAt.get(id) ?? 0) > at) continue;
         observe(id, words);
       }
     },

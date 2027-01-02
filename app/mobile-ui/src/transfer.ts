@@ -29,14 +29,15 @@ export function transferError(code: unknown, locale: "en" | "de") {
     transfer_disabled: m.transferDisabled, transfer_restart: m.transferRestart,
     transfer_busy: m.transferBusy, transfer_publish: m.transferPublish,
     transfer_library_unreadable: m.transferLibraryUnreadable, transfer_incomplete: m.transferIncomplete,
-    transfer_cancelled: m.transferCancelled,
+    transfer_cancelled: m.transferCancelled, transfer_no_scenes: m.noScenes,
   };
   return messages[String(code)] ?? m.transferInvalid;
 }
+/** Resolves with the book an import added, if it added one. */
 export async function showTransfer(mount: HTMLElement, options: {
   invoke: Invoke; locale: "en" | "de"; theme: "light" | "dark";
   direction: "import" | "export"; generation: number; existing?: TransferStatus;
-}): Promise<void> {
+}): Promise<string | undefined> {
   const m = mobileMessages(options.locale);
   const dialog = element("dialog");
   dialog.className = "mobile-transfer mobile-workspace";
@@ -62,6 +63,9 @@ export async function showTransfer(mount: HTMLElement, options: {
   let status = options.existing;
   let pending = false;
   let finished = false;
+  // What the dialog shows, and whether it asks again by itself.
+  let shown = "";
+  let polls = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resolveClose: () => void;
   const closed = new Promise<void>(resolve => { resolveClose = resolve; });
@@ -71,21 +75,29 @@ export async function showTransfer(mount: HTMLElement, options: {
       if (pending || finished) return;
       pending = true;
       for (const child of actions.querySelectorAll("button")) child.disabled = true;
-      void action().catch(error => { state.textContent = transferError(error, options.locale); })
+      void action().catch(report)
         .finally(() => { pending = false; for (const child of actions.querySelectorAll("button")) child.disabled = false; });
     });
     actions.append(node);
     return node;
   }
+  function report(error: unknown) { shown = ""; state.textContent = transferError(error, options.locale); }
   function schedule() {
     if (!finished && timer === undefined) timer = setTimeout(() => { timer = undefined; void poll(); }, 400);
   }
+  // Two questions can be on their way, and the answers may change places.
+  let asked = 0;
+  let answered = 0;
   async function poll() {
     if (!status || finished) return;
+    const mine = ++asked;
     try {
-      status = await options.invoke<TransferStatus>("mobile_transfer_status", { token: status.token });
+      const answer = await options.invoke<TransferStatus>("mobile_transfer_status", { token: status.token });
+      if (finished || mine < answered) return;
+      answered = mine;
+      status = answer;
       render();
-    } catch (error) { state.textContent = transferError(error, options.locale); schedule(); }
+    } catch (error) { if (!finished && mine >= answered) { report(error); schedule(); } }
   }
   async function cancel() {
     if (!status) { close(); return; }
@@ -104,14 +116,25 @@ export async function showTransfer(mount: HTMLElement, options: {
     dialog.close(); dialog.remove(); resolveClose();
   }
   function render() {
+    // Rebuilding the same buttons would take the focus off them.
+    const next = JSON.stringify(status ?? null);
+    if (next === shown) { if (polls) schedule(); return; }
+    shown = next; polls = false;
+    const held = actions.contains(document.activeElement) ? document.activeElement!.textContent : null;
+    draw();
+    if (held !== null) [...actions.querySelectorAll("button")].find(node => node.textContent === held)?.focus();
+  }
+  function draw() {
     actions.replaceChildren(); preview.replaceChildren();
     if (!status) {
       state.textContent = "";
       const start = async (keyChoice: "existing" | "new") => {
+        // What was sent is what the export is made for.
+        recipient.disabled = true;
         status = await options.invoke<TransferStatus>("mobile_transfer_start", {
           direction: options.direction, generation: options.generation, keyChoice,
           ...(options.direction === "export" ? { recipient: recipient.value || null } : {}),
-        });
+        }).finally(() => { recipient.disabled = false; });
         render();
       };
       if (options.direction === "export") {
@@ -162,15 +185,17 @@ export async function showTransfer(mount: HTMLElement, options: {
       button(m.close, async () => { await options.invoke("mobile_transfer_finish", { token: status!.token }); close(); });
     } else if (status.phase !== "restart_required") {
       if (!["publishing", "cancelling"].includes(status.phase)) button(m.cancel, cancel);
+      polls = true;
       schedule();
     }
   }
   function onBack(event: Event) {
     event.stopImmediatePropagation();
-    if (!pending) void cancel().catch(error => { state.textContent = transferError(error, options.locale); });
+    if (!pending) void cancel().catch(report);
   }
   window.addEventListener("mobile-back", onBack, true);
   dialog.addEventListener("cancel", event => { event.preventDefault(); onBack(event); });
   mount.append(dialog); render(); dialog.showModal();
   await closed;
+  return status?.book_id;
 }

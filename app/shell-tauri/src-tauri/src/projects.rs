@@ -7,6 +7,9 @@
 // path; that contract is untouched by anything here.
 
 use crate::store::Store;
+use crate::private_fs::file_id;
+#[cfg(unix)]
+use crate::private_fs::id_of;
 use crate::APP_DIR;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -48,6 +51,11 @@ pub const TIME_MINUTES_KEY: &str = "time_minutes";
 /// The last minute (epoch minutes) already counted, so a second edit in the
 /// same minute counts nothing.
 pub const TIME_LAST_MINUTE_KEY: &str = "time_last_minute";
+/// Which minutes were counted, for the days written in most recently, as JSON.
+/// The three keys above describe one day and one minute, which a corrected
+/// clock can go back behind. They are still written: an older version reads
+/// only those.
+pub const TIME_COUNTED_KEY: &str = "time_counted";
 
 /// The recovery point a project was restored from, as a FILE NAME and never a
 /// path. The design puts this in the project's OWN meta table beside the name:
@@ -337,9 +345,10 @@ pub fn import_name_ok(name: &str) -> bool {
     if name.contains('/') || name.contains('\\') || name.contains('\0') {
         return false;
     }
-    // On Windows `C:x.md` resolves against another drive's current folder and
-    // `x.md:s` names an alternate stream. Elsewhere `:` is an ordinary character.
-    if cfg!(windows) && name.contains(':') {
+    // On Windows `C:x.md` resolves against another drive's current folder,
+    // `x.md:s` names an alternate stream and `NUL.md` can open a device.
+    // Elsewhere these are ordinary names a writer may have chosen.
+    if cfg!(windows) && (name.contains(':') || crate::pictures::is_device_name(name)) {
         return false;
     }
     let lower = name.to_ascii_lowercase();
@@ -610,7 +619,7 @@ pub fn slugify(name: &str) -> Option<String> {
         return None;
     }
     let digest = Sha256::digest(title.as_bytes());
-    Some(format!("book-{:x}", digest)[..37].to_string())
+    Some(format!("book-{}", crate::hex::encode(digest))[..37].to_string())
 }
 
 fn trim_hyphens(s: &mut String) {
@@ -703,10 +712,8 @@ pub(crate) fn summarize(path: &Path) -> ProjectSummary {
     }
 }
 
-/// Every *.db directly in the library, newest first. A file that fails to open
-/// is INCLUDED carrying its error, never skipped: a manuscript that has become
-/// unreadable must be visible, not silently absent.
-pub fn list(library: &Path) -> Vec<ProjectSummary> {
+/// Every *.db directly in the library, in no order.
+fn databases(library: &Path) -> Vec<PathBuf> {
     let entries = match fs::read_dir(library) {
         Ok(e) => e,
         // A library that does not exist yet holds no projects. Distinguishing
@@ -714,12 +721,18 @@ pub fn list(library: &Path) -> Vec<ProjectSummary> {
         // differently.
         Err(_) => return Vec::new(),
     };
-    let mut out: Vec<ProjectSummary> = entries
+    entries
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("db"))
-        .map(|p| summarize(&p))
-        .collect();
+        .collect()
+}
+
+/// Every *.db directly in the library, newest first. A file that fails to open
+/// is INCLUDED carrying its error, never skipped: a manuscript that has become
+/// unreadable must be visible, not silently absent.
+pub fn list(library: &Path) -> Vec<ProjectSummary> {
+    let mut out: Vec<ProjectSummary> = databases(library).iter().map(|path| summarize(path)).collect();
     // Name breaks the tie so two projects written in the same second do not
     // swap places between calls.
     out.sort_by(|a, b| {
@@ -757,8 +770,10 @@ pub fn known(data_home: &Path) -> Vec<PathBuf> {
     // also recorded. Kept and labelled rather than deleted -- the recorded rule
     // is that a guard no input can reach is worse than none, and this one is
     // not a guard.
-    for summary in list(&library_dir(data_home)) {
-        let path = PathBuf::from(summary.path);
+    // The files are not opened: this is asked before every use of a book.
+    let mut library = databases(&library_dir(data_home));
+    library.sort_by_cached_key(|path| (std::cmp::Reverse(modified_at(path)), path.clone()));
+    for path in library {
         if seen.insert(identity(&path)) {
             out.push(path);
         }
@@ -796,7 +811,14 @@ pub fn forget_book(data_home: &Path, path: &str) -> Result<(), String> {
     if !read_settings(data_home).books.iter().any(|b| b == path) {
         return Err(format!("{path}: not a remembered book"));
     }
-    update_settings(data_home, |s| s.books.retain(|b| b != path))
+    update_settings(data_home, |s| {
+        s.books.retain(|b| b != path);
+        // Or the next launch opens it once its drive is back.
+        if s.last_project.as_deref() == Some(path) {
+            s.last_project = None;
+        }
+        s.recent.retain(|r| r.path != path);
+    })
 }
 
 /// Where the book at `from` would land if moved into `dir`: the SAME FILE
@@ -813,6 +835,15 @@ pub fn move_target(from: &Path, dir: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{}: not a file", from.display()))?;
     if !dir.is_dir() {
         return Err(format!("{}: not a folder", dir.display()));
+    }
+    // A link would move and leave the manuscript behind.
+    if let Ok(real) = fs::read_link(from) {
+        return Err(format!("{}: this is a link to the book at {}; open and move the book itself", from.display(), real.display()));
+    }
+    for folder in [crate::pictures::dir_for(from), crate::research::dir_for(from)] {
+        if fs::read_link(&folder).is_ok_and(|real| real.is_relative()) {
+            return Err(format!("{}: this folder is a link that would not lead anywhere after the move", folder.display()));
+        }
     }
     let to = dir.join(name);
     if to == from {
@@ -854,7 +885,13 @@ pub fn move_target(from: &Path, dir: &Path) -> Result<PathBuf, String> {
 /// may have refused metadata for either path. Callers must handle that refusal
 /// rather than treating it as `false` and accepting an ambiguous alias.
 pub fn physical_same_file(a: &Path, b: &Path) -> Result<bool, String> {
-    same_file::is_same_file(a, b).map_err(|e| format!("{} and {}: {e}", a.display(), b.display()))
+    // Not by opening either: closing a database file again gives up every lock
+    // this process holds on it.
+    #[cfg(unix)]
+    let same = fs::metadata(a).and_then(|a| fs::metadata(b).map(|b| id_of(&a) == id_of(&b)));
+    #[cfg(not(unix))]
+    let same = same_file::is_same_file(a, b);
+    same.map_err(|e| format!("{} and {}: {e}", a.display(), b.display()))
 }
 
 /// A failed move retains every component and records whether the whole book
@@ -931,6 +968,174 @@ pub(crate) fn rename_without_replace(_from: &Path, _to: &Path) -> std::io::Resul
         std::io::ErrorKind::Unsupported,
         "exclusive moves are unavailable on this platform",
     ))
+}
+
+/// What a move is doing, on disk for as long as it runs. A book is up to three
+/// renames, and one that stops between them leaves the database in one folder
+/// and its pictures in another. Every move has a file of its own, so that one
+/// still waiting for its drive outlives the next book's move.
+pub(crate) struct MoveRecord {
+    path: PathBuf,
+    moving: UnfinishedMove,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct UnfinishedMove {
+    from: PathBuf,
+    to: PathBuf,
+    /// The two folders with every link followed: a path that leads somewhere
+    /// else by the next start names somebody else's files.
+    from_dir: PathBuf,
+    to_dir: PathBuf,
+    pictures: bool,
+    research: bool,
+    book_id: String,
+    follow_last: bool,
+    /// The settings already name the new place. A book that takes the old one
+    /// after that is a book of its own.
+    #[serde(default)]
+    followed: bool,
+}
+
+const MOVE_RECORD: &str = "unfinished-move-";
+
+fn real_parent(path: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(path.parent().unwrap_or(path))
+}
+
+impl UnfinishedMove {
+    /// The folders that travel with the database, as they are named beside `at`.
+    fn folders(&self, at: &Path) -> Vec<PathBuf> {
+        [(self.pictures, crate::pictures::dir_for(at)), (self.research, crate::research::dir_for(at))]
+            .into_iter().filter_map(|(had, folder)| had.then_some(folder)).collect()
+    }
+
+    fn together(&self, at: &Path) -> bool {
+        at.is_file() && self.folders(at).iter().all(|folder| folder.is_dir())
+    }
+
+    /// In the folder the move named, and not in one its path leads to by now.
+    fn is_book(&self, path: &Path, dir: &Path) -> bool {
+        real_parent(path).is_ok_and(|real| real == dir) && Store::open_readonly(path).and_then(|store| store.book_id()).is_ok_and(|id| id.as_deref() == Some(&self.book_id))
+    }
+
+    fn finish(&mut self, data_home: &Path, record: &Path) -> Result<(), String> {
+        let (from, to) = (self.from.clone(), self.to.clone());
+        let (from, to) = (&from, &to);
+        let moved = self.is_book(to, &self.to_dir);
+        if self.is_book(from, &self.from_dir) {
+            // The book was never taken from its old place, or went back to it.
+            // A second one at the new place is a copy somebody made.
+            if self.together(from) {
+                return Ok(());
+            }
+            if moved {
+                return Err(format!("this book is both at {} and at {}, and its folders are not all beside one of them; neither was changed", from.display(), to.display()));
+            }
+        } else if !moved {
+            return Err(format!("the book being moved is neither at {} nor at {}", from.display(), to.display()));
+        }
+        // First, so that the book opens from where it is even when a folder
+        // cannot follow yet. Once, so that a later choice is not overruled.
+        if moved && !self.followed {
+            let (settings, from_s, to_s) = (read_settings_checked(data_home)?, from.to_string_lossy(), to.to_string_lossy());
+            let last = settings.last_project.as_deref() == Some(&*from_s);
+            if last || settings.books.iter().any(|book| book == &*from_s)
+                || settings.book_locations.iter().any(|at| at.book_id == self.book_id && at.path != to_s)
+            {
+                record_move_checked(data_home, from, to, &self.book_id, self.follow_last && last)?;
+            }
+            self.followed = true;
+            self.save(record)?;
+        }
+        let (here, there, there_dir) = if moved { (to, from, &self.from_dir) } else { (from, to, &self.to_dir) };
+        let mut left_over = Vec::new();
+        for (left, wanted) in self.folders(there).into_iter().zip(self.folders(here)) {
+            let reachable = real_parent(there).is_ok_and(|dir| dir == *there_dir);
+            if reachable && left.symlink_metadata().is_ok() {
+                // With a book beside it, that folder may have become its own.
+                if occupied(there) {
+                    left_over.push(format!("{}: another book is beside this folder", left.display()));
+                } else if let Err(e) = rename_without_replace(&left, &wanted) {
+                    left_over.push(move_error(&left, &wanted, &e));
+                }
+            } else if !wanted.is_dir() {
+                left_over.push(format!("{}: this folder was not found", left.display()));
+            }
+        }
+        if left_over.is_empty() { Ok(()) } else { Err(left_over.join("; ")) }
+    }
+
+    fn save(&self, record: &Path) -> Result<(), String> {
+        let failed = |e: std::io::Error| format!("{}: {e}", record.display());
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        let dir = record.parent().expect("inside the data folder");
+        let mut staged = tempfile::NamedTempFile::new_in(dir).map_err(failed)?;
+        std::io::Write::write_all(&mut staged, &bytes).and_then(|()| staged.as_file().sync_all()).map_err(failed)?;
+        staged.persist(record).map_err(|e| failed(e.error))?;
+        #[cfg(unix)]
+        fs::File::open(dir).and_then(|dir| dir.sync_all()).map_err(failed)?;
+        Ok(())
+    }
+}
+
+impl MoveRecord {
+    pub(crate) fn begin(data_home: &Path, from: &Path, to: &Path, book_id: &str, follow_last: bool) -> Result<MoveRecord, String> {
+        let real = |path: &Path| real_parent(path).map_err(|e| format!("{}: {e}", path.display()));
+        let record = MoveRecord {
+            path: data_home.join(APP_DIR).join(format!("{MOVE_RECORD}{}.json", uuid::Uuid::now_v7())),
+            moving: UnfinishedMove {
+                from: from.into(), to: to.into(), from_dir: real(from)?, to_dir: real(to)?,
+                pictures: crate::pictures::dir_for(from).is_dir(), research: crate::research::dir_for(from).is_dir(),
+                book_id: book_id.into(), follow_last, followed: false,
+            },
+        };
+        record.moving.save(&record.path)?;
+        Ok(record)
+    }
+}
+
+impl Drop for MoveRecord {
+    /// A move that failed and could not be taken back is still unfinished.
+    fn drop(&mut self) {
+        if self.moving.together(&self.moving.from) || self.moving.together(&self.moving.to) {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+fn move_records(data_home: &Path) -> Result<Vec<PathBuf>, String> {
+    let dir = data_home.join(APP_DIR);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut found: Vec<PathBuf> = entries.flatten().map(|entry| entry.path())
+        .filter(|path| path.file_name().and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(MOVE_RECORD) && name.ends_with(".json")))
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+/// Finish the moves the last run did not live to finish: the originals go where
+/// the database is, whichever way the move was going. Nothing is replaced. What
+/// cannot be finished yet, because a drive is away or something is in the way,
+/// is tried again at the next start.
+pub(crate) fn finish_unfinished_moves(data_home: &Path) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for record in move_records(data_home)? {
+        let failed = |e: std::io::Error| format!("{}: {e}", record.display());
+        let finished = fs::read(&record).map_err(failed).and_then(|bytes| {
+            // One that was never whole was written before the first rename.
+            serde_json::from_slice::<UnfinishedMove>(&bytes).map_or(Ok(()), |mut moving| moving.finish(data_home, &record))
+        });
+        if let Err(error) = finished.and_then(|()| fs::remove_file(&record).map_err(failed)) {
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 
 /// Move a closed, checkpointed book within one filesystem. A nonempty WAL
@@ -1029,15 +1234,34 @@ fn move_error(from: &Path, to: &Path, e: &std::io::Error) -> String {
     format!("{} -> {}: {e}", from.display(), to.display())
 }
 
+/// Whether `path` still names the file this process has open.
+fn still_at(file: &fs::File, path: &Path) -> bool {
+    #[cfg(unix)]
+    return file.metadata().is_ok_and(|held| Some(id_of(&held)) == file_id(path));
+    #[cfg(not(unix))]
+    {
+        let held = file.try_clone().and_then(same_file::Handle::from_file);
+        matches!((held, same_file::Handle::from_path(path)), (Ok(held), Ok(found)) if held == found)
+    }
+}
+
+/// Whether something is at `path`. An unreadable path counts as occupied.
+pub(crate) fn occupied(path: &Path) -> bool {
+    !matches!(path.symlink_metadata(), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// What `settings.json` learns from a move: the old path leaves `books`, the
 /// new one enters it when it is outside the library (a library book is found
 /// by the scan), and `last_project` follows when the launch was not told which
-/// book to open. The checked form reports a durable move whose registry update
+/// book to open. A registered book's saved location follows by identity, because
+/// an earlier move whose registration failed leaves it naming a still older path.
+/// The checked form reports a durable move whose registry update
 /// failed so callers cannot claim the old location is still current.
 pub fn record_move_checked(
     data_home: &Path,
     from: &Path,
     to: &Path,
+    book_id: &str,
     follow_last: bool,
 ) -> Result<(), String> {
     let library = library_dir(data_home);
@@ -1052,18 +1276,37 @@ pub fn record_move_checked(
         if follow_last {
             s.last_project = Some(to_s.clone());
         }
+        let mut left = vec![from_s.clone()];
         for location in &mut s.book_locations {
-            if location.path == from_s {
-                location.path = to_s.clone();
+            if location.book_id == book_id && (follow_last || location.path == from_s) {
+                let old = std::mem::replace(&mut location.path, to_s.clone());
+                if old != to_s && !occupied(Path::new(&old)) {
+                    s.books.retain(|b| b != &old);
+                    left.push(old);
+                }
             }
+        }
+        for old in &left {
+            move_recent(s, old, &to_s);
         }
     })
 }
 
+/// A moved book keeps its place among the recent ones.
+pub fn move_recent(settings: &mut Settings, from: &str, to: &str) {
+    for entry in &mut settings.recent {
+        if entry.path == from {
+            entry.path = to.to_owned();
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    settings.recent.retain(|entry| seen.insert(entry.path.clone()));
+}
+
 /// Compatibility wrapper for callers that cannot report a settings failure.
 #[cfg(test)]
-pub fn record_move(data_home: &Path, from: &Path, to: &Path, follow_last: bool) {
-    let _ = record_move_checked(data_home, from, to, follow_last);
+pub fn record_move(data_home: &Path, from: &Path, to: &Path, book_id: &str, follow_last: bool) {
+    let _ = record_move_checked(data_home, from, to, book_id, follow_last);
 }
 
 /// Every known book, described. What the library panel renders.
@@ -1163,6 +1406,34 @@ fn create_book_with(
     create_book_with_cleanup(dir, name, before_create, fill, tempfile::TempDir::close)
 }
 
+/// Where a first launch puts the book it makes: the first name with nothing of
+/// another book under it. A database that is there is left to be opened.
+pub(crate) fn starter_path(library: &Path, file_name: &str) -> PathBuf {
+    let wanted = library.join(file_name);
+    if occupied(&wanted) {
+        return wanted;
+    }
+    let free = |path: &Path| !occupied(path) && !originals_present(path).unwrap_or(true) && refuse_destination_logs(path).is_ok();
+    let stem = wanted.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    std::iter::once(wanted.clone())
+        .chain((2..1000).map(|n| library.join(format!("{stem}-{n}.db"))))
+        .find(|path| free(path))
+        .unwrap_or(wanted)
+}
+
+/// A picture or research folder already under a book's name. It belongs to some
+/// other book, or is all that is left of one, and a new book must not adopt it.
+fn originals_present(path: &Path) -> std::io::Result<bool> {
+    for folder in [crate::pictures::dir_for(path), crate::research::dir_for(path)] {
+        match fs::symlink_metadata(folder) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
 fn create_book_with_cleanup(
     dir: &Path,
     name: &str,
@@ -1184,12 +1455,9 @@ fn create_book_with_cleanup(
     // and choose another name instead of adopting or deleting those originals.
     let mut ordinal = 1u64;
     loop {
-        let pictures_present = match fs::symlink_metadata(crate::pictures::dir_for(&path)) {
-            Ok(_) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(format!("{}: cannot check originals: {error}", path.display())),
-        };
-        if !path.exists() && !pictures_present { break; }
+        let originals = originals_present(&path)
+            .map_err(|error| format!("{}: cannot check originals: {error}", path.display()))?;
+        if !path.exists() && !originals { break; }
         ordinal = ordinal.checked_add(1).ok_or("project name suffix exhausted")?;
         path = dir.join(format!("{slug}-{ordinal}.db"));
     }
@@ -1353,7 +1621,21 @@ pub fn restore_point_with(
     now_ms: i64,
     copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<ProjectSummary, String> {
-    restore_point_impl(point, library, stem, now_ms, false, copy).map(|(summary, _)| summary)
+    restore_point_impl(point, library, stem, now_ms, false, point, copy).map(|(summary, _)| summary)
+}
+
+/// `restore_point_into` for a point unpacked from `archive`, which is the file
+/// the writer knows and the one the restored book has to name.
+#[cfg(not(target_os = "android"))]
+pub fn restore_unpacked_point(
+    point: &Path,
+    archive: &Path,
+    library: &Path,
+    stem: &str,
+    now_ms: i64,
+) -> Result<ProjectSummary, String> {
+    restore_point_impl(point, library, stem, now_ms, false, archive, crate::backup_bundle::copy_database)
+        .map(|(summary, _)| summary)
 }
 
 pub fn restore_point_with_picture_gaps(
@@ -1365,7 +1647,7 @@ pub fn restore_point_with_picture_gaps(
     if !point.is_dir() {
         return Err("picture-gap restore requires a whole point folder".into());
     }
-    restore_point_impl(point, library, stem, now_ms, true, crate::backup_bundle::copy_database)
+    restore_point_impl(point, library, stem, now_ms, true, point, crate::backup_bundle::copy_database)
 }
 
 fn restore_point_impl(
@@ -1374,6 +1656,7 @@ fn restore_point_impl(
     stem: &str,
     now_ms: i64,
     allow_picture_gaps: bool,
+    from: &Path,
     copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<(ProjectSummary, Vec<String>), String> {
     let bundled = point.is_dir();
@@ -1395,10 +1678,11 @@ fn restore_point_impl(
     // it found it.
     let validation = crate::cli::validate(&source_db)
         .map_err(|e| format!("{}: cannot be read: {e}", source_db.display()))?;
-    if !validation.ok {
+    if let Some(first) = validation.findings.first() {
         return Err(format!(
-            "{}: this recovery point does not read cleanly and was not restored",
-            point.display()
+            "{}: this recovery point does not read cleanly and was not restored: {}",
+            point.display(),
+            first.detail
         ));
     }
     if !bundled && crate::backup_bundle::marker_present(&source_db)? {
@@ -1425,6 +1709,10 @@ fn restore_point_impl(
                 continue;
             }
             Err(e) => return Err(format!("{}: {e}", candidate.display())),
+        }
+        if originals_present(&candidate).map_err(|e| format!("{}: {e}", candidate.display()))? {
+            ordinal += 1;
+            continue;
         }
         match crate::private_fs::file_options()
             .write(true)
@@ -1493,6 +1781,17 @@ fn restore_point_impl(
         }
     };
 
+    // Held open, so each stays the folder made above whatever its path names later.
+    let folders = [bundled.then(|| crate::pictures::dir_for(&path)), research_bundle.then(|| crate::research::dir_for(&path))]
+        .into_iter().flatten()
+        .map(|folder| same_file::Handle::from_path(&folder).map(|held| (folder, held)))
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(|e| format!("{}: cannot hold the restored folders: {e}", path.display()))?;
+    let folder_is_ours = |(folder, held): &(PathBuf, same_file::Handle)| {
+        fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir())
+            && same_file::Handle::from_path(folder).is_ok_and(|found| found == *held)
+    };
+
     let mut picture_gaps = Vec::new();
     let mut stage = None;
     let filled = (|| -> Result<ProjectSummary, String> {
@@ -1557,7 +1856,7 @@ fn restore_point_impl(
             .set_meta(NAME_KEY, &restored_name(&original, ordinal))
             .map_err(|e| format!("{}: cannot record the project name: {e}", path.display()))?;
         store
-            .set_meta(RECOVERED_FROM_KEY, &without_directory(point))
+            .set_meta(RECOVERED_FROM_KEY, &without_directory(from))
             .map_err(|e| format!("{}: cannot record the recovery source: {e}", path.display()))?;
         store
             .set_meta(RECOVERED_AT_KEY, &now_ms.to_string())
@@ -1586,12 +1885,19 @@ fn restore_point_impl(
                     path.display()
                 )
             })?;
+        if !still_at(&claim, &path) || !folders.iter().all(folder_is_ours) {
+            return Err(format!("{}: the restored book was moved or replaced before it was finished", path.display()));
+        }
         summary.path = path.to_string_lossy().into_owned();
         summary.modified_at = modified_at(&path);
         Ok(summary)
     })();
 
+    let ours: Vec<PathBuf> = still_at(&claim, &path).then(|| path.clone()).into_iter()
+        .chain(folders.iter().filter(|folder| folder_is_ours(folder)).map(|(folder, _)| folder.clone()))
+        .collect();
     drop(claim);
+    drop(folders);
     let stage_cleanup = stage
         .map(|stage| {
             let retained = stage.path().to_path_buf();
@@ -1608,14 +1914,7 @@ fn restore_point_impl(
         Err(mut e) => {
             // Only the claimed database and exclusively created asset folders are
             // ours. Destination WAL/SHM files never belong to this restore.
-            for owned in [
-                Some(path.clone()),
-                bundled.then(|| crate::pictures::dir_for(&path)),
-                research_bundle.then(|| crate::research::dir_for(&path)),
-            ]
-            .into_iter()
-            .flatten()
-            {
+            for owned in ours {
                 let cleanup = if owned == path {
                     fs::remove_file(&owned)
                 } else {
@@ -1958,6 +2257,10 @@ fn default_library_summary() -> bool {
     true
 }
 
+fn lenient_mark_cast_names<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or_else(default_mark_cast_names))
+}
+
 fn lenient_library_summary<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
@@ -2119,6 +2422,7 @@ fn lenient_sidebar_word_counts<'de, D: serde::Deserializer<'de>>(d: D) -> Result
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default, deserialize_with = "lenient_text")]
     pub last_project: Option<String>,
     /// LENIENT on purpose - see `lenient_theme`.
     #[serde(default, deserialize_with = "lenient_theme")]
@@ -2211,17 +2515,17 @@ pub struct Settings {
     /// and never a destination: the resolved folder is shown before the writer
     /// commits, which is a deliberate enable act, and for its reason -- the destination
     /// is the thing being consented to.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub new_book_dir: Option<String>,
     /// Native-picker preference for encrypted archives only.
-    #[serde(default, deserialize_with = "lenient_encrypted_backup_dir")]
+    #[serde(default, deserialize_with = "lenient_text")]
     pub encrypted_backup_dir: Option<String>,
     /// Whether a cast member's name is marked, quietly, where it appears in the
     /// open scene's prose (the world design's W5). DEFAULT ON: the sample
     /// project ships with it visible, and a writer who has never touched
     /// Preferences should see the feature the design describes rather than a
     /// silent absence they have to discover a toggle to fix.
-    #[serde(default = "default_mark_cast_names")]
+    #[serde(default = "default_mark_cast_names", deserialize_with = "lenient_mark_cast_names")]
     pub mark_cast_names: bool,
     /// Whether the library screen shows its saved-words summary. Default on.
     #[serde(default = "default_library_summary", deserialize_with = "lenient_library_summary")]
@@ -2238,14 +2542,16 @@ pub struct Settings {
     /// vault no longer holds reads as All -- `commands::library` is what
     /// applies that filter, not this file, so a renamed or removed identity
     /// costs the writer one click rather than a dangling reference anywhere
-    /// here. `new_book_dir`'s own shape: absent is None, and a value of the
-    /// wrong JSON type costs this field alone under `read_settings`'s
-    /// whole-file fallback, same as every other bare `Option<String>` here.
-    #[serde(default)]
+    /// here.
+    #[serde(default, deserialize_with = "lenient_text")]
     pub home_identity: Option<String>,
+    /// What a newer version keeps here. Written back as it was read.
+    #[serde(flatten)]
+    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-fn lenient_encrypted_backup_dir<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+/// A value of the wrong type, or a blank one, costs its own field and no other.
+fn lenient_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
     Ok(value.as_str().filter(|value| !value.trim().is_empty()).map(str::to_owned))
 }
@@ -2282,6 +2588,7 @@ impl Default for Settings {
             start: Start::default(),
             recent: Vec::new(),
             home_identity: None,
+            unknown: serde_json::Map::new(),
         }
     }
 }
@@ -2867,9 +3174,9 @@ fn read_settings_checked_with(data_home: &Path, home: Option<&Path>) -> Result<S
 /// the same instant as a theme click reads the file before the click landed and
 /// writes it back after, silently undoing a preference the writer just set.
 ///
-/// A process-wide lock rather than a file lock: this application is the only
-/// writer of its own data directory, and two copies running against one home is
-/// not a case anything else here supports either.
+/// Two locks: the mutex for this process, and a lock file for the others. An
+/// import from the command line registers a book in the same file, beside the
+/// window or another import.
 pub fn update_settings(data_home: &Path, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
     update_settings_checked(data_home, |settings| {
         change(settings);
@@ -2888,9 +3195,33 @@ pub fn update_settings_checked(
     // file is written atomically, so what is on disk is still whole, and
     // refusing every later preference change over it would be worse.
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _across_processes = lock_settings_file(data_home)?;
     let mut settings = read_settings_checked(data_home)?;
     change(&mut settings)?;
     write_settings(data_home, &settings)
+}
+
+/// Held until the returned file is dropped. `None` where the file system has no
+/// locks: losing one of two writes that meet is rare, and refusing every
+/// preference and every new book there would not be.
+fn lock_settings_file(data_home: &Path) -> Result<Option<fs::File>, String> {
+    let path = settings_path(data_home).with_extension("json.lock");
+    let failed = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        crate::private_fs::create_dir_all(dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let file = crate::private_fs::file_options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(failed)?;
+    match file.lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => Ok(None),
+        Err(e) => Err(failed(e)),
+    }
 }
 
 /// write-temp + fsync + rename, the same discipline the store uses. A
@@ -3016,6 +3347,20 @@ mod tests {
         let control = home.path().join("control");
         fs::create_dir(&control).unwrap();
         assert_eq!(fs::metadata(external).unwrap().permissions().mode(), fs::metadata(control).unwrap().permissions().mode());
+    }
+
+    #[test]
+    fn what_a_newer_version_keeps_in_the_settings_survives_a_change_here() {
+        let home = tempdir().unwrap();
+        update_settings(home.path(), |s| s.theme = Theme::Dark).unwrap();
+        let path = settings_path(home.path());
+        let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        raw["later_choice"] = serde_json::json!({ "on": true, "names": ["a", "b"] });
+        fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+        update_settings(home.path(), |s| s.theme = Theme::Light).unwrap();
+        raw["theme"] = serde_json::json!("light");
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(after, raw);
     }
 
     #[cfg(unix)]
@@ -3383,8 +3728,8 @@ mod tests {
         ] {
             assert!(!import_name_ok(bad), "{bad:?} should be refused");
         }
-        for colon in ["C:book.md", "book.md:stream.md", "Chapter 1: Start.md"] {
-            assert_eq!(import_name_ok(colon), !cfg!(windows), "{colon:?}");
+        for special in ["C:book.md", "book.md:stream.md", "Chapter 1: Start.md", "NUL.md", "com1.docx"] {
+            assert_eq!(import_name_ok(special), !cfg!(windows), "{special:?}");
         }
     }
 
@@ -3564,6 +3909,25 @@ mod tests {
         assert!(move_target(&book, b.path())
             .unwrap_err()
             .contains("pictures folder"));
+    }
+
+    #[test]
+    fn a_new_or_restored_book_never_takes_over_another_books_originals() {
+        for folder in [crate::pictures::dir_for as fn(&Path) -> PathBuf, crate::research::dir_for] {
+            let dir = tempdir().unwrap();
+            let library = dir.path().join("library");
+            let left = folder(&library.join("harbour.db"));
+            fs::create_dir_all(&left).unwrap();
+            fs::write(left.join("original"), b"left by another book").unwrap();
+            let made = create_in(&library, "Harbour").unwrap();
+            assert!(made.path.ends_with("harbour-2.db"), "{}", made.path);
+
+            let recovered = folder(&library.join(format!("{}.db", restored_stem("harbour", 1))));
+            fs::create_dir(&recovered).unwrap();
+            let restored = restore_point_into(Path::new(&made.path), &library, "harbour", 1).unwrap();
+            assert!(!folder(Path::new(&restored.path)).exists(), "{}", restored.path);
+            assert_eq!(fs::read(left.join("original")).unwrap(), b"left by another book");
+        }
     }
 
     #[test]
@@ -3894,7 +4258,7 @@ mod tests {
         })
         .unwrap();
 
-        record_move(home.path(), &in_lib, &out, true);
+        record_move(home.path(), &in_lib, &out, "book-1", true);
         let s = read_settings(home.path());
         assert_eq!(s.books, vec![out.to_string_lossy().into_owned()]);
         assert_eq!(s.last_project.as_deref(), Some(out.to_str().unwrap()));
@@ -3902,12 +4266,53 @@ mod tests {
         assert_eq!(canonical_book_path(&s, "book-2"), Some(Path::new("/elsewhere/other.db")));
 
         // Back in: the record leaves, the scan will find it.
-        record_move(home.path(), &out, &in_lib, false);
+        record_move(home.path(), &out, &in_lib, "book-1", false);
         let s = read_settings(home.path());
         assert!(s.books.is_empty(), "{:?}", s.books);
         assert_eq!(canonical_book_path(&s, "book-1"), Some(in_lib.as_path()));
         // last_project untouched when the launch was told what to open.
         assert_eq!(s.last_project.as_deref(), Some(out.to_str().unwrap()));
+    }
+
+    #[test]
+    fn a_move_repairs_the_location_an_earlier_unrecorded_move_left_behind() {
+        let home = tempdir().unwrap();
+        let away = tempdir().unwrap();
+        let [first, second, third] = ["a.db", "b.db", "c.db"].map(|name| away.path().join(name));
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        update_settings(home.path(), |s| {
+            s.books.push(text(&first));
+            record_book_location(s, "book-1", &first);
+        })
+        .unwrap();
+        // The move from the first path to the second was never recorded.
+        record_move(home.path(), &second, &third, "book-1", true);
+        let s = read_settings(home.path());
+        assert_eq!(canonical_book_path(&s, "book-1"), Some(third.as_path()));
+        assert_eq!(s.books, vec![text(&third)]);
+
+        // A book made at the vacated path keeps its place in the library.
+        update_settings(home.path(), |s| {
+            s.books = vec![text(&first)];
+            record_book_location(s, "book-1", &first);
+        })
+        .unwrap();
+        fs::write(&first, b"another book").unwrap();
+        record_move(home.path(), &second, &third, "book-1", true);
+        let s = read_settings(home.path());
+        assert_eq!(canonical_book_path(&s, "book-1"), Some(third.as_path()));
+        assert_eq!(s.books, vec![text(&first), text(&third)]);
+
+        // Moving that newer book leaves the older one's location alone.
+        update_settings(home.path(), |s| {
+            record_book_location(s, "book-1", &first);
+            record_book_location(s, "book-2", &first);
+        })
+        .unwrap();
+        record_move(home.path(), &first, &second, "book-2", true);
+        let s = read_settings(home.path());
+        assert_eq!(canonical_book_path(&s, "book-1"), Some(first.as_path()));
+        assert_eq!(canonical_book_path(&s, "book-2"), Some(second.as_path()));
     }
 
     #[test]
@@ -3922,6 +4327,7 @@ mod tests {
             home.path(),
             Path::new("/before.db"),
             Path::new("/after.db"),
+            "book-1",
             true,
         )
         .unwrap_err();
@@ -3952,6 +4358,55 @@ mod tests {
         assert_eq!(canonical_book_path(&s, "book-2"), Some(Path::new("/other.db")));
         assert_eq!(s.books, ["/allowed.db"]);
         assert_eq!(s.book_locations.len(), 2);
+    }
+
+    #[test]
+    fn a_badly_typed_preference_costs_only_itself() {
+        for key in ["last_project", "new_book_dir", "encrypted_backup_dir", "home_identity", "mark_cast_names"] {
+            let dir = tempdir().unwrap();
+            let path = settings_path(dir.path());
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut file = serde_json::json!({ "books": ["/elsewhere/harbour.db"] });
+            file[key] = serde_json::json!(["false"]);
+            fs::write(&path, file.to_string()).unwrap();
+            let settings = read_settings_checked(dir.path()).expect(key);
+            assert_eq!(settings.books, ["/elsewhere/harbour.db"], "{key}");
+            assert!(settings.mark_cast_names, "{key}");
+            assert!(settings.last_project.is_none() && settings.new_book_dir.is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn an_update_waits_for_another_process_writing_the_settings() {
+        let dir = tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        // The lock belongs to the open file, so another handle is another process.
+        let held = lock_settings_file(&home).unwrap();
+        let mut other = read_settings_checked(&home).unwrap();
+        let ours = std::thread::spawn(move || update_settings(&home, |s| s.books.push("/ours.db".into())));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        other.books.push("/theirs.db".into());
+        write_settings(dir.path(), &other).unwrap();
+        drop(held);
+        ours.join().unwrap().unwrap();
+        assert_eq!(read_settings(dir.path()).books, ["/theirs.db", "/ours.db"]);
+    }
+
+    #[test]
+    fn a_moved_book_keeps_its_place_among_the_recent_ones() {
+        let home = tempdir().unwrap();
+        let away = tempdir().unwrap();
+        let [from, to, other] = ["a.db", "b.db", "c.db"].map(|name| away.path().join(name));
+        update_settings(home.path(), |s| {
+            for (path, at) in [(&to, 1), (&other, 2), (&from, 3)] {
+                record_recent(s, path, at);
+            }
+        })
+        .unwrap();
+        record_move(home.path(), &from, &to, "book-1", true);
+        let recent = read_settings(home.path()).recent;
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        assert_eq!(recent.iter().map(|r| (r.path.clone(), r.opened_at)).collect::<Vec<_>>(), [(text(&to), 3), (text(&other), 2)]);
     }
 
     #[test]
@@ -4133,10 +4588,16 @@ mod tests {
         update_settings(home.path(), |s| {
             s.books.push(present.to_string_lossy().into_owned());
             s.books.push(ghost_s.clone());
+            s.last_project = Some(ghost_s.clone());
+            s.recent = [&ghost_s, &present.to_string_lossy().into_owned()]
+                .map(|path| RecentBook { path: path.clone(), opened_at: 1 }).into();
         })
         .unwrap();
 
         forget_book(home.path(), &ghost_s).unwrap();
+        let after = read_settings(home.path());
+        assert_eq!(after.last_project, None, "a forgotten book is not reopened at launch");
+        assert_eq!(after.recent.len(), 1);
         let books = read_settings(home.path()).books;
         assert_eq!(books, vec![present.to_string_lossy().into_owned()]);
         assert_eq!(known(home.path()), vec![present.clone()]);
@@ -4506,6 +4967,7 @@ mod tests {
                     opened_at: 42,
                 }],
                 home_identity: Some("i1".into()),
+                unknown: serde_json::Map::new(),
             },
         )
         .unwrap();
@@ -4927,6 +5389,7 @@ mod tests {
                 opened_at: 1,
             }],
             home_identity: None,
+            unknown: serde_json::Map::new(),
         };
         let contracted = s.contracted(home.path());
         let body = serde_json::to_string(&contracted).unwrap();
@@ -5709,6 +6172,261 @@ mod tests {
         assert!(err.contains("differs from the verified point"), "{err}");
         assert!(!library.join("changed-recovered.db").exists());
         assert!(!library.join("changed-recovered.pictures").exists());
+    }
+
+    #[test]
+    fn a_restore_touches_only_the_file_it_reserved() {
+        let dir = tempdir().unwrap();
+        let point = dir.path().join("point.db");
+        a_point(&point);
+        let library = dir.path().join("projects");
+        for fails in [true, false] {
+            let stem = if fails { "first" } else { "second" };
+            let reserved = library.join(format!("{stem}-recovered.db"));
+            let error = restore_point_with(&point, &library, stem, 1_700_000_000_000, |source, dest| {
+                fs::rename(&reserved, library.join(format!("{stem}-renamed.db"))).unwrap();
+                fs::write(&reserved, b"someone else's").unwrap();
+                if fails { return Err("copy failed".into()); }
+                fs::copy(source, dest).map(|_| ()).map_err(|e| e.to_string())
+            }).unwrap_err();
+            assert!(error.contains(if fails { "copy failed" } else { "moved or replaced" }), "{error}");
+            assert_eq!(fs::read(&reserved).unwrap(), b"someone else's");
+        }
+    }
+
+    #[test]
+    fn an_interrupted_move_is_finished_by_the_next_start() {
+        // The renames a move makes, and how many of them happened.
+        for (back, done) in [(false, 0), (false, 1), (false, 2), (false, 3), (true, 1), (true, 2)] {
+            let home = tempdir().unwrap();
+            let a = tempdir().unwrap();
+            let b = tempdir().unwrap();
+            fs::create_dir_all(library_dir(home.path())).unwrap();
+            let book = book_at(a.path(), "Harbour");
+            let id = Store::open_readonly(&book).unwrap().book_id().unwrap().unwrap();
+            let to = move_target(&book, b.path()).unwrap();
+            for dir in [crate::pictures::dir_for(&book), crate::research::dir_for(&book)] {
+                fs::create_dir(&dir).unwrap();
+                fs::write(dir.join("original"), b"kept").unwrap();
+            }
+            let book_s = book.to_string_lossy().into_owned();
+            update_settings(home.path(), |s| {
+                s.books = vec![book_s.clone()];
+                s.last_project = Some(book_s.clone());
+                s.book_locations = vec![BookLocation { book_id: id.clone(), path: book_s.clone() }];
+            }).unwrap();
+            std::mem::forget(MoveRecord::begin(home.path(), &book, &to, &id, true).unwrap());
+            if back { move_book_files(&book, &to).unwrap(); }
+            let (source, target) = if back { (&to, &book) } else { (&book, &to) };
+            let renames = [
+                (source.clone(), target.clone()),
+                (crate::pictures::dir_for(source), crate::pictures::dir_for(target)),
+                (crate::research::dir_for(source), crate::research::dir_for(target)),
+            ];
+            for (left, right) in &renames[..done] { fs::rename(left, right).unwrap(); }
+
+            finish_unfinished_moves(home.path()).unwrap();
+            let end = if done == 0 { &book } else { target };
+            assert!(end.is_file(), "{back} {done}");
+            for dir in [crate::pictures::dir_for(end), crate::research::dir_for(end)] {
+                assert_eq!(fs::read(dir.join("original")).unwrap(), b"kept", "{back} {done}");
+            }
+            let settings = read_settings(home.path());
+            let end = end.to_string_lossy().into_owned();
+            assert_eq!((settings.last_project, settings.books), (Some(end.clone()), vec![end.clone()]));
+            assert_eq!(settings.book_locations[0].path, end);
+            assert!(move_records(home.path()).unwrap().is_empty());
+            finish_unfinished_moves(home.path()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_move_that_cannot_be_finished_yet_is_kept_for_later() {
+        let home = tempdir().unwrap();
+        let a = tempdir().unwrap();
+        let b = tempdir().unwrap();
+        fs::create_dir_all(library_dir(home.path())).unwrap();
+        let book = book_at(a.path(), "Harbour");
+        let id = Store::open_readonly(&book).unwrap().book_id().unwrap().unwrap();
+        let to = move_target(&book, b.path()).unwrap();
+        let pictures = crate::pictures::dir_for(&book);
+        fs::create_dir(&pictures).unwrap();
+        let book_s = book.to_string_lossy().into_owned();
+        update_settings(home.path(), |s| s.book_locations = vec![BookLocation { book_id: id.clone(), path: book_s.clone() }]).unwrap();
+        std::mem::forget(MoveRecord::begin(home.path(), &book, &to, &id, true).unwrap());
+        let away = b.path().join("away");
+        fs::rename(&book, &away).unwrap();
+        assert!(finish_unfinished_moves(home.path()).unwrap_err().contains("neither"));
+        assert!(pictures.is_dir() && move_records(home.path()).unwrap().len() == 1);
+
+        // Another book took the old name, and the folder beside it is its own.
+        fs::rename(&away, &to).unwrap();
+        fs::write(&book, b"another book").unwrap();
+        assert!(finish_unfinished_moves(home.path()).unwrap_err().contains("another book"));
+        assert!(pictures.is_dir() && !crate::pictures::dir_for(&to).exists());
+        // The book itself is known at its new place, and once is enough.
+        let to_s = to.to_string_lossy().into_owned();
+        assert_eq!(read_settings(home.path()).book_locations[0].path, to_s);
+        update_settings(home.path(), |s| s.books.clear()).unwrap();
+        assert!(finish_unfinished_moves(home.path()).is_err());
+        assert!(read_settings(home.path()).books.is_empty());
+        // The book that took the old name joins the library and is opened.
+        update_settings(home.path(), |s| { s.books = vec![book_s.clone()]; s.last_project = Some(book_s.clone()); }).unwrap();
+        assert!(finish_unfinished_moves(home.path()).is_err());
+        let settings = read_settings(home.path());
+        assert_eq!((settings.last_project, settings.books), (Some(book_s.clone()), vec![book_s.clone()]));
+
+        // Moving something else leaves it alone.
+        let second = book_at(a.path(), "Weir");
+        drop(MoveRecord::begin(home.path(), &second, &b.path().join("weir.db"), "other", true).unwrap());
+        let record = move_records(home.path()).unwrap();
+        assert_eq!(record.len(), 1);
+
+        fs::write(&record[0], b"{\"from\":").unwrap();
+        finish_unfinished_moves(home.path()).unwrap();
+        assert!(move_records(home.path()).unwrap().is_empty());
+
+        drop(MoveRecord::begin(home.path(), &book, &to, &id, true).unwrap());
+        assert!(move_records(home.path()).unwrap().is_empty());
+
+        // Left apart by a move that could not be taken back.
+        let third = book_at(a.path(), "Mill");
+        fs::create_dir(crate::pictures::dir_for(&third)).unwrap();
+        let split = MoveRecord::begin(home.path(), &third, &b.path().join("mill.db"), "other", true).unwrap();
+        fs::rename(&third, b.path().join("mill.db")).unwrap();
+        drop(split);
+        assert_eq!(move_records(home.path()).unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_on_another_drive_does_not_get_the_originals_of_an_interrupted_move() {
+        let home = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let dir = |name: &str| { let dir = root.path().join(name); fs::create_dir(&dir).unwrap(); dir };
+        let (a, b, c) = (dir("a"), dir("b"), dir("c"));
+        let drive = root.path().join("drive");
+        let mount = |at: &Path| { let _ = fs::remove_file(&drive); std::os::unix::fs::symlink(at, &drive).unwrap(); };
+        fs::create_dir_all(library_dir(home.path())).unwrap();
+        mount(&b);
+        let book = book_at(&a, "Harbour");
+        let id = Store::open_readonly(&book).unwrap().book_id().unwrap().unwrap();
+        let to = drive.join(book.file_name().unwrap());
+        let pictures = crate::pictures::dir_for(&book);
+        fs::create_dir(&pictures).unwrap();
+        std::mem::forget(MoveRecord::begin(home.path(), &book, &to, &id, true).unwrap());
+        fs::copy(&book, c.join(book.file_name().unwrap())).unwrap();
+        fs::rename(&book, &to).unwrap();
+        mount(&c);
+        assert!(finish_unfinished_moves(home.path()).unwrap_err().contains("neither"));
+        assert!(pictures.is_dir());
+        mount(&b);
+        finish_unfinished_moves(home.path()).unwrap();
+        assert!(!pictures.exists() && crate::pictures::dir_for(&to).is_dir());
+    }
+
+    #[test]
+    fn an_interrupted_move_leaves_a_copy_and_somebody_elses_folder_alone() {
+        let home = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let (a, b) = (root.path().join("a"), root.path().join("b"));
+        for dir in [&a, &b] { fs::create_dir(dir).unwrap(); }
+        fs::create_dir_all(library_dir(home.path())).unwrap();
+        let book = book_at(&a, "Harbour");
+        let id = Store::open_readonly(&book).unwrap().book_id().unwrap().unwrap();
+        let to = move_target(&book, &b).unwrap();
+        let research = crate::research::dir_for(&book);
+        fs::create_dir(&research).unwrap();
+        let book_s = book.to_string_lossy().into_owned();
+        update_settings(home.path(), |s| { s.books = vec![book_s.clone()]; s.last_project = Some(book_s.clone()); }).unwrap();
+
+        // Stopped before the first rename, then copied by hand.
+        std::mem::forget(MoveRecord::begin(home.path(), &book, &to, &id, true).unwrap());
+        fs::copy(&book, &to).unwrap();
+        finish_unfinished_moves(home.path()).unwrap();
+        let settings = read_settings(home.path());
+        assert_eq!((settings.last_project, settings.books), (Some(book_s.clone()), vec![book_s]));
+        assert!(move_records(home.path()).unwrap().is_empty() && research.is_dir());
+
+        // The same with the folder gone: which one is whole is not for us to say.
+        std::mem::forget(MoveRecord::begin(home.path(), &book, &to, &id, true).unwrap());
+        fs::rename(&research, root.path().join("aside")).unwrap();
+        assert!(finish_unfinished_moves(home.path()).unwrap_err().contains("both at"));
+        fs::rename(root.path().join("aside"), &research).unwrap();
+
+        // Stopped after it, and the old folder is now a way to another one.
+        fs::remove_file(&to).unwrap();
+        fs::rename(&book, &to).unwrap();
+        #[cfg(unix)]
+        {
+            let elsewhere = root.path().join("elsewhere");
+            fs::create_dir_all(elsewhere.join(research.file_name().unwrap())).unwrap();
+            fs::rename(&a, root.path().join("old-a")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &a).unwrap();
+            assert!(finish_unfinished_moves(home.path()).unwrap_err().contains("not found"));
+            assert!(research.is_dir() && !crate::research::dir_for(&to).exists());
+            fs::remove_file(&a).unwrap();
+            fs::rename(root.path().join("old-a"), &a).unwrap();
+        }
+        finish_unfinished_moves(home.path()).unwrap();
+        assert!(crate::research::dir_for(&to).is_dir() && move_records(home.path()).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_book_is_not_moved() {
+        let root = tempdir().unwrap();
+        let target = root.path().join("target");
+        fs::create_dir(&target).unwrap();
+        let book = book_at(root.path(), "Harbour");
+        let link = root.path().join("link.db");
+        std::os::unix::fs::symlink(&book, &link).unwrap();
+        assert!(move_target(&link, &target).unwrap_err().contains("is a link"));
+        fs::create_dir(root.path().join("shared")).unwrap();
+        let pictures = crate::pictures::dir_for(&book);
+        std::os::unix::fs::symlink("shared", &pictures).unwrap();
+        assert!(move_target(&book, &target).unwrap_err().contains("would not lead anywhere"));
+        fs::remove_file(&pictures).unwrap();
+        std::os::unix::fs::symlink(root.path().join("shared"), &pictures).unwrap();
+        move_target(&book, &target).unwrap();
+    }
+
+    #[test]
+    fn a_first_book_does_not_take_over_what_is_left_of_another() {
+        let library = tempdir().unwrap();
+        let named = |name: &str| library.path().join(name);
+        assert_eq!(starter_path(library.path(), "default.db"), named("default.db"));
+        fs::write(named("default.db-wal"), b"another book's log").unwrap();
+        fs::create_dir(named("default-2.research")).unwrap();
+        assert_eq!(starter_path(library.path(), "default.db"), named("default-3.db"));
+        fs::write(named("default.db"), b"").unwrap();
+        assert_eq!(starter_path(library.path(), "default.db"), named("default.db"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_restore_leaves_folders_that_took_its_place() {
+        for fails in [true, false] {
+            let dir = tempdir().unwrap();
+            let source = dir.path().join("source.db");
+            let store = Store::open(&source).unwrap();
+            store.checkpoint().unwrap();
+            let point = dir.path().join("point.point");
+            assert!(crate::backup_bundle::write(&source, &store, &point).unwrap().verified);
+            drop(store);
+            let library = dir.path().join("projects");
+            let pictures = crate::pictures::dir_for(&library.join("book-recovered.db"));
+            let error = restore_point_with(&point, &library, "book", 1_700_000_000_000, |source, dest| {
+                fs::rename(&pictures, dir.path().join("aside")).unwrap();
+                fs::create_dir(&pictures).unwrap();
+                fs::write(pictures.join("theirs"), b"kept").unwrap();
+                if fails { return Err("copy failed".into()); }
+                fs::copy(source, dest).map(|_| ()).map_err(|e| e.to_string())
+            }).unwrap_err();
+            assert!(error.contains(if fails { "copy failed" } else { "moved or replaced" }), "{error}");
+            assert_eq!(fs::read(pictures.join("theirs")).unwrap(), b"kept");
+            assert!(!library.join("book-recovered.db").exists());
+        }
     }
 
     #[test]

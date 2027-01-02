@@ -76,6 +76,13 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def check_built(source: Path) -> None:
+    """Refuse a package that is not the one its build script wrote."""
+    recorded = source.with_name(f"{source.name}.sha256").read_text().split()
+    if len(recorded) != 2 or recorded[1].lstrip("*") != source.name or recorded[0].lower() != file_sha256(source):
+        raise ValueError(f"{source.name} does not match the checksum from its build.")
+
+
 def collect(platform: str) -> None:
     value = check()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -98,6 +105,8 @@ def collect(platform: str) -> None:
             raise ValueError(f"Expected one fresh macOS package for {arch}, found {len(matches)}.")
         sources[platform] = matches[0]
         names[platform] = f"garret-{value}-macos-{arch}.zip"
+    if platform != "android":
+        check_built(sources[platform])
     out = ROOT / "app/dist-release" / platform
     out.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(sources[platform], out / names[platform])
@@ -239,6 +248,19 @@ def sign_manifest(allow_unsigned: bool = False) -> None:
                 print("::warning::Could not stop the temporary GPG agent.", file=sys.stderr)
 
 
+def verify_manifest(folder: Path) -> None:
+    """Check a downloaded SHA256SUMS against the public key committed in docs/."""
+    fingerprint = published_fingerprint()
+    with tempfile.TemporaryDirectory(prefix="release-gnupg-") as home:
+        env = {**os.environ, "GNUPGHOME": home}
+        command = ["gpg", "--batch", "--no-tty", "--no-options"]
+        subprocess.run([*command, "--import", str(ROOT / "docs/release-signing-key.asc")], env=env, check=True)
+        status = subprocess.run(
+            [*command, "--status-fd", "1", "--verify", str(folder / "SHA256SUMS.asc"), str(folder / "SHA256SUMS")],
+            env=env, text=True, stdout=subprocess.PIPE, check=True).stdout
+    require_published_signer(status, fingerprint)
+
+
 def verify_remote_assets(names: set[str], complete: bool = False, allow_unsigned: bool = False) -> None:
     folder = ROOT / "app/dist-release/downloads"
     expected = download_names() | {"SHA256SUMS", "SHA256SUMS.asc"}
@@ -255,6 +277,7 @@ def main() -> None:
     commands.add_parser("verify-downloads")
     commands.add_parser("manifest")
     commands.add_parser("sign-manifest").add_argument("--allow-unsigned", action="store_true")
+    commands.add_parser("verify-manifest").add_argument("folder", type=Path)
     remote = commands.add_parser("verify-remote-assets")
     remote.add_argument("--complete", action="store_true")
     remote.add_argument("--allow-unsigned", action="store_true")
@@ -273,6 +296,8 @@ def main() -> None:
             write_manifest()
         elif args.command == "sign-manifest":
             sign_manifest(args.allow_unsigned)
+        elif args.command == "verify-manifest":
+            verify_manifest(args.folder)
         elif args.command == "set-version":
             set_version(args.version)
         else:

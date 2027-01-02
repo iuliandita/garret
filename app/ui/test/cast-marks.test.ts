@@ -88,6 +88,24 @@ describe("castNamesFor", () => {
     ]);
   });
 
+  test("a name spelled two ways is still shared, and still somebody's alias", () => {
+    const shared = castNamesFor([
+      { id: "b", name: "Ada O\u2019Neil", aliases: [] },
+      { id: "a", name: "Sam O'Neil", aliases: [] },
+      { id: "c", name: "Zoe\u0301 Vale", aliases: [] },
+      { id: "d", name: "Zo\u00e9 Kell", aliases: [] },
+    ]);
+    expect(matchesInText("O\u2019Neil and O'Neil met Zo\u00e9.", shared)).toEqual([]);
+    for (const [surname, alias, mark] of [["a", "z", "'"], ["z", "a", "\u2019"]] as const) {
+      const names = castNamesFor([
+        { id: surname, name: `Sam O${mark}Neil`, aliases: [] },
+        { id: alias, name: "Tessa Vale", aliases: [mark === "'" ? "O\u2019Neil" : "O'Neil"] },
+      ]);
+      expect(names.filter((name) => name.memberId === surname).map((name) => name.text)).toEqual([`Sam O${mark}Neil`, "Sam"]);
+      expect(matchesInText("O'Neil arrived.", names)).toEqual([{ from: 0, to: 6, memberId: alias }]);
+    }
+  });
+
   test("splits trimmed Unicode whitespace names, keeps hyphenated and non-Latin parts, and skips middle names", () => {
     const names = castNamesFor([
       { id: "maria", name: "  Мария\u2003Иванова-Петрова  ", aliases: [] },
@@ -116,6 +134,7 @@ describe("matchesInText: the pure matcher", () => {
     const names: CastNamePair[] = [{ text: "Kell", memberId: "m1" }];
     // MUTATION TARGET 1. "Kellner" contains "Kell" but is not it.
     expect(matchesInText("Kellner arrived", names)).toEqual([]);
+    expect(matchesInText("McKell arrived", names)).toEqual([]);
     expect(matchesInText("Kell arrived", names)).toEqual([
       { from: 0, to: 4, memberId: "m1" },
     ]);
@@ -329,5 +348,58 @@ describe("castMarksPlugin", () => {
     const before = clearedCount();
     view.destroy();
     expect(clearedCount()).toBeGreaterThan(before);
+  });
+});
+
+describe("one name, spelled two ways", () => {
+  const found = (text: string, name: string) => matchesInText(text, [{ text: name, memberId: "m" }]).map(({ from, to }) => text.slice(from, to));
+  test("a typed apostrophe finds the curly one, and the other way round", () => {
+    expect(found("Then O\u2019Neil left.", "O'Neil")).toEqual(["O\u2019Neil"]);
+    expect(found("Then O'Neil left.", "O\u2019Neil")).toEqual(["O'Neil"]);
+    expect(found("Neil\u2019s hat", "Neil")).toEqual(["Neil"]);
+  });
+  test("an accent is the same whether it is part of its letter or beside it", () => {
+    const one = "Jos\u00e9", two = "Jose\u0301";
+    for (const text of [one, two]) for (const name of [one, two]) expect(found(`So ${text} ran.`, name)).toEqual([text]);
+    expect(found(`So ${two} ran.`, "Jose")).toEqual([]);
+  });
+  test("a second character does not make a short name long enough", () => {
+    expect(found("Ne\u0301 ran", "Ne\u0301")).toEqual([]);
+  });
+});
+
+test("looking for thousands of names costs little more than looking for a few", () => {
+  const cast = (count: number) => Array.from({ length: count }, (_, i) => ({ text: `Thomas ${i} Smith`, memberId: `m${i}` }));
+  const text = "The tide turned and Thomas 7 Smith told them that the town was there. ".repeat(3000);
+  const time = (count: number): number => {
+    const names = cast(count);
+    const runs = [0, 1, 2].map(() => {
+      const from = performance.now();
+      expect(matchesInText(text, names)).toHaveLength(3000);
+      return performance.now() - from;
+    });
+    return Math.min(...runs);
+  };
+  time(10);
+  // Building the lookup grows with the cast, so the bound is loose; trying
+  // every name at every T took a hundred times as long.
+  expect(time(5000)).toBeLessThan(time(10) * 10 + 60);
+});
+
+describe("names outside plain Latin", () => {
+  const found = (name: string, text: string) => matchesInText(text, [{ text: name, memberId: "a" }]).map(({ from, to }) => text.slice(from, to));
+
+  test("every way of writing an accented name is that name, and the mark covers it", () => {
+    const mixed = "\u00c9loi\u0308se";
+    const forms = [mixed, mixed.normalize("NFC"), mixed.normalize("NFD")];
+    for (const name of forms) for (const form of forms) expect(found(name, `o\u0308 ${form}, ${form}s ${form}.`)).toEqual([form, form]);
+    expect(found("\ud55c\uae00\uc774", "\ud55c\uae00\uc774".normalize("NFD") + "!")).toEqual(["\ud55c\uae00\uc774".normalize("NFD")]);
+  });
+
+  test("a letter beyond the first plane is a letter, and counts as one", () => {
+    const letter = "\u{10400}";
+    expect(found("Kell", `${letter}Kell Kell${letter} \u{1f600}Kell\u{1f600}`)).toEqual(["Kell"]);
+    expect(found(letter.repeat(2), letter.repeat(2))).toEqual([]);
+    expect(found(letter.repeat(3), letter.repeat(3))).toEqual([letter.repeat(3)]);
   });
 });

@@ -157,6 +157,14 @@ impl Strings {
         }
     }
 
+    /// `key` with its figure filled in, or `key_one` for exactly one.
+    pub fn count(&self, key: &str, name: &str, n: u64) -> String {
+        if n == 1 {
+            return self.t(&format!("{key}_one"));
+        }
+        self.f(key, &[(name, &n.to_string())])
+    }
+
     /// Whether this catalog holds `key`. For guards, not for call sites: a
     /// call site that has to ask has a missing key.
     #[cfg(test)]
@@ -241,6 +249,30 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("backup.dialog.destination", "Choose encrypted backup folder"),
     ("book.contents", "Contents"),
     ("book.notes", "Notes"),
+    ("dialog.design.filter", "Book design"),
+    ("dialog.design.open", "Preview book design or salvage manifest"),
+    ("dialog.design.open_filter", "JSON design or salvage manifest"),
+    ("dialog.design.save", "Save book design"),
+    ("dialog.encrypted.filter", "Encrypted archive"),
+    ("dialog.encrypted.open", "Open encrypted archive"),
+    ("dialog.encrypted.save", "Save encrypted archive"),
+    ("dialog.export.docx", "Save DOCX"),
+    ("dialog.export.epub", "Save EPUB"),
+    ("dialog.export.markdown", "Export manuscript"),
+    ("dialog.export.pdf", "Save PDF proof"),
+    ("dialog.export.statistics", "Export statistics"),
+    ("dialog.folder", "Where to keep this book"),
+    ("dialog.import", "Import manuscript"),
+    ("dialog.import_filter", "Manuscripts"),
+    ("dialog.key.filter", "Recovery key"),
+    ("dialog.key.open", "Choose recovery key"),
+    ("dialog.key.save", "Save recovery key"),
+    ("dialog.move", "Move this book to"),
+    ("dialog.picture", "Choose a picture"),
+    ("dialog.picture_filter", "Pictures"),
+    ("history.before_accept", "Before accepting {n} changes from the readable folder"),
+    ("history.before_accept_one", "Before accepting 1 change from the readable folder"),
+    ("history.before_replace", "Before replacing \"{query}\" with \"{replacement}\""),
     ("item.numbered.chapter", "Chapter {n}"),
     ("item.numbered.part", "Part {n}"),
     ("item.numbered.scene", "Scene {n}"),
@@ -268,6 +300,7 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("privacy.locked", "Application locked"),
     ("privacy.locked_again", "The application locked again. Enter your password or PIN to continue."),
     ("privacy.minutes", "{minutes} minutes"),
+    ("privacy.minutes_one", "1 minute"),
     ("privacy.more_preferences", "More lock preferences below. Scroll to review them."),
     ("privacy.neutral", "Writing application"),
     ("privacy.neutral_option", "Keep the window title neutral while unlocked"),
@@ -281,6 +314,7 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("privacy.requirements", "Use a password of at least 8 characters (up to 1024 bytes), or a PIN of 6 to 128 digits. Spaces and Unicode are allowed in passwords."),
     ("privacy.reset_advice", "If you forget the secret: close the application, back up privacy.json in its data directory, then remove only that file. This disables the lock without changing your books."),
     ("privacy.retry", "Try again in {seconds} seconds."),
+    ("privacy.retry_one", "Try again in 1 second."),
     ("privacy.save_failed", "Some changes are not saved. Unlock to resolve them before quitting."),
     ("privacy.save_policy", "Save lock preferences"),
     ("privacy.secret", "Password or PIN"),
@@ -316,12 +350,15 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("salvage.loss-report.none", "No recovery losses were recorded."),
     ("salvage.loss.corrupt_figure_original", "A figure original differs from its recorded hash; the recovered bytes were retained."),
     ("salvage.loss.corrupt_research_original", "A research original could not be verified or recovered."),
+    ("salvage.loss.damaged_schema_version", "The database states the wrong format version; its tables were read anyway."),
+    ("salvage.loss.damaged_text", "Stored text contains damaged bytes; inspect its recovered raw bytes."),
     ("salvage.loss.document_structure_flattened", "Readable recovery keeps note text and figure placeholders. Editor structure and figure layout are not preserved."),
     ("salvage.loss.enumeration_stopped", "Reading a table stopped before its end."),
     ("salvage.loss.file_truncated", "The database file is shorter than its header reports."),
     ("salvage.loss.invalid_review_record", "A review record has invalid fields or references; recoverable cells were retained."),
     ("salvage.loss.missing_blob", "The bytes for a saved version are missing."),
     ("salvage.loss.missing_cover", "A referenced cover image is missing."),
+    ("salvage.loss.missing_doc", "An outline entry has no stored text."),
     ("salvage.loss.missing_figure_original", "A figure original is missing, unreadable, or differs from its recorded hash."),
     ("salvage.loss.missing_picture", "A referenced picture is missing."),
     ("salvage.loss.missing_research_original", "A referenced research original is missing."),
@@ -338,6 +375,7 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("salvage.loss.structure", "The manuscript structure could not be reconstructed."),
     ("salvage.loss.table_unreadable", "A table could not be read."),
     ("salvage.loss.unknown", "A recovery problem was recorded."),
+    ("salvage.loss.unknown_content", "A document holds content that could not be written as text; inspect its recovered raw bytes."),
     ("salvage.loss.unreadable_analytics_row", "A session observation could not be read."),
     ("salvage.loss.unreadable_appearance_row", "An appearance record could not be read."),
     ("salvage.loss.unreadable_blob_row", "A stored content record could not be read."),
@@ -353,6 +391,7 @@ const EN_ENTRIES: &[(&str, &str)] = &[
     ("salvage.loss.unreadable_figure_registry", "The figure registry could not be read."),
     ("salvage.loss.unreadable_item_row", "An outline entry could not be read."),
     ("salvage.loss.unreadable_knowledge_link_row", "A relationship record could not be read."),
+    ("salvage.loss.unreadable_log", "The log beside the database could not be read; the newest writing may be missing."),
     ("salvage.loss.unreadable_meta_row", "A metadata record could not be read."),
     ("salvage.loss.unreadable_picture", "A picture could not be recovered."),
     ("salvage.loss.unreadable_research_row", "A research record could not be read."),
@@ -396,6 +435,30 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("backup.dialog.destination", "Ordner für verschlüsselte Sicherungen wählen"),
     ("book.contents", "Inhalt"),
     ("book.notes", "Anmerkungen"),
+    ("dialog.design.filter", "Buchgestaltung"),
+    ("dialog.design.open", "Buchgestaltung oder Wiederherstellungsmanifest ansehen"),
+    ("dialog.design.open_filter", "JSON-Gestaltung oder Wiederherstellungsmanifest"),
+    ("dialog.design.save", "Buchgestaltung speichern"),
+    ("dialog.encrypted.filter", "Verschlüsseltes Archiv"),
+    ("dialog.encrypted.open", "Verschlüsseltes Archiv öffnen"),
+    ("dialog.encrypted.save", "Verschlüsseltes Archiv speichern"),
+    ("dialog.export.docx", "DOCX speichern"),
+    ("dialog.export.epub", "EPUB speichern"),
+    ("dialog.export.markdown", "Manuskript exportieren"),
+    ("dialog.export.pdf", "PDF-Probedruck speichern"),
+    ("dialog.export.statistics", "Statistik exportieren"),
+    ("dialog.folder", "Speicherort für dieses Buch"),
+    ("dialog.import", "Manuskript importieren"),
+    ("dialog.import_filter", "Manuskripte"),
+    ("dialog.key.filter", "Wiederherstellungsschlüssel"),
+    ("dialog.key.open", "Wiederherstellungsschlüssel auswählen"),
+    ("dialog.key.save", "Wiederherstellungsschlüssel speichern"),
+    ("dialog.move", "Dieses Buch verschieben nach"),
+    ("dialog.picture", "Bild auswählen"),
+    ("dialog.picture_filter", "Bilder"),
+    ("history.before_accept", "Vor dem Übernehmen von {n} Änderungen aus dem lesbaren Ordner"),
+    ("history.before_accept_one", "Vor dem Übernehmen von 1 Änderung aus dem lesbaren Ordner"),
+    ("history.before_replace", "Vor dem Ersetzen von „{query}“ durch „{replacement}“"),
     ("item.numbered.chapter", "Kapitel {n}"),
     ("item.numbered.part", "Teil {n}"),
     ("item.numbered.scene", "Szene {n}"),
@@ -421,6 +484,7 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("privacy.locked", "Anwendung gesperrt"),
     ("privacy.locked_again", "Die Anwendung wurde erneut gesperrt. Geben Sie Ihr Passwort oder Ihre PIN ein."),
     ("privacy.minutes", "{minutes} Minuten"),
+    ("privacy.minutes_one", "1 Minute"),
     ("privacy.more_preferences", "Weitere Sperreinstellungen folgen unten. Scrollen Sie, um sie zu prüfen."),
     ("privacy.neutral", "Schreibanwendung"),
     ("privacy.neutral_option", "Fenstertitel auch im entsperrten Zustand neutral halten"),
@@ -434,6 +498,7 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("privacy.requirements", "Verwenden Sie ein Passwort mit mindestens 8 Zeichen (höchstens 1024 Bytes) oder eine PIN mit 6 bis 128 Ziffern. Passwörter dürfen Leerzeichen und Unicode enthalten."),
     ("privacy.reset_advice", "Falls Sie das Geheimnis vergessen: Schließen Sie die Anwendung, sichern Sie privacy.json in ihrem Datenordner und entfernen Sie nur diese Datei. Damit wird die Sperre deaktiviert; Ihre Bücher bleiben unverändert."),
     ("privacy.retry", "In {seconds} Sekunden erneut versuchen."),
+    ("privacy.retry_one", "In 1 Sekunde erneut versuchen."),
     ("privacy.save_failed", "Einige Änderungen sind nicht gespeichert. Entsperren Sie die Anwendung, um sie vor dem Beenden zu sichern."),
     ("privacy.save_policy", "Sperreinstellungen speichern"),
     ("privacy.secret", "Passwort oder PIN"),
@@ -472,12 +537,15 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("salvage.loss-report.none", "Es wurden keine Wiederherstellungsverluste protokolliert."),
     ("salvage.loss.corrupt_figure_original", "Ein Abbildungsoriginal weicht vom gespeicherten Hash ab; die wiederhergestellten Daten wurden aufbewahrt."),
     ("salvage.loss.corrupt_research_original", "Eine Forschungsdatei konnte nicht geprüft oder wiederhergestellt werden."),
+    ("salvage.loss.damaged_schema_version", "Die Datenbank nennt die falsche Formatversion; ihre Tabellen wurden trotzdem gelesen."),
+    ("salvage.loss.damaged_text", "Gespeicherter Text enthält beschädigte Bytes; die geretteten Rohdaten prüfen."),
     ("salvage.loss.document_structure_flattened", "Die lesbare Wiederherstellung behält Anmerkungstext und Abbildungsplatzhalter. Editorstruktur und Abbildungslayout bleiben nicht erhalten."),
     ("salvage.loss.enumeration_stopped", "Das Lesen einer Tabelle brach vor ihrem Ende ab."),
     ("salvage.loss.file_truncated", "Die Datenbankdatei ist kürzer als in ihrem Kopf angegeben."),
     ("salvage.loss.invalid_review_record", "Ungültige Felder oder Verweise in einem Überprüfungsdatensatz; lesbare Zellen wurden behalten."),
     ("salvage.loss.missing_blob", "Die Daten einer gespeicherten Version fehlen."),
     ("salvage.loss.missing_cover", "Ein zugeordnetes Umschlagbild fehlt."),
+    ("salvage.loss.missing_doc", "Ein Gliederungseintrag hat keinen gespeicherten Text."),
     ("salvage.loss.missing_figure_original", "Ein Abbildungsoriginal fehlt, ist nicht lesbar oder weicht vom gespeicherten Hash ab."),
     ("salvage.loss.missing_picture", "Ein zugeordnetes Bild fehlt."),
     ("salvage.loss.missing_research_original", "Eine zugeordnete Forschungsdatei fehlt."),
@@ -494,6 +562,7 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("salvage.loss.structure", "Die Manuskriptstruktur konnte nicht wiederhergestellt werden."),
     ("salvage.loss.table_unreadable", "Nicht lesbar: Tabelle."),
     ("salvage.loss.unknown", "Ein Wiederherstellungsproblem wurde protokolliert."),
+    ("salvage.loss.unknown_content", "Ein Dokument enthält Inhalte, die nicht als Text geschrieben werden konnten; die geretteten Rohdaten prüfen."),
     ("salvage.loss.unreadable_analytics_row", "Nicht lesbar: Sitzungsbeobachtung."),
     ("salvage.loss.unreadable_appearance_row", "Nicht lesbar: Auftrittsdatensatz."),
     ("salvage.loss.unreadable_blob_row", "Nicht lesbar: Inhaltsdatensatz."),
@@ -509,6 +578,7 @@ const DE_ENTRIES: &[(&str, &str)] = &[
     ("salvage.loss.unreadable_figure_registry", "Das Abbildungsverzeichnis konnte nicht gelesen werden."),
     ("salvage.loss.unreadable_item_row", "Nicht lesbar: Gliederungseintrag."),
     ("salvage.loss.unreadable_knowledge_link_row", "Nicht lesbar: Beziehungsdatensatz."),
+    ("salvage.loss.unreadable_log", "Das Protokoll neben der Datenbank konnte nicht gelesen werden; der neueste Text fehlt möglicherweise."),
     ("salvage.loss.unreadable_meta_row", "Nicht lesbar: Metadatensatz."),
     ("salvage.loss.unreadable_picture", "Ein Bild konnte nicht wiederhergestellt werden."),
     ("salvage.loss.unreadable_research_row", "Nicht lesbar: Forschungsdatensatz."),
@@ -661,6 +731,17 @@ mod tests {
         // rule this file actually implements, not the one a locale-aware
         // library might.
         assert_eq!(locale_for("de-AT").tag(), "en");
+    }
+
+    #[test]
+    fn one_is_counted_in_the_singular() {
+        for (strings, minutes, retry) in [
+            (Strings::new(&EN), ["1 minute", "5 minutes"], ["Try again in 1 second.", "Try again in 2 seconds."]),
+            (Strings::new(&DE), ["1 Minute", "5 Minuten"], ["In 1 Sekunde erneut versuchen.", "In 2 Sekunden erneut versuchen."]),
+        ] {
+            assert_eq!([1, 5].map(|n| strings.count("privacy.minutes", "minutes", n)), minutes);
+            assert_eq!([1, 2].map(|n| strings.count("privacy.retry", "seconds", n)), retry);
+        }
     }
 
     #[test]

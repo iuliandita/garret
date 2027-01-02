@@ -360,6 +360,23 @@ fn review_docx_returned_old_decisions_keep_host_coordinates_and_new_authorship()
     );
 }
 #[test]
+fn review_docx_edits_between_repeated_words_land_where_the_reviewer_made_them() {
+    let mut source = snapshot();
+    source.body = prose("Go go go go go home.");
+    let package = export(&source).unwrap();
+    let del = revision_xml("del", "New reviewer", "<w:r><w:delText xml:space=\"preserve\">go </w:delText></w:r>");
+    let ins = revision_xml("ins", "New reviewer", "<w:r><w:t xml:space=\"preserve\">now </w:t></w:r>");
+    let run = |text: &str| format!("<w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r>");
+    let content = format!("<w:p>{}{del}{}{ins}{}</w:p>", run("Go "), run("go "), run("go go home."));
+    let plan = inspect_return(&returned_content(&package.bytes, &content), &source).unwrap();
+    assert_eq!(plan.new_hunks.len(), 2);
+    let mut result = source.body.clone();
+    for new in plan.new_hunks.iter().rev() {
+        result = review_document::apply_hunk(&result, &new.hunk).unwrap();
+    }
+    assert_eq!(result, prose("Go go now go go home."));
+}
+#[test]
 fn review_docx_independent_return_units_preserve_text_formatting_and_paragraphs() {
     let source = snapshot();
     let package = export(&source).unwrap();
@@ -385,6 +402,18 @@ fn review_docx_independent_return_units_preserve_text_formatting_and_paragraphs(
             "{content}"
         );
     }
+    // Typed a minute after the deletion it replaces: still one change.
+    let later = ins.replace("12:00:00", "12:01:00");
+    let replaced = |ins: &str| returned_content(
+        &package.bytes,
+        &format!("<w:p><w:r><w:t>o</w:t></w:r>{del}{ins}<w:r><w:t>e</w:t></w:r></w:p>"),
+    );
+    let plan = inspect_return(&replaced(&later), &source).unwrap();
+    assert_eq!(plan.new_hunks.len(), 1);
+    assert_eq!((plan.new_hunks[0].hunk.from, plan.new_hunks[0].hunk.to), (2, 3));
+    // From someone else it is a second change at the same place, which the
+    // preview must refuse because applying would.
+    assert!(inspect_return(&replaced(&ins.replace("New reviewer", "Rae")), &source).is_err());
     let first = revision_xml("del", "Rae", "<w:r><w:delText>o</w:delText></w:r>");
     let second = revision_xml("del", "Rae", "<w:r><w:delText>n</w:delText></w:r>");
     let plan = inspect_return(

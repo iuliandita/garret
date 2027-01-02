@@ -102,6 +102,34 @@ describe("createPenNameForm", () => {
     expect(created).toEqual([]);
   });
 
+  test("a slow save takes no more typing, and never closes or overtakes a form opened after it", async () => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    const calls: { fields: PenNameFields; done: (id: string) => void }[] = [];
+    const created: string[] = [];
+    const form = createPenNameForm({
+      container,
+      save: (fields) => new Promise((done) => calls.push({ fields, done })),
+      onNotice: () => undefined, onCreated: (id) => created.push(id), onCancel: () => undefined,
+    });
+    const name = (): HTMLInputElement => container.querySelector<HTMLInputElement>("#library-pen-name-name")!;
+    const begin = (text: string): void => {
+      form.open(); name().value = text;
+      container.querySelector<HTMLButtonElement>("#library-pen-name-save")!.click();
+    };
+    const settle = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 0));
+    begin("A");
+    expect([...container.querySelectorAll<HTMLInputElement>("input, textarea")].map((input) => input.readOnly)).toEqual([true, true, true]);
+    form.close();
+    begin("B");
+    await settle();
+    expect(calls.map((call) => call.fields.name)).toEqual(["A"]);
+    calls[0]!.done("i1"); await settle();
+    expect([created, form.isOpen(), name().value, calls.length]).toEqual([["i1"], true, "B", 2]);
+    calls[1]!.done("i2"); await settle();
+    expect([created, form.isOpen()]).toEqual([["i1", "i2"], false]);
+  });
+
   test("Cancel calls onCancel and does not save", () => {
     const { form, container, saved, cancelled } = rig();
     form.open();

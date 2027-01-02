@@ -258,9 +258,9 @@ function probeRows(rootPid: number): Probe {
  *  TRUE count in every one of them -- the capped shape reports both figures
  *  precisely so a reader is never shown a partial list as a complete one. */
 const STATUS_DONE = [
-  /^(?<total>[\d,]+) results? for "/u,
-  /^Showing (?<shown>[\d,]+) of (?<total>[\d,]+) results for "/u,
-  /^No matches for "/u,
+  /^(?<total>[\d,]+) items? with matches for “/u,
+  /^Showing (?<shown>[\d,]+) of (?<total>[\d,]+) items with matches for “/u,
+  /^No matches for “/u,
 ];
 
 interface Summary {
@@ -649,10 +649,14 @@ console.log(
 // one. That makes this check verify the title and the type as well.
 {
   const byId = new Map(corpus.walk.map((r) => [r.id, r]));
+  // Restated from the page's English names.
+  const TYPE_LABELS: Record<string, string> = {
+    part: "Part", chapter: "Chapter", scene: "Scene", front: "Front matter", back: "Back matter", matter: "Matter page",
+  };
   for (const row of oracle.rows) {
     const item = byId.get(row.id);
     if (item === undefined) continue;
-    const prosePrefix = `${item.title}, ${item.type}: `;
+    const prosePrefix = `${item.title}, ${TYPE_LABELS[item.type] ?? item.type}: `;
     if (!row.name.startsWith(prosePrefix)) continue; // title-only hit
     observed.snippetsChecked++;
     const snippet = row.name.slice(prosePrefix.length).replaceAll("…", "");

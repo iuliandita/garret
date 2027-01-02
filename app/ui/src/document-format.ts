@@ -4,6 +4,11 @@ export function refusedDocumentId(message: string): string | null {
   return /document format refused: ([^:\n;]+): /.exec(message)?.[1] ?? null;
 }
 
+/** Where a figure or its caption goes. Centered is no value at all, so a book
+ *  without other alignments stays readable by versions that only center. */
+export type FigureSide = "left" | "right" | undefined;
+export const validFigureSide = (value: unknown): value is FigureSide => value === undefined || value === "left" || value === "right";
+
 type ObjectValue = Record<string, unknown>;
 
 function object(value: unknown, keys: readonly string[]): ObjectValue {
@@ -70,10 +75,11 @@ export function validDocument(value: unknown, allowNew = false, assets: Readonly
         }
       } else if (block.type === "figure" && allowNew) {
         object(raw, ["type", "attrs"]);
-        const attrs = object(block.attrs, ["id", "asset_id", "width", "caption", "alt"]);
+        const attrs = object(block.attrs, ["id", "asset_id", "width", "caption", "alt", "align", "caption_align"]);
         instance(attrs.id);
         const assetId = uuid(attrs.asset_id);
         if ((assets !== null && !assets.has(assetId)) || typeof attrs.width !== "string" || !["full", "half", "page"].includes(attrs.width)) return false;
+        if (![attrs.align, attrs.caption_align].every(validFigureSide)) return false;
         boundedText(attrs.caption);
         boundedText(attrs.alt);
       } else if (block.type === "scene_break" && allowNew) {

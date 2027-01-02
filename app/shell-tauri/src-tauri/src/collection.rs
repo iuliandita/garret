@@ -1,20 +1,6 @@
-use crate::store::{self, Item, Store};
+pub(crate) use crate::publication_plan::story_ids;
+use crate::store::{self, Store};
 use std::collections::{HashMap, HashSet};
-
-pub fn story_ids(items: &[Item]) -> HashSet<String> {
-    let mut story_depth = None;
-    let mut ids = HashSet::new();
-    for item in items {
-        if story_depth.is_some_and(|depth| item.depth <= depth) {
-            story_depth = None;
-        }
-        if story_depth.is_none() && item.item_type == "chapter" {
-            story_depth = Some(item.depth);
-            ids.insert(item.id.clone());
-        }
-    }
-    ids
-}
 
 pub fn author(store: &Store, id: &str) -> Result<Option<String>, String> {
     Ok(store

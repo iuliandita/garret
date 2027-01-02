@@ -1,132 +1,16 @@
 //! Publication-only numbering and verified relative media, independent of writes.
-use crate::store::{self, BookWalk, Item};
+use crate::store;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 mod asset;
 pub(crate) mod image_metadata;
+mod scopes;
 
 pub(crate) use asset::Asset;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Numbering {
-    Book,
-    Chapter,
-    Story,
-}
-
-impl Numbering {
-    pub(crate) fn parse(value: Option<&str>, collection: bool) -> Result<Self, String> {
-        match value {
-            None if collection => Ok(Self::Story),
-            None | Some("book") => Ok(Self::Book),
-            Some("chapter") => Ok(Self::Chapter),
-            Some("story") => Ok(Self::Story),
-            Some(_) => Err("unsupported note numbering".into()),
-        }
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Scopes {
-    pub(crate) by_item: HashMap<String, usize>,
-    pub(crate) rows: Vec<Scope>,
-}
-
-pub(crate) struct Scope {
-    pub(crate) label: String,
-    pub(crate) end: String,
-}
+pub(crate) use scopes::{note_offset, story_ids, Numbering, Scope, Scopes};
 
 impl Scopes {
-    pub(crate) fn of(walk: &BookWalk, numbering: Numbering, collection: bool) -> Self {
-        let stories = if collection {
-            crate::collection::story_ids(&walk.chapters)
-        } else {
-            Default::default()
-        };
-        let mut result = Self::default();
-        let mut keys = HashMap::new();
-        let book_end = walk
-            .back
-            .last()
-            .or(walk.chapters.last())
-            .or(walk.front.last())
-            .map(|row| row.id.clone())
-            .unwrap_or_default();
-        for (run_index, run) in [&walk.front, &walk.chapters, &walk.back]
-            .into_iter()
-            .enumerate()
-        {
-            let mut ends = HashMap::new();
-            let mut pending: Vec<&Item> = Vec::new();
-            let mut previous = "";
-            for item in run {
-                while pending
-                    .last()
-                    .is_some_and(|parent| parent.depth >= item.depth)
-                {
-                    ends.insert(pending.pop().unwrap().id.as_str(), previous);
-                }
-                pending.push(item);
-                previous = &item.id;
-            }
-            for parent in pending {
-                ends.insert(parent.id.as_str(), previous);
-            }
-            let mut ancestors: Vec<&Item> = Vec::new();
-            for item in run {
-                while ancestors
-                    .last()
-                    .is_some_and(|parent| parent.depth >= item.depth)
-                {
-                    ancestors.pop();
-                }
-                ancestors.push(item);
-                let story = ancestors
-                    .iter()
-                    .find(|parent| stories.contains(&parent.id))
-                    .copied();
-                let chapter = ancestors
-                    .iter()
-                    .rev()
-                    .find(|parent| parent.item_type == "chapter" && !stories.contains(&parent.id))
-                    .copied();
-                let (key, label, end) = if numbering == Numbering::Book {
-                    ("book".to_string(), String::new(), book_end.clone())
-                } else if collection && run_index != 1 {
-                    (
-                        format!("matter-{run_index}"),
-                        run.first().map(|row| row.title.clone()).unwrap_or_default(),
-                        previous.to_string(),
-                    )
-                } else {
-                    let owner = if numbering == Numbering::Chapter {
-                        chapter.or(story)
-                    } else {
-                        story
-                    };
-                    owner
-                        .map(|row| {
-                            (
-                                format!("item-{}", row.id),
-                                row.title.clone(),
-                                ends[row.id.as_str()].to_string(),
-                            )
-                        })
-                        .unwrap_or_else(|| ("book".into(), String::new(), book_end.clone()))
-                };
-                let next = result.rows.len();
-                let scope = *keys.entry(key).or_insert_with(|| {
-                    result.rows.push(Scope { label, end });
-                    next
-                });
-                result.by_item.insert(item.id.clone(), scope);
-            }
-        }
-        result
-    }
-
     pub(crate) fn book(book: &crate::export::Book) -> Self {
         let ids: Vec<_> = book
             .front
@@ -142,6 +26,7 @@ impl Scopes {
                     vec![Scope {
                         label: String::new(),
                         end: end.clone(),
+                        owner: None,
                     }]
                 })
                 .unwrap_or_default(),
@@ -306,16 +191,16 @@ impl Plan {
         store: &store::Store,
         db: &std::path::Path,
     ) -> Result<Self, String> {
-        Self::from_store_mode(book, bodies, scopes, store, db, true, true)
+        Self::from_store_mode(book, bodies, scopes, store, db, true)
     }
 
     pub(crate) fn for_copy(book: &crate::export::Book, bodies: &HashMap<String, String>, scopes: Scopes,
         store: &store::Store, db: &std::path::Path) -> Result<Self, String> {
-        Self::from_store_mode(book, bodies, scopes, store, db, false, false)
+        Self::from_store_mode(book, bodies, scopes, store, db, false)
     }
 
     fn from_store_mode(book: &crate::export::Book, bodies: &HashMap<String, String>, scopes: Scopes,
-        store: &store::Store, db: &std::path::Path, publication: bool, sanitize: bool) -> Result<Self, String> {
+        store: &store::Store, db: &std::path::Path, publication: bool) -> Result<Self, String> {
         let records: HashMap<_, _> = store
             .figure_assets()
             .map_err(|e| e.to_string())?
@@ -344,7 +229,7 @@ impl Plan {
                 .take(crate::pictures::MAX_PICTURE_BYTES + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|e| e.to_string())?;
-            if sanitize { Asset::verified(record, bytes) } else { Asset::verified_original(record, bytes) }
+            if publication { Asset::verified(record, bytes) } else { Asset::verified_original(record, bytes) }
         }, publication)
     }
 }

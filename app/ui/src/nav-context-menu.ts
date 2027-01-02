@@ -22,7 +22,7 @@ import type { ProjectPreset } from "./project-preset";
 
 import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
-import { closeOnOutsideClick } from "./dismiss-outside";
+import { closeOnFocusElsewhere, closeOnOutsideClick } from "./dismiss-outside";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
 
 /** The keyboard route to this menu.
@@ -212,6 +212,7 @@ export function createNavContextMenu(deps: NavContextMenuDeps): NavContextMenu {
   };
   document.addEventListener("keydown", onKeyDown);
   const stopOutsideClick = closeOnOutsideClick(panel.element, () => panel.isOpen(), close);
+  const stopFocusElsewhere = closeOnFocusElsewhere(panel.element, () => panel.isOpen(), close);
 
   let destroyed = false;
   return {
@@ -226,6 +227,7 @@ export function createNavContextMenu(deps: NavContextMenuDeps): NavContextMenu {
       // switch - the recorded shape only counting finds.
       document.removeEventListener("keydown", onKeyDown);
       stopOutsideClick();
+      stopFocusElsewhere();
       panel.destroy();
     },
   };

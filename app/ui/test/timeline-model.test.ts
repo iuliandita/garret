@@ -13,6 +13,7 @@ import {
   mintId,
   monthTableValid,
   parseTimeline,
+  planTrackRemoval,
   pxToUnit,
   serialize,
   unitToPx,
@@ -635,6 +636,14 @@ describe("zoomToSeparate", () => {
     expect(items.length).toBe(2);
   });
 
+  test("stops once only events at one moment share a dot", () => {
+    const events = [event({ id: "v1", at: 100 }), event({ id: "v2", at: 100 }), event({ id: "v3", at: 101 })];
+    const v0 = view(1);
+    const result = zoomToSeparate(v0, events, unitToPx(100.5, v0), 24, 1.15);
+    expect(collapse(events, result, 24)).toHaveLength(2);
+    expect(result.pxPerUnit).toBeLessThan(24 * 1.15);
+  });
+
   test("a single-event group is never a dot and needs no zoom", () => {
     const events = [event({ id: "v1", at: 100 })];
     const v0 = view(1);
@@ -649,5 +658,55 @@ describe("zoomToSeparate", () => {
     const v0 = view(1);
     const result = zoomToSeparate(v0, events, unitToPx(100, v0), 24, 1.15);
     expect(result.pxPerUnit).toBeLessThanOrEqual(64);
+  });
+});
+
+describe("track removal", () => {
+  const two = (over: Partial<Timeline> = {}): Timeline => baseTimeline({
+    tracks: [{ id: "t1", name: "Ines", kind: "thread", colour: 1 }, { id: "t2", name: "Kell", kind: "thread", colour: 2 }],
+    ...over,
+  });
+
+  test("undo puts a removed track back where it was", () => {
+    const step = { kind: "remove", entity: "track", id: "t1" } as const;
+    expect(applyStep(applyStep(two(), step), inverseOf(two(), step)!)).toEqual(two());
+  });
+
+  test("events that would lose their only track block it", () => {
+    expect(planTrackRemoval(two({ events: [event(), event({ id: "v2", tracks: ["t1", "t2"] })] }), "t1"))
+      .toEqual({ stranded: 1, steps: [] });
+  });
+
+  test("shared events and forks let go of the track", () => {
+    const t = two({
+      events: [event({ tracks: ["t1", "t2"] })],
+      branches: [{ id: "b1", name: "B", forkAt: 0, forkTrack: "t1", writing: false }],
+    });
+    const after = planTrackRemoval(t, "t1").steps.reduce(applyStep, t);
+    expect(after.tracks.map((tr) => tr.id)).toEqual(["t2"]);
+    expect(after.events[0]!.tracks).toEqual(["t2"]);
+    expect(after.branches[0]!.forkTrack).toBe("t2");
+  });
+
+  test("a branch whose last track was deleted starts from the next one added", () => {
+    const t = baseTimeline({ branches: [{ id: "b1", name: "B", forkAt: 0, forkTrack: "t1", writing: false }] });
+    const empty = planTrackRemoval(t, "t1").steps.reduce(applyStep, t);
+    expect(branchTracks(empty, empty.branches[0]!)).toEqual([]);
+    const again = applyStep(empty, { kind: "add", entity: "track", value: { id: mintId(empty, "t"), name: "New", kind: "thread", colour: 1 } });
+    expect(branchTracks(again, again.branches[0]!)).toEqual(["t2"]);
+  });
+
+  test("a new track never takes an id an event still names", () => {
+    expect(mintId(baseTimeline({ tracks: [], events: [event({ tracks: ["t1"] })] }), "t")).toBe("t2");
+  });
+
+  test("an event with no usable track paints on the first lane", () => {
+    const lost = [event({ tracks: [] }), event({ id: "v2", tracks: ["t9"] })];
+    expect(laneAssignment(two({ events: lost })).main.get("t1")!.map((e) => e.id)).toEqual(["v1", "v2"]);
+    const t = two({
+      events: [event({ tracks: ["t9"], branch: "b1" })],
+      branches: [{ id: "b1", name: "B", forkAt: 0, forkTrack: "t9", writing: false }],
+    });
+    expect(laneAssignment(t).branch.get("b1")!.get("t1")!.map((e) => e.id)).toEqual(["v1"]);
   });
 });

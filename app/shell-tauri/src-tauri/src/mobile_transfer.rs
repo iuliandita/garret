@@ -11,7 +11,7 @@ use std::{
 };
 
 pub(crate) const ARCHIVE_LIMIT: u64 = 1 << 30;
-pub(crate) const PAYLOAD_LIMIT: u64 = 512 << 20;
+pub(crate) use crate::recipient_compatibility::PAYLOAD_LIMIT;
 // This is only an early wrong-file check; full archive verification still follows.
 pub(crate) fn check_input(path: &Path, kind: crate::mobile_saf::Kind) -> Result<(), String> {
     if kind == crate::mobile_saf::Kind::Key {
@@ -105,7 +105,9 @@ pub(crate) fn finish_stage(stage: &Path, keep_uncertain: bool) -> Result<(), Str
     if !stage.exists() {
         return Ok(());
     }
-    if keep_uncertain && stage.join(WRITE_MARKER).is_file() {
+    // Without the archive there is nothing to keep: the write was the key's,
+    // and nothing was encrypted with it yet.
+    if keep_uncertain && stage.join(WRITE_MARKER).is_file() && stage.join("archive.out").is_file() {
         for entry in fs::read_dir(stage).map_err(|_| "transfer_cleanup")? {
             let entry = entry.map_err(|_| "transfer_cleanup")?;
             if entry.file_name() == "archive.out" || entry.file_name() == WRITE_MARKER {
@@ -173,6 +175,10 @@ pub(crate) fn admit(free: u64, bytes: u64, copies: u64) -> Result<(), String> {
     if bytes > PAYLOAD_LIMIT {
         return Err("transfer_too_large".into());
     }
+    admit_storage(free, bytes, copies)
+}
+
+fn admit_storage(free: u64, bytes: u64, copies: u64) -> Result<(), String> {
     let needed = bytes
         .checked_mul(copies)
         .and_then(|n| n.checked_add(RESERVE))
@@ -191,6 +197,16 @@ pub(crate) fn read_budget(stage: &Path) -> Result<u64, String> {
     Ok(ARCHIVE_LIMIT.min(budget))
 }
 
+/// A file over the budget is only an oversized book when the budget is the cap.
+/// Below that, free space set it.
+pub(crate) fn read_refusal(code: String, limit: u64) -> String {
+    if code == "transfer_too_large" && limit < ARCHIVE_LIMIT {
+        "transfer_storage".into()
+    } else {
+        code
+    }
+}
+
 fn file_bytes(path: &Path) -> Result<u64, String> {
     let meta = fs::symlink_metadata(path).map_err(|_| "transfer_invalid")?;
     if !meta.is_file() || meta.file_type().is_symlink() {
@@ -199,7 +215,7 @@ fn file_bytes(path: &Path) -> Result<u64, String> {
     Ok(meta.len())
 }
 
-fn tree_bytes(path: &Path) -> Result<u64, String> {
+fn tree_bytes(path: &Path, limit: u64) -> Result<u64, String> {
     let mut total = 0u64;
     for entry in fs::read_dir(path).map_err(|_| "transfer_invalid")? {
         let path = entry.map_err(|_| "transfer_invalid")?.path();
@@ -208,13 +224,13 @@ fn tree_bytes(path: &Path) -> Result<u64, String> {
             return Err("transfer_invalid".into());
         }
         let bytes = if meta.is_dir() {
-            tree_bytes(&path)?
+            tree_bytes(&path, limit)?
         } else {
             file_bytes(&path)?
         };
         total = total
             .checked_add(bytes)
-            .filter(|n| *n <= PAYLOAD_LIMIT)
+            .filter(|n| *n <= limit)
             .ok_or("transfer_too_large")?;
     }
     Ok(total)
@@ -237,13 +253,15 @@ pub(crate) fn fingerprint(path: &Path, limit: u64) -> Result<(u64, String), Stri
             .ok_or("transfer_too_large")?;
         hash.update(&buffer[..n]);
     }
-    Ok((bytes, format!("{:x}", hash.finalize())))
+    Ok((bytes, crate::hex::encode(hash.finalize())))
 }
 
 pub(crate) fn snapshot(database: &Path, store: &Store, stage: &Path) -> Result<PathBuf, String> {
     mobile_core::supported(store)?;
     store.checkpoint().map_err(|_| "transfer_invalid")?;
     // Include every sidecar entry in admission, even originals the snapshot does not reference.
+    // This guess is for free space only: the snapshot drops empty pages and unused
+    // originals, so what it weighs against the limit is known once it is written.
     let mut bytes = file_bytes(database)?
         .checked_mul(2)
         .ok_or("transfer_too_large")?;
@@ -253,18 +271,18 @@ pub(crate) fn snapshot(database: &Path, store: &Store, stage: &Path) -> Result<P
     ] {
         if assets.exists() {
             bytes = bytes
-                .checked_add(tree_bytes(&assets)?)
+                .checked_add(tree_bytes(&assets, u64::MAX)?)
                 .ok_or("transfer_too_large")?;
         }
     }
-    admit(available(stage)?, bytes, 4)?;
+    admit_storage(available(stage)?, bytes, 4)?;
     let bundle = stage.join("snapshot.point");
     let written = backup_bundle::write(database, store, &bundle).map_err(|_| "transfer_invalid")?;
     if !written.verified {
         return Err("transfer_incomplete".into());
     }
     backup_bundle::verify(&bundle).map_err(|_| "transfer_incomplete")?;
-    admit(available(stage)?, tree_bytes(&bundle)?, 3)?;
+    admit(available(stage)?, tree_bytes(&bundle, PAYLOAD_LIMIT)?, 3)?;
     Ok(bundle)
 }
 
@@ -274,7 +292,7 @@ pub(crate) fn encrypt(
     key_path: &Path,
 ) -> Result<(u64, String), String> {
     let key = encrypted_archive::key_from_path(key_path).map_err(|_| "transfer_key")?;
-    let bytes = tree_bytes(bundle)?;
+    let bytes = tree_bytes(bundle, PAYLOAD_LIMIT)?;
     admit(available(stage)?, bytes, 3)?;
     let cipher = stage.join("archive.out");
     encrypted_archive::write_verified_cipher(bundle, &cipher, &key)
@@ -311,6 +329,14 @@ pub(crate) fn preview(stage: &Path, books: &Path) -> Result<Preview, String> {
         |bundle| mobile_core::open_supported(&backup_bundle::db_path(bundle)).map(|_| ()),
     )
     .map_err(extraction_error)?;
+    // The phone opens a book on a scene, and adds scenes only inside an open book.
+    let items = mobile_core::open_supported(&backup_bundle::db_path(&bundle))?
+        .items()
+        .map_err(|_| "transfer_incomplete")?;
+    let excluded = crate::store::excluded_from_book(&items);
+    if !items.iter().any(|item| item.item_type == "scene" && !excluded.contains(&item.id)) {
+        return Err("transfer_no_scenes".into());
+    }
     let source = transfer_copy::inspect(&bundle).map_err(|error| transfer_error(error, "transfer_incomplete"))?;
     let mut related = Vec::new();
     let mut unreadable_books = 0;
@@ -342,7 +368,7 @@ pub(crate) fn preview(stage: &Path, books: &Path) -> Result<Preview, String> {
         }
     }
     related.sort();
-    admit(available(stage)?, tree_bytes(&bundle)?, 2)?;
+    admit(available(stage)?, tree_bytes(&bundle, PAYLOAD_LIMIT)?, 2)?;
     let (archive_bytes, archive_sha256) = fingerprint(&stage.join("archive.in"), ARCHIVE_LIMIT)?;
     Ok(Preview {
         title: source.title.clone(),
@@ -375,7 +401,7 @@ pub(crate) fn publish(stage: &Path, books: &Path, expected: &Preview) -> Result<
     let bundle = stage.join("point");
     let reader = mobile_core::open_supported(&backup_bundle::db_path(&bundle))?;
     drop(reader);
-    admit(available(stage)?, tree_bytes(&bundle)?, 2)?;
+    admit(available(stage)?, tree_bytes(&bundle, PAYLOAD_LIMIT)?, 2)?;
     let owned = transfer_copy::stage(&bundle, stage, &expected.source)
         .map_err(|error| {
             let fallback = if error.starts_with("transfer source changed") { "transfer_stale" } else { "transfer_invalid" };
@@ -581,6 +607,35 @@ pub(crate) mod tests {
             );
         }
     }
+    #[test]
+    fn mobile_transfer_exports_a_large_database_whose_packed_copy_is_small() {
+        let root = tempfile::tempdir().unwrap();
+        let db = book(root.path());
+        // Unused originals count towards free space alone.
+        fs::File::create(crate::pictures::dir_for(&db).join("unused.png")).unwrap().set_len(PAYLOAD_LIMIT + 1).unwrap();
+        let stage = stage(&root.path().join("transfer"), &uuid::Uuid::now_v7().to_string()).unwrap();
+        let store = Store::open_restored(&db).unwrap();
+        let bundle = snapshot(&db, &store, &stage).unwrap();
+        assert!(tree_bytes(&bundle, PAYLOAD_LIMIT).unwrap() < 1 << 20);
+        assert_eq!(admit_storage(RESERVE, PAYLOAD_LIMIT + 1, 1).unwrap_err(), "transfer_storage");
+    }
+
+    #[test]
+    fn mobile_transfer_preview_refuses_a_book_whose_scenes_are_all_in_the_trash() {
+        let root = tempfile::tempdir().unwrap();
+        let db = book(root.path());
+        let store = Store::open_restored(&db).unwrap();
+        let scene = store.items().unwrap().into_iter().find(|item| item.item_type == "scene").unwrap();
+        let bin = store.item_create(None, crate::store::TRASH_TYPE, "Trash").unwrap();
+        store.item_move(&scene.id, Some(&bin.id), None, scene.rev).unwrap();
+        store.checkpoint().unwrap();
+        drop(store);
+        let stage = incoming(root.path(), &db);
+        let books = root.path().join("books");
+        fs::create_dir(&books).unwrap();
+        assert_eq!(preview(&stage, &books).unwrap_err(), "transfer_no_scenes");
+    }
+
     #[test]
     fn mobile_transfer_refuses_every_unsupported_raw_preset_before_writable_open() {
         let root = tempfile::tempdir().unwrap();
@@ -948,6 +1003,9 @@ pub(crate) mod tests {
             "transfer_too_large"
         );
         assert!(admit(u64::MAX, u64::MAX, 4).is_err());
+        let refused = |limit| read_refusal("transfer_too_large".into(), limit);
+        assert_eq!(refused(ARCHIVE_LIMIT - 1), "transfer_storage");
+        assert_eq!(refused(ARCHIVE_LIMIT), "transfer_too_large");
         let root = tempfile::tempdir().unwrap();
         let transfer_root = root.path().join("transfer");
         let token = uuid::Uuid::now_v7().to_string();

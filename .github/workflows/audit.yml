@@ -1,0 +1,39 @@
+name: Dependency audit
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  pull_request:
+    branches: [develop]
+    paths:
+      - bun.lock
+      - app/shell-tauri/src-tauri/Cargo.lock
+      - .github/workflows/audit.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Not a required check: a new advisory must not block unrelated work.
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+      - name: Audit JavaScript dependencies
+        run: bun audit
+      - name: Audit Rust dependencies
+        if: always()
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o cargo-audit.tgz \
+            https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz
+          echo '4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  cargo-audit.tgz' | sha256sum -c -
+          tar -xzf cargo-audit.tgz --strip-components=1
+          ./cargo-audit audit --file "$GITHUB_WORKSPACE/app/shell-tauri/src-tauri/Cargo.lock"

@@ -94,6 +94,38 @@ describe("replaceAll", () => {
     expect(paragraphs(editor)).toEqual(["dog dog dog", "a dog here"]);
   });
 
+  test("matches that share a character are replaced once, and nothing beside them is touched", () => {
+    for (const [text, left] of [["\u0130\u0130\u0130X", "\u0130X"], ["\u0130\u0130\u0130\u{1f600}Z", "\u0130\u{1f600}Z"]]) {
+      const { editor } = open([text!]);
+      expect(editor.replaceAll("\u0307i", "").replaced).toBe(1);
+      expect(paragraphs(editor)).toEqual([left!]);
+    }
+  });
+
+  test("every press of replace is undone on its own, also when the matches touch", () => {
+    const { editor } = open(["catcat"]);
+    editor.selectRange(1, 4);
+    expect(editor.replaceMatch("cat", "dog")).toBe(true);
+    expect(editor.replaceMatch("cat", "dog")).toBe(true);
+    expect(paragraphs(editor)).toEqual(["dogdog"]);
+    editor.undo();
+    expect(paragraphs(editor)).toEqual(["dogcat"]);
+    const all = open(["catcat"]).editor;
+    all.selectRange(1, 4);
+    expect(all.replaceMatch("cat", "dog")).toBe(true);
+    expect(all.replaceAll("cat", "cow").replaced).toBe(1);
+    all.undo();
+    expect(paragraphs(all)).toEqual(["dogcat"]);
+  });
+
+  test("a restored selection never starts inside an emoji", () => {
+    const { editor } = open(["a\u{1f600}b"]);
+    editor.restoreSelection(3, 5);
+    expect(editor.selection()).toEqual({ from: 2, to: 5 });
+    editor.restoreSelection(4, 4);
+    expect(editor.selection()).toEqual({ from: 4, to: 4 });
+  });
+
   test("is ONE transaction: a single undo restores the document exactly", () => {
     // THE LOAD-BEARING CLAIM OF THE SLICE. A writer who replaces forty
     // occurrences and regrets it must not press undo forty times, and must not
@@ -413,13 +445,13 @@ describe("replaceMatch", () => {
     expect(() => editor.selection()).not.toThrow();
   });
 
-  test("returns false and changes nothing when the document holds no occurrence", () => {
-    // False with nothing selected is the "this scene has none" answer, and the
+  test("returns null and changes nothing when the document holds no occurrence", () => {
+    // Null is the "this scene has none" answer, and the
     // panel says something different about it than about a first press.
     const { editor, changes } = open(["one two three"]);
     const before = editor.serialize();
 
-    expect(editor.replaceMatch("zebra", "dog")).toBe(false);
+    expect(editor.replaceMatch("zebra", "dog")).toBeNull();
 
     expect(editor.serialize()).toBe(before);
     expect(changes()).toBe(0);
@@ -429,7 +461,7 @@ describe("replaceMatch", () => {
     const { editor, changes } = open(["one cat two"]);
     const before = editor.selection();
 
-    expect(editor.replaceMatch("", "dog")).toBe(false);
+    expect(editor.replaceMatch("", "dog")).toBeNull();
 
     expect(editor.selection()).toEqual(before);
     expect(changes()).toBe(0);
@@ -491,4 +523,45 @@ describe("replaceMatch", () => {
 
     expect(paragraphs(editor)).toEqual(["dog cat"]);
   });
+});
+
+test("replace all counts what it leaves in an endnote, also with none in the text", () => {
+  const note = { type: "endnote", attrs: { id: "0199ed16-8c00-7000-8000-000000000001", fmt: "text", body: "a cat, a cat" } };
+  const { editor } = openJson({ type: "doc", content: [{ type: "paragraph", content: [text("one cat"), note] }] });
+  expect(editor.replaceAll("cat", "dog")).toEqual({ replaced: 1, spanning: 0, unchanged: 0, outside: 2 });
+  expect(editor.replaceAll("cat", "dog")).toEqual({ replaced: 0, spanning: 0, unchanged: 0, outside: 2 });
+});
+
+describe("a match that already is the replacement", () => {
+  for (const all of [true, false]) test(`is left alone and not counted by replace ${all ? "all" : "one"}`, () => {
+    const { editor } = openJson({ type: "doc", content: [{ type: "paragraph", content: [text("Al"), em("ice"), text(" Alice alice")] }] });
+    editor.setCommentAnchors([{ id: 1, from: 3, to: 6, resolved: false }]);
+    if (all) expect(editor.replaceAll("alice", "Alice")).toEqual({ replaced: 1, spanning: 0, unchanged: 2, outside: 0 });
+    else {
+      editor.selectRange(1, 6);
+      expect(editor.replaceMatch("alice", "Alice")).toBe("same");
+      expect(editor.selection()).toEqual({ from: 7, to: 12 });
+      expect(editor.replaceMatch("alice", "Alice")).toBe("same");
+      expect(editor.replaceMatch("alice", "Alice")).toBe(true);
+    }
+    expect(runs(editor, 0)).toEqual([{ text: "Al", marks: [] }, { text: "ice", marks: ["em"] }, { text: " Alice Alice", marks: [] }]);
+    expect(editor.commentAnchors()[0]).toMatchObject({ from: 3, to: 6 });
+  });
+});
+
+test("a note loses its passage when replace all takes every word of it, and only then", () => {
+  const passages: [string, number, number, string | null][] = [
+    ["x aa x", 3, 5, null], ["x aab x", 3, 6, "bbb"], ["x aca x", 3, 6, "bcb"], ["x a x", 3, 4, null],
+  ];
+  for (const [prose, from, to, after] of passages) {
+    const { editor } = open([prose]);
+    editor.setCommentAnchors([{ id: 1, from, to, resolved: false }]);
+    const on = (): string => { const at = editor.commentAnchors()[0]!; return editor.textIn(at.from, at.to); };
+    editor.replaceAll("a", "b");
+    expect(on()).toBe(after ?? "");
+    editor.undo();
+    expect(on()).toBe(prose.slice(from - 1, to - 1));
+    editor.redo();
+    expect(on()).toBe(after ?? "");
+  }
 });

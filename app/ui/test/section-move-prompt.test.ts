@@ -27,3 +27,25 @@ test("the section warning names the destination and cancel leaves the move refus
   prompt.destroy();
   container.remove();
 });
+
+test("shortcuts do not reach the page while the question is open", async () => {
+  const prompt = createSectionMovePrompt(document.body);
+  const heard: string[] = [];
+  const listen = (event: KeyboardEvent): void => { heard.push(event.key); };
+  document.addEventListener("keydown", listen);
+  const press = (key: string): KeyboardEvent => {
+    const event = new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    return event;
+  };
+  const pending = prompt.open("Chapter 1", { count: 2, from: "body", to: "front" });
+  expect(press("p").defaultPrevented).toBe(true);
+  expect(press("c").defaultPrevented).toBe(false);
+  expect(heard).toEqual([]);
+  document.querySelector<HTMLButtonElement>("#section-move-prompt button")!.click();
+  await pending;
+  press("p");
+  expect(heard).toEqual(["p"]);
+  prompt.destroy();
+  document.removeEventListener("keydown", listen);
+});

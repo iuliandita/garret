@@ -56,6 +56,8 @@ interface Options {
   exportDesign?: () => Promise<string | null>;
   previewDesign?: () => Promise<DesignTransferPreview | null>;
   applyDesign?: (token: string) => Promise<DesignTransferPreview>;
+  onSaved?: () => void;
+  onApplied?: () => void;
 }
 
 let open: Rig | null = null;
@@ -81,6 +83,8 @@ function mount(options: Options = {}): Rig {
     exportDesign: () => options.exportDesign?.() ?? Promise.resolve(null),
     previewDesign: () => options.previewDesign?.() ?? Promise.resolve(null),
     applyDesign: (token) => options.applyDesign?.(token) ?? Promise.reject(new Error("no design preview")),
+    onSaved: options.onSaved,
+    onApplied: options.onApplied,
     onDone: (message) => dones.push(message),
     onNotice: (m) => notices.push(m),
     onDismiss: () => {
@@ -133,9 +137,11 @@ describe("the book design panel", () => {
       changes: [{ field: "font", before: "Crimson Text", after: "EB Garamond" }],
       skipped: [{ field: "glyph", reason: "unknown_ornament" }],
     };
+    let applied = 0;
     const r = mount({
       previewDesign: async () => preview,
       applyDesign: async (token) => { tokens.push(token); return preview; },
+      onApplied: () => { applied++; },
     });
     await r.panel.open();
     const apply = r.container.querySelector<HTMLButtonElement>("[data-design-transfer='apply']")!;
@@ -154,6 +160,7 @@ describe("the book design panel", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(tokens).toEqual(["fresh-preview"]);
+    expect(applied).toBe(1);
     expect(r.dones()).toContain(EN["design.transfer.applied"]);
     expect(apply.hidden).toBe(true);
   });
@@ -274,6 +281,34 @@ describe("the book design panel", () => {
     const readout = rig.el("design-page-readout")?.textContent ?? "";
     expect(readout).toContain("160");
     expect(readout).toContain("240");
+  });
+
+  test("a custom size from an applied design is named in the selector, and gone once replaced", async () => {
+    let stored = FICTION;
+    const preview: DesignTransferPreview = { source: "salvage", token: "t", changes: [{ field: "page", before: "a", after: "b" }], skipped: [] };
+    const rig = mount({ read: async () => view(stored), previewDesign: async () => preview,
+      applyDesign: async () => { stored = { ...FICTION, page: { width_um: 160_000, height_um: 240_000, name: null } }; return preview; } });
+    await rig.panel.open();
+    const select = rig.el("design-page-select") as HTMLSelectElement;
+    const first = (): string => select.options[0]!.value;
+    expect(first()).toBe("digest");
+    for (const step of ["preview", "apply"]) {
+      rig.container.querySelector<HTMLButtonElement>(`[data-design-transfer='${step}']`)!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect([select.value, first(), select.selectedOptions[0]?.textContent?.includes("160")]).toEqual(["", "", true]);
+    select.value = "a5"; select.dispatchEvent(new Event("change"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([select.value, first()]).toEqual(["a5", "digest"]);
+  });
+
+  test("a saved change is reported, a refused one is not", async () => {
+    let saved = 0; let refuse = true;
+    const rig = mount({ onSaved: () => { saved += 1; }, write: async (design) => { if (refuse) throw new Error("full"); return design; } });
+    await rig.panel.open();
+    const pick = async (): Promise<void> => { rig.button("font", "EB Garamond").click(); await new Promise((resolve) => setTimeout(resolve, 0)); };
+    await pick(); expect(saved).toBe(0);
+    refuse = false; await pick(); expect(saved).toBe(1);
   });
 
   test("a design that is not a preset lights no preset", async () => {
@@ -507,6 +542,58 @@ describe("the book design panel", () => {
     ]);
   });
 
+  test("a write that fails after the panel is closed is still said", async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const rig = mount({ write: () => new Promise((_, reject) => { refuse = reject; }) });
+    await rig.panel.open();
+    const field = rig.field("inner");
+    field.value = "30";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    rig.panel.close();
+    refuse(new Error("the disk is full"));
+    await settle();
+    expect(rig.notices()).toEqual([(EN["design.error.save"] ?? "").replace("{error}", "the disk is full")]);
+  });
+
+  test("a change made while the panel reads again is kept, whatever the old answer says", async () => {
+    const held: { release: ((v: BookDesignView) => void) | null } = { release: null };
+    let slow = false;
+    const rig = mount({ read: () => slow ? new Promise<BookDesignView>((resolve) => (held.release = resolve)) : Promise.resolve(view(FICTION)) });
+    await rig.panel.open();
+    rig.panel.close();
+    slow = true;
+    const opening = rig.panel.open();
+    await settle();
+    rig.button("font", "EB Garamond").click();
+    await settle();
+    held.release!(view(FICTION));
+    await opening; await settle();
+    expect(rig.button("font", "EB Garamond").getAttribute("aria-pressed")).toBe("true");
+    const field = rig.field("inner");
+    field.value = "30";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(rig.writes().map((design) => design.font)).toEqual(["EB Garamond", "EB Garamond"]);
+  });
+
+  test("a refused margin leaves the field even while the writer is in it, but not what they typed since", async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const rig = mount({ write: () => new Promise((_, reject) => { refuse = reject; }) });
+    await rig.panel.open();
+    const field = rig.field("inner");
+    const stored = field.value;
+    for (const since of [null, "31"]) {
+      field.focus();
+      field.value = "30";
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      if (since !== null) field.value = since;
+      refuse(new Error("the disk is full"));
+      await settle();
+      expect([document.activeElement === field, field.value]).toEqual([true, since ?? stored]);
+    }
+  });
+
   test("a host that cannot answer is said, not painted as a book with no design", async () => {
     // The recorded `renderImports([])` defect: a catch that renders the designed
     // empty state reports a failure as an answer.
@@ -557,6 +644,54 @@ describe("the book design panel", () => {
     expect(labels.length).toBeGreaterThan(0);
     for (const label of labels) expect(label.toLowerCase()).not.toContain("save");
     expect(rig.container.querySelector('[data-weight="primary"]')).toBeNull();
+  });
+
+  test("changes made while one is being saved are all kept", async () => {
+    let go = (): void => {};
+    const wait = new Promise<void>((resolve) => { go = resolve; });
+    const rig = mount({ write: async (next) => { await wait; return next; } });
+    await rig.panel.open();
+    const margin = rig.field("inner");
+    const type = (value: string): void => {
+      margin.value = value;
+      margin.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const before = margin.value;
+    type("24");
+    rig.button("font", "EB Garamond").click();
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rig.writes().map((w) => [w.font === "EB Garamond", w.margins.inner_um])).toEqual([[false, 24000], [true, 24000]]);
+    // Put back before the first is saved: compared with what will be stored.
+    type("30"); type(before);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(rig.writes().at(-1)!.margins.inner_um).toBe(Math.round(Number(before) * 1000));
+  });
+
+  test("a change made while a design is applied keeps what was applied", async () => {
+    let go = (): void => {};
+    const wait = new Promise<void>((resolve) => { go = resolve; });
+    let stored = FICTION;
+    const preview: DesignTransferPreview = { source: "salvage", token: "t", skipped: [],
+      changes: [{ field: "font", before: FICTION.font, after: "EB Garamond" }] };
+    const rig = mount({
+      read: async () => view(stored),
+      previewDesign: async () => preview,
+      applyDesign: async () => { stored = { ...stored, font: "EB Garamond" }; await wait; return preview; },
+      write: async (next) => { stored = next; return next; },
+    });
+    const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+    await rig.panel.open();
+    const transfer = (action: string): void => rig.container.querySelector<HTMLButtonElement>(`[data-design-transfer="${action}"]`)!.click();
+    transfer("preview"); await tick();
+    transfer("apply"); await tick();
+    const margin = rig.field("inner");
+    margin.value = "24";
+    margin.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(rig.panel.saving()).toBe(true);
+    go();
+    await rig.panel.settled();
+    expect([stored.font, stored.margins.inner_um, rig.panel.saving()]).toEqual(["EB Garamond", 24000, false]);
   });
 
   test("nothing it does touches the document root", async () => {

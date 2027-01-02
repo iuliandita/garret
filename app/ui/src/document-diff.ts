@@ -22,7 +22,7 @@ function structure(doc: PmNode): string {
       });
       blocks.push(["paragraph", notes]);
     } else if (block.type.name === "figure") {
-      blocks.push(["figure", block.attrs.id, block.attrs.asset_id, block.attrs.width]);
+      blocks.push(["figure", block.attrs.id, block.attrs.asset_id, block.attrs.width, block.attrs.align, block.attrs.caption_align]);
     } else blocks.push([block.type.name]);
   });
   return JSON.stringify(blocks);

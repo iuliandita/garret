@@ -221,20 +221,12 @@ pub(crate) fn open_regular_with_limit(path: &Path, limit: u64) -> Result<File, &
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT, so the metadata check sees the link.
-        options.custom_flags(0x0020_0000).share_mode(0x0000_0003);
+        options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT).share_mode(0x0000_0003);
     }
     let file = options.open(path).map_err(|_| "missing or unreadable")?;
     let meta = file.metadata().map_err(|_| "metadata unreadable")?;
-    if !meta.is_file() {
+    if !meta.is_file() || crate::private_fs::is_reparse_point(&before) || crate::private_fs::is_reparse_point(&meta) {
         return Err("not a regular file");
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if before.file_attributes() & 0x0000_0400 != 0 || meta.file_attributes() & 0x0000_0400 != 0 {
-            return Err("not a regular file");
-        }
     }
     if meta.len() > limit {
         return Err("too large");
@@ -370,7 +362,7 @@ fn copy_research(from: &Path, to: &Path) -> Result<Asset, String> {
         return Err("research original changed during copy".into());
     }
     Ok(Asset { name: to.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-        bytes, hash: format!("{:x}", digest.finalize()) })
+        bytes, hash: crate::hex::encode(digest.finalize()) })
 }
 
 fn hash_research(path: &Path) -> Result<(u64, String), String> {
@@ -386,7 +378,7 @@ fn hash_research(path: &Path) -> Result<(u64, String), String> {
         if bytes > crate::store::knowledge::MAX_RESOURCE_BYTES { return Err("research file too large".into()); }
         digest.update(&buffer[..n]);
     }
-    Ok((bytes, format!("{:x}", digest.finalize())))
+    Ok((bytes, crate::hex::encode(digest.finalize())))
 }
 
 fn hash_db(path: &Path) -> Result<String, String> {
@@ -484,8 +476,8 @@ fn verify_database(bundle: &Path) -> Result<Inventory, String> {
     }
     let validation =
         crate::validation::validate(&db).map_err(|_| "snapshot database unreadable".to_string())?;
-    if !validation.ok {
-        return Err("snapshot database failed validation".into());
+    if let Some(refusal) = validation.refusal() {
+        return Err(refusal);
     }
     let marker = read_marker(&db)?;
     let inventory = read_inventory(bundle)?;
@@ -642,8 +634,19 @@ pub(crate) fn check_space(free: std::io::Result<u64>, needed: u64) -> Result<(),
     Ok(())
 }
 
+/// The folder a file goes in. A plain file name means the current folder; the
+/// standard library answers with an empty path, which nothing can open.
+pub(crate) fn folder_of(path: &Path) -> Option<&Path> {
+    path.parent().map(|parent| if parent.as_os_str().is_empty() { Path::new(".") } else { parent })
+}
+
+/// What `write` reported of a point it published: its size and database hash.
+pub(crate) fn measured(bundle: &Path) -> Result<(u64, String), String> {
+    Ok((payload_bytes(bundle)?, hash_db(&db_path(bundle))?))
+}
+
 pub fn write(source: &Path, reader: &Store, final_path: &Path) -> Result<Written, String> {
-    let parent = final_path.parent().ok_or("bundle has no parent")?;
+    let parent = folder_of(final_path).ok_or("bundle has no parent")?;
     let mut needed = fs::metadata(source).map_err(|e| e.to_string())?.len()
         .checked_mul(2).ok_or("backup size overflow")?;
     for dir in [pictures::dir_for(source), research::dir_for(source)] {
@@ -883,8 +886,17 @@ pub fn copy_assets_with_gaps(bundle: &Path, dest_db: &Path) -> Result<Vec<String
     if inventory.version == VERSION {
         let dest_research = research::dir_for(dest_db);
         if !real_directory(&dest_research) { return Err("restored research destination is not a directory".into()); }
-        let sizes = research_expectations(&db_path(bundle))?;
+        let sizes = match research_expectations(&db_path(bundle)) {
+            Ok(sizes) => sizes,
+            Err(error) => { gaps.push(error); BTreeMap::new() },
+        };
+        let readable = real_directory(&bundle.join(RESEARCH_NAME));
+        if !readable { gaps.push("research directory missing or unsafe".into()); }
         for name in &inventory.research_expected {
+            if !readable {
+                gaps.push(format!("{name}: research original unavailable"));
+                continue;
+            }
             let Some(asset) = inventory.research_assets.iter().find(|asset| &asset.name == name) else {
                 gaps.push(format!("{name}: research original unavailable"));
                 continue;
@@ -1200,6 +1212,30 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_research_record_does_not_hold_back_the_manuscript() {
+        let (root, source, _) = project();
+        let external = root.path().join("notes.txt");
+        fs::write(&external, b"field notes").unwrap();
+        let store = Store::open(&source).unwrap();
+        research::import_copy(&source, &external, |name, bytes, hash|
+            store.research_resource_add("Notes", name, "text/plain", bytes, hash, "", "")
+        ).unwrap();
+        drop(store);
+        rusqlite::Connection::open(&source).unwrap()
+            .execute("UPDATE research_resource SET title = x'ff'", []).unwrap();
+        let bundle = root.path().join("damaged.point");
+        let written = write(&source, &Store::open_readonly(&source).unwrap(), &bundle).unwrap();
+        assert!(written.database_verified && !written.verified, "{:?}", written.errors);
+        let (restored, gaps) = crate::projects::restore_point_with_picture_gaps(
+            &bundle, &root.path().join("library"), "damaged", 1_700_000_000_000,
+        ).unwrap();
+        assert!(!gaps.is_empty());
+        let restored = Path::new(&restored.path);
+        assert_eq!(Store::open_readonly(restored).unwrap().cast_list().unwrap().len(), 1);
+        assert!(pictures::dir_for(restored).join("face.png").is_file());
+    }
+
+    #[test]
     fn missing_and_tampered_assets_never_verify() {
         let (root, source, _) = project();
         let store = Store::open_readonly(&source).unwrap();
@@ -1338,5 +1374,18 @@ mod tests {
         assert!(!pictures::dir_for(&restored).join("face.png").exists());
         assert_eq!(fs::read(research::path_for(&restored, &resource.sha256).unwrap()).unwrap(), b"original field notes");
         assert!(!gaps.iter().any(|gap| gap.contains(&resource.sha256)));
+
+        // Through a link the folder is somebody else's, whatever is in it.
+        #[cfg(unix)]
+        {
+            let outside = root.path().join("outside");
+            fs::rename(bundle.join(RESEARCH_NAME), &outside).unwrap();
+            std::os::unix::fs::symlink(&outside, bundle.join(RESEARCH_NAME)).unwrap();
+            let original = research::path_for(&restored, &resource.sha256).unwrap();
+            fs::remove_file(&original).unwrap();
+            let gaps = copy_assets_with_gaps(&bundle, &restored).unwrap();
+            assert!(gaps.iter().any(|gap| gap == "research directory missing or unsafe"));
+            assert!(!original.exists());
+        }
     }
 }

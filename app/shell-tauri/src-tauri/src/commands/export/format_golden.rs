@@ -55,7 +55,7 @@ fn legacy_fixture_exports_match_golden_bytes() {
             .unwrap();
         }
         for (format, bytes) in [("markdown", markdown), ("docx", docx), ("epub", epub)] {
-            let actual = format!("{fixture} {format} {:x}", Sha256::digest(&bytes));
+            let actual = format!("{fixture} {format} {}", crate::hex::encode(Sha256::digest(&bytes)));
             if !include_str!("legacy-exports.sha256").lines().any(|line| line == actual) {
                 mismatches.push(actual);
             }
@@ -124,7 +124,7 @@ fn retained_legacy_epub_bodies_match_golden_bytes() {
                 .map(|(name, bytes)| crate::epub::Entry { name, bytes })
                 .collect::<Vec<_>>(),
         );
-        let actual = format!("{case} {:x}", Sha256::digest(&normalized));
+        let actual = format!("{case} {}", crate::hex::encode(Sha256::digest(&normalized)));
         if !include_str!("legacy-retained-epub.sha256").lines().any(|line| line == actual) {
             mismatches.push(actual);
         }

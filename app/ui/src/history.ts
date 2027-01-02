@@ -12,7 +12,7 @@
 // why restoring captures what it overwrites first. Undo is not the way back
 // from a restore; the version the restore just made is.
 import { isCompositionKey } from "./composition-key";
-import { formatDate, formatNumber, plural, t } from "./i18n";
+import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { diffDocumentFields, type FieldDiff } from "./document-diff";
 import { renderPieces } from "./diff-view";
@@ -54,7 +54,8 @@ const DAY = 24 * HOUR;
  */
 export function formatWhen(createdAt: number, now: number): string {
   const diff = now - createdAt;
-  if (diff < 0) return t("history.when.now");
+  // Saved while the clock was ahead; "just now" would hide which came first.
+  if (diff < -MINUTE) return formatShortDateTime(createdAt);
   if (diff < 45 * 1000) return t("history.when.now");
   if (diff < 90 * MINUTE) return plural("history.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("history.when.hours", Math.round(diff / HOUR));
@@ -167,6 +168,8 @@ export interface HistoryDeps {
   /** Own editor writes and departure until the stored result is reconciled. */
   withOperation(operation: () => Promise<void>): Promise<void>;
   activeDocId(): string;
+  /** False for a document whose versions have no text to compare. */
+  comparable?(itemId: string): boolean;
   /** The revision the page believes the open document is at. `undefined` means
    *  the page does not know, and a restore is refused rather than sent with a
    *  guess -- guessing is how a base_rev discipline becomes decorative. */
@@ -203,6 +206,14 @@ export interface HistoryDeps {
 export interface History {
   open(): Promise<void>;
   isOpen(): boolean;
+  /** Another document is open: an open panel has to list that one's versions. */
+  documentChanged(): void;
+  /** The open document was edited: a comparison with its text is out of date. */
+  textChanged(): void;
+  /** The open document was saved, which can add a version and drop the oldest. */
+  textSaved(): void;
+  /** Saved text was rewritten from outside this panel, which left a snapshot. */
+  savedTextChanged(): void;
   destroy(): void;
 }
 
@@ -311,6 +322,10 @@ export function createHistory(deps: HistoryDeps): History {
   let rows: VersionRow[] = [];
   let listedItemId: string | null = null;
   let busy = false;
+  /** A save landed while the rows could not change: under an open comparison or
+   *  during an operation. */
+  let behind = false;
+  let versionReads = 0;
 
   function setBusy(value: boolean): void {
     busy = value;
@@ -353,6 +368,7 @@ export function createHistory(deps: HistoryDeps): History {
       owner?.removeEventListener("blur", onBlur);
       window.removeEventListener("blur", cancelFocus);
       setBusy(false);
+      catchUp();
       if (ownsFocus && !destroyed && !panel.hidden && ownedGeneration === generation && itemId === deps.activeDocId()
         && (document.activeElement === owner || document.activeElement === document.body)) {
         (owner?.isConnected ? owner : snapName).focus();
@@ -387,9 +403,7 @@ export function createHistory(deps: HistoryDeps): History {
     for (const el of snapList.querySelectorAll("[data-armed]")) {
       el.removeAttribute("data-armed");
       el.setAttribute("aria-label", el.getAttribute("data-restore-label") ?? "");
-      const label = el.getAttribute("data-label") ?? "";
-      const count = Number(el.getAttribute("data-documents") ?? "0");
-      el.textContent = t("history.snapshots.row", { label, documents: documentsLabel(count) });
+      el.textContent = el.getAttribute("data-row-label") ?? "";
     }
   }
 
@@ -413,6 +427,7 @@ export function createHistory(deps: HistoryDeps): History {
 
   function renderVersions(): void {
     const at = now();
+    const comparable = listedItemId === null || deps.comparable?.(listedItemId) !== false;
     const frag = document.createDocumentFragment();
     for (const [i, row] of rows.entries()) {
       // rows are newest first, so the version BEFORE this one is the next
@@ -467,7 +482,8 @@ export function createHistory(deps: HistoryDeps): History {
         t("history.row.compare.label", { version: versionLabel(row, previous, at) }),
       );
 
-      el.append(when, words, delta, restore, compare);
+      el.append(when, words, delta, restore);
+      if (comparable) el.append(compare);
       item.append(el);
       frag.append(item);
     }
@@ -475,6 +491,47 @@ export function createHistory(deps: HistoryDeps): History {
     // The buttons that owned the open diff have just been destroyed, so the
     // region is describing a comparison nothing on screen points at.
     closeDiff();
+  }
+
+  function renderStatus(): void {
+    status.textContent = rows.length === 0
+      ? t("history.status.empty")
+      : plural("history.status.count", rows.length, { count: formatNumber(rows.length) });
+  }
+
+  /** List the versions again after a save, without touching anything else: the
+   *  writer may be typing in the scene or standing on one of these buttons. */
+  async function readVersionsAgain(): Promise<void> {
+    behind = false;
+    const mine = generation;
+    const read = ++versionReads;
+    const itemId = listedItemId;
+    if (itemId === null || itemId !== deps.activeDocId()) return;
+    let versions: VersionRow[];
+    try {
+      versions = await deps.versions(itemId);
+    } catch {
+      // Nobody asked for this read, and the next save makes it again.
+      return;
+    }
+    if (destroyed || panel.hidden || mine !== generation || read !== versionReads || itemId !== deps.activeDocId()) return;
+    if (busy || comparing !== null) {
+      behind = true;
+      return;
+    }
+    if (versions.length === rows.length && versions.every((row, i) => row.id === rows[i]?.id)) return;
+    const held = document.activeElement;
+    const button = held instanceof HTMLElement && list.contains(held) ? held : null;
+    rows = versions;
+    renderVersions();
+    renderStatus();
+    if (button === null) return;
+    const again = list.querySelector<HTMLElement>(`.${button.className}[data-version-id="${button.dataset.versionId}"]`);
+    (again ?? snapName).focus();
+  }
+
+  function catchUp(): void {
+    if (behind && !destroyed && !panel.hidden) void readVersionsAgain();
   }
 
   function renderSnapshots(snaps: SnapshotRow[]): void {
@@ -488,24 +545,29 @@ export function createHistory(deps: HistoryDeps): History {
       snapList.replaceChildren(empty);
       return;
     }
+    // Two automatic snapshots share a name as soon as the same words are
+    // replaced twice, so the moment is part of what a row is called.
+    const named = snaps.map((snap) => ({ label: snap.label, when: formatShortDateTime(snap.created_at) }));
     const frag = document.createDocumentFragment();
-    for (const snap of snaps) {
+    for (const [i, snap] of snaps.entries()) {
+      const { when } = named[i]!;
+      const twin = named.some((other, at) => at !== i && other.label === snap.label && other.when === when);
+      const label = twin ? [snap.label, `#${snap.id}`].join(" ") : snap.label;
       const el = document.createElement("button");
       el.type = "button";
       el.className = "snapshot-row";
       el.disabled = busy;
       el.dataset.snapshotId = String(snap.id);
-      el.dataset.label = snap.label;
+      el.dataset.label = label;
+      el.dataset.when = when;
       el.dataset.documents = String(snap.documents);
-      el.textContent = t("history.snapshots.row", {
-        label: snap.label,
-        documents: documentsLabel(snap.documents),
-      });
+      el.textContent = t("history.snapshots.row", { label, when, documents: documentsLabel(snap.documents) });
+      el.dataset.rowLabel = el.textContent;
       el.setAttribute(
         "aria-label",
         t("history.snapshots.restore.label", {
-          label: snap.label,
-          when: formatWhen(snap.created_at, now()),
+          label,
+          when,
           documents: documentsLabel(snap.documents),
         }),
       );
@@ -537,13 +599,9 @@ export function createHistory(deps: HistoryDeps): History {
     listedItemId = itemId;
     rows = versions;
     renderVersions();
+    behind = false;
     renderSnapshots(snaps);
-    status.textContent =
-      versions.length === 0
-        ? t("history.status.empty")
-        : plural("history.status.count", versions.length, {
-            count: formatNumber(versions.length),
-          });
+    renderStatus();
   }
 
   async function doCompare(versionId: number, row: VersionRow, previous: number | undefined): Promise<void> {
@@ -552,6 +610,7 @@ export function createHistory(deps: HistoryDeps): History {
     // the reader it is a thing that closes.
     if (comparing === versionId) {
       closeDiff();
+      catchUp();
       return;
     }
     closeDiff();
@@ -598,6 +657,7 @@ export function createHistory(deps: HistoryDeps): History {
       diff.hidden = true;
       button?.setAttribute("aria-expanded", "false");
       deps.onNotice(t("history.error.compare", { error: String(err) }));
+      catchUp();
       return;
     } finally {
       button?.removeEventListener("blur", cancelReveal);
@@ -614,8 +674,8 @@ export function createHistory(deps: HistoryDeps): History {
       "aria-label",
       t("history.diff.region.label.totals", {
         version: versionLabel(row, previous, at),
-        added: formatNumber(totals.added),
-        removed: formatNumber(totals.removed),
+        added: plural("history.diff.added", totals.added, { count: formatNumber(totals.added) }),
+        removed: t("history.diff.removed.short", { count: formatNumber(totals.removed) }),
       }),
     );
     // The legend explains two marks. With neither on screen it is a caption for
@@ -666,11 +726,13 @@ export function createHistory(deps: HistoryDeps): History {
         }
         const restored = await deps.restore(itemId, versionId, baseRev);
         if (destroyed) return;
-        await deps.applyRestored(itemId, restored.body, restored.rev);
+        // The same text already: putting it in the editor again would clear the
+        // undo history for nothing.
+        if (restored.rev !== baseRev) await deps.applyRestored(itemId, restored.body, restored.rev);
         if (destroyed) return;
         setOpen(false);
         deps.onDismiss();
-        deps.onDone(t("history.done.restored"));
+        deps.onDone(t(restored.rev === baseRev ? "history.done.no-change" : "history.done.restored"));
       });
     } catch (err) {
       if (destroyed) return;
@@ -718,6 +780,7 @@ export function createHistory(deps: HistoryDeps): History {
       const label = el.dataset.label ?? "";
       const confirmation = t("history.snapshots.confirm", {
         label,
+        when: el.dataset.when ?? "",
         documents: documentsLabel(Number(el.dataset.documents ?? "0")),
       });
       el.textContent = confirmation;
@@ -732,7 +795,7 @@ export function createHistory(deps: HistoryDeps): History {
         if (destroyed) return;
         const out = await deps.restoreSnapshot(snapshotId);
         if (destroyed) return;
-        await deps.reloadProject();
+        if (out.documents > 0) await deps.reloadProject();
         if (destroyed) return;
         // Same reason as a single restore, with more of it: every row in both
         // lists is stale and the writer's manuscript has just moved underneath
@@ -830,6 +893,26 @@ export function createHistory(deps: HistoryDeps): History {
     },
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    documentChanged(): void {
+      if (destroyed || panel.hidden) return;
+      closeDiff();
+      // The outgoing document's rows go now: the next list can fail to load.
+      listedItemId = null;
+      rows = [];
+      renderVersions();
+      void refresh();
+    },
+    textChanged(): void {
+      if (comparing !== null) closeDiff();
+    },
+    textSaved(): void {
+      if (!destroyed && !panel.hidden) void readVersionsAgain();
+    },
+    savedTextChanged(): void {
+      if (destroyed || panel.hidden) return;
+      closeDiff();
+      void refresh();
     },
     destroy(): void {
       destroyed = true;

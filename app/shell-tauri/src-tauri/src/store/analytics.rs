@@ -66,6 +66,9 @@ pub const METRIC_VERSION: i64 = 1;
 const CONSENT_KEY: &str = "analytics_recording_enabled";
 const CATEGORY_KEY: &str = "analytics_selected_category";
 const MOTIVATION_KEY: &str = "analytics_motivation_since";
+/// `{MOTIVATION_KEY}:{local day}`. The day the writer started over on stays
+/// that day in every time zone. Only good for the time it was written with.
+const MOTIVATION_DAY_KEY: &str = "analytics_motivation_since_day";
 const MOTIVATION_VISIBLE_KEY: &str = "analytics_motivation_visible";
 const FORECAST_GOAL_KEY: &str = "analytics_forecast_goal_words";
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
@@ -390,6 +393,50 @@ impl Store {
         }
     }
 
+    /// A word or minute correction replaces what its segment observed, so it
+    /// would also hide everything still to come in a segment that is running.
+    /// That segment ends here and the session goes on in a new one.
+    pub fn analytics_adjust_in_session(
+        &self,
+        runtime: Option<&Runtime>,
+        segment_id: &str,
+        input: AdjustmentInput,
+    ) -> Result<Option<Runtime>> {
+        let replaces = input.minutes.is_some() || input.source_totals.is_some();
+        let running = match runtime {
+            Some(runtime) if replaces && runtime.segment_id == segment_id => self
+                .conn
+                .query_row(
+                    "SELECT category_id,category_name FROM analytics_segment
+                     WHERE id=?1 AND session_id=?2 AND ended_ms IS NULL",
+                    params![runtime.segment_id, runtime.session_id],
+                    |row| Ok(Category { id: row.get(0)?, name: row.get(1)? }),
+                )
+                .optional()?
+                .map(|category| (runtime, category)),
+            _ => None,
+        };
+        let Some((runtime, category)) = running else {
+            self.analytics_adjust(segment_id, input)?;
+            return Ok(None);
+        };
+        let stamp = stamp_at(&self.conn, now_ms())?;
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let result = self
+            .analytics_adjust(segment_id, input)
+            .and_then(|()| self.analytics_change_category_inner(runtime, &category, stamp));
+        match result {
+            Ok(next) => {
+                super::commit(&self.conn)?;
+                Ok(Some(next))
+            }
+            Err(error) => {
+                let _ = self.conn.execute_batch("ROLLBACK");
+                Err(error)
+            }
+        }
+    }
+
     fn analytics_change_category_inner(
         &self,
         runtime: &Runtime,
@@ -401,9 +448,22 @@ impl Store {
         if ended != 1 {
             return Err(bad("analytics segment ended or changed; nothing was saved"));
         }
+        // A session is excluded through its segments, so the new one follows.
+        let excluded: bool = self.conn.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM analytics_segment s LEFT JOIN analytics_adjustment a ON a.segment_id=s.id
+             WHERE s.session_id=?1 AND COALESCE(a.excluded,0)=0)",
+            [&runtime.session_id],
+            |row| row.get(0),
+        )?;
         let segment_id = fresh();
         self.conn.execute("INSERT INTO analytics_segment(id,session_id,category_id,category_name,started_ms) VALUES(?1,?2,?3,?4,?5)",
             params![segment_id,runtime.session_id,category.id,canonical(category).name,stamp.utc_ms])?;
+        if excluded {
+            self.conn.execute(
+                "INSERT INTO analytics_adjustment(segment_id,excluded,changed_ms) VALUES(?1,1,?2)",
+                params![segment_id, stamp.utc_ms],
+            )?;
+        }
         Ok(Runtime {
             session_id: runtime.session_id.clone(),
             segment_id,
@@ -435,7 +495,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::store::{
-        source_words::{FlushAttribution, SourceMovement, WordSource},
+        source_words::{FlushAttribution, SourceCount, SourceMovement, SourceTotals, WordSource},
         FlushEntry,
     };
 
@@ -474,6 +534,38 @@ mod tests {
         (dir, store, item)
     }
 
+    #[test]
+    fn a_new_activity_stays_out_of_the_totals_only_while_its_whole_session_does() {
+        let (_dir, store, _item) = setup();
+        let revision = Category { id: "revision".into(), name: "Revision".into() };
+        let first = store.analytics_enable(&drafting(), None).unwrap();
+        store.analytics_exclude_session(&first.session_id, true).unwrap();
+        let second = store.analytics_change_category(&first, &revision).unwrap();
+        let excluded = || store.analytics_report(None).unwrap().sessions[0].segments.iter()
+            .map(|segment| segment.adjustment.as_ref().is_some_and(|a| a.excluded)).collect::<Vec<_>>();
+        assert_eq!(excluded(), [true, true]);
+        store.analytics_adjust(&second.segment_id, AdjustmentInput {
+            category: None, minutes: None, source_totals: None, excluded: false, reason: None,
+        }).unwrap();
+        store.analytics_change_category(&second, &drafting()).unwrap();
+        assert_eq!(excluded(), [true, false, false]);
+    }
+
+    #[test]
+    fn starting_over_keeps_its_day_and_only_with_its_own_time() {
+        let (_dir, store, _item) = setup();
+        let day = || store.analytics_report(None).unwrap().motivation_since_day;
+        assert_eq!(day(), None);
+        let now = store.analytics_reset_motivation().unwrap();
+        assert_eq!(day().as_deref(), Some(stamp_at(&store.conn, now).unwrap().day()));
+        // An older garret writes the time alone.
+        store.set_meta(MOTIVATION_KEY, &(now + 1).to_string()).unwrap();
+        assert_eq!(day(), None);
+        store.analytics_reset_motivation().unwrap();
+        store.analytics_purge().unwrap();
+        assert_eq!(store.get_meta(MOTIVATION_DAY_KEY).unwrap(), None);
+    }
+
     fn drafting() -> Category {
         Category {
             id: "drafting".into(),
@@ -506,6 +598,72 @@ mod tests {
         assert!(report
             .coverage_definition
             .contains("elapsed book-open spans"));
+    }
+
+    #[test]
+    fn words_typed_after_a_correction_still_count() {
+        let (_dir, store, item) = setup();
+        let runtime = store.analytics_enable(&drafting(), None).unwrap();
+        let save = |text: &str, count, rev, runtime: &Runtime| {
+            store
+                .flush_with_sources_and_session(
+                    &[entry(&item, text, rev)],
+                    &typed(&item, count),
+                    Some(runtime),
+                    true,
+                )
+                .unwrap();
+        };
+        save("one two", 2, 1, &runtime);
+        let correction = |source_totals, category| AdjustmentInput {
+            category,
+            minutes: None,
+            source_totals,
+            excluded: false,
+            reason: None,
+        };
+        // A category covers the whole segment, so it leaves it running.
+        assert!(store
+            .analytics_adjust_in_session(
+                Some(&runtime),
+                &runtime.segment_id,
+                correction(None, Some(drafting())),
+            )
+            .unwrap()
+            .is_none());
+        let totals = SourceTotals {
+            typing: SourceCount { added: 1, deleted: 0 },
+            ..Default::default()
+        };
+        let next = store
+            .analytics_adjust_in_session(
+                Some(&runtime),
+                &runtime.segment_id,
+                correction(Some(totals.clone()), None),
+            )
+            .unwrap()
+            .unwrap();
+        save("one two three four five", 3, 2, &next);
+
+        let report = store.analytics_report(None).unwrap();
+        assert_eq!(report.sessions.len(), 1);
+        let segments = &report.sessions[0].segments;
+        assert_eq!(segments.len(), 2);
+        let corrected = segments.iter().find(|s| s.id == runtime.segment_id).unwrap();
+        assert!(corrected.ended_ms.is_some());
+        let running = segments.iter().find(|s| s.id == next.segment_id).unwrap();
+        assert_eq!(running.category, drafting());
+        assert_eq!(running.movements.iter().map(|m| m.added).sum::<u64>(), 3);
+
+        // Correcting the finished part again leaves the running one alone.
+        assert!(store
+            .analytics_adjust_in_session(
+                Some(&next),
+                &runtime.segment_id,
+                correction(Some(totals), None),
+            )
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -588,6 +746,29 @@ mod tests {
         assert!(report.sessions[0].gap);
         assert!(report.sessions[0].segments[0].gap);
         assert!(report.sessions[0].segments[0].minutes.is_empty());
+    }
+
+    #[test]
+    fn a_minute_two_activities_wrote_in_counts_for_both() {
+        let (_dir, store, item) = setup();
+        let first = store.analytics_enable(&drafting(), None).unwrap();
+        let second = Category { id: "revision".into(), name: "Revision".into() };
+        let movement = source_words::DatedMovement { source: WordSource::Typing, added: 1, deleted: 0, day: None };
+        let wrote = [(item.clone(), movement)];
+        let save = |runtime: &Runtime, utc_ms: i64| {
+            let stamp = Stamp { utc_ms, utc_minute: utc_ms / 60_000, offset_min: 0, local_day: *b"2026-09-25" };
+            capture(&store.conn, runtime, &[(item.clone(), 1, 0)], &wrote, stamp).unwrap();
+        };
+        save(&first, 120_000);
+        let second = store.analytics_change_category(&first, &second).unwrap();
+        for at in [130_000, 190_000, 191_000] {
+            save(&second, at);
+        }
+        let report = store.analytics_report(None).unwrap();
+        let minutes = report.sessions[0].segments.iter()
+            .map(|segment| segment.minutes.iter().map(|minute| minute.utc_minute).collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        assert_eq!(minutes, [vec![2], vec![2, 3]]);
     }
 
     #[test]
@@ -1061,6 +1242,7 @@ pub struct Report {
     pub recording_enabled: bool,
     pub metric_version: i64,
     pub motivation_since_ms: Option<i64>,
+    pub motivation_since_day: Option<String>,
     pub motivation_visible: bool,
     pub forecast_goal_words: Option<u64>,
     pub sessions: Vec<Session>,
@@ -1284,6 +1466,10 @@ impl Store {
                 })
             })
             .transpose()?;
+        let motivation_since_day = baseline.and_then(|ms| {
+            let stored = self.get_meta(MOTIVATION_DAY_KEY).transpose()?;
+            Some(stored.map(|raw| raw.strip_prefix(&format!("{ms}:")).map(str::to_string)))
+        }).transpose()?.flatten();
         let motivation_visible = match self.get_meta(MOTIVATION_VISIBLE_KEY)?.as_deref() {
             None | Some("0") => false,
             Some("1") => true,
@@ -1305,30 +1491,39 @@ impl Store {
                 "analytics forecast goal is too large".into(),
             ));
         }
-        let total: i64 =
+        // A book from before recording has no sessions, which is an answer.
+        let recorded = self.user_version()? >= 15;
+        let total: i64 = if recorded {
             self.conn
                 .query_row("SELECT count(*) FROM analytics_session", [], |row| {
                     row.get(0)
-                })?;
+                })?
+        } else {
+            0
+        };
         let bound = limit.unwrap_or(usize::MAX).min(i64::MAX as usize) as i64;
         let mut sessions = Vec::new();
-        let mut stmt = self.conn.prepare(
-            "SELECT id,started_ms,ended_ms,start_day,start_offset_min,metric_version,gap
-            FROM analytics_session ORDER BY started_ms DESC,id DESC LIMIT ?1",
-        )?;
-        let rows = stmt.query_map([bound], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Option<i64>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, i64>(5)?,
-                row.get::<_, i64>(6)?,
-            ))
-        })?;
-        for row in rows {
-            let (id, started_ms, ended_ms, start_day, start_offset_min, metric_version, gap) = row?;
+        let rows = if recorded {
+            let mut stmt = self.conn.prepare(
+                "SELECT id,started_ms,ended_ms,start_day,start_offset_min,metric_version,gap
+                FROM analytics_session ORDER BY started_ms DESC,id DESC LIMIT ?1",
+            )?;
+            let rows = stmt.query_map([bound], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        for (id, started_ms, ended_ms, start_day, start_offset_min, metric_version, gap) in rows {
             if metric_version != METRIC_VERSION
                 || !matches!(gap, 0 | 1)
                 || start_day.len() != 10
@@ -1428,6 +1623,16 @@ impl Store {
                             "analytics movement is malformed".into(),
                         ));
                     }
+                    // The table keeps a minute once for the whole session, under
+                    // the activity that came first. Words saved in it are
+                    // evidence that this activity was under way in it too.
+                    if !minutes.iter().any(|minute| minute.utc_minute == utc_minute) {
+                        minutes.push(Minute {
+                            utc_minute,
+                            local_day: local_day.clone(),
+                            offset_min,
+                        });
+                    }
                     movements.push(Movement {
                         item_id,
                         utc_ms,
@@ -1439,6 +1644,7 @@ impl Store {
                         deleted: deleted as u64,
                     });
                 }
+                minutes.sort_by_key(|minute| minute.utc_minute);
                 segments.push(Segment {
                     id: segment_id.clone(),
                     category,
@@ -1462,7 +1668,7 @@ impl Store {
             });
         }
         Ok(Report {
-            recording_enabled:enabled,metric_version:METRIC_VERSION,motivation_since_ms:baseline,
+            recording_enabled:enabled,metric_version:METRIC_VERSION,motivation_since_ms:baseline,motivation_since_day,
             motivation_visible,forecast_goal_words,
             more_sessions:(total as u64).saturating_sub(sessions.len() as u64),sessions,
             source_definition:"Attributed added/deleted words; net checked against saved word-count change. Gross text edits are not independently measured.",
@@ -1584,6 +1790,7 @@ impl Store {
 
     pub fn analytics_reset_motivation(&self) -> Result<i64> {
         let now = now_ms();
+        self.set_meta(MOTIVATION_DAY_KEY, &format!("{now}:{}", stamp_at(&self.conn, now)?.day()))?;
         self.set_meta(MOTIVATION_KEY, &now.to_string())?;
         Ok(now)
     }
@@ -1618,7 +1825,7 @@ impl Store {
         let result = (|| {
             self.conn.execute("DELETE FROM analytics_session", [])?;
             self.conn
-                .execute("DELETE FROM meta WHERE key=?1", [MOTIVATION_KEY])?;
+                .execute("DELETE FROM meta WHERE key IN (?1,?2)", [MOTIVATION_KEY, MOTIVATION_DAY_KEY])?;
             self.conn.execute("INSERT INTO meta(key,value) VALUES(?1,'0') ON CONFLICT(key) DO UPDATE SET value='0'",[CONSENT_KEY])?;
             Ok(())
         })();

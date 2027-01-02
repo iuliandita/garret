@@ -1,7 +1,7 @@
 import { Plugin } from "prosemirror-state";
 import { isHistoryTransaction } from "prosemirror-history";
 import type { Transaction } from "prosemirror-state";
-import type { Node as PmNode } from "prosemirror-model";
+import type { Fragment, Node as PmNode } from "prosemirror-model";
 import type { EditorView, NodeViewConstructor } from "prosemirror-view";
 import { t, formatNumber } from "./i18n";
 
@@ -23,9 +23,15 @@ export function atomSignature(doc: PmNode): string {
   return JSON.stringify(atomsIn(doc));
 }
 
+export function holdsAtom(content: Fragment): boolean {
+  let found = false;
+  content.forEach(node => { if (atomsIn(node).length > 0) found = true; });
+  return found;
+}
+
 /** Reader builds permit prose edits, but never manufacture or change atoms. */
 export function mayChangeAtoms(tr: Transaction, authoring = false): boolean {
-  return authoring && (tr.getMeta("documentAuthoring") === true || isHistoryTransaction(tr));
+  return authoring && (tr.getMeta("documentAuthoring") === true || tr.getMeta("atomPaste") === true || isHistoryTransaction(tr));
 }
 
 export function preserveAtoms(authoring = false): Plugin {
@@ -34,10 +40,29 @@ export function preserveAtoms(authoring = false): Plugin {
   });
 }
 
+const notePositions = new WeakMap<PmNode, number[]>();
+
+/** One walk for each document: every note asks for its own number. */
+function notesIn(doc: PmNode): number[] {
+  let positions = notePositions.get(doc);
+  if (positions === undefined) {
+    const found: number[] = [];
+    doc.descendants((node, pos) => { if (node.type.name === "endnote") found.push(pos); });
+    notePositions.set(doc, positions = found);
+  }
+  return positions;
+}
+
 export function noteNumberAt(doc: PmNode, pos: number | undefined, offset = 0): number {
-  let number = offset + 1;
-  if (pos !== undefined) doc.nodesBetween(0, pos, node => { if (node.type.name === "endnote") number++; });
-  return number;
+  if (pos === undefined) return offset + 1;
+  const positions = notesIn(doc);
+  let low = 0;
+  let high = positions.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (positions[middle]! < pos) low = middle + 1; else high = middle;
+  }
+  return offset + low + 1;
 }
 
 export function readerViews(load?: LoadFigurePreview, options: {
@@ -74,6 +99,8 @@ export function readerViews(load?: LoadFigurePreview, options: {
       const dom = document.createElement("figure");
       dom.className = "document-figure";
       dom.dataset.width = node.attrs.width as string;
+      if (node.attrs.align !== undefined) dom.dataset.align = node.attrs.align as string;
+      if (node.attrs.caption_align !== undefined) dom.dataset.captionAlign = node.attrs.caption_align as string;
       dom.contentEditable = "false";
       const placeholder = document.createElement("span");
       placeholder.textContent = t("document.figure-placeholder");
@@ -130,7 +157,9 @@ export function refreshNoteReferences(view: EditorView, offset: number, editable
   for (const button of view.dom.querySelectorAll<HTMLButtonElement>("button[data-endnote-id]")) {
     const number = numbers.get(button.dataset.endnoteId!);
     if (number === undefined) continue;
-    button.textContent = formatNumber(number);
-    button.setAttribute("aria-label", t(editable ? "authoring.reference" : "document.note-reference", { number: formatNumber(number) }));
+    const shown = formatNumber(number);
+    if (button.textContent === shown) continue;
+    button.textContent = shown;
+    button.setAttribute("aria-label", t(editable ? "authoring.reference" : "document.note-reference", { number: shown }));
   }
 }

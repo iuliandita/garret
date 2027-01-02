@@ -6,8 +6,9 @@
 # binary the graded runs were recorded against. The cost is a glibc floor set by
 # the build machine (see below), which the README states rather than hides.
 #
-# WebKitGTK is supplied by the distribution. Record the actual glibc floor
-# in BUILD.txt and document runtime installation in the packaged README.
+# WebKitGTK is supplied by the distribution. BUILD.txt records the supported
+# glibc baseline and the binary's own floor; the packaged README documents
+# runtime installation.
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -36,8 +37,11 @@ if [[ $(git -C "$repo" rev-parse HEAD) != "$revision" || -n $(git -C "$repo" sta
   exit 1
 fi
 floor=$(objdump -T "$bin" | grep -oE 'GLIBC_[0-9]+\.[0-9]+(\.[0-9]+)?' | sort -uV | tail -1)
-if [[ "$floor" != GLIBC_2.39 ]]; then
-  echo "glibc floor changed to $floor; recheck the documented Mint baseline before packaging" >&2
+# The documented baseline is what gets tested, and the deb and AppImage carry
+# Ubuntu 24.04 dependencies, so a lower floor alone does not extend support.
+baseline=2.39
+if [[ "$floor" != GLIBC_2.34 ]]; then
+  echo "glibc floor changed to $floor; recheck the documented $baseline baseline before packaging" >&2
   exit 1
 fi
 
@@ -51,10 +55,12 @@ cp "$bin" "$stage/"
 cp -r "$repo/app/ui/dist" "$stage/dist"
 cp "$here/linux/README.txt" "$stage/README.txt"
 cp "$repo/COPYING" "$repo/THIRD-PARTY-NOTICES.md" "$stage/"
+# On its own: inside printf a failed check would only leave the line empty.
+version=$(python3 "$here/release.py" check)
 {
   printf 'Source revision: %s\n' "$revision"
-  printf 'Application version: %s\n' "$(python3 "$here/release.py" check)"
-  printf 'Architecture: Linux x86_64\nMinimum glibc: %s\n' "${floor#GLIBC_}"
+  printf 'Application version: %s\n' "$version"
+  printf 'Architecture: Linux x86_64\nMinimum glibc: %s (binary symbols: %s)\n' "$baseline" "${floor#GLIBC_}"
   printf 'Built UTC: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf 'Runtime: system WebKitGTK 4.1 and GTK 3\n'
 } > "$stage/BUILD.txt"
@@ -65,8 +71,13 @@ tar -C "$out" -czf "$tar" app
 
 (cd "$out" && sha256sum "$(basename "$tar")" > "$(basename "$tar").sha256")
 
+# The bundler reuses tools it finds here and would otherwise download them unchecked.
+bash "$here/linux/fetch-appimage-tools" "$out/tools/tauri"
+export LDAI_RUNTIME_FILE="$out/tools/tauri/runtime-x86_64"
+
 rm -rf "$repo/app/shell-tauri/src-tauri/target/release/bundle"
-(cd "$repo/app/shell-tauri" && CARGO_TARGET_DIR="$repo/app/shell-tauri/src-tauri/target" bun "$repo/node_modules/@tauri-apps/cli/tauri.js" bundle --ci --no-binary-patching --bundles deb,rpm,appimage)
+(cd "$repo/app/shell-tauri" && XDG_CACHE_HOME="$out/tools" CARGO_TARGET_DIR="$repo/app/shell-tauri/src-tauri/target" bun "$repo/node_modules/@tauri-apps/cli/tauri.js" bundle --ci --no-binary-patching --bundles deb,rpm,appimage)
+rm -rf "$out/tools"
 python3 "$here/collect-installers.py" linux "$repo/app/shell-tauri/src-tauri/target/release/bundle" "$out"
 if [[ $(git -C "$repo" rev-parse HEAD) != "$revision" || -n $(git -C "$repo" status --porcelain) ]]; then
   echo "source changed during bundling; refusing to label this package" >&2
@@ -76,4 +87,4 @@ fi
 echo
 echo "wrote $tar"
 echo "  $(du -h "$tar" | cut -f1)"
-echo "  requires ${floor#GLIBC_}+ glibc and webkit2gtk-4.1"
+echo "  requires $baseline+ glibc and webkit2gtk-4.1"

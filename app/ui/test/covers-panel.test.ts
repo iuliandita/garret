@@ -46,6 +46,7 @@ interface Rig {
   clears: string[];
   fits: Array<{ side: string; fit: string }>;
   full: CoverPicture | "fail";
+  failFit: boolean;
   fulls: string[];
   shown: Array<{ dataUri: string; label: string }>;
   notices: string[];
@@ -53,6 +54,7 @@ interface Rig {
   dismissals: number;
   failRead: boolean;
   /** Hold the next read open, so a test can act while it is in flight. */
+  holdPick: Promise<void> | null;
   hold: { wait: Promise<void>; release: (() => void) | undefined } | null;
 }
 
@@ -76,7 +78,9 @@ function rig(answer: CoversView = view()): Rig {
     dones: [],
     dismissals: 0,
     failRead: false,
+    failFit: false,
     hold: null,
+    holdPick: null,
   };
   r.panel = createCoversPanel({
     container,
@@ -87,6 +91,7 @@ function rig(answer: CoversView = view()): Rig {
     },
     pick: async (s) => {
       r.picks.push(s);
+      if (r.holdPick !== null) await r.holdPick;
       if (r.picked === "fail") throw new Error("that file is not a PNG or a JPEG");
       if (r.picked !== null) r.answer = r.picked;
       return r.picked;
@@ -98,6 +103,7 @@ function rig(answer: CoversView = view()): Rig {
     },
     setFit: async (side, fit) => {
       r.fits.push({ side, fit });
+      if (r.failFit) throw new Error("the disk is full");
       r.answer = view({ fit: side === "front" ? fit as "fill" | "contain" : "contain" }, { fit: side === "back" ? fit as "fill" | "contain" : "contain" });
       return r.answer;
     },
@@ -157,6 +163,39 @@ describe("the covers panel", () => {
     const line = document.getElementById("covers-page")?.textContent ?? "";
     expect(line).toContain("152.4");
     expect(line).toContain("228.6");
+  });
+
+  test("each side is a named group", async () => {
+    const r = rig();
+    await r.panel.open();
+    const groups = [...r.container.querySelectorAll("[role='group']")].map((el) => el.getAttribute("aria-label"));
+    expect(groups).toEqual([EN["covers.side.front"], EN["covers.side.back"]]);
+  });
+
+  test("a refused fit goes back to the stored one, and the focus stays where it was", async () => {
+    const r = rig(view({ view: { state: "present", data_uri: THUMB }, check: ok() }));
+    await r.panel.open();
+    const fit = () => r.container.querySelector<HTMLSelectElement>("[data-cover-fit-side='front']")!;
+    const choose = async (value: string) => {
+      fit().focus();
+      fit().value = value;
+      fit().dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    r.failFit = true;
+    await choose("fill");
+    expect([fit().value, r.notices.length, document.activeElement === fit()]).toEqual(["contain", 1, true]);
+    r.failFit = false;
+    await choose("fill");
+    expect([fit().value, document.activeElement === fit()]).toEqual(["fill", true]);
+
+    r.answer = view({ view: { state: "present", data_uri: THUMB }, check: ok() });
+    await r.panel.open();
+    const remove = r.container.querySelector<HTMLButtonElement>("[data-cover-action='clear']")!;
+    remove.focus();
+    remove.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((document.activeElement as HTMLElement).dataset).toMatchObject({ coverAction: "pick", coverSide: "front" });
   });
 
   test("the PDF fit choice belongs to each side and lands before repaint", async () => {
@@ -482,6 +521,50 @@ describe("the covers panel", () => {
     expect(panel().querySelector("[data-weight=\"danger\"]")).toBe(null);
   });
 
+  test("a slow pick is shown though another change was answered first", async () => {
+    const present = { view: { state: "present" as const, data_uri: THUMB } };
+    const r = rig(view({}, present));
+    let go = (): void => {};
+    r.holdPick = new Promise<void>((resolve) => { go = resolve; });
+    r.picked = view(present, {});
+    await r.panel.open();
+    control("front", "pick")!.click();
+    control("back", "clear")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(block("front").querySelector("img")).not.toBeNull();
+    expect(block("back").querySelector("img")).toBeNull();
+  });
+
+  test("a late answer from before another change does not undo it on screen", async () => {
+    const present = { view: { state: "present" as const, data_uri: THUMB } };
+    const r = rig(view({}, present));
+    let go = (): void => {};
+    r.holdPick = new Promise<void>((resolve) => { go = resolve; });
+    r.picked = view(present, present);
+    await r.panel.open();
+    Object.defineProperty(r, "answer", { get: () => view(present, {}), set: () => undefined });
+    control("front", "pick")!.click();
+    control("back", "clear")!.click();
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(block("front").querySelector("img")).not.toBeNull();
+    expect(block("back").querySelector("img")).toBeNull();
+  });
+
+  test.each(["full", "pick"])("a removal still shows when %s is pressed on the other cover", async (action) => {
+    const present = { view: { state: "present" as const, data_uri: THUMB } };
+    const r = rig(view(present, present));
+    r.picked = null;
+    await r.panel.open();
+    control("front", "clear")!.click();
+    control("back", action)!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(r.clears).toEqual(["front"]);
+    expect(block("front").querySelector("img")).toBeNull();
+  });
+
   test("destroy unregisters the document listener it bound", () => {
     const added: string[] = [];
     const removed: string[] = [];
@@ -505,4 +588,28 @@ describe("the covers panel", () => {
       document.removeEventListener = realRemove;
     }
   });
+});
+
+test("a cover picked before the panel was closed shows after it is opened again", async () => {
+  const r = rig();
+  let go = (): void => undefined;
+  r.holdPick = new Promise<void>((resolve) => { go = resolve; });
+  r.picked = view({ view: { state: "present", data_uri: THUMB }, check: ok() });
+  await r.panel.open();
+  control("front", "pick")!.click();
+  r.panel.close();
+  await r.panel.open();
+  go();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(block("front").querySelector("img")).not.toBeNull();
+});
+
+test("a cover that fails after the panel was closed is still reported", async () => {
+  const r = rig();
+  r.picked = "fail";
+  await r.panel.open();
+  control("front", "pick")!.click();
+  r.panel.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(r.notices).toHaveLength(1);
 });

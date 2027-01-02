@@ -56,9 +56,10 @@ export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
     names.push({ text, memberId });
   };
   const addTokenOwner = (token: string, memberId: string): void => {
-    const owners = tokenOwners.get(token) ?? new Set<string>();
+    const key = spelled(token);
+    const owners = tokenOwners.get(key) ?? new Set<string>();
     owners.add(memberId);
-    tokenOwners.set(token, owners);
+    tokenOwners.set(key, owners);
   };
 
   for (const member of list) {
@@ -66,7 +67,7 @@ export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
     if (parts.length > 1) add(member.name, member.id);
     for (const alias of member.aliases) {
       add(alias, member.id);
-      explicitAliases.add(alias);
+      explicitAliases.add(spelled(alias));
     }
     addTokenOwner(parts[0] ?? "", member.id);
     if (parts.length > 1) addTokenOwner(parts[parts.length - 1] ?? "", member.id);
@@ -76,8 +77,8 @@ export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
     const parts = member.name.trim().split(/\p{White_Space}+/u);
     for (const part of parts.length === 1 ? [parts[0]] : [parts[0], parts[parts.length - 1]]) {
       if (part === undefined) continue;
-      if (explicitAliases.has(part)) continue;
-      if (tokenOwners.get(part)?.size !== 1) continue;
+      if (explicitAliases.has(spelled(part))) continue;
+      if (tokenOwners.get(spelled(part))?.size !== 1) continue;
       add(part, member.id);
     }
   }
@@ -94,22 +95,13 @@ export const CAST_MARKS_DEBOUNCE_MS = 300;
 /** The class the stylesheet marks a cast member's name with. */
 export const CAST_MARK_CLASS = "cast-mark";
 
-const WORD_CHAR = /\p{L}/u;
+// An accent typed as its own character belongs to the letter before it.
+const WORD_BEFORE = /[\p{L}\p{M}]$/u;
+const WORD_AFTER = /^[\p{L}\p{M}]/u;
 
-function isWordChar(ch: string | undefined): boolean {
-  return ch !== undefined && WORD_CHAR.test(ch);
-}
-
-/** Whether `text[at .. at+needle.length)` is `needle`, bounded by a
- *  non-letter (or the end of `text`) on both sides. Case-sensitive, per the
- *  design record: a cast member's name is a proper noun, and matching its
- *  lowercase form would mark ordinary words that merely share a spelling. */
-function wholeWordAt(text: string, at: number, needle: string): boolean {
-  if (text.startsWith(needle, at) === false) return false;
-  if (isWordChar(text[at - 1])) return false;
-  if (isWordChar(text[at + needle.length])) return false;
-  return true;
-}
+/** Whether a word goes on across `at`. Two units either way hold any character whole. */
+const wordBefore = (text: string, at: number): boolean => WORD_BEFORE.test(text.slice(Math.max(0, at - 2), at));
+const wordAfter = (text: string, at: number): boolean => WORD_AFTER.test(text.slice(at, at + 2));
 
 export interface CastMarkRange {
   readonly from: number;
@@ -131,9 +123,44 @@ export function matchesInText(
   text: string,
   names: readonly CastNamePair[],
 ): readonly { from: number; to: number; memberId: string }[] {
+  return matchUsable(text, usableNames(names));
+}
+
+/** The names worth looking for, by the character each one starts with and then
+ *  by length, longest first. A place in the text costs one lookup for each
+ *  length, however many names share it. */
+type UsableNames = ReadonlyMap<string, ReadonlyMap<number, ReadonlyMap<string, CastNamePair>>>;
+
+/** Prose turns a typed apostrophe into a curly one; the cast list keeps what was
+ *  typed. One character for one, so positions hold. */
+const plainApostrophes = (text: string): string => text.replace(/[\u2019\u02BC]/g, "'");
+
+/** One spelling for everything that reads the same: an accented letter is one
+ *  character or two, by keyboard and by file. */
+export const spelled = (text: string): string => plainApostrophes(text).normalize("NFC");
+
+/** What Unicode composes: a letter with its marks, or a Korean syllable in parts. */
+const COMPOSED = /(?:[\u1100-\u1112][\u1161-\u1175][\u11A8-\u11C2]?|[\uAC00-\uD7A3][\u11A8-\u11C2]|[\s\S])\p{M}*/gu;
+
+/** `text` in that spelling, and where each place in it stands in `text`. */
+function spelledWithPlaces(text: string): { text: string; place: (at: number) => number } {
+  const whole = spelled(text);
+  if (whole === plainApostrophes(text)) return { text: whole, place: (at) => at };
+  let out = "";
+  const places: number[] = [];
+  for (const { 0: part, index } of text.matchAll(COMPOSED)) {
+    const composed = spelled(part);
+    for (let i = 0; i < composed.length; i++) places.push(index + Math.min(i, part.length));
+    out += composed;
+  }
+  places.push(text.length);
+  return { text: out, place: (at) => places[at]! };
+}
+
+function usableNames(names: readonly CastNamePair[]): UsableNames {
   const usable = names
-    .filter((n) => n.text.length >= MIN_CAST_NAME_LENGTH)
-    .slice()
+    .map((n) => ({ text: spelled(n.text), memberId: n.memberId }))
+    .filter((n) => [...n.text].length >= MIN_CAST_NAME_LENGTH)
     // LONGEST FIRST, and for two names of the SAME length -- two different
     // cast members who happen to share a name, or an alias identical to
     // another member's own name -- `localeCompare` rather than whatever
@@ -149,16 +176,44 @@ export function matchesInText(
         a.text.localeCompare(b.text) ||
         a.memberId.localeCompare(b.memberId),
     );
-  if (usable.length === 0) return [];
+  const byStart = new Map<string, Map<number, Map<string, CastNamePair>>>();
+  for (const name of usable) {
+    const start = name.text[0]!;
+    let byLength = byStart.get(start);
+    if (byLength === undefined) byStart.set(start, (byLength = new Map()));
+    let sameLength = byLength.get(name.text.length);
+    if (sameLength === undefined) byLength.set(name.text.length, (sameLength = new Map()));
+    if (!sameLength.has(name.text)) sameLength.set(name.text, name);
+  }
+  return byStart;
+}
+
+/** The longest name standing at `at` as a word of its own: a non-letter, or the
+ *  end of `text`, on both sides. Case-sensitive, per the design record: a cast
+ *  member's name is a proper noun, and matching its lowercase form would mark
+ *  ordinary words that merely share a spelling. */
+function nameAt(text: string, at: number, usable: UsableNames): CastNamePair | undefined {
+  const byLength = usable.get(text[at]!);
+  if (byLength === undefined || wordBefore(text, at)) return undefined;
+  for (const [length, names] of byLength) {
+    const name = names.get(text.slice(at, at + length));
+    if (name !== undefined && !wordAfter(text, at + length)) return name;
+  }
+  return undefined;
+}
+
+function matchUsable(prose: string, usable: UsableNames): { from: number; to: number; memberId: string }[] {
   const out: { from: number; to: number; memberId: string }[] = [];
+  if (usable.size === 0) return out;
+  const { text, place } = spelledWithPlaces(prose);
   let i = 0;
   while (i < text.length) {
-    const hit = usable.find((n) => wholeWordAt(text, i, n.text));
+    const hit = nameAt(text, i, usable);
     if (hit === undefined) {
       i += 1;
       continue;
     }
-    out.push({ from: i, to: i + hit.text.length, memberId: hit.memberId });
+    out.push({ from: place(i), to: place(i + hit.text.length), memberId: hit.memberId });
     i += hit.text.length;
   }
   return out;
@@ -167,10 +222,11 @@ export function matchesInText(
 /** Match separate prose runs in manuscript coordinates. */
 export function matchesInDoc(doc: PmNode, names: readonly CastNamePair[]): readonly CastMarkRange[] {
   if (names.length === 0) return [];
+  const usable = usableNames(names);
   const out: CastMarkRange[] = [];
   for (const field of documentFields(doc)) {
     if (field.field !== "prose") continue;
-    for (const m of matchesInText(field.text, names)) {
+    for (const m of matchUsable(field.text, usable)) {
       out.push({ from: field.from + m.from, to: field.from + m.to, memberId: m.memberId });
     }
   }

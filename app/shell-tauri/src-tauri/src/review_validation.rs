@@ -122,8 +122,7 @@ pub(crate) fn read(conn: &Connection) -> (Tables, Vec<Finding>) {
             Ok(mut stmt) => {
                 let columns: Vec<String> = stmt
                     .column_names()
-                    .iter()
-                    .map(|name| (*name).into())
+                    .map(String::from)
                     .collect();
                 let required: &[&str] = match table {
                     "review_author" => &["id", "display_name", "created_at"],
@@ -663,12 +662,12 @@ pub(crate) mod test_support {
             )
             .unwrap();
         store
-            .flush(&[FlushEntry {
+            .flush_edited(&[FlushEntry {
                 item_id: scene.id.clone(),
                 base_rev: accepted.doc_rev,
                 body: doc("aBcdxfgh"),
                 comments: None,
-            }])
+            }], &[], None, false, &std::collections::HashMap::from([(scene.id.clone(), vec![(5, 6, 6).into()])]))
             .unwrap();
         (store, scene.id)
     }
@@ -795,7 +794,7 @@ mod tests {
                 .any(|finding| finding.kind == UNREADABLE
                     && finding.detail.contains("review_message"))
         );
-        conn.execute_batch("DROP TABLE review_hunk; DROP TABLE review_group; DROP TABLE review_author; PRAGMA user_version=16;").unwrap();
+        conn.execute_batch("DROP TABLE review_hunk; DROP TABLE review_group; DROP TABLE review_author; DROP TABLE figure_asset; PRAGMA user_version=16;").unwrap();
         drop(conn);
         drop(store);
         let before = std::fs::read(&path).unwrap();

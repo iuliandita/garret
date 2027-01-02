@@ -195,14 +195,19 @@ pub fn retry(home: &Path, token: &str) -> Result<projects::ProjectSummary, Strin
         })?,
         Registration::Move { from, follow_last } => {
             let old = from.to_string_lossy();
+            // Another book can have taken the old path since the move.
+            let vacated = !projects::occupied(from);
             let outside = !projects::in_library(&projects::library_dir(home), &path);
             projects::update_settings_checked(home, |settings| {
-                settings.books.retain(|book| book != old.as_ref());
+                if vacated {
+                    settings.books.retain(|book| book != old.as_ref());
+                    projects::move_recent(settings, &old, &recorded);
+                }
                 if outside && !settings.books.contains(&recorded) {
                     settings.books.push(recorded.clone());
                 }
                 projects::record_book_location(settings, &id, &path);
-                if *follow_last && settings.last_project.as_deref() == Some(old.as_ref()) {
+                if vacated && *follow_last && settings.last_project.as_deref() == Some(old.as_ref()) {
                     settings.last_project = Some(recorded.clone());
                 }
                 Ok(())
@@ -288,6 +293,31 @@ mod tests {
     }
 
     #[test]
+    fn moved_book_retry_leaves_a_newer_book_at_the_old_path_registered() {
+        let home = tempfile::tempdir().unwrap();
+        let source = tempfile::tempdir().unwrap();
+        let destination = tempfile::tempdir().unwrap();
+        let english = crate::strings::Strings::english();
+        let made = projects::create_in(source.path(), "Same name", &english).unwrap();
+        let from = PathBuf::from(&made.path);
+        let (_, book_id) = identity(&from).unwrap();
+        let to = projects::move_target(&from, destination.path()).unwrap();
+        projects::move_book_files(&from, &to).unwrap();
+        remember_move_failure(home.path(), &from, &to, &book_id, true).unwrap();
+        let newer = projects::create_in(source.path(), "Same name", &english).unwrap();
+        assert_eq!(newer.path, made.path);
+        projects::update_settings(home.path(), |settings| {
+            settings.books.push(newer.path.clone());
+            settings.last_project = Some(newer.path.clone());
+        })
+        .unwrap();
+        retry(home.path(), &list(home.path())[0].token).unwrap();
+        let settings = projects::read_settings_checked(home.path()).unwrap();
+        assert_eq!(settings.books, vec![newer.path.clone(), to.canonicalize().unwrap().to_string_lossy().into_owned()]);
+        assert_eq!(settings.last_project, Some(newer.path));
+    }
+
+    #[test]
     fn moved_book_retry_repairs_registration_and_preserves_later_preferences() {
         let home = tempfile::tempdir().unwrap();
         let source = tempfile::tempdir().unwrap();
@@ -307,6 +337,7 @@ mod tests {
         projects::update_settings_checked(home.path(), |settings| {
             settings.books.push(made.path.clone());
             settings.last_project = Some(made.path.clone());
+            projects::record_recent(settings, &from, 7);
             projects::record_book_location(settings, &book_id, &from);
             Ok(())
         })
@@ -316,7 +347,7 @@ mod tests {
         let bytes = std::fs::read(&to).unwrap();
         let blocked = projects::settings_path(home.path()).with_extension("json.tmp");
         std::fs::create_dir(&blocked).unwrap();
-        assert!(projects::record_move_checked(home.path(), &from, &to, true).is_err());
+        assert!(projects::record_move_checked(home.path(), &from, &to, &book_id, true).is_err());
         remember_move_failure(home.path(), &from, &to, &book_id, true).unwrap();
         let rows = list(home.path());
         assert_eq!(rows.len(), 1);
@@ -342,6 +373,7 @@ mod tests {
         let settings = projects::read_settings_checked(home.path()).unwrap();
         assert!(!settings.books.contains(&made.path));
         assert!(settings.books.contains(&to.to_string_lossy().into_owned()));
+        assert_eq!(settings.recent[0].path, to.to_string_lossy());
         assert_eq!(
             projects::canonical_book_path(&settings, &book_id),
             Some(to.as_path())

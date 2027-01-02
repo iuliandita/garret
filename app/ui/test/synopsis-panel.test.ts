@@ -111,6 +111,110 @@ const status = (): HTMLElement => el("synopsis-status");
 const panelEl = (): HTMLElement => el("synopsis-panel");
 const mode = (): string | undefined => panelEl().dataset.mode;
 
+describe("typing that was not saved", () => {
+  test("is kept when the panel closes or moves to another row, until Save or Cancel", async () => {
+    const r = rig(); r.stored.set("i1", "stored");
+    await r.panel.open("i1", "One"); edit().click(); field().value = "draft one";
+    r.panel.close();
+    expect(r.panel.unsavedItem()).toBe("i1");
+    await r.panel.open("i2", "Two"); field().value = "draft two";
+    await r.panel.open("i1", "One");
+    expect([mode(), field().value]).toEqual(["edit", "draft one"]);
+    cancel().click();
+    expect([mode(), text().textContent, r.panel.unsavedItem()]).toEqual(["read", "stored", "i2"]);
+    await r.panel.open("i2", "Two"); save().click(); await Promise.resolve(); await Promise.resolve();
+    r.panel.close();
+    expect(r.panel.unsavedItem()).toBeNull();
+    expect(r.writes).toEqual([{ itemId: "i2", body: "draft two" }]);
+  });
+
+  test("a renamed row is named anew and keeps what was typed", async () => {
+    const r = rig();
+    await r.panel.open("i1", "Arrival"); field().value = "draft";
+    r.panel.itemsChanged((id) => id === "i1" ? "Unfamiliar" : "");
+    expect([status().textContent?.includes("Unfamiliar"), field().value]).toEqual([true, "draft"]);
+  });
+
+  test("typed back to the stored text while a save is on its way is still a draft", async () => {
+    const r = rig(); r.stored.set("i1", "one"); holdWrite(r);
+    await r.panel.open("i1", "One"); edit().click(); field().value = "two"; save().click(); field().value = "one";
+    r.panel.close(); r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+    await r.panel.open("i1", "One");
+    expect([mode(), field().value]).toEqual(["edit", "one"]);
+  });
+
+  test("is shown, and can be given up, when the stored text cannot be read", async () => {
+    const r = rig();
+    await r.panel.open("i1", "One"); field().value = "draft"; r.panel.close();
+    r.fail.read = true; await r.panel.open("i1", "One");
+    expect([field().value, field().readOnly, save().disabled, r.panel.unsavedItem()]).toEqual(["draft", true, true, "i1"]);
+    cancel().click();
+    expect(r.panel.unsavedItem()).toBeNull();
+  });
+
+  test("Cancel on a row with nothing stored gives the draft up", async () => {
+    const r = rig();
+    await r.panel.open("i1", "One"); field().value = "draft"; cancel().click();
+    expect(r.panel.unsavedItem()).toBeNull();
+  });
+
+  test("Cancel while a save is on its way leaves no draft behind", async () => {
+    const r = rig(); holdWrite(r); r.fail.write = true;
+    await r.panel.open("i1", "One"); field().value = "draft"; save().click(); cancel().click();
+    expect(r.panel.unsavedItem()).toBeNull();
+    r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+    expect(r.panel.unsavedItem()).toBeNull();
+  });
+
+  test("a second save waits for the first and is kept when it fails", async () => {
+    const r = rig(); r.stored.set("i1", "old"); holdWrite(r);
+    Object.defineProperty(r.fail, "write", { get: () => r.writes.length > 1 });
+    await r.panel.open("i1", "One"); edit().click(); field().value = "new"; save().click();
+    field().value = "old"; save().click(); r.panel.close();
+    expect(r.writes.map((write) => write.body)).toEqual(["new"]);
+    r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+    expect([r.writes.length, r.stored.get("i1")]).toEqual([2, "new"]);
+    await r.panel.open("i1", "One");
+    expect([mode(), field().value]).toEqual(["edit", "old"]);
+  });
+
+  for (const again of [false, true]) {
+    test(`an earlier save does not end a newer draft of the same text${again ? " whose own save fails" : ""}`, async () => {
+      const r = rig(); holdWrite(r); Object.defineProperty(r.fail, "write", { get: () => r.writes.length > 2 });
+      await r.panel.open("i1", "One");
+      field().value = "before"; save().click(); field().value = "after"; save().click(); field().value = "before";
+      if (again) save().click();
+      r.panel.close(); r.releaseWrite!(); await r.panel.settled();
+      expect([r.writes.length, r.stored.get("i1"), r.panel.unsavedItem()]).toEqual([again ? 3 : 2, "after", "i1"]);
+      await r.panel.open("i1", "One"); expect(field().value).toBe("before");
+    });
+  }
+
+  test("a save that fails does not end a draft the next one would replace", async () => {
+    const r = rig(); r.stored.set("i1", "one"); holdWrite(r); Object.defineProperty(r.fail, "write", { get: () => r.writes.length === 1 });
+    await r.panel.open("i1", "One"); edit().click();
+    field().value = "two"; save().click(); field().value = "three"; save().click(); field().value = "one"; r.panel.close();
+    r.releaseWrite!(); await r.panel.settled();
+    expect([r.stored.get("i1"), r.panel.unsavedItem()]).toEqual(["three", "i1"]);
+  });
+
+  test("a save still waiting when the book closes is not sent", async () => {
+    const r = rig(); holdWrite(r);
+    await r.panel.open("i1", "One"); field().value = "one"; save().click(); field().value = "two"; save().click();
+    r.panel.destroy(); r.releaseWrite!(); await r.panel.settled();
+    expect(r.writes.map((write) => write.body)).toEqual(["one"]);
+  });
+
+  for (const failed of [false, true]) {
+    test(`a save that ${failed ? "fails" : "lands"} after the panel closed ${failed ? "keeps" : "ends"} the draft`, async () => {
+      const r = rig(); holdWrite(r); r.fail.write = failed;
+      await r.panel.open("i1", "One"); field().value = "draft"; save().click(); r.panel.close();
+      r.releaseWrite!(); await new Promise((done) => setTimeout(done, 0));
+      expect(r.panel.unsavedItem()).toBe(failed ? "i1" : null);
+    });
+  }
+});
+
 describe("opening", () => {
   test("a row with a synopsis opens in READ, painted as a paragraph", async () => {
     const r = rig();
@@ -169,6 +273,39 @@ describe("opening", () => {
 
     expect(mode()).toBe("edit");
     expect(field().value).toBe("");
+  });
+
+  test("nothing can be typed or saved until the stored text is known", async () => {
+    const r = rig();
+    r.stored.set("i1", "about the first");
+    const opening = r.panel.open("i1", "Chapter One");
+    expect(document.activeElement).toBe(field());
+    expect(field().readOnly).toBe(true);
+    save().click();
+    await opening;
+    expect(r.writes).toEqual([]);
+    expect(r.stored.get("i1")).toBe("about the first");
+    expect(field().readOnly).toBe(false);
+    expect(save().disabled).toBe(false);
+  });
+
+  test("typing that arrives during a save stays in the field", async () => {
+    for (const first of ["draft", ""]) {
+      const r = rig();
+      await r.panel.open("i1", "Chapter One");
+      field().value = first;
+      holdWrite(r);
+      save().click();
+      field().value = "draft and more";
+      r.releaseWrite!();
+      await Bun.sleep(0);
+      expect(r.dones).toHaveLength(1);
+      expect(mode()).toBe("edit");
+      expect(field().value).toBe("draft and more");
+      r.panel.destroy();
+      r.container.remove();
+      rigs.length = 0;
+    }
   });
 
   test("a read that fails says so and does not paint an empty field as an answer", async () => {
@@ -414,14 +551,13 @@ describe("saving", () => {
     expect(r.writes).toEqual([]);
   });
 
-  test("the row is captured SYNCHRONOUSLY, before the read answers", async () => {
-    // A capture taken after the await is a capture the writer can outrun: the
-    // menu press opens the panel and the field takes focus immediately, so a
-    // Save landing before the store answers would go to whichever row the
-    // PREVIOUS open captured.
+  test("a save goes to the row opened last, and not before its text is known", async () => {
     const r = rig();
     await r.panel.open("i1", "Chapter One");
-    void r.panel.open("i2", "Chapter Two");
+    const opening = r.panel.open("i2", "Chapter Two");
+    save().click();
+    await opening;
+    expect(r.writes).toEqual([]);
     field().value = "belongs to chapter two";
 
     save().click();
@@ -633,4 +769,22 @@ describe("teardown", () => {
     expect(r.dones.length).toBe(0);
     expect(r.notices.length).toBe(0);
   });
+});
+
+test("a row opened again during its save shows what was saved", async () => {
+  const r = rig(); r.stored.set("i1", "old"); holdWrite(r);
+  await r.panel.open("i1", "One"); edit().click(); field().value = "new"; save().click();
+  r.panel.close();
+  const opened = r.panel.open("i1", "One");
+  await new Promise((done) => setTimeout(done, 0));
+  r.releaseWrite!(); await opened;
+  expect([mode(), text().textContent]).toEqual(["read", "new"]);
+});
+
+test("a save that fails after the panel was closed is still reported", async () => {
+  const r = rig(); r.fail.write = true; holdWrite(r);
+  await r.panel.open("i1", "One"); field().value = "typed"; save().click();
+  r.panel.close(); r.releaseWrite!();
+  await new Promise((done) => setTimeout(done, 0));
+  expect([r.notices.length, r.panel.unsavedItem()]).toEqual([1, "i1"]);
 });

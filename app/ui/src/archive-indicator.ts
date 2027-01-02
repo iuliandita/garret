@@ -94,6 +94,8 @@ export interface ArchiveIndicatorDeps {
 
 export interface ArchiveIndicator {
   set(view: ArchiveView): void;
+  /** Say the last report again with its age as of now. */
+  repaint(): void;
   refresh(): Promise<void>;
   /** Write an archive because the writer asked, then repaint on either
    *  outcome. */
@@ -157,7 +159,16 @@ export function createArchiveIndicator(deps: ArchiveIndicatorDeps): ArchiveIndic
 
   container.append(element);
 
+  let last: ArchiveReport | null = null;
+  const repaint = (): void => {
+    if (last !== null) set(describe(last, clock()));
+  };
+
+  /** Answers can arrive in another order than they were asked for. */
+  let asked = 0;
+  let shown = 0;
   const refresh = async (): Promise<void> => {
+    const mine = ++asked;
     let report: ArchiveReport;
     try {
       report = await deps.status();
@@ -167,7 +178,10 @@ export function createArchiveIndicator(deps: ArchiveIndicatorDeps): ArchiveIndic
       // would report a missing archive because a call failed.
       return;
     }
-    set(describe(report, clock()));
+    if (mine < shown) return;
+    shown = mine;
+    last = report;
+    repaint();
   };
 
   const archiveNow = async (): Promise<void> => {
@@ -207,6 +221,7 @@ export function createArchiveIndicator(deps: ArchiveIndicatorDeps): ArchiveIndic
 
   return {
     set,
+    repaint,
     refresh,
     archiveNow,
     destroy(): void {

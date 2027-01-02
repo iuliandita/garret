@@ -62,9 +62,16 @@ export interface SynopsisPanel {
    *  for the same reason: this unit holds no walk, and the caller that knows
    *  which row it is about is the one that knows what it is called. */
   open(itemId: string, title: string): Promise<void>;
-  /** Put it away without saving. */
+  /** Put it away without saving. Typing is kept for the next open. */
   close(): void;
   isOpen(): boolean;
+  /** The outline was read again: the row may have been renamed. */
+  itemsChanged(titleOf: (itemId: string) => string): void;
+  /** A row with typing the store has not taken, or null. */
+  unsavedItem(): string | null;
+  saving(): boolean;
+  /** Resolves once no save is on its way, however each one ended. */
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -180,6 +187,14 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
    *  return to at all; it is never the field's own live, unsaved text. */
   let stored: string | null = null;
   let destroyed = false;
+  /** Typing put away unsaved, by row. Only Save and Cancel end one: another
+   *  panel opening in this one's place is not the writer giving it up. */
+  const drafts = new Map<string, string>();
+  /** What the store last confirmed it holds, trimmed, by row. */
+  const acked = new Map<string, string>();
+  /** The last save of each row. The next one waits for it: two on their way at
+   *  once could land in the other order. */
+  const saving = new Map<string, Promise<unknown>>();
   /** An answer that resolves after a newer open, or after the panel closed,
    *  must not repaint or report: the writer would be told about a row they are
    *  no longer looking at. */
@@ -256,7 +271,23 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     field.scrollTop = 0;
   }
 
+  function unsaved(): boolean {
+    if (editing === null || panel.dataset.mode !== "edit" || field.readOnly || field.disabled) return false;
+    // While a save is on its way nobody knows yet what will be stored.
+    return saving.has(editing.id) || field.value.trim() !== (stored ?? "").trim();
+  }
+
+  /** Before the field is handed to another row, or put away. */
+  function stash(): void {
+    if (editing !== null && unsaved()) drafts.set(editing.id, field.value);
+  }
+
   function close(): void {
+    stash();
+    putAway();
+  }
+
+  function putAway(): void {
     // BUMPED HERE TOO, the appearances map's own rule (`appearances-map.ts`'s
     // `close`): a write started before this close resolves after it and must
     // not repaint a panel the writer already dismissed. Escape and Cancel on
@@ -284,10 +315,33 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     const trimmed = body.trim();
     generation += 1;
     const mine = generation;
-    void deps
-      .write(row.id, body)
+    const before = (stored ?? "").trim();
+    const prior = saving.get(row.id);
+    // One still waiting when the book closes must not reach the next book.
+    const send = (): Promise<unknown> => destroyed ? Promise.reject(new Error("closed")) : deps.write(row.id, body);
+    const write = prior === undefined ? send() : prior.then(send, send);
+    saving.set(row.id, write);
+    // Only the newest save of a row may end its draft: one still waiting can
+    // put other text in the store.
+    const over = (): boolean => saving.get(row.id) === write && saving.delete(row.id);
+    void write
       .then(() => {
-        if (destroyed || mine !== generation) return;
+        acked.set(row.id, trimmed);
+        if (over() && drafts.get(row.id) === body) drafts.delete(row.id);
+        if (destroyed) return;
+        if (mine !== generation) {
+          // Closed and opened again on the same row: what it shows is saved now.
+          if (editing?.id === row.id && !field.readOnly) stored = trimmed === "" ? null : trimmed;
+          return;
+        }
+        // Typing that arrived while the save was on its way is newer than it,
+        // so the field and its mode are left alone.
+        if (field.value !== body) {
+          deps.onDone(trimmed === "" ? t("synopsis.done.cleared") : t("synopsis.done.saved"));
+          stored = trimmed === "" ? null : trimmed;
+          paintRead(trimmed);
+          return;
+        }
         // TWO SENTENCES, because clearing and writing are different acts and a
         // writer who emptied the field deliberately should be told it took.
         deps.onDone(trimmed === "" ? t("synopsis.done.cleared") : t("synopsis.done.saved"));
@@ -322,7 +376,11 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         editButton.focus();
       })
       .catch((err: unknown) => {
-        if (destroyed || mine !== generation) return;
+        // Typed back to what is still stored, which an earlier save may have
+        // changed since this one was asked for.
+        if (over() && drafts.get(row.id)?.trim() === (acked.get(row.id) ?? before)) drafts.delete(row.id);
+        // Also for a row the writer has left: nothing else would tell them.
+        if (destroyed) return;
         // LEFT OPEN, with the text still in the field. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are
         // told the save did not land.
@@ -353,8 +411,10 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
   function onCancelClick(): void {
     const row = editing;
     if (row === null) return;
+    drafts.delete(row.id);
     if (stored === null) {
-      close();
+      // Given up, so there is nothing to keep for the next open.
+      putAway();
       deps.onDismiss();
       return;
     }
@@ -394,6 +454,7 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
 
   return {
     async open(itemId: string, title: string): Promise<void> {
+      stash();
       editing = { id: itemId, title };
       stored = null;
       generation += 1;
@@ -401,21 +462,24 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
       // Painted BEFORE the read resolves, so the panel names its row from the
       // moment it appears rather than after a round trip.
       status.textContent = t("synopsis.about", { title });
-      // OPTIMISTICALLY EDIT WHILE LOADING, exactly as before this slice: the
-      // field takes focus immediately so a keystroke that lands before the
-      // store answers is not lost, and the mode below is corrected once the
-      // answer is known.
+      // READ-ONLY WHILE LOADING. The field takes focus at once, but nothing can
+      // be typed or saved until the stored text is known: a save here would
+      // clear it, and the answer would replace whatever had been typed.
+      field.readOnly = true;
       field.value = "";
       field.rows = MIN_ROWS;
       field.disabled = false;
       cancelButton.disabled = false;
-      saveButton.disabled = false;
+      saveButton.disabled = true;
       text.textContent = "";
       setMode("edit");
       setOpen(true);
       field.focus();
       let held: string | null;
       try {
+        // A save of this row still on its way is older than what was asked for.
+        while (saving.has(itemId)) await Promise.allSettled([saving.get(itemId)]);
+        if (destroyed || mine !== generation) return;
         held = await deps.read(itemId);
       } catch (err) {
         if (destroyed || mine !== generation) return;
@@ -424,27 +488,41 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         // written about, and the writer would then type over prose they still
         // have - the recorded `renderImports([])` defect. Every control is
         // disabled so an empty body cannot be saved over it.
-        field.disabled = true;
-        cancelButton.disabled = true;
+        // A draft of it can be read and copied, and given up with Cancel.
+        const kept = drafts.get(itemId);
+        if (kept !== undefined) {
+          fillField(kept);
+          autosize();
+        } else {
+          field.disabled = true;
+          cancelButton.disabled = true;
+        }
         saveButton.disabled = true;
         deps.onNotice(t("synopsis.error.read", { error: String(err) }));
         return;
       }
       if (destroyed || mine !== generation) return;
+      acked.set(itemId, (held ?? "").trim());
+      field.readOnly = false;
+      saveButton.disabled = false;
       // Read on every open, never held: the panel outlives any number of opens
       // and a prefill from a held value would show whatever was edited first
       // for the rest of the session.
+      const draft = drafts.get(itemId);
+      if (draft !== undefined) {
+        drafts.delete(itemId);
+        stored = held;
+        paintRead(held ?? "");
+        fillField(draft);
+        autosize();
+        return;
+      }
       if (held === null) {
         // AN EMPTY SYNOPSIS OPENS IN EDIT DIRECTLY (decision 1) -- there is
         // nothing to read, so Read would be an empty paragraph and an Edit
         // button leading to the same field the writer is already looking at.
-        // The field was cleared synchronously above, so THIS BRANCH TOUCHES
-        // NOTHING FURTHER -- writing `field.value = ""` here as well would be
-        // the same write for a row with none, except in the window where the
-        // writer started typing before the answer arrived, and there it
-        // silently wipes what they typed. Found by a mutation in the
-        // predecessor of this file, which is worth recording the other way
-        // round: the mutant was the better implementation and this is it.
+        // The field was cleared synchronously above, so this branch touches
+        // nothing further.
         return;
       }
       stored = held;
@@ -457,6 +535,16 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    itemsChanged(titleOf): void {
+      if (editing === null) return;
+      editing.title = titleOf(editing.id);
+      status.textContent = t("synopsis.about", { title: editing.title });
+    },
+    unsavedItem: () => editing !== null && unsaved() ? editing.id : drafts.keys().next().value ?? null,
+    saving: () => saving.size > 0,
+    async settled(): Promise<void> {
+      while (saving.size > 0) await Promise.allSettled(saving.values());
     },
     destroy(): void {
       if (destroyed) return;

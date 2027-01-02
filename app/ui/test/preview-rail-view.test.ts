@@ -433,6 +433,18 @@ describe("refresh after a pause", () => {
     expect(h.reads).toBe(reads + 1);
   });
 
+  test("text rewritten outside the editor arms the same pause", async () => {
+    const h = mount();
+    await h.rail.open("epub");
+    h.rail.sourceChanged();
+    expect(pending(h)).toHaveLength(0);
+    press("#preview-auto-toggle");
+    expect(pending(h)).toHaveLength(1);
+    press("#preview-refresh"); await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    h.rail.sourceChanged();
+    expect(pending(h)).toHaveLength(1);
+  });
+
   test("another edit restarts the pause, so typing never refreshes", async () => {
     const h = mount();
     await h.rail.open("epub");

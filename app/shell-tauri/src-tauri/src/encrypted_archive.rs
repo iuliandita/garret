@@ -83,6 +83,7 @@ pub(crate) fn read_key<R: Read>(reader: R) -> Result<Identity, String> {
 }
 
 pub fn key_from_path(path: &Path) -> Result<Identity, String> {
+    crate::private_fs::refuse_held(path)?;
     read_key(safe_file(path, KEY_LIMIT)?)
 }
 
@@ -116,7 +117,7 @@ pub fn generate_key(path: &Path) -> Result<KeyInfo, String> {
     if reread.to_public() != key.to_public() {
         return Err("recovery key changed after writing".into());
     }
-    if let Some(parent) = path.parent() { backup_bundle::sync_directory(parent)?; }
+    if let Some(parent) = backup_bundle::folder_of(path) { backup_bundle::sync_directory(parent)?; }
     Ok(key_info(&reread))
 }
 
@@ -183,12 +184,19 @@ fn stage_lock(parent: &Path) -> Result<File, String> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         // Do not follow reparse points or permit deletion while holding this inode.
-        options.custom_flags(0x0020_0000).share_mode(0x0000_0003);
+        options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT).share_mode(0x0000_0003);
     }
     let file = options.open(&path).map_err(|_| "encrypted archive lock unavailable")?;
     let opened = file.metadata().map_err(|_| "encrypted archive lock unavailable")?;
     let after = fs::symlink_metadata(&path).map_err(|_| "encrypted archive lock changed")?;
-    if !opened.is_file() || !after.is_file() || after.file_type().is_symlink() {
+    let reparse = crate::private_fs::is_reparse_point;
+    if !opened.is_file()
+        || !after.is_file()
+        || after.file_type().is_symlink()
+        || reparse(&opened)
+        || reparse(&after)
+        || before.as_ref().is_some_and(reparse)
+    {
         return Err("encrypted archive lock is unsafe".into());
     }
     #[cfg(unix)]
@@ -197,16 +205,6 @@ fn stage_lock(parent: &Path) -> Result<File, String> {
         let same = |meta: &fs::Metadata| meta.dev() == opened.dev() && meta.ino() == opened.ino();
         if !same(&after) || before.as_ref().is_some_and(|meta| !same(meta)) {
             return Err("encrypted archive lock changed".into());
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if opened.file_attributes() & 0x0000_0400 != 0
-            || after.file_attributes() & 0x0000_0400 != 0
-            || before.as_ref().is_some_and(|meta| meta.file_attributes() & 0x0000_0400 != 0)
-        {
-            return Err("encrypted archive lock is unsafe".into());
         }
     }
     file.try_lock().map_err(|_| "another encrypted archive job is active")?;
@@ -236,11 +234,8 @@ fn checked_stage_directory(path: &Path, private: bool) -> Result<(), String> {
             return Err("private staging directory permissions are too broad".into());
         }
     }
-    #[cfg(windows)] {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x0000_0400 != 0 {
-            return Err("private staging directory is a reparse point".into());
-        }
+    if crate::private_fs::is_reparse_point(&meta) {
+        return Err("private staging directory is a reparse point".into());
     }
     Ok(())
 }
@@ -323,7 +318,7 @@ fn append(builder: &mut tar::Builder<impl Write>, path: &Path, name: &str, max: 
     Ok(())
 }
 
-fn write_cipher(bundle: &Path, out: &Path, key: &Identity) -> Result<(), String> {
+fn write_cipher(bundle: &Path, out: &Path, key: &Identity, limit: u64) -> Result<(), String> {
     let assets = backup_bundle::verified_payload(bundle)
         .map_err(|e| format!("only complete bundles can be encrypted: {e}"))?;
     let research_assets = backup_bundle::verified_research_payload(bundle)?;
@@ -338,6 +333,7 @@ fn write_cipher(bundle: &Path, out: &Path, key: &Identity) -> Result<(), String>
         total = total.checked_add(safe_file(&path, max)?.metadata().map_err(|_| "bundle file metadata unreadable")?.len())
             .ok_or("bundle payload size overflow")?;
         if total > TOTAL_LIMIT { return Err("bundle too large for encrypted archive".into()); }
+        if total > limit { return Err("recipient_size".into()); }
     }
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -415,6 +411,7 @@ pub(crate) fn extract_with_limits(cipher: &Path, key: &Identity, stage: &Path, m
 }
 
 pub(crate) fn extract_checked(cipher: &Path, key: &Identity, stage: &Path, max_cipher: u64, max_payload: u64, check: impl FnOnce(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
+    crate::private_fs::refuse_held(cipher)?;
     let input = safe_file(cipher, max_cipher)?;
     let cipher_size = input.metadata().map_err(|_| "encrypted archive metadata unreadable")?.len();
     let counted = Rc::new(Cell::new(0));
@@ -546,8 +543,12 @@ pub(crate) fn extract_checked(cipher: &Path, key: &Identity, stage: &Path, max_c
 /// Create an independently decrypted and verified archive at a private path.
 /// The caller owns publication and keeps the stage until the provider is done.
 pub(crate) fn write_verified_cipher(bundle: &Path, cipher: &Path, key: &Identity) -> Result<(), String> {
-    let parent = cipher.parent().ok_or("encrypted archive has no staging parent")?;
-    write_cipher(bundle, cipher, key)?;
+    write_verified_within(bundle, cipher, key, TOTAL_LIMIT)
+}
+
+fn write_verified_within(bundle: &Path, cipher: &Path, key: &Identity, limit: u64) -> Result<(), String> {
+    let parent = backup_bundle::folder_of(cipher).ok_or("encrypted archive has no staging parent")?;
+    write_cipher(bundle, cipher, key, limit)?;
     let check = Builder::new().prefix("encrypted-check-").tempdir_in(parent)
         .map_err(|_| "encrypted verification staging unavailable")?;
     extract_verified_bundle(cipher, key, check.path())?;
@@ -582,11 +583,11 @@ fn publish_cipher_noclobber(
 }
 
 #[cfg(not(target_os = "android"))]
-fn publish_bundle(bundle: &Path, dest: &Path, key: &Identity, temp: &Stage, owned_snapshot: bool) -> Result<ArchiveInfo, String> {
+fn publish_bundle(bundle: &Path, dest: &Path, key: &Identity, temp: &Stage, owned_snapshot: bool, limit: u64) -> Result<ArchiveInfo, String> {
     if fs::symlink_metadata(dest).is_ok() { return Err("encrypted archive destination already exists".into()); }
-    let parent = dest.parent().ok_or("encrypted archive destination has no parent")?;
+    let parent = backup_bundle::folder_of(dest).ok_or("encrypted archive destination has no parent")?;
     let cipher = temp.path().join("cipher.age");
-    write_verified_cipher(bundle, &cipher, key)?;
+    write_verified_within(bundle, &cipher, key, limit)?;
     if owned_snapshot {
         fs::remove_dir_all(bundle).map_err(|_| "private snapshot cleanup failed before publication")?;
         backup_bundle::sync_directory(temp.path())?;
@@ -641,12 +642,24 @@ fn finish_stage<T>(temp: Stage, result: Result<T, String>) -> Result<T, String> 
 pub fn create_from_bundle(bundle: &Path, dest: &Path, key: &Identity, data_home: &Path) -> Result<ArchiveInfo, String> {
     dest.parent().ok_or("encrypted archive destination has no parent")?;
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
-    let result = publish_bundle(bundle, dest, key, &temp, false);
+    let result = publish_bundle(bundle, dest, key, &temp, false, TOTAL_LIMIT);
     finish_stage(temp, result)
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn create_from_project(source: &Path, dest: &Path, key: &Identity, data_home: &Path) -> Result<ArchiveInfo, String> {
+    create_limited(source, dest, key, data_home, TOTAL_LIMIT)
+}
+
+/// Refuses a book the receiving device would refuse, before writing anything
+/// at the destination.
+#[cfg(not(target_os = "android"))]
+pub fn create_for_device(source: &Path, dest: &Path, key: &Identity, data_home: &Path) -> Result<ArchiveInfo, String> {
+    create_limited(source, dest, key, data_home, crate::recipient_compatibility::PAYLOAD_LIMIT)
+}
+
+#[cfg(not(target_os = "android"))]
+fn create_limited(source: &Path, dest: &Path, key: &Identity, data_home: &Path, limit: u64) -> Result<ArchiveInfo, String> {
     dest.parent().ok_or("encrypted archive destination has no parent")?;
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
     let result = (|| {
@@ -654,7 +667,7 @@ pub fn create_from_project(source: &Path, dest: &Path, key: &Identity, data_home
         let bundle = temp.path().join("snapshot.point");
         let written = backup_bundle::write(source, &reader, &bundle)?;
         if !written.verified { return Err(format!("complete snapshot required: {}", written.errors.join(", "))); }
-        publish_bundle(&bundle, dest, key, &temp, true)
+        publish_bundle(&bundle, dest, key, &temp, true, limit)
     })();
     finish_stage(temp, result)
 }
@@ -662,7 +675,12 @@ pub fn create_from_project(source: &Path, dest: &Path, key: &Identity, data_home
 #[cfg(not(target_os = "android"))]
 pub fn verify(cipher: &Path, key: &Identity, data_home: &Path) -> Result<(), String> {
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
-    let result = extract_verified_bundle(cipher, key, temp.path()).map(|_| ());
+    // An archive can be intact and still hold a document restore refuses.
+    let result = extract_verified_bundle(cipher, key, temp.path()).and_then(|bundle| {
+        Store::open_readonly(&backup_bundle::db_path(&bundle))
+            .and_then(|store| store.validate_retained_formats())
+            .map_err(|e| format!("the archive is intact, but this version of garret cannot restore it: {e}"))
+    });
     finish_stage(temp, result)
 }
 
@@ -672,7 +690,7 @@ pub fn restore(cipher: &Path, key: &Identity, library: &Path, stem: &str, now_ms
 {
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
     let result = extract_verified_bundle(cipher, key, temp.path())
-        .and_then(|bundle| projects::restore_point_into(&bundle, library, stem, now_ms));
+        .and_then(|bundle| projects::restore_unpacked_point(&bundle, cipher, library, stem, now_ms));
     let cleaned = temp.close();
     match (result, cleaned) {
         (Ok(summary), Ok(())) => Ok(summary),
@@ -695,6 +713,13 @@ mod tests {
     #[cfg(target_os = "android")]
     use crate::store::Store;
 
+    #[test]
+    fn a_plain_file_name_goes_in_the_current_folder() {
+        assert_eq!(backup_bundle::folder_of(Path::new("key.txt")), Some(Path::new(".")));
+        assert_eq!(backup_bundle::folder_of(Path::new("keys/key.txt")), Some(Path::new("keys")));
+        assert_eq!(backup_bundle::folder_of(Path::new("/")), None);
+    }
+
     fn project(root: &Path) -> PathBuf {
         let db = root.join("book.db");
         let store = Store::open(&db).unwrap();
@@ -705,6 +730,57 @@ mod tests {
         fs::create_dir(&pictures).unwrap();
         fs::write(pictures.join("face.png"), include_bytes!("../fixtures/two-halves.png")).unwrap();
         db
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_book_too_large_for_the_receiving_device_is_refused_before_it_is_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let db = project(root.path());
+        let key = Identity::generate();
+        let dest = root.path().join("device.age");
+        let bytes = fs::metadata(&db).unwrap().len();
+        assert_eq!(create_limited(&db, &dest, &key, root.path(), bytes).unwrap_err(), "recipient_size");
+        assert!(!dest.exists());
+        create_for_device(&db, &dest, &key, root.path()).unwrap();
+        assert!(dest.exists());
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn verification_says_when_an_intact_archive_cannot_be_restored() {
+        let root = tempfile::tempdir().unwrap();
+        let db = project(root.path());
+        let key = Identity::generate();
+        let good = root.path().join("good.age");
+        create_from_project(&db, &good, &key, root.path()).unwrap();
+        verify(&good, &key, root.path()).unwrap();
+
+        let store = Store::open(&db).unwrap();
+        let timeline = store.item_create(None, crate::store::TIMELINE_TYPE, "Timeline").unwrap();
+        drop(store);
+        rusqlite::Connection::open(&db).unwrap()
+            .execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&timeline.id]).unwrap();
+        let damaged = root.path().join("damaged.age");
+        create_from_project(&db, &damaged, &key, root.path()).unwrap();
+        let library = root.path().join("library");
+        assert!(restore(&damaged, &key, &library, "book", 1, root.path()).is_err());
+        let error = verify(&damaged, &key, root.path()).unwrap_err();
+        assert!(error.contains("intact, but this version of garret cannot restore it"), "{error}");
+    }
+
+    /// The other tests write and read with the same age version, so only a
+    /// stored file shows that an upgrade still opens existing backups.
+    #[test]
+    fn archives_written_by_age_0_12_still_open() {
+        // Made for this fixture; it protects nothing else.
+        let key = read_key("AGE-SECRET-KEY-1MP5M5Y9LY6RHU7P0D4LKJF0QN2SDA288MHKQXL2ERYMJLZDZMYXS3L33W8".as_bytes()).unwrap();
+        let cipher = include_bytes!("../fixtures/written-by-age-0.12.age");
+        let mut plaintext = Vec::new();
+        age::Decryptor::new(cipher.as_slice()).unwrap()
+            .decrypt(std::iter::once(&key as &dyn age::Identity)).unwrap()
+            .read_to_end(&mut plaintext).unwrap();
+        assert_eq!(plaintext, [0]);
     }
 
     #[test]
@@ -999,6 +1075,7 @@ mod tests {
         assert!(!library.exists());
         let restored = restore(&dest, &key, &library, "book", 1_700_000_000_000, root.path()).unwrap();
         let restored_db = Path::new(&restored.path);
+        assert_eq!(Store::open_readonly(restored_db).unwrap().get_meta(projects::RECOVERED_FROM_KEY).unwrap().as_deref(), Some("portable.age"));
         assert_eq!(fs::read(pictures::dir_for(restored_db).join("face.png")).unwrap(),
             include_bytes!("../fixtures/two-halves.png"));
         assert_eq!(fs::read(crate::research::path_for(restored_db, &research.sha256).unwrap()).unwrap(), b"research original");

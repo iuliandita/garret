@@ -139,6 +139,11 @@ export interface CastPanel {
   open(focusId?: string): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Whether any entry has typing the store has not taken. */
+  hasUnsaved(): boolean;
+  /** Whether an entry is being added, saved, removed or put back. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -645,6 +650,15 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     sheetFields.hidden = member.fields.length === 0;
   }
 
+  /** Choosing is offered as "add" until the host has said there is a picture,
+   *  so nothing may act on one before that answer, or during another change. */
+  function setPictureBusy(busy: boolean): void {
+    chooseButton.disabled = busy;
+    sheetAddPicture.disabled = busy;
+    const clear = picture.querySelector<HTMLButtonElement>("#cast-picture-clear");
+    if (clear !== null) clear.disabled = busy;
+  }
+
   /** Ask the host about `id`'s picture and paint the answer, unless the writer
    *  has moved on. */
   function loadPicture(id: string, memberName: string): void {
@@ -657,12 +671,14 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     // writer is currently looking at.
     paintPicture({ state: "none", data_uri: null }, memberName);
     paintSheetPicture({ state: "none", data_uri: null }, memberName);
+    setPictureBusy(true);
     void deps
       .picture(id)
       .then((view) => {
         if (destroyed || mine !== pictureGeneration) return;
         paintPicture(view, memberName);
         paintSheetPicture(view, memberName);
+        setPictureBusy(false);
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
@@ -671,6 +687,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         // read as an absence.
         paintPicture({ state: "unreadable", data_uri: null }, memberName);
         paintSheetPicture({ state: "unreadable", data_uri: null }, memberName);
+        setPictureBusy(false);
         deps.onNotice(t("cast.error.picture", { error: String(err) }));
       });
   }
@@ -682,20 +699,24 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     const named = members.find((m) => m.id === id)?.name ?? "";
     pictureGeneration += 1;
     const mine = pictureGeneration;
+    setPictureBusy(true);
     void deps
       .pickPicture(id)
       .then(async (updated) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         // CANCELLED IS AN ANSWER. No notice, no announcement, no repaint --
         // `project_export_as`'s rule, and the writer did exactly what they
         // intended.
         if (updated === null) return;
         deps.onDone(t("cast.done.picture-added", { name: updated.name }));
-        if (!(await reload(generation))) return;
-        if (editing === id) loadPicture(id, updated.name);
+        await reload(generation);
+        // Also when a save took over from that read: the picture is another one.
+        if (!destroyed && editing === id && mine === pictureGeneration) loadPicture(id, updated.name);
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         deps.onNotice(t("cast.error.picture", { error: String(err) }));
       });
   }
@@ -707,16 +728,19 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
    *  it up is exactly the picture the writer pressed this because they could not
    *  see. What crosses is still bounded -- `pictures::FULL_MAX` -- so the web
    *  process never holds an original. */
+  let viewPresses = 0;
   function onViewPicture(): void {
     const id = editing;
     if (id === null) return;
     disarm();
     const named = members.find((m) => m.id === id)?.name ?? "";
     const mine = pictureGeneration;
+    // One press, one viewer: an earlier answer must not open it again.
+    const press = ++viewPresses;
     void deps
       .fullPicture(id)
       .then((view) => {
-        if (destroyed || mine !== pictureGeneration) return;
+        if (destroyed || mine !== pictureGeneration || press !== viewPresses) return;
         if (view.data_uri === null) {
           // NAMED RATHER THAN SILENT: a full read can fail where the thumbnail
           // beside it succeeded, because the file can go between the two reads,
@@ -738,16 +762,20 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     disarm();
     pictureGeneration += 1;
     const mine = pictureGeneration;
+    setPictureBusy(true);
     void deps
       .clearPicture(id)
       .then(async (updated) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         deps.onDone(t("cast.done.picture-removed", { name: updated.name }));
-        if (!(await reload(generation))) return;
-        if (editing === id) loadPicture(id, updated.name);
+        await reload(generation);
+        // Also when a save took over from that read: the picture is another one.
+        if (!destroyed && editing === id && mine === pictureGeneration) loadPicture(id, updated.name);
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
+        setPictureBusy(false);
         deps.onNotice(t("cast.error.picture", { error: String(err) }));
       });
   }
@@ -767,10 +795,62 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     };
   }
 
+  /** Whether two drafts hold the same text. The form always carries a blank row
+   *  to type into, so blank rows do not count. */
+  function sameDraft(a: Draft, b: Draft): boolean {
+    const text = (draft: Draft): string => JSON.stringify([
+      draft.kind, draft.name, draft.summary,
+      draft.fields.filter((field) => field.label !== "" || field.value !== "").map((field) => [field.label, field.value]),
+      draft.aliases.filter((alias) => alias !== ""),
+    ]);
+    return text(a) === text(b);
+  }
+
+  /** The unsaved text for one member, wherever it is. A form in Read shows a
+   *  held draft after coming back to a member, and stored text after Cancel. */
+  function unsavedDraft(id: string): Draft | undefined {
+    const held = drafts.get(id);
+    if (editing !== id) return held;
+    const shown = readForm();
+    if (mode === "edit") return shown;
+    return held !== undefined && sameDraft(held, shown) ? held : undefined;
+  }
+
+  /** Saves on their way to the store, by member. Until one lands, what the
+   *  store holds is not known, so nothing typed can be called saved. */
+  const saving = new Map<string, number>();
+  /** Every change to the cast that has been sent and not answered. */
+  const running = new Set<Promise<unknown>>();
+  function sent<T>(change: Promise<T>): Promise<T> {
+    running.add(change);
+    const ended = (): void => void running.delete(change);
+    change.then(ended, ended);
+    return change;
+  }
+  /** The latest save that landed, by member. */
+  const landed = new Map<string, number>();
+  function saveEnded(id: string): void {
+    const left = (saving.get(id) ?? 1) - 1;
+    if (left > 0) saving.set(id, left);
+    else saving.delete(id);
+  }
+
+  /** Forget a draft that says what the store says. */
+  function dropIfStored(id: string, stored: CastMemberRow | undefined): void {
+    const draft = drafts.get(id);
+    if (draft !== undefined && stored !== undefined && !saving.has(id) && sameDraft(draft, draftOf(stored))) drafts.delete(id);
+  }
+
   /** Hold what the form currently says, so selecting away does not discard it. */
   function stash(): void {
     if (editing === null) return;
-    drafts.set(editing, readForm());
+    const draft = unsavedDraft(editing);
+    if (draft === undefined) {
+      drafts.delete(editing);
+      return;
+    }
+    drafts.set(editing, draft);
+    dropIfStored(editing, [...members, ...deletedMembers].find((m) => m.id === editing));
   }
 
   function fieldRow(field: CastFieldRow): HTMLElement {
@@ -997,6 +1077,9 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       // still have — the recorded `renderImports([])` defect. The controls are
       // disabled so nothing can be written against a list nobody read.
       entries.replaceChildren();
+      // The form is about to close; what it holds beyond the store stays.
+      const shown = members.find((m) => m.id === editing);
+      if (mode === "edit" && (shown === undefined || !sameDraft(readForm(), draftOf(shown)))) stash();
       clearSelection();
       newButton.disabled = true;
       deletedToggle.disabled = true;
@@ -1016,6 +1099,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     return true;
   }
 
+  const adding = new Set<string>();
+
   function onNew(): void {
     const wanted = newName.value.trim();
     if (wanted === "") {
@@ -1027,15 +1112,20 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       deps.onNotice(t("cast.error.no-name"));
       return;
     }
+    const chosen = newKind.value;
+    // A second press for the entry that is on its way.
+    const entry = JSON.stringify([chosen, wanted]);
+    if (adding.has(entry)) return;
+    adding.add(entry);
     disarm();
     generation += 1;
     const mine = generation;
-    const chosen = newKind.value;
-    void deps
-      .create(chosen, wanted)
+    void sent(deps.create(chosen, wanted))
       .then(async (made) => {
-        if (destroyed || mine !== generation) return;
-        newName.value = "";
+        if (destroyed) return;
+        // Only what was added: another name may have been typed since.
+        if (newName.value.trim() === wanted) newName.value = "";
+        if (mine !== generation) return;
         // A SUCCESSFUL ADD HIDES THE ROW AGAIN -- the other
         // of the two acts that close it, Escape being the first. Harmless
         // when the row had no toggle to reopen it (the cast was empty): the
@@ -1051,7 +1141,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       .catch((err: unknown) => {
         if (destroyed || mine !== generation) return;
         deps.onNotice(t("cast.error.create", { error: String(err) }));
-      });
+      })
+      .finally(() => adding.delete(entry));
   }
 
   function onSave(): void {
@@ -1065,16 +1156,42 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     const form = readForm();
     generation += 1;
     const mine = generation;
-    void deps
-      .save(id, form.kind, form.name, form.summary, form.fields, form.aliases)
+    saving.set(id, (saving.get(id) ?? 0) + 1);
+    void sent(deps.save(id, form.kind, form.name, form.summary, form.fields, form.aliases))
       .then(async (saved) => {
-        if (destroyed || mine !== generation) return;
+        saveEnded(id);
+        if (destroyed) return;
+        // Also when the panel moved on: this is what the store now holds, and
+        // what a later failed save has to be compared with.
+        if (mine > (landed.get(id) ?? 0)) {
+          landed.set(id, mine);
+          members = members.map((m) => (m.id === id ? saved : m));
+        }
+        if (mine !== generation) {
+          // The panel was closed or moved on. What was sent is still saved.
+          const held = drafts.get(id);
+          if (held !== undefined && sameDraft(held, form) && !saving.has(id)) drafts.delete(id);
+          return;
+        }
         // The draft is dropped only once the store has it. A draft that outlived
         // its save would show the writer their own stale typing over what the
         // store actually holds.
-        drafts.delete(id);
+        // Typing that arrived while the save was on its way is newer than it.
+        // The writer may be on another member by now, with it held as a draft.
+        const typedSince = (): boolean => {
+          const draft = unsavedDraft(id);
+          return draft !== undefined && !sameDraft(draft, form);
+        };
+        if (!typedSince()) drafts.delete(id);
+        else if (editing === id) stash();
         deps.onDone(t("cast.done.saved", { name: saved.name }));
         if (!(await reload(mine))) return;
+        if (editing !== id) return;
+        if (typedSince()) {
+          stash();
+          paintSheet(saved);
+          return;
+        }
         if (editing === id) {
           paintForm(draftOf(saved));
           paintSheet(saved);
@@ -1097,14 +1214,26 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         }
       })
       .catch((err: unknown) => {
-        if (destroyed || mine !== generation) return;
+        saveEnded(id);
+        if (destroyed) return;
+        dropIfStored(id, members.find((m) => m.id === id));
+        const reason = aliasRefusal(err) ?? t("cast.error.save", { error: String(err) });
+        if (mine !== generation) {
+          // The writer is on another entry, or has closed the panel.
+          deps.onNotice([form.name, reason].join(": "));
+          return;
+        }
         // LEFT OPEN, with the writing still in the form. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are told
         // the save did not land. `cast_set`'s three alias refusals get their
         // own sentence when the host's own text says which one this was;
-        // everything else falls through to the generic notice below.
-        deps.onNotice(aliasRefusal(err) ?? t("cast.error.save", { error: String(err) }));
+        // everything else falls through to the generic notice above.
+        deps.onNotice(reason);
       });
+  }
+
+  function setRemoving(on: boolean): void {
+    for (const part of [newRow, entries, deletedToggle, sheet, detail]) part.inert = on;
   }
 
   function onRemove(): void {
@@ -1117,13 +1246,42 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     }
     disarm();
     const gone = members.find((m) => m.id === id);
+    const typed = unsavedDraft(id);
+    const settled = !saving.has(id) && gone !== undefined && typed !== undefined && sameDraft(typed, draftOf(gone));
+    // Nothing may be typed or picked until the answer is in: the sheet closes
+    // on it, and what was typed since would go with it.
+    setRemoving(true);
     generation += 1;
     const mine = generation;
-    void deps
-      .remove(id)
-      .then(async () => {
-        if (destroyed || mine !== generation) return;
+    void (async (): Promise<boolean> => {
+      // Deleted entries can be restored, and a restore brings back what the
+      // store holds. What was typed since goes there first.
+      if (typed === undefined || settled) return true;
+      saving.set(id, (saving.get(id) ?? 0) + 1);
+      try {
+        const saved = await sent(deps.save(id, typed.kind, typed.name, typed.summary, typed.fields, typed.aliases));
+        if (mine > (landed.get(id) ?? 0)) {
+          landed.set(id, mine);
+          members = members.map((m) => (m.id === id ? saved : m));
+        }
+        return true;
+      } catch (err: unknown) {
+        if (!destroyed && mine === generation) deps.onNotice(aliasRefusal(err) ?? t("cast.error.save", { error: String(err) }));
+        return false;
+      } finally {
+        saveEnded(id);
+      }
+    })()
+      .then((kept) => (kept ? sent(deps.remove(id)).then(() => true) : false))
+      .then(async (removed) => {
+        if (!removed) return;
         drafts.delete(id);
+        if (destroyed) return;
+        if (mine !== generation) {
+          // Closed and opened again meanwhile: that list was read too early.
+          if (!panel.hidden) await reload(generation);
+          return;
+        }
         clearSelection();
         deps.onDone(t("cast.done.removed", { name: gone?.name ?? "" }));
         await reload(mine);
@@ -1131,6 +1289,12 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       .catch((err: unknown) => {
         if (destroyed || mine !== generation) return;
         deps.onNotice(t("cast.error.remove", { error: String(err) }));
+      })
+      .finally(() => {
+        setRemoving(false);
+        if (destroyed || mine !== generation || panel.hidden || document.activeElement !== document.body) return;
+        if (editing === id) removeButton.focus();
+        else panel.focus();
       });
   }
 
@@ -1177,7 +1341,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       generation += 1;
       const mine = generation;
       const restored = deletedMembers.find((m) => m.id === restoreId);
-      void deps.restore(restoreId).then(async () => {
+      void sent(deps.restore(restoreId)).then(async () => {
         if (destroyed || mine !== generation) return;
         deps.onDone(t("cast.done.restored", { name: restored?.name ?? "" }));
         showingDeleted = false;
@@ -1297,6 +1461,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       status.textContent = t("cast.status.reading");
       entries.replaceChildren();
       showingDeleted = false;
+      // Opened again over an edit, as the hover card does: the typing stays.
+      stash();
       clearSelection();
       newButton.disabled = false;
       deletedToggle.disabled = true;
@@ -1304,7 +1470,8 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       // if the store turns out to hold nobody, and this line must run BEFORE
       // that repaint rather than after, or it would re-close a row the
       // writer had already opened themselves on a later, unrelated reload.
-      newRow.hidden = true;
+      // A name typed but not added shows, so it is not left behind unseen.
+      newRow.hidden = newName.value.trim() === "";
       setOpen(true);
       // THE PANEL TAKES FOCUS ITSELF, not `#cast-new-name`: the row above is
       // usually collapsed now, and focusing a hidden field moves focus
@@ -1337,6 +1504,14 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    hasUnsaved(): boolean {
+      stash();
+      return drafts.size > 0 || newName.value.trim() !== "";
+    },
+    saving: () => running.size > 0,
+    async settled(): Promise<void> {
+      while (running.size > 0) await Promise.allSettled([...running]);
     },
     destroy(): void {
       if (destroyed) return;

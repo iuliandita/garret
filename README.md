@@ -16,7 +16,7 @@ or an internet connection to write. Your books stay on your own disk.
 
 > **Early alpha.** garret moves fast; keep backups of your work.
 
-The current published build is [0.0.12 alpha](https://github.com/iuliandita/garret/releases/tag/v0.0.12).
+The current published build is [0.0.13 alpha](https://github.com/iuliandita/garret/releases/tag/v0.0.13).
 See the [changelog](CHANGELOG.md), [published and development changes](docs/RELEASES.md) and the
 [compatibility and rollback guide](docs/COMPATIBILITY.md).
 Webview hardening on `develop` is listed separately from published features.
@@ -140,7 +140,8 @@ one directory, then run:
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum -c SHA256SUMS
 gh attestation verify <file> --repo iuliandita/garret \
-  --signer-workflow iuliandita/garret/.github/workflows/release.yml
+  --signer-workflow iuliandita/garret/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
 ```
 
 If you downloaded only the files for your platform, check those present with:
@@ -165,7 +166,7 @@ release for you:
 
 1. Add `https://github.com/iuliandita/garret` as an app source.
 2. Pick the asset whose name ends in `-android.apk`, for example
-   `garret-0.0.12-android.apk`. The `-android-info.zip` asset holds instructions
+   `garret-0.0.13-android.apk`. The `-android-info.zip` asset holds instructions
    and build details; it is not installable.
 3. Check the signing certificate. Obtainium shows the certificate hash for the
    installed app on its app page; the SHA-256 digest must be
@@ -275,6 +276,10 @@ supports absent, `novel`, `short`, `nonfiction`, and `collection` project preset
 before editable opening. See [compatibility and recovery](docs/COMPATIBILITY.md)
 for interrupted transfers, leftover-file disposal, updates, and verification
 limits. Android transfer is not certified on physical devices.
+
+A book needs at least one scene outside the trash before the phone can import it.
+The library shows when each imported copy was added, so two copies of one book
+can be told apart.
 
 ### If a backup was interrupted
 

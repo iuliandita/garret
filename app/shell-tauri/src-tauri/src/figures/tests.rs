@@ -170,7 +170,7 @@ fn same_byte_cast_and_cover_removal_preserves_independent_figure_bytes() {
     fs::write(&source, b"source replaced").unwrap();
     for asset in &f.assets {
         assert_eq!(fs::read(dir.join(&asset.stored_name)).unwrap(), PNG);
-        assert_eq!(asset.sha256, format!("{:x}", Sha256::digest(PNG)));
+        assert_eq!(asset.sha256, crate::hex::encode(Sha256::digest(PNG)));
         assert_eq!(asset.orientation, 1);
         assert_eq!((asset.width_px, asset.height_px), (6, 4));
         assert_eq!(asset.mime, "image/png");
@@ -390,7 +390,7 @@ fn salvage_keeps_history_only_and_uncertain_originals_and_renders_readable_field
     let f = fixture();
     let original = &f.assets[0];
     let note_body = serde_json::json!({"type":"doc","content":[
-        {"type":"paragraph","content":[{"type":"text","text":"Prose"},{"type":"endnote","attrs":{"id":uuid::Uuid::now_v7().to_string(),"fmt":"text","body":"note body\nsecond line"}}]},
+        {"type":"paragraph","content":[{"type":"text","text":"Prose ../pictures/map"},{"type":"endnote","attrs":{"id":uuid::Uuid::now_v7().to_string(),"fmt":"text","body":"note body\nsecond line"}}]},
         {"type":"figure","attrs":{"id":uuid::Uuid::now_v7().to_string(),"asset_id":original.id,"width":"half","caption":"caption retained","alt":"alt retained"}},
         {"type":"scene_break"}
     ]}).to_string();
@@ -444,6 +444,10 @@ fn salvage_keeps_history_only_and_uncertain_originals_and_renders_readable_field
     for text in ["note body", "caption retained", "alt retained"] {
         assert!(manuscript.contains(text));
     }
+    // The link opens from beside the manuscript, and the writer's own path stays.
+    assert!(manuscript.contains(&format!("](./pictures/{})", original.stored_name)), "{manuscript}");
+    assert!(manuscript.contains("Prose ../pictures/map"), "{manuscript}");
+    assert!(!manuscript.contains("salvagedscene"), "{manuscript}");
     assert_eq!(result.figure_assets_recovered, 4);
     assert_eq!(result.figure_originals_recovered, 5);
     let registry: Vec<FigureAsset> =
@@ -597,7 +601,9 @@ fn recovery_points_and_moves_retain_all_registered_originals() {
     let recovery = f.root.path().join("recovery");
     let point = crate::recovery::take_point(&f.db, "book", "Figures", &recovery, 1_700_000_000_000)
         .unwrap();
-    assert!(point.verified);
+    // The fixture holds figures in a schema older than them, which restore
+    // refuses. Every original is kept all the same.
+    assert!(point.unrestorable && point.errors.len() == 1, "{point:?}");
     let point_path = backup_bundle::path_for(&recovery, &point.id);
     for asset in &f.assets {
         verify_original(

@@ -1,3 +1,4 @@
+import { keysStayIn } from "./modal-keys";
 import { formatNumber, plural, t } from "./i18n";
 import type { PrintSection, SectionChange } from "./outline";
 
@@ -28,6 +29,8 @@ export function createSectionMovePrompt(container: HTMLElement): {
   dialog.append(heading, body, actions);
   container.append(dialog);
 
+  const releaseKeys = keysStayIn(dialog);
+
   let resolve: ((accepted: boolean) => void) | null = null;
   const finish = (accepted: boolean): void => {
     if (dialog.open) dialog.close();
@@ -44,7 +47,7 @@ export function createSectionMovePrompt(container: HTMLElement): {
 
   return {
     open(title, change) {
-      const key = change.from === change.to
+      const key = change.notes ? "outline.section-change.notes" : change.from === change.to
         ? "outline.section-change.same"
         : "outline.section-change.body";
       body.textContent = plural(key, change.count, {
@@ -59,6 +62,7 @@ export function createSectionMovePrompt(container: HTMLElement): {
     },
     destroy() {
       finish(false);
+      releaseKeys();
       dialog.remove();
     },
   };

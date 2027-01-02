@@ -22,7 +22,7 @@
 // made because a listbox is a second keyboard interaction model in a page whose
 // panels are all click-and-Escape.
 import { isCompositionKey } from "./composition-key";
-import { formatNumber, t } from "./i18n";
+import { compareText, formatNumber, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { createHelpTip } from "./help-tip";
 import {
@@ -88,6 +88,8 @@ export interface PreferencesDeps {
    *  something it owns. */
   root: HTMLElement;
   openPrivacy?: () => Promise<void>;
+  /** False where the host has no lock to offer. */
+  privacyAvailable?: boolean;
   /** What the host injected, already narrowed. */
   initialTheme: Theme;
   initialThemeFamily: ThemeFamily;
@@ -148,6 +150,11 @@ export interface PreferencesDeps {
   /** The host both records this AND applies it to the live webview, so unlike
    *  every other preference here the page does not touch the root at all. */
   persistSpelling: (spelling: SpellingMode) => Promise<void>;
+  /** The language no dictionary was found for, or null when spelling works. */
+  spellingMissing?: () => Promise<string | null>;
+  /** Turns the page's own marks on or off. Web engines the host cannot switch
+   *  still follow the page. */
+  onSpelling?: (on: boolean) => void;
   /** A plain bool at the host, unlike every other row here: there is no
    *  misspelling of on/off to refuse. */
   persistMarkCastNames: (on: boolean) => Promise<void>;
@@ -600,14 +607,26 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   focusLegend.removeAttribute("aria-hidden");
   focusLegend.replaceChildren(focusLabel, focusHelp.anchor);
   // NOT applied to the root by this unit. The underlines belong to the web
-  // engine, which the host turns on and off through WebKitWebContext - there is
-  // no attribute and no stylesheet rule for the page to write.
+  // engine: the host switches WebKitGTK's checker, and `onSpelling` tells the
+  // page, which the other engines follow.
   const spellingGroup = buildGroup<SpellingMode>({
     id: "prefs-spelling",
     legend: t("prefs.legend.spelling"),
     values: SPELLING_MODES,
     labels: SPELLING_LABELS,
   });
+  const spellingNote = document.createElement("p");
+  spellingNote.id = "prefs-spelling-missing";
+  spellingNote.setAttribute("role", "status");
+  spellingNote.hidden = true;
+  // Without a dictionary the checker underlines nothing, which looks exactly
+  // like a page with no mistakes.
+  async function refreshSpellingNote(): Promise<void> {
+    const missing = await deps.spellingMissing?.().catch(() => null);
+    if (destroyed) return;
+    spellingNote.hidden = !missing || spelling === "off";
+    spellingNote.textContent = missing ? t("prefs.spelling.missing", { language: missing }) : "";
+  }
   const typewriterGroup = buildGroup<TypewriterMode>({
     id: "prefs-typewriter",
     description: t("prefs.typewriter.note"),
@@ -774,7 +793,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     try {
       const words = await read();
       if (destroyed || generation !== dictGeneration) return;
-      dictWords.push(...[...words].sort((a, b) => a.localeCompare(b)));
+      dictWords.push(...[...words].sort(compareText));
       dictReady = true;
     } catch {
       if (destroyed || generation !== dictGeneration) return;
@@ -784,7 +803,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   }
 
   function insertSorted(word: string): void {
-    const at = dictWords.findIndex((existing) => existing.localeCompare(word) > 0);
+    const at = dictWords.findIndex((existing) => compareText(existing, word) > 0);
     if (at === -1) dictWords.push(word);
     else dictWords.splice(at, 0, word);
   }
@@ -809,14 +828,16 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     try {
       await addWord(requested);
       if (destroyed || generation !== dictGeneration) return;
-      dictInput.value = "";
+      // The writer may be on the next word by now.
+      if (dictInput.value.trim() === requested) dictInput.value = "";
     } catch (error: unknown) {
       // A resolution landing after teardown would report through a dead
       // project's callbacks, the same defect the outline slice shipped once.
       if (destroyed || generation !== dictGeneration) return;
       deps.onNotice(t("prefs.dict.error.add", { word: requested, error: messageOf(error) }));
     }
-    dictInput.focus();
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body || focused === dictAdd) dictInput.focus();
   }
 
   async function removeDictWord(word: string, button: HTMLElement): Promise<void> {
@@ -904,7 +925,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   summary.textContent = t("prefs.writing-aids");
   const aidGroups = document.createElement("div");
   aidGroups.className = "prefs-aid-groups";
-  aidGroups.append(focusGroup, typewriterGroup, spellingGroup, markCastNamesGroup, dictGroup);
+  aidGroups.append(focusGroup, typewriterGroup, spellingGroup, spellingNote, markCastNamesGroup, dictGroup);
   aids.append(summary, aidGroups);
   pages[0].append(familyGroup, sizeGroup, measureGroup, goalGroup, aids);
   const sidebarGroup = document.createElement("fieldset");
@@ -963,8 +984,10 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       void deps.openPrivacy?.().catch(() => deps.onNotice(t("privacy.error")));
     });
     const note = document.createElement("p");
-    note.textContent = t("privacy.boundary");
-    privacy.append(button, note);
+    const available = deps.privacyAvailable !== false;
+    note.textContent = t(available ? "privacy.boundary" : "privacy.not-on-system");
+    if (available) privacy.append(button);
+    privacy.append(note);
     pages[2].append(privacy);
   }
   container.append(panel);
@@ -1146,7 +1169,9 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       if (!(SPELLING_MODES as readonly string[]).includes(value)) return;
       spelling = value as SpellingMode;
       paint();
-      void record(() => deps.persistSpelling(spelling), t("prefs.what.spelling"));
+      // In this window whether or not the file takes it, as below.
+      deps.onSpelling?.(spelling === "on");
+      void record(() => deps.persistSpelling(spelling), t("prefs.what.spelling")).then(refreshSpellingNote);
       return;
     }
 
@@ -1245,6 +1270,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   return {
     open(): void {
       setOpen(true);
+      void refreshSpellingNote();
       // The PANEL, not the first control inside: the panel is a set of radio
       // groups and landing on one of them would look like a preference had been
       // reached for. It is `role="dialog"` with a name, so focusing it announces
@@ -1260,7 +1286,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       dictInput.value = "";
       dictGroup.hidden = words === null;
       dictWords.length = 0;
-      if (words !== null) dictWords.push(...[...words].sort((a, b) => a.localeCompare(b)));
+      if (words !== null) dictWords.push(...[...words].sort(compareText));
       paintDict();
     },
     invalidateDictionary,

@@ -23,6 +23,8 @@ import {
   startupRecoverySentence,
   type RecoveryReport,
 } from "../src/recovery-indicator";
+import { createArchiveIndicator } from "../src/archive-indicator";
+import { createMirrorIndicator, type MirrorReport } from "../src/mirror-indicator";
 import { EN } from "../src/i18n/en";
 
 const NOW = 1_000_000_000_000;
@@ -455,7 +457,7 @@ describe("the manual backup a writer asked for", () => {
 describe("the sentence on the screen that explains a failed open", () => {
   test("a verified point is named, with its time and with `on this device`", () => {
     expect(startupRecoverySentence(report(), NOW)).toBe(
-      "This book has a same-device recovery point from 5 minutes ago. It sits beside the book file, so it is lost with the computer. Restoring it adds a NEW book and replaces nothing: open another book and use the recovery list in the book panel, or run `garret restore <point.point> <library-dir>` from a terminal.",
+      "This book has a same-device recovery point from 5 minutes ago. It is in the `recovery` folder of garret's own application data, so it is lost with the computer. To restore it, run `garret restore <point.point> <library-dir>` from a terminal. That adds a NEW book and replaces nothing.",
     );
   });
 
@@ -487,6 +489,19 @@ describe("the sentence on the screen that explains a failed open", () => {
     expect(
       startupRecoverySentence(report({ newest_verified_ms: null, verified_points: 0 }), NOW),
     ).toBe("There is no same-device recovery point for this book.");
+  });
+
+  test("a point with the manuscript but not every original is named as that", () => {
+    const partial = report({ newest_verified_ms: null, verified_points: 0, newest_partial_ms: NOW - 5 * MINUTE });
+    const said = startupRecoverySentence(partial, NOW);
+    expect(said).toContain("5 minutes ago");
+    expect(said).toContain("--allow-picture-gaps");
+    expect(said).toContain("lost with the computer");
+    const view = describeRecovery(partial, NOW);
+    expect(view.text).toContain("some original files missing");
+    expect([view.state, view.label.includes("holds the manuscript")]).toEqual(["attempt-failed", true]);
+    // A whole point is the better news.
+    expect(startupRecoverySentence(report({ newest_partial_ms: NOW }), NOW)).not.toContain("--allow-picture-gaps");
   });
 
   test("a newest point that FAILED verification gets the same plain negative", () => {
@@ -626,4 +641,52 @@ describe("the three protections never blur into one sentence", () => {
       }
     }
   });
+});
+
+describe("ages that follow the clock", () => {
+  test("a point dated ahead of the clock says its own time, not just now", () => {
+    expect(formatWhen(NOW + 30_000, NOW)).toBe(EN["recovery.when.now"]);
+    const ahead = [5, 65].map((minutes) => formatWhen(NOW + minutes * MINUTE, NOW));
+    expect(ahead[0]).toMatch(/\d:\d\d/);
+    expect(ahead[0]).not.toBe(ahead[1]);
+  });
+
+  const cases: Array<[string, (host: HTMLElement, now: () => number) => { refresh(): Promise<void>; repaint(): void; destroy(): void }]> = [
+    ["recovery", (host, now) => createRecoveryIndicator({ container: host, now,
+      status: async () => report({ newest_verified_ms: NOW, verified_points: 1 }) })],
+    ["archive", (host, now) => createArchiveIndicator({ container: host, now,
+      status: async () => ({ slug: "one", dir: "/a", newest_verified_ms: NOW, archives: 1 }) })],
+    ["folder", (host, now) => createMirrorIndicator({ container: host, now,
+      status: async () => ({ enabled: true, dir: "/m", files: 1, generated_at: NOW, last_ok: true, last_error: null,
+        last_run_ms: NOW, paused: 1, updating: false, finding: null, identity_check: "clear" }) satisfies MirrorReport })],
+  ];
+  for (const [name, make] of cases) {
+    test(`the ${name} age is worked out again without asking the host`, async () => {
+      let now = NOW;
+      const host = document.createElement("span");
+      const indicator = make(host, () => now);
+      const opening = host.textContent;
+      indicator.repaint();
+      expect(host.textContent).toBe(opening);
+      await indicator.refresh();
+      const before = host.textContent;
+      now += 3 * 60 * MINUTE;
+      indicator.repaint();
+      expect(host.textContent).not.toBe(before);
+      expect(host.textContent).toContain("3 hours");
+      indicator.destroy();
+    });
+  }
+});
+
+test("an older answer that arrives last does not replace a newer one", async () => {
+  const el = container();
+  const answers: ((value: RecoveryReport) => void)[] = [];
+  const indicator = createRecoveryIndicator({ container: el, now: () => NOW,
+    status: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const first = indicator.refresh(), second = indicator.refresh();
+  answers[1]!(report()); await second;
+  answers[0]!(report({ newest_verified_ms: null, verified_points: 0 })); await first;
+  expect(el.querySelector<HTMLElement>("#recovery-indicator")!.dataset.state).toBe("protected");
+  indicator.destroy();
 });

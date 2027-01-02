@@ -1060,6 +1060,25 @@ mod tests {
         assert_eq!(yielded.report.leaves, 1);
         assert!(!yielded.report.pages[0].contains("margin-top"), "{:?}", yielded.report.pages);
 
+        // A leaf is named by the division that starts it: not the leaf before
+        // it, and also when the leaf was made before the division arrived.
+        let heads = |flow: &str| -> Vec<String> {
+            paginate(document(flow)).unwrap().report.pages.iter().map(|page| {
+                let head = page.split_once("class=\"proof-runhead\"").unwrap().1;
+                head.split_once('>').unwrap().1.split_once('<').unwrap().0.to_string()
+            }).collect()
+        };
+        let named = |tag: &str, class: &str, name: &str| format!(
+            "<{tag} class=\"{class}\" data-proof-break=\"page\" data-proof-running=\"{name}\">*</{tag}>");
+        let (one, two) = (named("p", "ornament", "One"), named("p", "ornament", "Two"));
+        let page = "<p data-proof-break=\"page\">text</p>";
+        assert_eq!(heads(&format!("<p>a</p>{page}{one}{page}{two}{page}")), ["Test", "Test", "One", "Test", "Two", "Test"]);
+        assert_eq!(heads(&format!("<p>a</p>{one}{two}{page}{page}")), ["Test", "Test", "Two", "Test", "Two"]);
+        let plate = "<div data-proof-leaf=\"interior\">plate</div>";
+        let after = named("h2", "", "Three");
+        assert_eq!(heads(&format!("<p>a</p>{plate}{after}"))[2], "Three");
+        assert_eq!(heads("<h2 data-proof-running=\"Front\">Front</h2><p>a</p><p data-proof-running=\"Test\">b</p>"), ["Test"]);
+
         // A heading group is never left at the foot of a leaf without the text
         // it introduces, whichever side the ornament is on.
         let long = "words to wrap ".repeat(40);
@@ -1162,6 +1181,28 @@ mod tests {
         assert!(!pages[plate_page - 1].contains("Afterplate:"));
         assert!(text.find("Arrivalprose:") < text.find("Crossingnote:"));
         assert!(text.contains("Second line retained."));
+        for (align, caption, image_at, caption_at) in [
+            ("left", "right", 0.0, 1.0), ("right", "left", 0.5, 0.0), ("center", "left", 0.25, 0.0),
+        ] {
+            let side = if align == "center" { String::new() } else { format!(" data-align=\"{align}\"") };
+            let placed = document.replace(" data-width=\"half\"", &format!("{side} data-caption-align=\"{caption}\" data-placed data-width=\"half\""));
+            let probe = r#"<script>
+              window.__proofReady.then(function() {
+                var figure = document.querySelector('figure[data-placed]');
+                var box = figure.closest('.proof-text').getBoundingClientRect();
+                var image = figure.querySelector('img').getBoundingClientRect();
+                var range = document.createRange(); range.selectNodeContents(figure.querySelector('figcaption'));
+                var line = range.getClientRects()[0];
+                window.__proof.pages.push(JSON.stringify([(image.left - box.left) / box.width, image.width / box.width,
+                  (line.left - image.left) / (image.width - line.width)]));
+              }).catch(function(error) { window.__proofError = error.message; });
+            </script>"#;
+            let mut shown = render_for_test(&placed.replace("</body>", &format!("{probe}</body>")), None, page, &watchdog).unwrap();
+            let found: Vec<f64> = serde_json::from_str(&shown.report.pages.pop().unwrap()).unwrap();
+            for (found, wanted) in found.iter().zip([image_at, 0.5, caption_at]) {
+                assert!((found - wanted).abs() < 0.02, "{align} {caption}: {found} is not {wanted}");
+            }
+        }
         if let Some(out) = std::env::var_os("GARRET_PDF_TEST_OUTPUT") {
             let out = std::path::PathBuf::from(out);
             std::fs::create_dir_all(&out).unwrap();

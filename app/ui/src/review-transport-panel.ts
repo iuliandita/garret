@@ -1,7 +1,9 @@
 import { formatNumber, t } from "./i18n";
-import type { FragmentToken, ReviewHunk } from "./review-fragments";
+import type { Node as PmNode } from "prosemirror-model";
+import { schema } from "./editor";
+import { parseReviewBody, passageAround, type FragmentToken, type ReviewHunk } from "./review-fragments";
 import type { ReviewAuthor } from "./review-types";
-import { reviewRich } from "./review-rich";
+import { reviewPassage, reviewRich } from "./review-rich";
 
 export type ReviewAuthorChoice = { kind: "existing"; id: number } | { kind: "create"; display_name: string };
 export interface ReviewExportPreview {
@@ -11,7 +13,9 @@ export interface ReviewExportPreview {
 export interface ReviewReturnPreview {
   token: string; item_id: string; scene_title: string; doc_rev: number;
   decisions: { hunk_id: number; decision: "accept" | "reject"; proposal_author: string;
-    before: FragmentToken[]; after: FragmentToken[] }[];
+    from: number; to: number; before: FragmentToken[]; after: FragmentToken[] }[];
+  /** The scene the decisions are about, and the one the suggestions are. */
+  body: string; decided_body: string;
   new_hunks: { author_name: string; hunk: ReviewHunk }[];
   new_messages: { group_id: number; author_name: string; body: string }[];
   source_authors: string[];
@@ -44,6 +48,8 @@ export interface ReviewTransportDeps {
 }
 export interface ReviewTransportPanel {
   setTarget(itemId: string, title: string, authors: ReviewAuthor[]): Promise<void>;
+  /** The same scene under another name. */
+  retitle(title: string): void;
   setAuthors(authors: ReviewAuthor[]): void;
   setBlocked(blocked: boolean): void;
   hasPendingReturn(): boolean;
@@ -176,8 +182,14 @@ export function createReviewTransportPanel(deps: ReviewTransportDeps): ReviewTra
     controls.append(save, button("review.transport.cancel", () => { void discard(); })); preview.append(controls);
     update(); preview.focus();
   }
-  function changeView(before: FragmentToken[], after: FragmentToken[]): HTMLElement {
+  /** The passages are a help: a scene that cannot be read shows none. */
+  function readScene(body: string): PmNode | null {
+    try { return parseReviewBody(body, schema); } catch { return null; }
+  }
+  function changeView(scene: PmNode | null, { from, to, before, after }: ReviewHunk): HTMLElement {
     const change = node("div"); change.className = "review-transport-change";
+    const passage = scene && passageAround(scene, from, to, before);
+    if (passage) change.append(reviewPassage(passage));
     change.append(node("h5", t("review.before")), reviewRich(before), node("h5", t("review.after")), reviewRich(after));
     return change;
   }
@@ -187,15 +199,16 @@ export function createReviewTransportPanel(deps: ReviewTransportDeps): ReviewTra
     preview.append(node("h4", t("review.transport.return-preview")),
       node("p", t("review.transport.scene", { title: value.scene_title })),
       node("p", t("review.transport.return-warning")));
+    const now = readScene(value.body), decided = readScene(value.decided_body);
     const decisions = node("section"); decisions.append(node("h5", t("review.transport.old-decisions", { count: formatNumber(value.decisions.length) })));
     for (const entry of value.decisions) {
       const article = node("article"); article.append(node("h6", t(`review.transport.${entry.decision}`, { author: entry.proposal_author })),
-        changeView(entry.before, entry.after)); decisions.append(article);
+        changeView(now, entry)); decisions.append(article);
     }
     preview.append(decisions);
     const suggestions = node("section"); suggestions.append(node("h5", t("review.transport.new-suggestions", { count: formatNumber(value.new_hunks.length) })));
     for (const entry of value.new_hunks) {
-      const article = node("article"); article.append(node("h6", entry.author_name), changeView(entry.hunk.before, entry.hunk.after)); suggestions.append(article);
+      const article = node("article"); article.append(node("h6", entry.author_name), changeView(decided, entry.hunk)); suggestions.append(article);
     }
     preview.append(suggestions, disclosure(value.new_messages));
     const mappings = node("section"); mappings.id = "review-transport-mappings";
@@ -283,6 +296,7 @@ export function createReviewTransportPanel(deps: ReviewTransportDeps): ReviewTra
       itemId = id; scope.textContent = t("review.transport.scope", { title: caption });
       authors = [...localAuthors]; update();
     },
+    retitle(title) { scope.textContent = t("review.transport.scope", { title }); },
     setAuthors(value) { authors = [...value]; update(); },
     setBlocked(value) { blocked = value; update(); },
     hasPendingReturn: () => kind === "return" && held !== null,

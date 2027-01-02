@@ -291,5 +291,9 @@ export function crossIdentityClaim(report: Preflight): string {
   if (state === undefined || state.state !== "ran") {
     return t("preflight.surfaces.nothing");
   }
+  // The "no occurrence" sentence under a list of occurrences would contradict it.
+  if (report.findings.some((f) => f.kind.startsWith("cross_identity"))) {
+    return t("preflight.surfaces.found");
+  }
   return t("preflight.surfaces.claim");
 }

@@ -115,9 +115,10 @@ export function createProjectSwitcher<P extends SwitchableProject>(
       // The message turns on whether the teardown actually happened. A rejecting
       // flushPending throws before it, and telling the writer their project was
       // closed when it is still on screen would be worse than saying nothing.
+      const nothingOpen = closed || deps.currentPath() === "";
       const error = commandFailureMessage(err, `${failureDetail(err)}\n${path}`);
       deps.onFailure(
-        closed
+        nothingOpen
           ? t(name ? "switch.error.closed" : "switch.error.closed-unnamed", { name: name ?? "", error })
           : t(name ? "switch.error.kept" : "switch.error.kept-unnamed", { name: name ?? "", error }),
         closed,

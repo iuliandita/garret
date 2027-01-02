@@ -53,6 +53,32 @@ pub fn point_id(now_ms: i64) -> String {
     )
 }
 
+/// When the point called `id` was made, to the second, by the name
+/// `pick_point_path` gave it. An archive's stamp follows the file name the book
+/// had then, which may not be the one it has now. None for any other name.
+fn made_at(id: &str, kind: &str) -> Option<i64> {
+    const STAMP: usize = "2026-08-19T21-14-02Z".len();
+    let from = if kind == KIND_ARCHIVE { id.rfind('T')?.checked_sub("2026-08-19".len())? } else { 0 };
+    let (slug, rest) = id.split_at_checked(from)?;
+    if kind == KIND_ARCHIVE && !(slug.len() > 1 && slug.ends_with('-')) {
+        return None;
+    }
+    let (stamp, probe) = rest.split_at_checked(STAMP)?;
+    if !probe.is_empty() && probe.strip_prefix('-')?.parse::<u32>().ok()? < 2 {
+        return None;
+    }
+    let part = |from: usize, to: usize| stamp.get(from..to)?.parse::<i64>().ok();
+    let (y, m, d) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    // `civil_from_days`, the other way.
+    let (shifted, month) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = shifted.div_euclid(400);
+    let yoe = shifted - era * 400;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + (153 * month + 2) / 5 + d - 1;
+    let days = era * 146_097 + doe - 719_468;
+    let at = (days * 86_400 + part(11, 13)? * 3600 + part(14, 16)? * 60 + part(17, 19)?) * 1000;
+    (point_id(at) == stamp).then_some(at)
+}
+
 /// How many recovery points a project keeps at most.
 ///
 /// 48, and the arithmetic is the argument: at one point every 15 minutes the
@@ -81,6 +107,10 @@ pub struct Point {
     /// not. Legacy points use `verified` for their database-only claim.
     #[serde(default, skip_serializing_if = "bool_is_false")]
     pub database_verified: bool,
+    /// The copy is intact, but it holds a document that restore refuses. It is
+    /// thinned like any point, for what salvage can read, and is never the floor.
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub unrestorable: bool,
     pub verified_at: Option<i64>,
     /// Absent on older, database-only points.
     #[serde(default, skip_serializing_if = "bool_is_false")]
@@ -119,10 +149,9 @@ pub fn prune(now_ms: i64, points: &[Point], cap: usize) -> Vec<usize> {
     // must not grow the recovery store without bound.
     let newest_incomplete = points
         .iter()
-        .position(|p| !p.verified && !p.database_verified);
+        .position(incomplete);
     for (i, point) in points.iter().enumerate() {
-        if !point.verified
-            && !point.database_verified
+        if incomplete(point)
             && Some(i) != newest_incomplete
             && !drop.contains(&i)
         {
@@ -132,6 +161,64 @@ pub fn prune(now_ms: i64, points: &[Point], cap: usize) -> Vec<usize> {
     drop.retain(|i| Some(*i) != newest_incomplete);
     drop.sort_unstable();
     drop
+}
+
+fn incomplete(point: &Point) -> bool {
+    !point.verified && !point.database_verified && !point.unrestorable
+}
+
+/// Whether restore would accept the documents in a point's database. An intact
+/// copy of a damaged book passes every other check.
+fn restorable(database: &Path) -> Result<(), String> {
+    crate::store::Store::open_readonly(database)
+        .and_then(|store| store.validate_retained_formats())
+        .map_err(|e| format!("the copy is intact, but it cannot be restored: {e}"))
+}
+
+/// Take the word "verified" back from a copy restore would refuse, and say why.
+fn refuse_unrestorable(path: &Path, written: &mut crate::backup_bundle::Written) -> bool {
+    if !written.database_verified { return false; }
+    let Err(refused) = restorable(&crate::backup_bundle::db_path(path)) else { return false };
+    written.errors.push(refused);
+    written.verified = false;
+    written.database_verified = false;
+    true
+}
+
+/// Check again that the point `prune` protects is still good, because its flag
+/// only says it was when it was taken. One that is not loses the flag, and the
+/// next verified point takes its place as the floor. Skipped when nothing
+/// verified would be deleted, or when the floor is the point just written.
+fn recheck_floor(dir: &Path, now_ms: i64, just_written: &str, entries: &mut [Point]) {
+    while let Some(floor) = entries.iter().position(|p| p.verified) {
+        if entries[floor].id == just_written
+            || !prune(now_ms, entries, MAX_POINTS).iter().any(|i| entries[*i].verified)
+        {
+            return;
+        }
+        let point = &mut entries[floor];
+        let (state, database) = if point.bundle {
+            let path = crate::backup_bundle::path_for(dir, &point.id);
+            (crate::backup_bundle::verify(&path), crate::backup_bundle::verify_database_for_restore(&path).is_ok())
+        } else {
+            let read = crate::validation::validate(&dir.join(format!("{}.db", point.id)));
+            (read.and_then(|report| report.refusal().map_or(Ok(()), Err)), false)
+        };
+        let file = if point.bundle {
+            crate::backup_bundle::db_path(&crate::backup_bundle::path_for(dir, &point.id))
+        } else {
+            dir.join(format!("{}.db", point.id))
+        };
+        // A point missing only pictures is still offered, so its documents count.
+        let refused = if state.is_ok() || database { restorable(&file).err() } else { None };
+        if state.is_ok() && refused.is_none() { return }
+        point.verified = false;
+        point.verified_at = None;
+        point.unrestorable = refused.is_some();
+        point.database_verified = database && !point.unrestorable;
+        point.errors.extend(refused);
+        point.errors.extend(state.err());
+    }
 }
 
 /// The manifest envelope, `kind: "recovery"` form.
@@ -185,7 +272,7 @@ pub struct Manifest<E = Point> {
     pub entries: Vec<E>,
     /// Empty for a recovery manifest; present so ONE reader parses both forms.
     pub conflicts: Vec<String>,
-    /// The same.
+    /// Point folders being deleted, by name; usually empty.
     pub unmatched: Vec<String>,
     /// BITROT DETECTION ON THIS FILE, NEVER AUTHENTICATION.
     ///
@@ -423,6 +510,19 @@ impl<E: serde::Serialize> Manifest<E> {
             unmatched: Vec::new(),
             checksum: String::new(),
         };
+        m.seal();
+        m
+    }
+
+    /// The same manifest, naming folders here that no entry describes.
+    fn leaving(mut self, unmatched: Vec<String>) -> Self {
+        self.unmatched = unmatched;
+        self.seal();
+        self
+    }
+
+    fn seal(&mut self) {
+        self.checksum.clear();
         // THE MANIFEST'S OWN INTEGRITY, not the snapshots' -- settled
         // 2026-08-22. Per-artifact bitrot detection is `entry.hash`, which
         // already covers every file this manifest names; a second hash of the
@@ -432,9 +532,8 @@ impl<E: serde::Serialize> Manifest<E> {
         // reproducible by any reader that clears the field and re-serializes.
         // `the_checksum_is_what_a_reader_recomputes_by_blanking_the_field`
         // pins that contract; determinism alone does not imply it.
-        let body = serde_json::to_vec(&m).unwrap_or_default();
-        m.checksum = format!("{:016x}", hash64(&body));
-        m
+        let body = serde_json::to_vec(self).unwrap_or_default();
+        self.checksum = format!("{:016x}", hash64(&body));
     }
 }
 
@@ -443,7 +542,9 @@ impl<E: serde::Serialize> Manifest<E> {
 /// This picks a name worth trying; the writer lock serializes application
 /// writers, and publication checks the destination again. Two points inside
 /// one second can come from a manual backup landing beside a tick.
-fn pick_point_path(dir: &Path, id: &str) -> (String, PathBuf) {
+/// A listed name is taken even when its folder is gone: an archive is meant to
+/// be carried away, and a second one under its name would be read as the first.
+fn pick_point_path(dir: &Path, entries: &[Point], id: &str) -> (String, PathBuf) {
     for probe in 1u32.. {
         let name = if probe == 1 {
             id.to_string()
@@ -451,7 +552,8 @@ fn pick_point_path(dir: &Path, id: &str) -> (String, PathBuf) {
             format!("{id}-{probe}")
         };
         let path = crate::backup_bundle::path_for(dir, &name);
-        if std::fs::symlink_metadata(&path).is_err()
+        if !entries.iter().any(|p| p.id == name)
+            && std::fs::symlink_metadata(&path).is_err()
             && std::fs::symlink_metadata(dir.join(format!("{name}.db"))).is_err()
         {
             return (name, path);
@@ -549,15 +651,38 @@ struct Counts {
 /// The key is `(at_ms, id)` because that is the sort's key, so "newest" has one
 /// definition in this module rather than two that agree only by inspection.
 fn newest_counts(dir: &Path, entries: &[Point]) -> Result<Counts, String> {
-    let newest = entries
-        .iter()
-        .max_by(|a, b| a.at_ms.cmp(&b.at_ms).then_with(|| a.id.cmp(&b.id)))
+    let newest = newest_of(entries)
         .ok_or_else(|| "cannot describe a manifest with no recovery entries".to_string())?;
     counts(&crate::backup_bundle::point_db(
         dir,
         &newest.id,
         newest.bundle,
     ))
+}
+
+fn newest_of(entries: &[Point]) -> Option<&Point> {
+    entries.iter().max_by(|a, b| a.at_ms.cmp(&b.at_ms).then_with(|| a.id.cmp(&b.id)))
+}
+
+/// The figures already on file for the newest of `entries`, once that archive
+/// has been carried away and cannot be read again. None while it is still here,
+/// readable or not, and when what is on file describes another one. Only for
+/// archives: a recovery point is not meant to be moved, so a missing one is a
+/// fault to report.
+fn figures_of_a_moved_newest(dir: &Path, entries: &[Point]) -> Option<(i64, Completeness)> {
+    let newest = newest_of(entries)?;
+    let copy = if newest.bundle {
+        crate::backup_bundle::path_for(dir, &newest.id)
+    } else {
+        dir.join(format!("{}.db", newest.id))
+    };
+    match std::fs::symlink_metadata(copy) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let on_file = read_manifest::<Point>(dir)?;
+    (on_file.kind == KIND_ARCHIVE && newest_of(&on_file.entries)?.id == newest.id)
+        .then_some((on_file.project.schema_version, on_file.completeness))
 }
 
 fn preflight_counts(
@@ -573,6 +698,7 @@ fn preflight_counts(
     if entries
         .iter()
         .any(|p| (p.at_ms, p.id.as_str()) > (at_ms, id))
+        && figures_of_a_moved_newest(dir, entries).is_none()
     {
         newest_counts(dir, entries)?;
     }
@@ -601,6 +727,31 @@ pub(crate) fn read_manifest<E: serde::de::DeserializeOwned>(dir: &Path) -> Optio
     serde_json::from_slice(&text).ok()
 }
 
+/// The part of an archive's name that says which book it is. A file name the
+/// writer chose can hold what other systems refuse, and the folder is meant to
+/// be carried to one. Cut short so that the date, the suffix and a staging name
+/// still fit where a file name may have 255 bytes.
+fn portable(slug: &str) -> String {
+    const LONGEST: usize = 120;
+    let name: String = slug
+        .chars()
+        .map(|c| if point_id_safe(&format!("a{c}a")) { c } else { '-' })
+        .collect();
+    let name = name.trim_start_matches(['.', ' ']);
+    let name = &name[..name.floor_char_boundary(LONGEST)];
+    if name.is_empty() { "book".into() } else { name.into() }
+}
+
+/// Whether an id in a manifest can only name something inside its folder.
+/// Earlier versions named archives after the file as it was, so what Windows
+/// alone refuses is accepted where such a file can exist.
+fn point_id_readable(id: &str) -> bool {
+    if cfg!(windows) {
+        return point_id_safe(id);
+    }
+    !id.is_empty() && !id.chars().any(|c| c.is_control() || matches!(c, '/' | '\\'))
+}
+
 fn point_id_safe(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('.')
@@ -615,26 +766,147 @@ fn read_point_manifest(dir: &Path) -> Result<Option<Manifest<Point>>, String> {
     let manifest = read_manifest::<Point>(dir);
     if manifest
         .as_ref()
-        .is_some_and(|m| m.entries.iter().any(|p| !point_id_safe(&p.id)))
+        .is_some_and(|m| m.entries.iter().any(|p| !point_id_readable(&p.id)))
     {
         return Err("recovery manifest contains an unsafe point id".into());
     }
     Ok(manifest)
 }
 
-fn refuse_unlisted_bundles(dir: &Path, entries: &[Point]) -> Result<(), String> {
+/// A point a run published and was stopped before listing. Listed now, as it
+/// would have been then. None unless it is this book's, under a name this
+/// application gives, with a database that still verifies.
+fn unlisted_point(
+    path: &Path, id: &str, kind: &str, book_id: Option<&str>, now_ms: i64,
+) -> Option<Point> {
+    // Its name says the second. It is newer than anything listed in that
+    // second, or it would have been listed too, and older than what comes next.
+    let second = made_at(id, kind)?;
+    let at_ms = if now_ms > second { (now_ms - 1).min(second + 999) } else { second + 999 };
+    crate::backup_bundle::verify_database_for_restore(path).ok()?;
+    let database = crate::backup_bundle::db_path(path);
+    let copied = crate::store::Store::open_readonly(&database).ok()?.book_id().ok()?;
+    if copied.is_none() || copied.as_deref() != book_id {
+        return None;
+    }
+    let (bytes, hash) = crate::backup_bundle::measured(path).ok()?;
+    let refused = restorable(&database).err();
+    let incomplete = crate::backup_bundle::verify(path).err();
+    let verified = incomplete.is_none() && refused.is_none();
+    Some(Point {
+        id: id.to_string(),
+        at_ms,
+        bytes,
+        hash,
+        verified,
+        database_verified: refused.is_none(),
+        unrestorable: refused.is_some(),
+        verified_at: verified.then_some(at_ms),
+        bundle: true,
+        errors: incomplete.into_iter().chain(refused).collect(),
+    })
+}
+
+/// What a directory's manifest lists, and the folders it says are to go.
+struct Listed {
+    entries: Vec<Point>,
+    dropped: Vec<String>,
+}
+
+/// Read the list, finish the deletions an interrupted run left, and take in a
+/// point it published without listing. Anything else with a point's suffix is
+/// refused: never deleted, and never left for copies to pile up beside. So is
+/// everything when a manifest is there and cannot be read, because what it
+/// listed is not known.
+///
+/// A point taken in is written down here, before the caller copies the book
+/// again. Otherwise a manifest that can never be written would let every try
+/// leave one more full copy.
+fn settle(
+    dir: &Path,
+    kind: &str,
+    project: (&str, &str),
+    book_id: Option<&str>,
+    now_ms: i64,
+) -> Result<Listed, String> {
+    let manifest = read_point_manifest(dir)?;
+    let known = manifest.is_some() || std::fs::symlink_metadata(manifest_path(dir)).is_err();
+    let (mut entries, mut dropped, figures) = match manifest {
+        Some(m) => (m.entries, m.unmatched, Some((m.project.schema_version, m.completeness))),
+        None => (Vec::new(), Vec::new(), None),
+    };
+    let listed: Vec<String> = entries.iter().map(|p| p.id.clone()).collect();
     for entry in std::fs::read_dir(dir).map_err(|e| format!("backup directory unreadable: {e}"))? {
         let entry = entry.map_err(|e| format!("backup directory entry unreadable: {e}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if let Some(id) = name.strip_suffix(crate::backup_bundle::SUFFIX) {
-            if !entries.iter().any(|p| p.bundle && p.id == id) {
-                return Err(format!(
-                    "unlisted backup point {name}; inspect it before another backup"
-                ));
-            }
+        let Some(id) = name.strip_suffix(crate::backup_bundle::SUFFIX) else { continue };
+        if entries.iter().any(|p| p.bundle && p.id == id) {
+            continue;
+        }
+        // Even one that was to go: a later point can have been given its name.
+        // A whole one is listed, and goes again if it is still due to.
+        let point = known.then(|| unlisted_point(&entry.path(), id, kind, book_id, now_ms)).flatten();
+        if let Some(point) = point {
+            dropped.retain(|gone| *gone != name);
+            entries.push(point);
+        } else if dropped.contains(&name) && made_at(id, kind).is_some() {
+            remove_dropped(dir, &name);
+        } else {
+            return Err(format!("unlisted backup point {name}; inspect it before another backup"));
         }
     }
-    Ok(())
+    dropped.retain(|name| std::fs::symlink_metadata(dir.join(name)).is_ok());
+    if entries.len() > listed.len() {
+        sort_newest_first(&mut entries);
+        // The figures are the newest point's. If that one was listed already
+        // they stand, and its folder may have been moved away by now.
+        let figures = figures.filter(|_| listed.contains(&entries[0].id));
+        describe(dir, kind, project, now_ms, entries.clone(), dropped.clone(), figures)?;
+    }
+    Ok(Listed { entries, dropped })
+}
+
+fn sort_newest_first(entries: &mut [Point]) {
+    entries.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then_with(|| b.id.cmp(&a.id)));
+}
+
+fn remove_dropped(dir: &Path, name: &str) {
+    if let Err(e) = std::fs::remove_dir_all(dir.join(name)) {
+        eprintln!("recovery: could not prune {name}: {e}");
+    }
+}
+
+/// Write the manifest for `entries`. `dropped` are the point folders that are
+/// about to be deleted, or could not be: named so that one still there later
+/// is not taken for a damaged point.
+fn describe(
+    dir: &Path,
+    kind: &str,
+    (slug, name): (&str, &str),
+    now_ms: i64,
+    entries: Vec<Point>,
+    dropped: Vec<String>,
+    figures: Option<(i64, Completeness)>,
+) -> Result<(), String> {
+    let figures = figures.or_else(|| figures_of_a_moved_newest(dir, &entries));
+    let (schema_version, mut completeness) = match figures {
+        Some(figures) => figures,
+        None => {
+            let read = newest_counts(dir, &entries)?;
+            (read.schema_version, Completeness {
+                items_total: read.items_total,
+                entries_written: 0,
+                documents_with_prose: read.documents_with_prose,
+                unreadable_bodies: read.unreadable,
+                pictures: read.pictures,
+                covers: read.covers,
+            })
+        }
+    };
+    completeness.entries_written = entries.len() as u64;
+    let project = ProjectRef { slug: slug.to_string(), name: name.to_string(), schema_version };
+    let make = if kind == KIND_ARCHIVE { Manifest::archive } else { Manifest::recovery };
+    write_manifest(dir, &make(project, now_ms, completeness, entries).leaving(dropped))
 }
 
 /// Write-temp then rename, which is `write_settings`' discipline: a manifest
@@ -647,6 +919,10 @@ pub(crate) fn write_manifest<E: serde::Serialize>(
     let dest = manifest_path(dir);
     let tmp = dir.join(MANIFEST_TMP_NAME);
     let text = serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?;
+    // Left by a write that was cut short. Only one writer is here at a time.
+    if std::fs::symlink_metadata(&tmp).is_ok_and(|found| found.is_file()) {
+        std::fs::remove_file(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -720,15 +996,14 @@ fn take_point_inner(
     }
     crate::private_fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let _lock = lock_manifest(dir)?;
-    let (id, path) = pick_point_path(dir, &point_id(now_ms));
-
-    let mut entries = read_point_manifest(dir)?
-        .map(|m| m.entries)
-        .unwrap_or_default();
-    refuse_unlisted_bundles(dir, &entries)?;
+    let book_id = reader.book_id().map_err(|e| e.to_string())?;
+    let Listed { mut entries, mut dropped } =
+        settle(dir, KIND_RECOVERY, (slug, name), book_id.as_deref(), now_ms)?;
+    let (id, path) = pick_point_path(dir, &entries, &point_id(now_ms));
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
-    let written = crate::backup_bundle::write(source, &reader, &path)?;
+    let mut written = crate::backup_bundle::write(source, &reader, &path)?;
+    let unrestorable = refuse_unrestorable(&path, &mut written);
     let verified = written.verified;
 
     let point = Point {
@@ -738,13 +1013,16 @@ fn take_point_inner(
         hash: written.hash,
         verified,
         database_verified: written.database_verified,
+        unrestorable,
         verified_at: if verified { Some(now_ms) } else { None },
         bundle: true,
         errors: written.errors,
     };
 
     entries.push(point.clone());
-    entries.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then_with(|| b.id.cmp(&a.id)));
+    sort_newest_first(&mut entries);
+
+    recheck_floor(dir, now_ms, &point.id, &mut entries);
 
     // ONE call. The file deletion and the manifest filter must read the same
     // answer: a second call with the same arguments is not wrong today and is
@@ -762,40 +1040,17 @@ fn take_point_inner(
     // Read the planned retained set before deleting anything. If its newest
     // snapshot cannot be counted, leave both the old manifest and every
     // snapshot in place, including the one just copied.
-    let read = newest_counts(dir, &retained)?;
-    let entries = retained;
-
-    let manifest = Manifest::recovery(
-        ProjectRef {
-            slug: slug.to_string(),
-            name: name.to_string(),
-            schema_version: read.schema_version,
-        },
-        now_ms,
-        Completeness {
-            items_total: read.items_total,
-            entries_written: entries.len() as u64,
-            documents_with_prose: read.documents_with_prose,
-            unreadable_bodies: read.unreadable,
-            pictures: read.pictures,
-            covers: read.covers,
-        },
-        entries,
-    );
-    write_manifest(dir, &manifest)?;
+    let bundles = drop.iter().map(|i| &entries_before_prune[*i]).filter(|p| p.bundle);
+    dropped.extend(bundles.map(|p| format!("{}{}", p.id, crate::backup_bundle::SUFFIX)));
+    describe(dir, KIND_RECOVERY, (slug, name), now_ms, retained, dropped, None)?;
     for i in &drop {
         let old = &entries_before_prune[*i];
-        let stale = if old.bundle {
-            crate::backup_bundle::path_for(dir, &old.id)
-        } else {
-            dir.join(format!("{}.db", old.id))
-        };
-        let removed = if old.bundle {
-            std::fs::remove_dir_all(&stale)
-        } else {
-            std::fs::remove_file(&stale)
-        };
-        if let Err(e) = removed {
+        if old.bundle {
+            remove_dropped(dir, &format!("{}{}", old.id, crate::backup_bundle::SUFFIX));
+            continue;
+        }
+        let stale = dir.join(format!("{}.db", old.id));
+        if let Err(e) = std::fs::remove_file(&stale) {
             eprintln!("recovery: could not prune {}: {e}", stale.display());
         }
     }
@@ -881,17 +1136,17 @@ fn take_archive_inner(
     }
     crate::private_fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let _lock = lock_manifest(dir)?;
+    let book_id = reader.book_id().map_err(|e| e.to_string())?;
+    let Listed { mut entries, dropped } =
+        settle(dir, KIND_ARCHIVE, (slug, name), book_id.as_deref(), now_ms)?;
     // The project name comes before the timestamp so the writer can identify
     // its archive folder in a file manager.
-    let (id, path) = pick_point_path(dir, &format!("{slug}-{}", point_id(now_ms)));
-
-    let mut entries = read_point_manifest(dir)?
-        .map(|m| m.entries)
-        .unwrap_or_default();
-    refuse_unlisted_bundles(dir, &entries)?;
+    let (id, path) =
+        pick_point_path(dir, &entries, &format!("{}-{}", portable(slug), point_id(now_ms)));
     preflight_counts(source, dir, &entries, now_ms, &id)?;
 
-    let written = crate::backup_bundle::write(source, &reader, &path)?;
+    let mut written = crate::backup_bundle::write(source, &reader, &path)?;
+    let unrestorable = refuse_unrestorable(&path, &mut written);
     let verified = written.verified;
 
     let entry = Point {
@@ -901,39 +1156,21 @@ fn take_archive_inner(
         hash: written.hash,
         verified,
         database_verified: written.database_verified,
+        unrestorable,
         verified_at: if verified { Some(now_ms) } else { None },
         bundle: true,
         errors: written.errors,
     };
 
     entries.push(entry.clone());
-    entries.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then_with(|| b.id.cmp(&a.id)));
+    sort_newest_first(&mut entries);
 
     // The recovery path's rule, and archives need it MORE: they are never
     // pruned, so this manifest accumulates entries for the life of the project
     // and meets more clock corrections than a capped directory does.
-    let read = newest_counts(dir, &entries)?;
-
-    let manifest = Manifest::archive(
-        ProjectRef {
-            slug: slug.to_string(),
-            name: name.to_string(),
-            schema_version: read.schema_version,
-        },
-        now_ms,
-        Completeness {
-            items_total: read.items_total,
-            entries_written: entries.len() as u64,
-            documents_with_prose: read.documents_with_prose,
-            unreadable_bodies: read.unreadable,
-            pictures: read.pictures,
-            covers: read.covers,
-        },
-        entries,
-    );
     // BEFORE the archive is returned, never after: the caller's return is the
     // "file is handed to the writer" half of the encryption seam.
-    write_manifest(dir, &manifest)?;
+    describe(dir, KIND_ARCHIVE, (slug, name), now_ms, entries, dropped, None)?;
 
     let result = Archive {
         file: format!("{id}{}", crate::backup_bundle::SUFFIX),
@@ -1056,6 +1293,10 @@ pub struct Status {
     /// slice reads it, and the surface that escalates on it (design section 7)
     /// chooses the number beside the thing it renders.
     pub consecutive_failures: u32,
+    /// The verified points listed when this was written. Absent from files
+    /// written by 0.0.12 and earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_points: Option<Vec<String>>,
 }
 
 pub fn next_status(prev: Option<Status>, now_ms: i64, outcome: Result<Point, String>) -> Status {
@@ -1071,6 +1312,7 @@ pub fn next_status(prev: Option<Status>, now_ms: i64, outcome: Result<Point, Str
                 last_verified_ms
             },
             consecutive_failures: 0,
+            known_points: None,
         },
         Err(e) => Status {
             last_attempt_ms: now_ms,
@@ -1078,6 +1320,7 @@ pub fn next_status(prev: Option<Status>, now_ms: i64, outcome: Result<Point, Str
             last_error: Some(e),
             last_verified_ms,
             consecutive_failures: prev.map(|p| p.consecutive_failures).unwrap_or(0) + 1,
+            known_points: None,
         },
     }
 }
@@ -1088,6 +1331,37 @@ fn status_path(dir: &Path) -> PathBuf {
 
 pub fn read_status(dir: &Path) -> Option<Status> {
     serde_json::from_slice(&std::fs::read(status_path(dir)).ok()?).ok()
+}
+
+/// The recorded status, brought up to date with the points on disk.
+///
+/// A point is listed before its attempt is recorded. Stopped in between, the
+/// file still tells of an older failure while a newer verified point exists.
+/// Such a point is one the file does not know. Times cannot tell: after a clock
+/// correction a later failure can carry an earlier time than the point before it.
+fn current_status(dir: &Path, entries: &[Point]) -> Option<Status> {
+    let status = read_status(dir)?;
+    let unrecorded = |p: &&Point| match (&status.known_points, p.verified_at) {
+        (Some(known), _) => !known.contains(&p.id),
+        (None, Some(at)) => at > status.last_attempt_ms && status.last_verified_ms.is_none_or(|known| at > known),
+        (None, None) => false,
+    };
+    let newest = entries.iter().filter(|p| p.verified).filter(unrecorded).filter_map(|p| p.verified_at).max();
+    match newest {
+        Some(at) if !status.last_attempt_ok => Some(Status {
+                last_attempt_ms: at,
+                last_attempt_ok: true,
+                last_error: None,
+                last_verified_ms: Some(at),
+                consecutive_failures: 0,
+                known_points: None,
+            }),
+        _ => Some(status),
+    }
+}
+
+fn listed_points(dir: &Path) -> Vec<Point> {
+    read_point_manifest(dir).ok().flatten().map(|m| m.entries).unwrap_or_default()
 }
 
 fn write_status(dir: &Path, s: &Status) -> Result<(), String> {
@@ -1138,6 +1412,10 @@ pub struct Report {
     /// what happened.
     pub newest_verified_ms: Option<i64>,
     pub verified_points: u64,
+    /// The newest point whose manuscript can be restored without some of its
+    /// original files. Never counted as verified.
+    #[serde(default)]
+    pub newest_partial_ms: Option<i64>,
 }
 
 /// Describe `dir` without taking anything, opening anything, or writing
@@ -1148,21 +1426,18 @@ pub struct Report {
 /// unreadable describing file must not turn a status surface into an error
 /// screen.
 pub fn describe_dir(dir: &Path, slug: &str) -> Report {
-    let entries = read_point_manifest(dir)
-        .ok()
-        .flatten()
-        .map(|m| m.entries)
-        .unwrap_or_default();
+    let entries = listed_points(dir);
     let verified: Vec<&Point> = entries.iter().filter(|p| p.verified).collect();
     Report {
         slug: Some(slug.to_string()),
-        status: read_status(dir),
+        status: current_status(dir, &entries),
         // `max`, not `first`: the manifest is written newest-first and every
         // writer of it sorts, but a report that depended on that ordering would
         // start lying the day a hand-edited or partially-restored manifest
         // arrives out of order.
         newest_verified_ms: verified.iter().map(|p| p.at_ms).max(),
         verified_points: verified.len() as u64,
+        newest_partial_ms: entries.iter().filter(|p| !p.verified && p.database_verified).map(|p| p.at_ms).max(),
     }
 }
 
@@ -1221,11 +1496,7 @@ pub fn verified_points(dir: &Path) -> Vec<Point> {
 /// Points with a sound database, including those that need explicit recovery
 /// with picture gaps. The status count still uses fully verified points only.
 pub fn restorable_points(dir: &Path) -> Vec<Point> {
-    let mut points: Vec<Point> = read_point_manifest(dir)
-        .ok()
-        .flatten()
-        .map(|m| m.entries)
-        .unwrap_or_default()
+    let mut points: Vec<Point> = listed_points(dir)
         .into_iter()
         .filter(|p| p.verified || p.database_verified)
         .collect();
@@ -1294,6 +1565,8 @@ pub struct Source {
     pub name: String,
     pub book_id: String,
     pub registry_home: Option<PathBuf>,
+    /// The file the book was opened from, as `Store::file` knows it.
+    pub file: Option<(u64, u64)>,
 }
 
 impl Source {
@@ -1304,6 +1577,7 @@ impl Source {
             name: project.name.clone(),
             book_id: project.book_id.clone(),
             registry_home: project.registry_home.clone(),
+            file: project.store.file(),
         })
     }
 
@@ -1313,16 +1587,7 @@ impl Source {
         if self.registry_home.is_some() {
             crate::book_open::require_canonical(&settings, &self.book_id, &self.path)?;
         }
-        let reader =
-            crate::store::Store::open_readonly(&self.path).map_err(|error| error.to_string())?;
-        if reader
-            .book_id()
-            .map_err(|error| error.to_string())?
-            .as_deref()
-            != Some(&self.book_id)
-        {
-            return Err("the recovery source identity changed; reopen the book".into());
-        }
+        crate::book_open::require_identity(&self.path, &self.book_id, self.file)?;
         let slug = target_slug(Some(&self.path), None, None)
             .ok_or("the recovery source has no usable file name")?;
         let key = crate::protection::key_for(
@@ -1402,6 +1667,8 @@ pub fn attempt_in_dir(
     // record the failure either; the error is returned rather than swallowed.
     crate::private_fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 
+    // Before `take` too, which lists its own point.
+    let previous = current_status(dir, &listed_points(dir));
     let outcome = take(path, slug, name, &dir, now_ms).and_then(|point| {
         if point.verified {
             Ok(point)
@@ -1415,7 +1682,14 @@ pub fn attempt_in_dir(
     if let Err(e) = &outcome {
         eprintln!("recovery: {} was not backed up: {e}", path.display());
     }
-    let status = next_status(read_status(&dir), now_ms, outcome.clone());
+    let known = previous.as_ref().and_then(|status| status.known_points.clone());
+    let mut status = next_status(previous, now_ms, outcome.clone());
+    status.known_points = match read_point_manifest(dir) {
+        Ok(Some(listed)) => Some(listed.entries.into_iter().filter(|p| p.verified).map(|p| p.id).collect()),
+        // A list that cannot be read is not an empty one: its points are not
+        // new once it can be read again.
+        _ => known.or_else(|| (!manifest_path(dir).exists()).then(Vec::new)),
+    };
     if let Err(e) = write_status(&dir, &status) {
         eprintln!("recovery: cannot record the attempt: {e}");
     }
@@ -1473,6 +1747,7 @@ mod tests {
             hash: String::new(),
             verified,
             database_verified: false,
+            unrestorable: false,
             verified_at: if verified { Some(at_ms) } else { None },
             bundle: false,
             errors: Vec::new(),
@@ -1567,6 +1842,275 @@ mod tests {
     }
 
     #[test]
+    fn a_point_says_when_it_was_made_and_other_names_do_not() {
+        for at in [NOW, NOW - 200 * DAY, 951_782_400_000, 0] {
+            assert_eq!(made_at(&point_id(at), KIND_RECOVERY), Some(at));
+            assert_eq!(made_at(&format!("{}-2", point_id(at)), KIND_RECOVERY), Some(at));
+            for slug in ["my-book", "das-Tor", "T"] {
+                assert_eq!(made_at(&format!("{slug}-{}-3", point_id(at)), KIND_ARCHIVE), Some(at));
+            }
+        }
+        let id = point_id(NOW);
+        for name in [format!("{id} copy"), format!("{id}-1"), format!("{id}-x"), format!("old-{id}"),
+            "2026-02-31T10-00-00Z".into(), "2026-08-19T21:14:02Z".into(), "unlisted".into(), String::new()] {
+            assert_eq!(made_at(&name, KIND_RECOVERY), None, "{name}");
+        }
+        for name in [id.clone(), format!("-{id}"), format!("book{id}"), "T".into(), format!("book-{id} copy")] {
+            assert_eq!(made_at(&name, KIND_ARCHIVE), None, "{name}");
+        }
+    }
+
+    /// A run that published its copy and was stopped before listing it.
+    fn stopped_before_listing(dir: &Path, listed: Option<&[u8]>) {
+        match listed {
+            Some(bytes) => std::fs::write(dir.join(MANIFEST_NAME), bytes).unwrap(),
+            None => std::fs::remove_file(dir.join(MANIFEST_NAME)).unwrap(),
+        }
+        std::fs::write(dir.join(MANIFEST_TMP_NAME), b"{\"half").unwrap();
+    }
+
+    fn ids(dir: &Path) -> Vec<String> {
+        read_manifest::<Point>(dir).unwrap().entries.into_iter().map(|p| p.id).collect()
+    }
+
+    #[test]
+    fn a_point_an_interrupted_run_left_is_listed_by_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        let store = crate::test_support::seeded_project(&source);
+        let out = root.path().join("points");
+        let first = take_point(&source, "book", "Book", &out, NOW - 2 * DAY).unwrap();
+        stopped_before_listing(&out, None);
+        let second = take_point(&source, "book", "Book", &out, NOW - DAY).unwrap();
+        assert_eq!(ids(&out), [second.id.clone(), first.id.clone()]);
+        let listed = read_manifest::<Point>(&out).unwrap().entries;
+        assert_eq!(listed[1], Point { at_ms: first.at_ms + 999, verified_at: Some(first.at_ms + 999), ..first });
+
+        // One without its picture is listed as what it is.
+        let member = store.cast_create("character", "Ada").unwrap();
+        store.cast_set_picture(&member.id, Some("face.png")).unwrap();
+        let before = std::fs::read(out.join(MANIFEST_NAME)).unwrap();
+        let gap = take_point(&source, "book", "Book", &out, NOW - HOUR).unwrap();
+        stopped_before_listing(&out, Some(&before));
+        take_point(&source, "book", "Book", &out, NOW).unwrap();
+        let listed = read_manifest::<Point>(&out).unwrap().entries.into_iter().find(|p| p.id == gap.id).unwrap();
+        assert!(!listed.verified && listed.database_verified && listed.verified_at.is_none());
+        assert!(listed.errors.iter().any(|e| e.contains("face.png")), "{:?}", listed.errors);
+
+        let archives = root.path().join("archives");
+        let made = take_archive(&source, "book", "Book", &archives, NOW);
+        assert!(made.is_err(), "its picture is missing");
+        stopped_before_listing(&archives, None);
+        // The book's file has been renamed since.
+        let _ = take_archive(&source, "novel", "Book", &archives, NOW + 1000);
+        assert_eq!(ids(&archives), [format!("novel-{}", point_id(NOW + 1000)), format!("book-{}", point_id(NOW))]);
+    }
+
+    #[test]
+    fn an_unlisted_point_that_is_not_a_sound_copy_of_this_book_is_refused() {
+        for spoil in ["other book", "damaged", "unreadable manifest"] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("book.db");
+            drop(crate::test_support::seeded_project(&source));
+            let out = root.path().join("points");
+            let first = take_point(&source, "book", "Book", &out, NOW - DAY).unwrap();
+            let path = generated_bundle(&out, &first.id);
+            stopped_before_listing(&out, None);
+            match spoil {
+                "other book" => {
+                    let other = root.path().join("other.db");
+                    drop(crate::store::Store::open(&other).unwrap());
+                    std::fs::remove_dir_all(&path).unwrap();
+                    let reader = crate::store::Store::open_readonly(&other).unwrap();
+                    crate::backup_bundle::write(&other, &reader, &path).unwrap();
+                }
+                "damaged" => std::fs::remove_file(path.join(crate::backup_bundle::INVENTORY_NAME)).unwrap(),
+                _ => std::fs::write(out.join(MANIFEST_NAME), b"{\"half").unwrap(),
+            }
+            let error = take_point(&source, "book", "Book", &out, NOW).unwrap_err();
+            assert!(error.contains("unlisted backup point"), "{spoil}: {error}");
+            assert!(path.is_dir(), "{spoil}");
+            assert!(!generated_bundle(&out, &point_id(NOW)).exists(), "{spoil}");
+        }
+    }
+
+    #[test]
+    fn a_manifest_that_cannot_be_written_leaves_one_copy_and_not_one_for_every_try() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let blocked = |out: &Path, take: &dyn Fn(i64) -> bool| {
+            std::fs::create_dir_all(out.join(MANIFEST_TMP_NAME)).unwrap();
+            for try_at in 0..3 { assert!(!take(NOW + try_at * HOUR)); }
+            let copies = std::fs::read_dir(out).unwrap()
+                .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".point")).count();
+            assert_eq!(copies, 1);
+            std::fs::remove_dir(out.join(MANIFEST_TMP_NAME)).unwrap();
+            assert!(take(NOW + DAY));
+            assert_eq!(ids(out).len(), 2);
+        };
+        let out = root.path().join("points");
+        blocked(&out, &|at| take_point(&source, "book", "Book", &out, at).is_ok());
+        let out = root.path().join("archives");
+        blocked(&out, &|at| take_archive(&source, "book", "Book", &out, at).is_ok());
+    }
+
+    #[test]
+    fn a_point_taken_in_is_newer_than_the_ones_listed_in_its_second() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("points");
+        take_point(&source, "book", "Book", &out, NOW + 200).unwrap();
+        let before = std::fs::read(out.join(MANIFEST_NAME)).unwrap();
+        let second = take_point(&source, "book", "Book", &out, NOW + 800).unwrap();
+        stopped_before_listing(&out, Some(&before));
+        take_point(&source, "book", "Book", &out, NOW + DAY).unwrap();
+        assert_eq!(ids(&out), [point_id(NOW + DAY), second.id]);
+    }
+
+    #[test]
+    fn a_point_taken_in_is_older_than_the_retry_that_lists_it() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("points");
+        let left = take_point(&source, "book", "Book", &out, NOW + 200).unwrap();
+        stopped_before_listing(&out, None);
+        let retry = take_point(&source, "book", "Book", &out, NOW + 800).unwrap();
+        assert_eq!(ids(&out), [retry.id, left.id]);
+    }
+
+    #[test]
+    fn a_whole_point_is_never_deleted_for_a_name_that_was_to_go() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("points");
+        let point = take_point(&source, "book", "Book", &out, NOW).unwrap();
+        let mut manifest = read_manifest::<Point>(&out).unwrap();
+        manifest.entries.clear();
+        manifest.unmatched = vec![format!("{}.point", point.id)];
+        write_manifest(&out, &manifest).unwrap();
+        take_point(&source, "book", "Book", &out, NOW + 1000).unwrap();
+        assert_eq!(ids(&out), [point_id(NOW + 1000), point.id.clone()]);
+        crate::backup_bundle::verify(&generated_bundle(&out, &point.id)).unwrap();
+        assert!(read_manifest::<Point>(&out).unwrap().unmatched.is_empty());
+    }
+
+    #[test]
+    fn an_archive_is_taken_in_while_a_newer_one_has_been_carried_away() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let away = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        let before = std::fs::read(out.join(MANIFEST_NAME)).unwrap();
+        // The clock was ahead, and has been corrected.
+        let left = take_archive(&source, "book", "Book", &out, NOW - HOUR).unwrap();
+        stopped_before_listing(&out, Some(&before));
+        std::fs::remove_dir_all(out.join(&away.file)).unwrap();
+        let next = take_archive(&source, "book", "Book", &out, NOW + HOUR).unwrap();
+        assert_eq!(ids(&out), [next.id, away.id, left.id]);
+    }
+
+    #[test]
+    fn a_second_archive_never_takes_the_name_of_one_that_was_carried_away() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let away = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        std::fs::remove_dir_all(out.join(&away.file)).unwrap();
+        let next = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        assert_ne!(next.id, away.id);
+        assert_eq!(ids(&out), [next.id, away.id]);
+    }
+
+    #[test]
+    fn archives_go_on_after_the_newest_was_carried_away_and_the_clock_corrected() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let away = take_archive(&source, "book", "Book", &out, NOW).unwrap();
+        std::fs::remove_dir_all(out.join(&away.file)).unwrap();
+        grow(&source, "Second scene", "two more words");
+        let next = take_archive(&source, "book", "Book", &out, NOW - HOUR).unwrap();
+        assert_eq!(ids(&out), [away.id, next.id]);
+        let figures = read_manifest::<Point>(&out).unwrap().completeness;
+        assert_eq!((figures.entries_written, figures.items_total), (2, 1));
+        // Once it is the newest again, the figures are its own.
+        take_archive(&source, "book", "Book", &out, NOW + HOUR).unwrap();
+        assert_eq!(read_manifest::<Point>(&out).unwrap().completeness.items_total, 2);
+    }
+
+    #[test]
+    fn a_long_book_file_name_leaves_room_for_the_rest_of_an_archive_s() {
+        let root = tempfile::tempdir().unwrap();
+        let stem = format!("a{}", "\u{e9}".repeat(119));
+        let source = root.path().join(format!("{stem}.db"));
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("archives");
+        let made = take_archive(&source, &stem, "Book", &out, NOW).unwrap();
+        assert_eq!(made.id, format!("a{}-{}", "\u{e9}".repeat(59), point_id(NOW)));
+        assert!(out.join(&made.file).is_dir());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archives_go_on_for_a_book_whose_file_name_is_not_portable() {
+        assert_eq!(portable("My Book"), "My Book");
+        assert_eq!(portable("..."), "book");
+        let root = tempfile::tempdir().unwrap();
+        for (stem, named) in [("Book: One?", "Book- One-"), (".draft", "draft")] {
+            let source = root.path().join(format!("{stem}.db"));
+            drop(crate::test_support::seeded_project(&source));
+            let out = root.path().join(format!("archives of {named}"));
+            let first = take_archive(&source, stem, "Book", &out, NOW).unwrap();
+            assert_eq!(first.id, format!("{named}-{}", point_id(NOW)));
+            // As an earlier version named it.
+            let old = format!("{stem}-{}", point_id(NOW));
+            std::fs::rename(out.join(&first.file), out.join(format!("{old}.point"))).unwrap();
+            let mut manifest = read_manifest::<Point>(&out).unwrap();
+            manifest.entries[0].id = old.clone();
+            write_manifest(&out, &manifest).unwrap();
+            let second = take_archive(&source, stem, "Book", &out, NOW + 1000).unwrap();
+            assert_eq!(ids(&out), [second.id, old]);
+        }
+    }
+
+    #[test]
+    fn a_deletion_that_was_cut_short_is_finished_and_blocks_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        drop(crate::test_support::seeded_project(&source));
+        let out = root.path().join("points");
+        let bucket = (NOW - 3 * HOUR).div_euclid(HOUR) * HOUR;
+        let old = take_point(&source, "book", "Book", &out, bucket + 1000).unwrap();
+        take_point(&source, "book", "Book", &out, bucket + 2000).unwrap();
+        take_point(&source, "book", "Book", &out, NOW).unwrap();
+        let name = format!("{}.point", old.id);
+        assert!(!out.join(&name).exists());
+        assert_eq!(read_manifest::<Point>(&out).unwrap().unmatched, [name.clone()]);
+
+        // Stopped with part of it still there.
+        std::fs::create_dir(out.join(&name)).unwrap();
+        std::fs::write(out.join(&name).join("inventory.json"), b"{}").unwrap();
+        take_point(&source, "book", "Book", &out, NOW + 1000).unwrap();
+        assert!(!out.join(&name).exists());
+        assert!(read_manifest::<Point>(&out).unwrap().unmatched.is_empty());
+
+        // A name the application does not give is refused, listed or not.
+        let mut manifest = read_manifest::<Point>(&out).unwrap();
+        manifest.unmatched = vec!["mine.point".into()];
+        write_manifest(&out, &manifest).unwrap();
+        std::fs::create_dir(out.join("mine.point")).unwrap();
+        assert!(take_point(&source, "book", "Book", &out, NOW + 2000).is_err());
+        assert!(out.join("mine.point").exists());
+    }
+
+    #[test]
     fn a_manifest_write_failure_does_not_prune_an_existing_bundle() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("book.db");
@@ -1648,6 +2192,8 @@ mod tests {
             assert!(generated_bundle(&out, &point.id).is_dir());
         }
 
+        let report = describe_dir(&out, "book");
+        assert_eq!((report.newest_verified_ms, report.newest_partial_ms), (Some(NOW - 4 * DAY), Some(NOW - DAY)));
         let bundle = restorable_point_path(&out, &incomplete[2].id, true).unwrap();
         assert!(restorable_point_path(&out, &incomplete[2].id, false).is_none());
         let library = root.path().join("library");
@@ -1710,6 +2256,15 @@ mod tests {
         })
         .unwrap();
         assert!(source.destination(home.path()).is_ok());
+        #[cfg(unix)]
+        {
+            // An older copy of the same book put where the open one is.
+            let aside = home.path().join("aside.db");
+            std::fs::rename(&original, &aside).unwrap();
+            std::fs::copy(&copy, &original).unwrap();
+            assert!(source.destination(home.path()).unwrap_err().contains("another copy"));
+            std::fs::rename(&aside, &original).unwrap();
+        }
         crate::projects::update_settings(home.path(), |settings| {
             crate::projects::record_book_location(settings, &id, &copy);
         })
@@ -2524,6 +3079,16 @@ mod tests {
     }
 
     #[test]
+    fn a_point_taken_after_a_fast_clock_is_corrected_is_kept() {
+        let mut points: Vec<Point> = (0..MAX_POINTS as i64)
+            .map(|i| pt(NOW + 24 * HOUR - i * 60_000, true))
+            .collect();
+        points.push(pt(NOW, true));
+        // The oldest of the points dated ahead goes, not the new one.
+        assert_eq!(prune(NOW, &points, MAX_POINTS), vec![MAX_POINTS - 1]);
+    }
+
+    #[test]
     fn a_point_whose_clock_went_backwards_leaves_the_newest_entry_described() {
         // THE INVARIANT HELD BY COINCIDENCE, not by construction. `counts` ran
         // on the file just written, and that file is the newest entry only
@@ -3146,6 +3711,32 @@ mod tests {
     }
 
     #[test]
+    fn a_point_damaged_since_it_was_taken_does_not_cost_the_last_intact_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("my-book.db");
+        let store = crate::test_support::seeded_project(&src);
+        let member = store.cast_create("character", "Ada").unwrap();
+        store.cast_set_picture(&member.id, Some("face.png")).unwrap();
+        drop(store);
+        plant_original(&src, "face.png");
+        let out = dir.path().join("recovery");
+        let bucket = (NOW - 3 * HOUR).div_euclid(HOUR) * HOUR;
+        let intact = take_point(&src, "my-book", "My Book", &out, bucket + 1000).unwrap();
+        let damaged = take_point(&src, "my-book", "My Book", &out, bucket + 2000).unwrap();
+        assert!(intact.verified && damaged.verified);
+        std::fs::remove_file(generated_bundle(&out, &damaged.id)
+            .join(crate::backup_bundle::PICTURES_NAME).join("face.png")).unwrap();
+        // The book cannot make a complete point any more either.
+        std::fs::remove_file(crate::pictures::dir_for(&src).join("face.png")).unwrap();
+
+        let last = take_point(&src, "my-book", "My Book", &out, NOW).unwrap();
+        assert!(!last.verified);
+        crate::backup_bundle::verify(&generated_bundle(&out, &intact.id)).unwrap();
+        let kept = verified_points(&out);
+        assert_eq!(kept.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [intact.id.as_str()]);
+    }
+
+    #[test]
     fn a_recovery_manifest_carries_the_shared_envelope() {
         let m = Manifest::recovery(
             ProjectRef {
@@ -3342,6 +3933,64 @@ mod tests {
     }
 
     #[test]
+    fn an_archive_restore_would_refuse_is_kept_and_not_called_verified() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        let timeline = crate::test_support::seeded_project(&source)
+            .item_create(None, crate::store::TIMELINE_TYPE, "Timeline").unwrap();
+        rusqlite::Connection::open(&source).unwrap()
+            .execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&timeline.id]).unwrap();
+        let out = root.path().join("archives");
+        let error = take_archive(&source, "book", "Book", &out, NOW).unwrap_err();
+        assert!(error.contains("cannot be restored"), "{error}");
+        assert!(verified_archives(&out).is_empty());
+        let entry = &read_point_manifest(&out).unwrap().unwrap().entries[0];
+        assert!(entry.unrestorable && !entry.verified && !entry.database_verified, "{entry:?}");
+    }
+
+    #[test]
+    fn points_restore_refuses_do_not_push_out_one_it_accepts() {
+        // Written by this version, or by one that still called it verified.
+        for (called_verified, picture_lost) in [(false, false), (true, false), (true, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("book.db");
+            let store = crate::test_support::seeded_project(&source);
+            let member = store.cast_create("character", "Ada").unwrap();
+            store.cast_set_picture(&member.id, Some("face.png")).unwrap();
+            drop(store);
+            plant_original(&source, "face.png");
+            let out = root.path().join("points");
+            let good = take_point(&source, "book", "Book", &out, NOW - 3 * HOUR).unwrap();
+            assert!(good.verified);
+            let timeline = crate::store::Store::open(&source).unwrap()
+                .item_create(None, crate::store::TIMELINE_TYPE, "Timeline").unwrap();
+            rusqlite::Connection::open(&source).unwrap()
+                .execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&timeline.id]).unwrap();
+            let bad = take_point(&source, "book", "Book", &out, NOW - 3 * HOUR + 600_000).unwrap();
+            assert!(!bad.verified && !bad.database_verified && bad.unrestorable, "{bad:?}");
+            assert!(bad.errors[0].contains("cannot be restored"), "{:?}", bad.errors);
+            if called_verified {
+                let mut manifest = read_point_manifest(&out).unwrap().unwrap();
+                manifest.entries[0].verified = true;
+                manifest.entries[0].unrestorable = false;
+                write_manifest(&out, &manifest).unwrap();
+            }
+            if picture_lost {
+                std::fs::remove_file(generated_bundle(&out, &bad.id).join(crate::backup_bundle::PICTURES_NAME).join("face.png")).unwrap();
+            }
+            take_point(&source, "book", "Book", &out, NOW).unwrap();
+
+            let point = restorable_point_path(&out, &good.id, false).unwrap();
+            crate::projects::restore_point_into(&point, &root.path().join("library"), "book", NOW).unwrap();
+            // The refused copies are still thinned like any other point.
+            let entries = read_point_manifest(&out).unwrap().unwrap().entries;
+            assert_eq!(entries.len(), 3);
+            assert!(entries[..2].iter().all(|p| p.unrestorable && !p.verified && !p.database_verified));
+            assert!(restorable_point_path(&out, &bad.id, true).is_none());
+        }
+    }
+
+    #[test]
     fn the_newest_incomplete_point_is_retained_beside_the_verified_floor() {
         let points = vec![
             pt(NOW, false),
@@ -3480,6 +4129,7 @@ mod tests {
                 last_error: Some("no space left on device".into()),
                 last_verified_ms: Some(NOW - HOUR),
                 consecutive_failures: 3,
+                known_points: None,
             },
         )
         .unwrap();
@@ -3494,6 +4144,73 @@ mod tests {
             Some(NOW - 2 * HOUR),
             "the report read the verified time out of the status file instead of the manifest"
         );
+    }
+
+    #[test]
+    fn a_point_whose_attempt_was_never_recorded_ends_the_failure_before_it() {
+        // Stopped between listing the point and writing the status.
+        let failed = |at: i64, known: Option<i64>| Status {
+            last_attempt_ms: at,
+            last_attempt_ok: false,
+            last_error: Some("disk full".into()),
+            last_verified_ms: known,
+            consecutive_failures: 3,
+            known_points: None,
+        };
+        let stamped = Point { verified_at: Some(NOW), ..pt(NOW, true) };
+        let dir = tempfile::tempdir().unwrap();
+        manifest_of(dir.path(), vec![stamped.clone()]);
+        write_status(dir.path(), &failed(NOW - HOUR, None)).unwrap();
+        let s = describe_dir(dir.path(), "my-book").status.unwrap();
+        assert_eq!((s.last_attempt_ms, s.last_attempt_ok, s.last_verified_ms, s.consecutive_failures), (NOW, true, Some(NOW), 0));
+        // The next failure is the first one after that point.
+        attempt_in_dir(Path::new("book.db"), "Book", "my-book", dir.path(), NOW + HOUR, |_, _, _, _, _| Err("disk full".into())).unwrap_err();
+        let s = read_status(dir.path()).unwrap();
+        assert_eq!((s.consecutive_failures, s.last_verified_ms), (1, Some(NOW)));
+        // A failure after the clock was set back is not older than the point.
+        write_status(dir.path(), &failed(NOW - HOUR, Some(NOW))).unwrap();
+        assert!(!describe_dir(dir.path(), "my-book").status.unwrap().last_attempt_ok);
+        // A point that did not verify ends nothing.
+        manifest_of(dir.path(), vec![Point { verified: false, database_verified: true, ..stamped }]);
+        write_status(dir.path(), &failed(NOW - HOUR, None)).unwrap();
+        assert!(!describe_dir(dir.path(), "my-book").status.unwrap().last_attempt_ok);
+    }
+
+    #[test]
+    fn a_failure_after_the_clock_went_back_stays_a_failure() {
+        let at = |ms: i64| Point { verified_at: Some(ms), ..pt(ms, true) };
+        let dir = tempfile::tempdir().unwrap();
+        let fail = |ms: i64| attempt_in_dir(Path::new("book.db"), "Book", "my-book", dir.path(), ms, |_, _, _, _, _| Err("disk full".into())).unwrap_err();
+        let status = || describe_dir(dir.path(), "my-book").status.unwrap();
+        // The point taken last carries the earlier time, and the failure after
+        // it one in between.
+        manifest_of(dir.path(), vec![at(NOW), at(NOW - DAY)]);
+        fail(NOW - HOUR);
+        assert!(!status().last_attempt_ok);
+        // A point listed since then, whatever its time, ends it.
+        manifest_of(dir.path(), vec![at(NOW), at(NOW - HOUR - 1), at(NOW - DAY)]);
+        assert!(status().last_attempt_ok);
+        assert_eq!(status().last_verified_ms, Some(NOW - HOUR - 1));
+        fail(NOW - 2);
+        assert_eq!((status().last_attempt_ok, status().consecutive_failures), (false, 1));
+    }
+
+    #[test]
+    fn a_list_unreadable_during_a_failure_does_not_end_it_when_it_is_back() {
+        for recorded in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let fail = |ms: i64| attempt_in_dir(Path::new("book.db"), "Book", "my-book", dir.path(), ms, |_, _, _, _, _| Err("disk full".into())).unwrap_err();
+            let points = vec![Point { verified_at: Some(NOW), ..pt(NOW, true) }];
+            manifest_of(dir.path(), points.clone());
+            if recorded {
+                fail(NOW + 1);
+            }
+            std::fs::write(manifest_path(dir.path()), b"{not json").unwrap();
+            fail(NOW + 2);
+            manifest_of(dir.path(), points);
+            let status = describe_dir(dir.path(), "my-book").status.unwrap();
+            assert_eq!((status.last_attempt_ok, status.consecutive_failures), (false, 1 + u32::from(recorded)));
+        }
     }
 
     #[test]

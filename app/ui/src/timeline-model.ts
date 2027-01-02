@@ -279,12 +279,17 @@ export function mintId(t: Timeline, prefix: string): string {
   for (const tr of t.tracks) consider(tr.id);
   for (const b of t.branches) consider(b.id);
   for (const e of t.scale.eras) consider(e.id);
+  // A deleted track can still be named by an event or a fork. Reusing its id
+  // would hand those to the new track.
+  for (const e of t.events) e.tracks.forEach(consider);
+  for (const b of t.branches) consider(b.forkTrack);
   return prefix + String(max + 1);
 }
 
 /** The view's pan/zoom state. Session-only, never saved in the body. */
 export interface TimelineViewState {
-  /** Pixels per unit, clamped to [0.02, 64] by every function that changes it. */
+  /** Pixels per unit, at most 64. Zooming stops at 0.02, or at the scale that
+   *  fits every event when that is smaller. */
   pxPerUnit: number;
   /** The unit at px position 0 of the lanes' scroll frame. */
   originUnit: number;
@@ -303,8 +308,8 @@ export const EVENT_MAX_WIDTH_PX = 220;
 export const MIN_PX_PER_UNIT = 0.02;
 export const MAX_PX_PER_UNIT = 64;
 
-function clampScale(pxPerUnit: number): number {
-  return Math.min(MAX_PX_PER_UNIT, Math.max(MIN_PX_PER_UNIT, pxPerUnit));
+function clampScale(pxPerUnit: number, floor: number): number {
+  return Math.min(MAX_PX_PER_UNIT, Math.max(floor, pxPerUnit));
 }
 
 export function unitToPx(at: number, view: TimelineViewState): number {
@@ -356,7 +361,8 @@ export function fitView(events: readonly TimelineEvent[], widthPx: number, reser
   const span = Math.max(1, hi - lo);
   const marginUnit = span * 0.05;
   const totalUnit = span + marginUnit * 2;
-  const pxPerUnit = clampScale(Math.max(1, widthPx - reservePx) / totalUnit);
+  // No floor but the smallest number: a Fit that stopped at one left events out.
+  const pxPerUnit = clampScale(Math.max(1, widthPx - reservePx) / totalUnit, Number.MIN_VALUE);
   const originUnit = lo - marginUnit;
   return { pxPerUnit, originUnit, widthPx };
 }
@@ -369,16 +375,17 @@ export function zoomAround(
   view: TimelineViewState,
   factor: number,
   pointerPx: number,
+  floor = MIN_PX_PER_UNIT,
 ): TimelineViewState {
   const unitAtPointer = pxToUnit(pointerPx, view);
-  const pxPerUnit = clampScale(view.pxPerUnit * factor);
+  const pxPerUnit = clampScale(view.pxPerUnit * factor, floor);
   const originUnit = unitAtPointer - pointerPx / pxPerUnit;
   return { pxPerUnit, originUnit, widthPx: view.widthPx };
 }
 
 /** Zooms `view` around `pointerPx` by `factor` repeatedly, stopping the
- *  moment `events` (one dot's group) no longer collapses into a single dot
- *  at `minGapPx`, or at `MAX_PX_PER_UNIT`. Anchored at the DOT's own pixel
+ *  moment `events` (one dot's group) is as separate as any zoom makes it at
+ *  `minGapPx`: events at one moment stay a dot. Anchored at the DOT's own pixel
  *  position, not the viewport centre -- "Enter zooms in around the dot until
  *  they separate" (design section 4, plan item 5), and mutation target 6
  *  ("zooms around the centre instead of the dot"). A group of one event is
@@ -391,12 +398,12 @@ export function zoomToSeparate(
   minGapPx: number,
   factor: number,
 ): TimelineViewState {
+  const most = collapse(events, { ...view, pxPerUnit: MAX_PX_PER_UNIT }, minGapPx).length;
   let v = view;
-  for (let i = 0; i < 200; i++) {
-    const items = collapse(events, v, minGapPx);
-    if (items.length >= events.length) break;
+  for (let i = 0; i < 600; i++) {
+    if (collapse(events, v, minGapPx).length >= most) break;
     if (v.pxPerUnit >= MAX_PX_PER_UNIT) break;
-    v = zoomAround(v, factor, pointerPx);
+    v = zoomAround(v, factor, pointerPx, v.pxPerUnit);
   }
   return v;
 }
@@ -564,17 +571,69 @@ export interface LaneAssignment {
   branch: Map<string, Map<string, TimelineEvent[]>>;
 }
 
+/** The lanes an event paints on. One whose tracks are all gone goes on the first
+ *  lane, so it can still be opened and moved. */
+function paintedTracks(t: Timeline, known: ReadonlySet<string>, e: TimelineEvent): readonly string[] {
+  if (e.tracks.some((id) => known.has(id))) return e.tracks;
+  return t.tracks.slice(0, 1).map((tr) => tr.id);
+}
+
+/** What deleting a track takes: the steps, or the events that would be left
+ *  without any track and must be moved or deleted first. */
+export function planTrackRemoval(
+  t: Timeline,
+  trackId: string,
+): { stranded: number; steps: TimelineStep[] } {
+  const remaining = new Set(t.tracks.filter((tr) => tr.id !== trackId).map((tr) => tr.id));
+  const on = t.events.filter((e) => e.tracks.includes(trackId));
+  const stranded = on.filter((e) => !e.tracks.some((id) => remaining.has(id))).length;
+  if (stranded > 0) return { stranded, steps: [] };
+  const [first] = remaining;
+  return {
+    stranded,
+    steps: [
+      ...on.map((e): TimelineStep => ({
+        kind: "set", entity: "event", id: e.id, field: "tracks", value: e.tracks.filter((id) => id !== trackId),
+      })),
+      ...(first === undefined ? [] : t.branches.filter((b) => b.forkTrack === trackId).map((b): TimelineStep => ({
+        kind: "set", entity: "branch", id: b.id, field: "forkTrack", value: first,
+      }))),
+      { kind: "remove", entity: "track", id: trackId },
+    ],
+  };
+}
+
+/** The track a branch starts from. One whose track is gone starts from the first
+ *  lane, as an event does, so the branch keeps a lane to write on. */
+export function forkTrackOf(t: Timeline, branch: TimelineBranch): TimelineTrack | undefined {
+  return t.tracks.find((tr) => tr.id === branch.forkTrack) ?? t.tracks[0];
+}
+
 /** The tracks a branch's lane group draws: every track touched by one of its
  *  own events, plus `forkTrack` always. Order follows `tracks` (the
  *  document's own track order), so a group's lanes line up with the main
  *  lanes above them. */
 export function branchTracks(t: Timeline, branch: TimelineBranch): string[] {
-  const touched = new Set<string>([branch.forkTrack]);
+  const touched = new Set<string>();
+  const fork = forkTrackOf(t, branch);
+  if (fork !== undefined) touched.add(fork.id);
+  const known = new Set(t.tracks.map((tr) => tr.id));
   for (const e of t.events) {
     if (e.branch !== branch.id) continue;
-    for (const trackId of e.tracks) touched.add(trackId);
+    for (const trackId of paintedTracks(t, known, e)) touched.add(trackId);
   }
   return t.tracks.filter((tr) => touched.has(tr.id)).map((tr) => tr.id);
+}
+
+/** The branch an event belongs to once it is put on a lane. The writing branch
+ *  and the main line show each other's events in the part they share, so the
+ *  lane alone does not say it. `group` is the branch the lane is drawn under,
+ *  null for a main lane. */
+export function branchAt(t: Timeline, trackId: string, group: string | null, at: number): string | null {
+  const writing = t.branches.find((b) => b.writing);
+  if (writing === undefined) return group;
+  if (group !== null) return group === writing.id ? null : group;
+  return at >= writing.forkAt && branchTracks(t, writing).includes(trackId) ? writing.id : null;
 }
 
 export function laneAssignment(t: Timeline): LaneAssignment {
@@ -602,14 +661,17 @@ export function laneAssignment(t: Timeline): LaneAssignment {
   // per track below.
   const writingTracks = writingBranch !== null ? new Set(branchTracks(t, writingBranch)) : null;
 
+  const known = new Set(t.tracks.map((tr) => tr.id));
+
   for (const e of t.events) {
+    const tracks = paintedTracks(t, known, e);
     if (e.branch === null) {
       // Main-line event: paints on the main lane UNLESS the writing branch
       // claims THIS TRACK -- checked PER TRACK, not once for the whole event
       // (review, BLOCKER): a two-track meeting where the branch touches only
       // one of them must keep painting on the other main lane, not vanish
       // from the page because ANY of its tracks was claimed.
-      for (const trackId of e.tracks) {
+      for (const trackId of tracks) {
         const claimed = writingTracks !== null && e.at >= writingBranch!.forkAt && writingTracks.has(trackId);
         if (claimed) push(branch.get(writingBranch!.id)!, trackId, e);
         else push(main, trackId, e);
@@ -619,7 +681,7 @@ export function laneAssignment(t: Timeline): LaneAssignment {
     // A branch event: paints in its own group, UNLESS its branch is the
     // writing one, in which case it paints on the main lane instead.
     const isWriting = writingBranch !== null && e.branch === writingBranch.id;
-    for (const trackId of e.tracks) {
+    for (const trackId of tracks) {
       if (isWriting) push(main, trackId, e);
       else {
         const byTrack = branch.get(e.branch);
@@ -678,7 +740,7 @@ export type TimelineEntity = TimelineEvent | TimelineTrack | TimelineBranch | Ti
  *  is kept in the type for a caller that genuinely only ever has one track to
  *  restore; nothing in this codebase currently calls it. */
 export type TimelineStep =
-  | { kind: "add"; entity: TimelineEntityKind; value: TimelineEntity }
+  | { kind: "add"; entity: TimelineEntityKind; value: TimelineEntity; /** Absent appends. */ index?: number }
   | { kind: "remove"; entity: TimelineEntityKind; id: string }
   | { kind: "set"; entity: TimelineEntityKind; id: string; field: string; value: unknown }
   | { kind: "move"; id: string; at: number; track: string };
@@ -718,7 +780,8 @@ export function applyStep(t: Timeline, step: TimelineStep): Timeline {
   switch (step.kind) {
     case "add": {
       const arr = arrayFor(t, step.entity);
-      return withArrayFor(t, step.entity, [...arr, step.value]);
+      const index = step.index ?? arr.length;
+      return withArrayFor(t, step.entity, [...arr.slice(0, index), step.value, ...arr.slice(index)]);
     }
     case "remove": {
       const arr = arrayFor(t, step.entity);
@@ -747,9 +810,10 @@ export function inverseOf(t: Timeline, step: TimelineStep): TimelineStep | null 
     case "add":
       return { kind: "remove", entity: step.entity, id: step.value.id };
     case "remove": {
-      const found = arrayFor(t, step.entity).find((e) => e.id === step.id);
-      if (found === undefined) return null;
-      return { kind: "add", entity: step.entity, value: found };
+      const arr = arrayFor(t, step.entity);
+      const index = arr.findIndex((e) => e.id === step.id);
+      if (index < 0) return null;
+      return { kind: "add", entity: step.entity, value: arr[index]!, index };
     }
     case "set": {
       const found = arrayFor(t, step.entity).find((e) => e.id === step.id) as

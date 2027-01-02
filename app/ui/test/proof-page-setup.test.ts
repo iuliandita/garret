@@ -1,6 +1,7 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, expect, test } from "bun:test";
 import { createProofPageSetup } from "../src/proof-page-setup";
+import { t } from "../src/i18n";
 import { setMarginUnit, type BookDesign, type BookDesignView } from "../src/book-design";
 
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
@@ -184,5 +185,40 @@ test("proof controls use the unit selected in Book design", async () => {
   expect(container.querySelector('[data-proof-margin-unit="in"]')!.getAttribute("aria-pressed")).toBe("true");
   setMarginUnit("mm");
   expect(container.querySelector<HTMLInputElement>("#proof-page-margins input")!.value).toBe("19.05");
+  setup.destroy();
+});
+
+test("a margin committed just before the preview closes is still saved, and a refusal still said", async () => {
+  container = document.createElement("div"); document.body.append(container);
+  const writes: BookDesign[] = []; const notices: string[] = []; let refreshes = 0;
+  let release = (_: BookDesignView): void => undefined; let reads = 0;
+  const setup = createProofPageSetup(container, {
+    readDesign: () => reads++ === 0 ? Promise.resolve(view) : new Promise<BookDesignView>((resolve) => { release = resolve; }),
+    writeDesign: async (next) => { writes.push(next); throw new Error("disk full"); },
+    refresh: async () => { refreshes++; }, onNotice: (message) => notices.push(message) });
+  await setup.show();
+  const field = container.querySelector<HTMLInputElement>("#proof-page-margins input")!;
+  field.value = "20"; field.dispatchEvent(new Event("change"));
+  setup.hide(); release(view);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(writes.map((design) => design.margins.inner_um)).toEqual([20_000]);
+  expect(notices).toHaveLength(1); expect(notices[0]).toContain("disk full");
+  expect(refreshes).toBe(0);
+  setup.destroy();
+});
+
+test("a decimal comma is a margin, and a refusal names the unit in use", async () => {
+  container = document.createElement("div"); document.body.append(container);
+  setMarginUnit("in");
+  const writes: BookDesign[] = []; const notices: string[] = [];
+  const setup = createProofPageSetup(container, { readDesign: async () => view, writeDesign: async (next) => { writes.push(next); return next; },
+    refresh: async () => {}, onNotice: (message) => notices.push(message) });
+  await setup.show();
+  const field = container.querySelector<HTMLInputElement>("#proof-page-margins input")!;
+  field.value = "0,5"; field.dispatchEvent(new Event("change"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(writes.at(-1)?.margins.inner_um).toBe(12_700);
+  field.value = "wide"; field.dispatchEvent(new Event("change"));
+  expect(notices).toEqual([t("design.error.margin.unit", { typed: "wide", unit: t("design.margin.unit.in") })]);
   setup.destroy();
 });

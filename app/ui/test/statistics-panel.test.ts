@@ -105,6 +105,28 @@ describe("opening and closing", () => {
     }
   });
 
+  test("a new day measures an open panel again and keeps the focus in it", async () => {
+    let minutes = 12;
+    const rig = mount({ today: async () => ({ writingMinutes: minutes, tracking: "on" as const }) });
+    try {
+      rig.panel.dayChanged();
+      expect(rig.calls.counts).toBe(0);
+      await rig.panel.open();
+      const held = rig.el();
+      const before = rig.el().textContent;
+      minutes = 0;
+      rig.panel.dayChanged();
+      // What a browser does to a control the repaint hides.
+      held.blur();
+      for (let n = 0; n < 5; n++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(rig.calls.counts).toBe(2);
+      expect(rig.el().textContent).not.toBe(before);
+      expect(document.activeElement).toBe(held);
+    } finally {
+      teardown(rig);
+    }
+  });
+
   test("open shows it, takes focus, and measures", async () => {
     const rig = mount();
     try {
@@ -345,7 +367,7 @@ describe("the states that are not a table", () => {
     });
     try {
       await rig.panel.open();
-      expect(rig.el().querySelector("#stats-status")?.textContent).toContain("Could not read");
+      expect(rig.el().querySelector("#stats-status")?.textContent).toContain("could not be saved");
       expect(rig.calls.counts).toBe(0);
     } finally {
       teardown(rig);
@@ -720,4 +742,17 @@ describe("the two statistics files are the footer's actions", () => {
     expect(bare.el().querySelector("#stats-export-csv")).toBeNull();
     teardown(bare);
   });
+});
+
+test("a time switch that cannot be saved says why", async () => {
+  const rig = mount({ setTracking: async () => { throw new Error("the disk is full"); } });
+  try {
+    await rig.panel.open();
+    rig.el().querySelector<HTMLButtonElement>("#stats-tracking")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([...rig.el().querySelectorAll<HTMLElement>("*")].some((node) => node.children.length === 0 && !node.hidden
+      && node.textContent === t("stats.sources.error", { error: "the disk is full" }))).toBe(true);
+  } finally {
+    teardown(rig);
+  }
 });

@@ -572,7 +572,7 @@ impl Surface {
             .iter()
             .map(|n| match n {
                 None => strings.t("privacy.idle_off"),
-                Some(n) => strings.f("privacy.minutes", &[("minutes", &n.to_string())]),
+                Some(n) => strings.count("privacy.minutes", "minutes", u64::from(*n)),
             })
             .collect::<Vec<_>>();
         self.combo(
@@ -770,6 +770,8 @@ impl Surface {
                 ShowWindow(self.window, SW_HIDE);
                 self.mode = Mode::Hidden;
                 record_activity(&self.native);
+                let app = self.app.clone();
+                let _ = self.app.run_on_main_thread(move || retitle(&app));
                 host::changed(&self.app);
             }
             Ok(_) => host::changed(&self.app),
@@ -1085,6 +1087,17 @@ fn request_close(app: &tauri::AppHandle) {
     }
 }
 
+/// The title names the book unless the privacy settings say it must not.
+fn retitle(app: &tauri::AppHandle) {
+    let name = crate::locked(&app.state::<crate::StoreState>())
+        .as_ref()
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| host::strings(app).t("library"));
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_title(&host::title(app, &name));
+    }
+}
+
 fn restore(app: &tauri::AppHandle) {
     if app.state::<privacy::Privacy>().locked() {
         return;
@@ -1093,12 +1106,8 @@ fn restore(app: &tauri::AppHandle) {
         .0
         .store(false, Ordering::SeqCst);
     app.state::<crate::close_state::CloseState>().reset();
-    let name = crate::locked(&app.state::<crate::StoreState>())
-        .as_ref()
-        .map(|p| p.name.clone())
-        .unwrap_or_else(|| host::strings(app).t("library"));
+    retitle(app);
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_title(&host::title(app, &name));
         let _ = window.show();
         // A watchdog may have hidden the HWND before Tauri processed hide().
         if let Some(main) = main_hwnd() {

@@ -39,17 +39,18 @@ fi
 # Tauri requires frontendDist to exist; appdist serves the real UI separately.
 mkdir -p "$repo/app/shell-tauri/dist"
 
+# The whole checkout is mounted: the bundle takes its license from the top of it.
 mkdir -p "$cache/cargo" "$cache/xwin"
 docker run --rm \
   --cpus 8 \
   -u "$(id -u):$(id -g)" \
-  -v "$repo/app/shell-tauri:/src" \
-  -v "$repo/app/ui:/ui:ro" \
+  -v "$repo:/repo:ro" \
+  -v "$repo/app/shell-tauri:/repo/app/shell-tauri" \
   -v "$cache/cargo:/cargo" \
   -v "$cache/xwin:/xwin" \
   -e CARGO_HOME=/cargo -e XWIN_CACHE_DIR=/xwin -e XWIN_ARCH=x86_64 -e CARGO_BUILD_JOBS=8 \
   -e CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static" \
-  -w /src/src-tauri "$image" \
+  -w /repo/app/shell-tauri/src-tauri "$image" \
   cargo xwin build --locked --release --target "$target"
 
 if [[ $(git -C "$repo" rev-parse HEAD) != "$revision" || -n $(git -C "$repo" status --porcelain) ]]; then

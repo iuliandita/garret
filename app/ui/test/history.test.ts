@@ -1,4 +1,5 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { formatShortDateTime } from "../src/i18n";
 import { describe, expect, test } from "bun:test";
 import { diffDocumentFields } from "../src/document-diff";
 import {
@@ -56,7 +57,11 @@ describe("formatWhen", () => {
     // now_ms() is the host's clock and Date.now() is the page's. They are the
     // same clock today; a rendered "-4 minutes ago" would be the first sign
     // they had stopped being.
-    expect(formatWhen(NOW + 5 * MINUTE, NOW)).toBe("just now");
+    expect(formatWhen(NOW + 30_000, NOW)).toBe("just now");
+    // Further ahead it was saved before a clock correction: say its own time.
+    const ahead = [5, 65].map((minutes) => formatWhen(NOW + minutes * MINUTE, NOW));
+    expect(ahead[0]).toMatch(/\d:\d\d/);
+    expect(ahead[0]).not.toBe(ahead[1]);
   });
 });
 
@@ -706,6 +711,41 @@ describe("the panel", () => {
     } finally { rig.destroy(); }
   });
 
+  test("typing puts away a comparison, shown or still being read", async () => {
+    let hold: Promise<void> | undefined;
+    const rig = mount({ drain: async () => { await hold; } }, { versions: rows() });
+    try {
+      await rig.history.open();
+      const diff = rig.container.querySelector<HTMLElement>("#history-diff")!;
+      const button = (): HTMLButtonElement => rig.container.querySelector<HTMLButtonElement>(".history-compare")!;
+      button().click();
+      await settle(12);
+      expect(diff.hidden).toBe(false);
+      rig.history.textChanged();
+      expect(diff.hidden).toBe(true);
+      expect(button().getAttribute("aria-expanded")).toBe("false");
+
+      let release = (): void => {};
+      hold = new Promise((resolve) => { release = resolve; });
+      button().click();
+      await settle();
+      rig.history.textChanged();
+      release();
+      await settle(12);
+      expect(diff.hidden).toBe(true);
+      expect(rig.notices).toEqual([]);
+    } finally { rig.destroy(); }
+  });
+
+  test("versions with no text to compare offer only a restore", async () => {
+    const rig = mount({ comparable: () => false }, { versions: rows() });
+    try {
+      await rig.history.open();
+      expect(rig.container.querySelector(".history-restore")).not.toBeNull();
+      expect(rig.container.querySelector(".history-compare")).toBeNull();
+    } finally { rig.destroy(); }
+  });
+
   test("comparing reports both figures, which the row's net delta cannot", async () => {
     const rig = mount(
       {},
@@ -758,7 +798,7 @@ describe("the panel", () => {
         "in that version, not now",
       );
       expect(region?.getAttribute("aria-label")).toContain("as it is now");
-      expect(region?.getAttribute("aria-label")).toContain("removed since that version");
+      expect(region?.getAttribute("aria-label")).toContain("now, 3 words added and 3 removed since that version");
       // And the control says which way round it runs BEFORE it is pressed.
       expect(
         rig.container.querySelector(".history-compare")?.getAttribute("aria-label"),
@@ -947,6 +987,142 @@ describe("the panel", () => {
     expect(rig.container.querySelectorAll("#history-diff-body del").length).toBe(0);
     expect(rig.notices.join(" ")).toBe("");
     rig.container.remove();
+  });
+
+  test("an open panel follows the document, and a closed one reads nothing", async () => {
+    let active = "scene-1";
+    const rig = mount({ activeDocId: () => active }, { versions: rows() });
+    try {
+      rig.history.documentChanged();
+      await settle();
+      expect(rig.calls).toEqual([]);
+      await rig.history.open();
+      rig.container.querySelector<HTMLButtonElement>(".history-compare")?.click();
+      await settle(12);
+      active = "scene-2";
+      rig.history.documentChanged();
+      expect(rig.container.querySelector<HTMLElement>("#history-diff")?.hidden).toBe(true);
+      // Not the outgoing scene's, also when the next list never arrives.
+      expect(rig.container.querySelector(".history-restore")).toBeNull();
+      await settle(12);
+      rig.container.querySelector<HTMLButtonElement>(".history-restore")?.click();
+      await settle(12);
+      expect(rig.calls).toContain("restore:scene-2:3:7");
+    } finally {
+      rig.destroy();
+    }
+  });
+
+  const shown = (rig: Rig) => [...rig.container.querySelectorAll<HTMLElement>(".history-row")].map((row) => Number(row.dataset.versionId));
+
+  test("a save lists the versions again and leaves the writer where they were", async () => {
+    let versions = rows(); let fail = false; let reads = 0;
+    const rig = mount({ versions: async () => { reads++; if (fail) throw new Error("busy"); return versions; } });
+    try {
+      rig.history.textSaved();
+      await settle();
+      expect(reads).toBe(0);
+      await rig.history.open();
+      const restoreOf = (id: number) => rig.container.querySelector<HTMLButtonElement>(`.history-restore[data-version-id="${id}"]`)!;
+      const held = restoreOf(2);
+      held.focus();
+      rig.history.textSaved(); await settle();
+      expect(restoreOf(2) === held).toBe(true);
+      versions = [{ ...rows()[0]!, id: 4, created_at: NOW }, ...rows().slice(0, 2)];
+      fail = true;
+      rig.history.textSaved(); await settle();
+      expect(shown(rig)).toEqual([3, 2, 1]);
+      expect(rig.notices).toEqual([]);
+      fail = false;
+      rig.history.textSaved(); await settle();
+      expect(shown(rig)).toEqual([4, 3, 2]);
+      expect(document.activeElement === restoreOf(2)).toBe(true);
+      versions = versions.slice(0, 2);
+      rig.history.textSaved(); await settle();
+      expect(document.activeElement?.id).toBe("snapshot-name");
+      expect(rig.container.querySelector("#history-status")?.textContent).toContain("2");
+    } finally { rig.destroy(); }
+  });
+
+  test("a save under an open comparison waits until that one is closed", async () => {
+    let versions = rows();
+    const rig = mount({ versions: async () => versions });
+    try {
+      await rig.history.open();
+      const compare = () => rig.container.querySelector<HTMLButtonElement>(".history-compare")!;
+      compare().click(); await settle(12);
+      versions = versions.slice(0, 2);
+      rig.history.textSaved(); await settle();
+      expect(rig.container.querySelector<HTMLElement>("#history-diff")?.hidden).toBe(false);
+      expect(shown(rig)).toEqual([3, 2, 1]);
+      compare().click(); await settle();
+      expect(shown(rig)).toEqual([3, 2]);
+    } finally { rig.destroy(); }
+  });
+
+  test("a comparison that failed or a refused restore lets the list catch up", async () => {
+    for (const press of [".history-compare", ".history-restore"]) {
+      let versions = rows();
+      const rig = mount({
+        versions: async () => versions,
+        drain: async () => { versions = rows().slice(1); rig.history.textSaved(); },
+        versionBody: async () => { throw new Error("gone"); },
+        restore: async () => { throw new Error("gone"); },
+      });
+      try {
+        await rig.history.open();
+        rig.container.querySelector<HTMLButtonElement>(press)!.click();
+        await settle(16);
+        expect(rig.notices).toHaveLength(1);
+        expect(shown(rig)).toEqual([2, 1]);
+      } finally { rig.destroy(); }
+    }
+  });
+
+  test("snapshots of one name are told apart, also in the question", async () => {
+    const snap = (id: number, created_at: number): SnapshotRow => ({ id, label: "Before", created_at, documents: 2 });
+    const rig = mount({}, { snapshots: [snap(7, NOW), snap(6, NOW), snap(5, NOW - 400 * DAY)] });
+    try {
+      await rig.history.open();
+      const list = [...rig.container.querySelectorAll<HTMLButtonElement>(".snapshot-row")];
+      const old = formatShortDateTime(NOW - 400 * DAY);
+      expect(list.map((row) => [row.textContent!.includes("Before #7"), row.textContent!.includes("Before #6"), row.textContent!.includes(old)]))
+        .toEqual([[true, false, false], [false, true, false], [false, false, true]]);
+      for (const row of list) {
+        const name = row.textContent!.split(" · ");
+        expect(row.getAttribute("aria-label")).toContain(name[0]!);
+        expect(row.getAttribute("aria-label")).toContain(name[1]!);
+        const before = row.textContent;
+        row.click();
+        expect(row.textContent).toContain(name[0]!);
+        expect(row.textContent).toContain(name[1]!);
+        row.blur();
+        expect(row.textContent).toBe(before);
+      }
+    } finally { rig.destroy(); }
+  });
+
+  test("restoring what is already there leaves the open document alone", async () => {
+    const snapshots: SnapshotRow[] = [{ id: 5, label: "act one", created_at: NOW - DAY, documents: 12 }];
+    const rig = mount({
+      restore: async (_item, _version, baseRev) => ({ rev: baseRev, body: body("same") }),
+      restoreSnapshot: async () => ({ documents: 0, covered: 12 }),
+    }, { versions: rows(), snapshots });
+    try {
+      await rig.history.open();
+      rig.container.querySelector<HTMLButtonElement>(".history-restore")?.click();
+      await settle(12);
+      await rig.history.open();
+      for (let press = 0; press < 2; press++) {
+        rig.container.querySelector<HTMLButtonElement>(".snapshot-row")?.click();
+        await settle(12);
+      }
+      expect(rig.applied).toEqual([]);
+      expect(rig.calls).not.toContain("reload");
+      expect(rig.done).toEqual(["Nothing had changed since that version.", "Nothing had changed since that snapshot."]);
+    } finally {
+      rig.destroy();
+    }
   });
 
   test("a refresh takes the open diff down with the rows it described", async () => {

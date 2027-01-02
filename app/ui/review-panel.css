@@ -24,6 +24,7 @@
 #review-panel .review-hunk { padding: .75rem; background: var(--nav-bg); border-radius: var(--radius-control); margin-bottom: .6rem; }
 #review-panel .review-hunk > label { font-weight: 600; margin-bottom: .6rem; }
 #review-panel .review-hunk h4 { margin-bottom: .35rem; }
+#review-panel .review-passage { margin-bottom: .6rem; overflow-wrap: anywhere; }
 #review-panel .review-rich { white-space: pre-wrap; line-height: var(--leading-ui); padding: .45rem; background: var(--bg); margin-bottom: .4rem; }
 #review-panel .review-rich p:empty::after { content: "\00a0"; }
 #review-panel .review-rich p:last-child { margin-bottom: 0; }

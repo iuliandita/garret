@@ -84,7 +84,7 @@ fn read_source(bundle: &Path) -> Result<(Store, Source), String> {
         book_id,
         lineage,
         title,
-        snapshot: format!("{:x}", hash.finalize()),
+        snapshot: crate::hex::encode(hash.finalize()),
     }))
 }
 

@@ -56,6 +56,7 @@ pub(crate) fn analytics_get(
     let (path, generation, session_id) = {
         let guard = locked(&state);
         let project = open_project(&guard)?;
+        crate::book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
         (
             project.path.clone(),
             project.generation,
@@ -201,10 +202,14 @@ pub(crate) fn analytics_adjust(
 ) -> std::result::Result<(), String> {
     let mut guard = locked(&state);
     let project = current(&mut guard, generation, session_id.as_deref())?;
-    project
+    if let Some(next) = project
         .store
-        .analytics_adjust(&segment_id, adjustment)
-        .map_err(|error| error.to_string())
+        .analytics_adjust_in_session(project.analytics.as_ref(), &segment_id, adjustment)
+        .map_err(|error| error.to_string())?
+    {
+        project.analytics = Some(next);
+    }
+    Ok(())
 }
 
 #[command_boundary::command]
@@ -312,9 +317,9 @@ pub(crate) fn analytics_raw_export(
 ) -> std::result::Result<String, String> {
     let path = {
         let mut guard = locked(&state);
-        current(&mut guard, generation, session_id.as_deref())?
-            .path
-            .clone()
+        let project = current(&mut guard, generation, session_id.as_deref())?;
+        crate::book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
+        project.path.clone()
     };
     let reader = crate::store::Store::open_readonly(&path).map_err(|error| error.to_string())?;
     let report = reader

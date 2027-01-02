@@ -17,7 +17,11 @@ export function createStoryPanel(deps: {
   export(id: string, format: ExportFormat): void;
   notice(message: string): void;
   returnFocus(id: string): void;
-}): { open(id: string): Promise<void>; destroy(): void } {
+}): { open(id: string): Promise<void>;
+  /** The outline was read again: a title or status changed elsewhere is taken
+   *  over, except in a field the writer has changed. */
+  itemsChanged(items: readonly { id: string; title: string; state: string | null; rev: number }[]): void;
+  hasUnsaved(): boolean; focus(): void; destroy(): void } {
   const panel = document.createElement("div");
   panel.id = "story-panel";
   panel.hidden = true;
@@ -124,13 +128,23 @@ export function createStoryPanel(deps: {
   for (const format of EXPORT_FORMATS) {
     exports.append(button(`story-export-${format}`, exportFormatName(format), () => { void save(format); }));
   }
+  const hasUnsaved = (): boolean => story !== null && !panel.hidden &&
+    (title.value !== story.title || author.value !== (story.author ?? "") || status.value !== (story.state ?? ""));
+  /** Whether the open fields hold text another story must not replace. */
+  const kept = (id: string): boolean => {
+    if (!hasUnsaved()) return false;
+    if (id !== story?.id) deps.notice(t("collection.unsaved", { title: story!.title }));
+    title.focus();
+    return true;
+  };
   return {
     async open(id): Promise<void> {
-      if (busy || destroyed) return;
+      if (busy || destroyed || kept(id)) return;
       const request = ++epoch;
       try {
         const read = await deps.read(id);
-        if (destroyed || request !== epoch) return;
+        // Typed, or being saved, since this was asked for.
+        if (destroyed || request !== epoch || busy || kept(id)) return;
         story = read;
         originId = read.id;
         title.value = read.title;
@@ -144,6 +158,15 @@ export function createStoryPanel(deps: {
         if (!destroyed && request === epoch) deps.notice(t("collection.error", { error: String(error) }));
       }
     },
+    itemsChanged(items): void {
+      const row = items.find((item) => item.id === story?.id);
+      if (story === null || row === undefined || row.rev === story.rev) return;
+      if (title.value === story.title) title.value = row.title;
+      if (status.value === (story.state ?? "")) status.value = row.state ?? "";
+      story = { ...story, title: row.title, state: row.state, rev: row.rev };
+    },
+    hasUnsaved,
+    focus: () => title.focus(),
     destroy(): void { destroyed = true; epoch++; shell.destroy(); panel.remove(); },
   };
 }

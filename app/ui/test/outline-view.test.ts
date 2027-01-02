@@ -112,6 +112,11 @@ describe("outline view", () => {
     expect(menu.hidden).toBe(false);
     move.click();
     expect(menu.hidden).toBe(true);
+    // And when the keyboard goes to something opened over it.
+    move.click();
+    const over = document.createElement("input"); document.body.append(over); over.focus();
+    expect(menu.hidden).toBe(true);
+    over.remove();
     view.destroy(); editor.remove();
   });
 
@@ -296,6 +301,33 @@ describe("outline view", () => {
     expect(mode).toBe("manuscript");
   });
 
+  test("changed text is reread once, in place, without moving the focus", async () => {
+    const editor = document.createElement("main"); document.body.append(editor);
+    const items = [item("s0"), item("s1")];
+    let words = "before"; const reads: string[] = [];
+    const view = createOutlineView({ editor, items, readSynopses: async () => [], readDocument: async (id) => { reads.push(id); return { body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: words }] }] }), rev: 1 }; }, onSelect: () => undefined, onOpen: () => undefined, onMove: () => undefined, onUndo: () => undefined, onRedo: () => undefined, onReturn: () => undefined, onError: () => undefined });
+    view.show("reading"); await tick();
+    const heading = view.element.querySelector("h1"); const first = view.element.querySelector(".reading-document");
+    expect(document.activeElement === heading).toBe(true);
+    reads.length = 0; words = "after";
+    view.sourceChanged(); view.sourceChanged();
+    await tick();
+    expect(reads).toEqual(["s0", "s1"]);
+    expect([...view.element.querySelectorAll(".saved-prose")].map((node) => node.textContent)).toEqual(["after", "after"]);
+    expect(view.element.querySelector(".reading-document") === first).toBe(true);
+    expect(document.activeElement === heading).toBe(true);
+    // A page painted before the reread runs has already read the new text.
+    reads.length = 0;
+    view.sourceChanged(); view.setItems([item("s0"), item("s1"), item("s2")]);
+    await tick();
+    expect(reads).toEqual(["s0", "s1", "s2"]);
+    expect(document.activeElement === view.element.querySelector("h1")).toBe(true);
+    reads.length = 0;
+    view.sourceChanged(); view.destroy(); await tick();
+    expect(reads).toEqual([]);
+    editor.remove();
+  });
+
   test("read-through loads at most 20 prose documents in canonical order and opens the selected source", async () => {
     const editor = document.createElement("main"); document.body.append(editor);
     const items = [item("bin", "trash"), { ...item("gone", "scene", 1), parent_id: "bin" }, item("bible", "bible"), { ...item("note", "note", 1), parent_id: "bible" }, item("chapter", "chapter"), ...Array.from({ length: 25 }, (_, i) => ({ ...item(`s${i}`, "scene", 1), parent_id: "chapter" }))];
@@ -362,6 +394,24 @@ describe("outline view: the pure rules", () => {
     expect(outlineRowKey(k("ArrowDown", { ctrlKey: true }), 0, 3, true)).toBeNull();
     expect(outlineRowKey(k("ArrowUp", { altKey: true, shiftKey: true }), 0, 3, true)).toBeNull();
     expect(outlineRowKey(k("x"), 0, 3, true)).toBeNull();
+  });
+
+  test("a drop never crosses or moves front and back matter", () => {
+    const book = [item("f", "front"), item("x", "chapter"), item("y", "chapter"), item("b", "back"), item("z", "chapter")];
+    expect(planDrop(book, "y", "f", "before")).toEqual({ kind: "refused" });
+    expect(planDrop(book, "x", "b", "after")).toEqual({ kind: "refused" });
+    expect(planDrop(book, "f", "y", "after")).toEqual({ kind: "refused" });
+    expect(planDrop(book, "y", "x", "before")).toMatchObject({ kind: "reorder", steps: ["up"] });
+  });
+
+  test("a saved synopsis is read again", async () => {
+    const editor = document.createElement("main"); document.body.append(editor);
+    let body = "old";
+    const view = createOutlineView({ ...noDeps(), editor, items: [item("s0")], readSynopses: async () => [{ item_id: "s0", body }] });
+    view.show("table"); await tick();
+    body = "new"; view.synopsisChanged("s0"); await tick();
+    expect(view.element.querySelector("[data-synopsis-id]")?.textContent).toBe("new");
+    view.destroy(); editor.remove();
   });
 
   test("a drop is a run of up or down steps among siblings, snapped to a sibling's block, refused across parents", () => {

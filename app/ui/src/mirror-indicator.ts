@@ -85,6 +85,8 @@ export interface MirrorIndicatorDeps {
 
 export interface MirrorIndicator {
   set(view: MirrorView): void;
+  /** Say the last report again with its age as of now. */
+  repaint(): void;
   refresh(): Promise<void>;
   destroy(): void;
 }
@@ -233,7 +235,15 @@ export function createMirrorIndicator(deps: MirrorIndicatorDeps): MirrorIndicato
 
   container.append(element);
 
+  // The host answers these off its main thread, so an older answer can arrive
+  // after a newer one.
+  let asked = 0;
+  let last: MirrorReport | null = null;
+  const repaint = (): void => {
+    if (last !== null) set(describe(last, clock()));
+  };
   const refresh = async (): Promise<void> => {
+    const mine = ++asked;
     let report: MirrorReport;
     try {
       report = await deps.status();
@@ -243,7 +253,9 @@ export function createMirrorIndicator(deps: MirrorIndicatorDeps): MirrorIndicato
       // here would report a missing mirror because a call failed.
       return;
     }
-    set(describe(report, clock()));
+    if (destroyed || mine !== asked) return;
+    last = report;
+    repaint();
   };
 
   if (deps.subscribe !== undefined) {
@@ -268,6 +280,7 @@ export function createMirrorIndicator(deps: MirrorIndicatorDeps): MirrorIndicato
 
   return {
     set,
+    repaint,
     refresh,
     destroy(): void {
       if (destroyed) return;

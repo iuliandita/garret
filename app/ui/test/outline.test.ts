@@ -1057,7 +1057,7 @@ describe("front and back reading order", () => {
     );
   });
 
-  test("only first section roots are special; duplicate roots remain ordinary rows", () => {
+  test("every top-level matter section prints in its place; only the first bible leaves the book", () => {
     const rows = [
       ...lateFront(),
       item("front2", null, 0, 1, "Another front", FRONT_MATTER_TYPE),
@@ -1068,9 +1068,15 @@ describe("front and back reading order", () => {
       item("kept", "bible2", 1),
     ];
     expect(manuscriptItemsIn(rows).map((row) => row.id)).toEqual([
-      "front", "dedication", "part1", "scene1", "part2", "scene2",
-      "front2", "ordinary", "bible2", "kept", "back",
+      "front", "dedication", "front2", "ordinary", "part1", "scene1", "part2", "scene2",
+      "bible2", "kept", "back",
     ]);
+    expect(chapterItemsIn(rows).map((row) => row.id)).not.toContain("ordinary");
+    expect(planMove(rows, "front2", "down")).toEqual({ kind: "inert" });
+    // Taking the first section away leaves the other one where it printed.
+    expect(sectionChange(rows, "front", { newParentId: "bible", afterId: null })).toEqual({
+      count: 2, from: "front", to: "outside",
+    });
   });
 
   test("root movement translates projected neighbors back into store anchors", () => {
@@ -1161,6 +1167,37 @@ describe("createOutline: restore", () => {
     expect(await r.outline.restore("s1")).toBe("applied");
 
     expect(argsOf(r, "item_move")?.["afterId"]).toBe("p2");
+  });
+
+  test.each([true, false])("a private note under a deleted chapter asks before it is printed (%p)", async (answer) => {
+    const filed = (): ProjectItem[] => [
+      item("p1", null, 0, 1, "p1", "part"),
+      item(BIN, null, 0, 1, "Trash", "trash"),
+      item("c1", BIN, 1, 1, "Chapter", "chapter"),
+      item("s1", "c1", 2),
+      item("n1", "s1", 3, 1, "Secret", "note"),
+      item("n2", BIN, 1, 1, "Elsewhere", "note"),
+    ];
+    const asked: unknown[] = [];
+    const r = await seeded({ walks: [filed(), filed()], confirmSectionMove: async (title, change) => { asked.push([title, change]); return answer; } });
+
+    expect(await r.outline.restore("c1")).toBe(answer ? "applied" : "inert");
+
+    expect(asked).toEqual([["Chapter", { count: 1, from: "outside", to: "body", notes: true }]]);
+    expect(r.calls.filter((c) => c.cmd === "item_move")).toHaveLength(answer ? 1 : 0);
+  });
+
+  test("restoring the only bible asks nothing, as its notes stay out of the book", async () => {
+    const filed = (): ProjectItem[] => [
+      item("p1", null, 0, 1, "p1", "part"),
+      item(BIN, null, 0, 1, "Trash", "trash"),
+      item("bible", BIN, 1, 1, "Bible", BIBLE_TYPE),
+      item("n1", "bible", 2, 1, "Secret", "note"),
+    ];
+    let asked = 0;
+    const r = await seeded({ walks: [filed(), filed()], confirmSectionMove: async () => { asked += 1; return false; } });
+    expect(await r.outline.restore("bible")).toBe("applied");
+    expect(asked).toBe(0);
   });
 
   test("with only the bin at root, afterId is null", async () => {
@@ -2025,6 +2062,152 @@ describe("createOutline: undo", () => {
     item("p2", null, 0, 1, "p2", "part"),
   ];
 
+  describe("a change that landed while the re-read after it failed", () => {
+    for (const [what, act] of [
+      ["create", (r: Rig) => r.outline.create("scene")],
+      ["rename", (r: Rig) => r.outline.rename("s1", "New")],
+      ["state", (r: Rig) => r.outline.setState("s1", "draft")],
+      ["move", (r: Rig) => r.outline.move("s1", "down")],
+      ["matter", (r: Rig) => r.outline.createMatter("dedication")],
+    ] as const) {
+      test(`${what}: undo takes it back and not the change before it`, async () => {
+        const reject: string[] = [];
+        const book = [...walk(), item("f", null, 0, 1, "f", "front")];
+        const r = await seeded({ walks: [book], selected: "s2", rejectOn: reject, initialItems: book });
+        expect(await r.outline.rename("p2", "Before")).toBe("applied");
+        const before = r.outline.undoLabel();
+        reject.push("project_items");
+        expect(await act(r)).toBe("failed");
+        reject.length = 0;
+        expect(r.outline.undoLabel()).not.toBe(before);
+      });
+    }
+
+    test("an undo whose bin was made but not yet seen can be tried again", async () => {
+      const reject: string[] = [];
+      const made = (): ProjectItem[] => [...walk(), item("made-1", "c1", 2)];
+      const r = await seeded({ walks: [walk(), made(), [...made(), item("bin", null, 0, 1, "Bin", "trash")]], selected: "s2", rejectOn: reject });
+      await r.outline.create("scene");
+      reject.push("project_items");
+      expect(await r.outline.undo()).toBe("failed");
+      expect(r.outline.behind()).toBe(true);
+      reject.length = 0;
+      expect(await r.outline.undo()).toBe("applied");
+      expect(movesOf(r).at(-1)?.args).toMatchObject({ id: "made-1", newParentId: "bin" });
+    });
+
+    test("an undo that stops partway can be finished, or taken back", async () => {
+      const bin = item("bin", null, 0, 1, "Bin", "trash");
+      const part = item("made-1", null, 0, 1, "Part 1", "part");
+      const loose = (): ProjectItem[] => [item("c1", null, 0, 1, "c1", "chapter"), item("c2", null, 0, 1, "c2", "chapter"), bin];
+      const inside = (): ProjectItem[] => [part, item("c1", "made-1", 1, 2, "c1", "chapter"), item("c2", "made-1", 1, 2, "c2", "chapter"), bin];
+      const half = (): ProjectItem[] => [part, item("c1", "made-1", 1, 2, "c1", "chapter"), item("c2", null, 0, 3, "c2", "chapter"), bin];
+      for (const way of ["undo", "redo"] as const) {
+        let walked = loose(); let refuse = false; let moves = 0;
+        const sent: string[] = [];
+        const outline = createOutline({ generation: 1, reload: () => undefined, selectedId: () => null, onCreated: () => undefined,
+          onFailure: () => undefined, onDone: () => undefined, initialItems: loose(),
+          invoke: async (cmd, args) => {
+            if (cmd === "project_items") return walked;
+            if (cmd === "item_create") { walked = [part, ...loose()]; return { id: "made-1", position: "0", rev: 1 }; }
+            if (cmd === "item_move") {
+              const id = String(args?.["id"]), to = args?.["newParentId"] ?? null;
+              moves++;
+              if (refuse && moves === 2) throw new Error("busy");
+              sent.push(`${id}:${String(to)}`);
+              walked = walked.map((row) => row.id === id ? { ...row, parent_id: to as string | null, depth: to === null ? 0 : 1, rev: row.rev + 1 } : row);
+            }
+            return {};
+          } });
+        expect(await outline.create("part")).toBe("applied");
+        expect(sent).toEqual(["c1:made-1", "c2:made-1"]);
+        sent.length = 0; moves = 0; refuse = true;
+        expect(await outline.undo()).toBe("failed");
+        expect(sent).toHaveLength(1);
+        refuse = false;
+        expect(outline.canUndo()).toBe(true); expect(outline.canRedo()).toBe(true);
+        expect(await outline[way]()).toBe("applied");
+        if (way === "undo") {
+          expect(walked.filter((row) => row.type === "chapter").every((row) => row.parent_id === null)).toBe(true);
+          expect(walked.find((row) => row.id === "made-1")?.parent_id).toBe("bin");
+        } else expect(walked.filter((row) => row.type === "chapter").every((row) => row.parent_id === "made-1")).toBe(true);
+      }
+    });
+
+    test("a redo that stops partway can be finished, or taken back", async () => {
+      const bin = item("bin", null, 0, 1, "Bin", "trash");
+      const part = item("made-1", null, 0, 1, "Part 1", "part");
+      let walked: ProjectItem[] = [item("c1", null, 0, 1, "c1", "chapter"), bin]; let fail = "";
+      const outline = createOutline({ generation: 1, reload: () => undefined, selectedId: () => null, onCreated: () => undefined,
+        onFailure: () => undefined, onDone: () => undefined, initialItems: walked,
+        invoke: async (cmd, args) => {
+          if (cmd === "project_items") return walked;
+          if (cmd === "item_create") { walked = [part, ...walked]; return { id: "made-1", position: "0", rev: 1 }; }
+          if (cmd === "item_move") {
+            const id = String(args?.["id"]), to = (args?.["newParentId"] ?? null) as string | null;
+            if (id === fail) throw new Error("busy");
+            walked = walked.map((row) => row.id === id ? { ...row, parent_id: to, depth: to === null ? 0 : 1, rev: row.rev + 1 } : row);
+          }
+          return {};
+        } });
+      const at = (id: string): string | null | undefined => walked.find((row) => row.id === id)?.parent_id;
+      await outline.create("part"); await outline.undo();
+      expect([at("made-1"), at("c1")]).toEqual(["bin", null]);
+      fail = "c1";
+      expect(await outline.redo()).toBe("failed");
+      expect([at("made-1"), at("c1")]).toEqual([null, null]);
+      expect(outline.canUndo()).toBe(true); expect(outline.canRedo()).toBe(true);
+      fail = "";
+      expect(await outline.redo()).toBe("applied");
+      expect([at("made-1"), at("c1")]).toEqual([null, "made-1"]);
+      // One that fails again has landed nothing, and is given up.
+      await outline.undo(); await outline.undo();
+      expect([at("made-1"), at("c1")]).toEqual(["bin", null]);
+      fail = "made-1";
+      await outline.redo();
+      expect(outline.canRedo()).toBe(false);
+    });
+
+    test("an undo that landed can be redone", async () => {
+      const reject: string[] = [];
+      const r = await seeded({ walks: [walk(), afterMove(), walk(), afterMove()], rejectOn: reject });
+      await r.outline.move("s1", "down");
+      reject.push("project_items");
+      expect(await r.outline.undo()).toBe("failed");
+      reject.length = 0;
+      expect(r.outline.canUndo()).toBe(false);
+      expect(await r.outline.redo()).toBe("applied");
+      expect(movesOf(r)).toHaveLength(3);
+      expect(r.outline.canUndo()).toBe(true);
+    });
+
+    test("a part whose first chapter was moved in comes apart again in two undos", async () => {
+      const reject: string[] = [];
+      const bin = item("bin", null, 0, 1, "Bin", "trash");
+      const loose = (): ProjectItem[] => [bin, item("c1", null, 0, 1, "c1", "chapter"), item("c2", null, 0, 1, "c2", "chapter")];
+      const withPart = (): ProjectItem[] => [item("made-1", null, 0, 1, "Part 1", "part"), ...loose()];
+      const moved = (): ProjectItem[] => [item("made-1", null, 0, 1, "Part 1", "part"),
+        item("c1", "made-1", 1, 2, "c1", "chapter"), item("c2", "made-1", 1, 2, "c2", "chapter"), bin];
+      const r = await seeded({ walks: [loose(), withPart(), moved(), moved(), moved()], selected: null, rejectOn: reject });
+      expect(await r.outline.create("part")).toBe("applied");
+      const sent = movesOf(r).length;
+      reject.push("project_items");
+      expect(await r.outline.undo()).toBe("failed");
+      reject.length = 0;
+      expect(movesOf(r)).toHaveLength(sent + 1);
+      expect(r.outline.canUndo()).toBe(true);
+      expect(r.outline.canRedo()).toBe(true);
+      expect(await r.outline.undo()).toBe("applied");
+      expect(r.outline.canUndo()).toBe(false);
+      // The binned part comes back before the chapters go into it.
+      const again = movesOf(r).length;
+      await r.outline.redo();
+      expect(movesOf(r)[again]?.args?.["id"]).toBe("made-1");
+      await r.outline.redo();
+      expect(movesOf(r).at(-1)?.args?.["id"]).toBe("c1");
+    });
+  });
+
   describe("move", () => {
     test("undoLabel names the row, and undo replays the inverse against the LIVE walk", async () => {
       const r = await seeded({ walks: [walk(), afterMove(), walk()] });
@@ -2548,4 +2731,48 @@ test("an empty collection part creates a numbered story and scene with one undo"
   expect(r.calls.filter((call) => call.cmd === "item_move").map((call) => [call.args?.id, call.args?.newParentId])).toEqual([["made-1", "trash"]]);
   expect(r.outline.canUndo()).toBe(false);
   expect(r.failures).toEqual([]);
+});
+
+describe("private notes, sections and the trash", () => {
+  const book = (...extra: ProjectItem[]): ProjectItem[] => [item("c", null, 0, 1, "c", "chapter"), ...extra];
+  const bin = (...inside: ProjectItem[]): ProjectItem[] => [item(BIN, null, 0, 1, "Trash", TRASH_TYPE), ...inside];
+
+  for (const type of [NOTE_TYPE, BIBLE_FOLDER_TYPE, TIMELINE_TYPE, BIBLE_TYPE]) {
+    test(`a restored ${type} goes under the existing bible, not into the book`, async () => {
+      const r = await seeded({ walks: [book(
+        item("bible", null, 0, 1, "Bible", BIBLE_TYPE), item("n1", "bible", 1, 1, "n1", NOTE_TYPE),
+        ...bin(item("private", BIN, 1, 4, "private", type)),
+      )] });
+      expect(await r.outline.restore("private")).toBe("applied");
+      expect(argsOf(r, "item_move")).toEqual({ generation: 17, id: "private", newParentId: "bible", afterId: "n1", baseRev: 4 });
+    });
+  }
+
+  test("a restored note makes the bible first when the book has none", async () => {
+    const before = book(...bin(item("private", BIN, 1, 1, "private", NOTE_TYPE)));
+    const made = [...before, item("made", null, 0, 1, "Bible", BIBLE_TYPE)];
+    const r = await seeded({ walks: [before, made] });
+    expect(await r.outline.restore("private")).toBe("applied");
+    expect(argsOf(r, "item_create")).toMatchObject({ parentId: null, itemType: BIBLE_TYPE });
+    expect(argsOf(r, "item_move")).toMatchObject({ id: "private", newParentId: "made" });
+  });
+
+  test("a restored bible returns to the root when there is no other", async () => {
+    const r = await seeded({ walks: [book(...bin(item("bible", BIN, 1, 1, "Bible", BIBLE_TYPE)))] });
+    expect(await r.outline.restore("bible")).toBe("applied");
+    expect(argsOf(r, "item_move")).toMatchObject({ id: "bible", newParentId: null, afterId: "c" });
+  });
+
+  test("the trash cannot be indented", () => {
+    expect(planMove(book(...bin()), BIN, "indent")).toEqual({ kind: "inert" });
+  });
+
+  test("a nested trash is part of the book, and a delete makes a real one", async () => {
+    const nested = book(item("old", "c", 1, 1, "Trash", TRASH_TYPE), item("a", "old", 2), item("b", "c", 1));
+    expect(isTrashedIn(nested, "a")).toBe(false);
+    const r = await seeded({ walks: [nested, [...nested, ...bin()]] });
+    expect(await r.outline.remove("b")).toBe("applied");
+    expect(argsOf(r, "item_create")).toMatchObject({ parentId: null, itemType: TRASH_TYPE });
+    expect(argsOf(r, "item_move")).toMatchObject({ id: "b", newParentId: BIN });
+  });
 });

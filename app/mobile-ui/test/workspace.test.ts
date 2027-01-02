@@ -7,7 +7,7 @@ import { openingScene, readWritingPosition, writeWritingPosition, type WritingPo
 import type { FlushEntry } from "../../ui/src/store/flush";
 
 function doc(item_id: string, text: string, rev = 3): MobileDocument {
-  return { item_id, rev, comments: [], body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }) };
+  return { item_id, rev, comments: [], note_offset: 0, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }) };
 }
 function fixture(overrides: Partial<MobileWorkspaceOptions> = {}) {
   const writes: FlushEntry[][] = [];
@@ -34,6 +34,22 @@ test("the footer uses the singular word in both languages", async () => {
   }
 });
 
+test("there is a line to write on after a closing scene break", async () => {
+  const content = [{ type: "paragraph", content: [{ type: "text", text: "Dusk" }] }, { type: "scene_break" }];
+  const ending = (id: string) => ({ ...doc(id, ""), body: JSON.stringify({ type: "doc", content }) });
+  const f = fixture({ initial: ending("a"), loadDoc: async id => ending(id) });
+  for (const id of ["a", "b"]) {
+    if (id === "b") expect(await f.workspace.openScene(id)).toBe(true);
+    await f.workspace.drain();
+    expect(f.writes.flat().some(entry => entry.item_id === id)).toBe(false);
+    f.workspace.editor.restoreSelection(8, 8);
+    f.workspace.editor.typeChar("N");
+    await f.workspace.drain();
+    expect(JSON.parse(f.writes.at(-1)![0].body).content).toEqual([...content, { type: "paragraph", content: [{ type: "text", text: "N" }] }]);
+  }
+  await f.workspace.close(); f.mount.remove();
+});
+
 test("legacy empty text runs open on the phone and after switching scenes", async () => {
   const f = fixture({ initial: doc("a", ""), loadDoc: async id => doc(id, "") });
   try {
@@ -45,6 +61,28 @@ test("legacy empty text runs open on the phone and after switching scenes", asyn
   } finally {
     await f.workspace.close(); f.mount.remove();
   }
+});
+
+test("a comment whose passage is gone does not stop a shorter scene from opening", async () => {
+  const comments = [{ id: 4, from: 32, to: 32, resolved: false }];
+  const f = fixture({ initial: { ...doc("a", "Hi"), comments }, loadDoc: async id => ({ ...doc(id, "Oh"), comments }) });
+  f.workspace.editor.typeChar("x");
+  expect(await f.workspace.openScene("b")).toBe(true);
+  const [saved] = f.writes[0][0].comments!;
+  expect(saved.from).toBe(saved.to);
+  await f.workspace.close(); f.mount.remove();
+  // A live range outside the scene is still damage.
+  expect(() => fixture({ initial: { ...doc("a", "Hi"), comments: [{ id: 4, from: 2, to: 32, resolved: false }] } })).toThrow();
+});
+
+test("text typed where a passage was deleted does not stop the scene from opening", async () => {
+  // Deleting a commented word and typing in its place reverses its range.
+  const f = fixture({ initial: { ...doc("a", "Hi"), comments: [{ id: 4, from: 11, to: 7, resolved: false }] } });
+  f.workspace.editor.typeChar("x");
+  await f.workspace.drain();
+  const [saved] = f.writes[0][0].comments!;
+  expect(saved.from).toBeGreaterThanOrEqual(saved.to);
+  await f.workspace.close(); f.mount.remove();
 });
 
 test("switching saves the outgoing scene and its mapped notes before loading another", async () => {
@@ -176,6 +214,9 @@ test("device-local positions survive a fresh read, remain book-specific and reje
   const scenes = [{ id: "a" }, { id: "b" }];
   expect(openingScene(scenes, readWritingPosition(storage, "ferry"))?.id).toBe("b");
   expect(openingScene(scenes, { ...position, sceneId: "deleted" })?.id).toBe("a");
+  const epigraph = { id: "front", context: [{ kind: "front" }] };
+  expect(openingScene([epigraph, ...scenes])?.id).toBe("a");
+  expect(openingScene([epigraph])?.id).toBe("front");
   const key = [...values.keys()][0];
   for (const invalid of ["broken json", "null", JSON.stringify({ ...position, from: -1 }), JSON.stringify({ ...position, to: 1 }), JSON.stringify({ ...position, scrollTop: "240" })]) {
     values.set(key, invalid);
@@ -199,6 +240,26 @@ test("a reopened scene restores and clamps selection and scroll without changing
   const caret = fixture({ initialPosition: { sceneId: "a", from: 4, to: 4, scrollTop: 0 } });
   expect(caret.workspace.editor.selection()).toEqual({ from: 4, to: 4 });
   await caret.workspace.close(); caret.mount.remove();
+});
+
+test("a selected figure is selected again, and only while it is that figure", async () => {
+  const figure = (id: string): MobileDocument => ({ ...doc("a", ""), body: JSON.stringify({ type: "doc", content: [
+    { type: "paragraph", content: [{ type: "text", text: "Before" }] },
+    { type: "figure", attrs: { id, asset_id: Bun.randomUUIDv7(), width: "full", alt: "", caption: "harbour" } }, { type: "paragraph" }] }) });
+  const id = Bun.randomUUIDv7(); const remembered: WritingPosition[] = [];
+  const f = fixture({ initial: figure(id), savePosition: position => remembered.push(position) });
+  await nextFrame();
+  f.workspace.editor.restoreSelection(8, 9, id);
+  window.dispatchEvent(new Event("mobile-background"));
+  await f.workspace.close(); f.mount.remove();
+  const kept = new Map<string, string>();
+  writeWritingPosition({ setItem: (key, value) => { kept.set(key, value); } }, "book", remembered.at(-1)!);
+  const position = readWritingPosition({ getItem: key => kept.get(key) ?? null }, "book");
+  for (const [now, atom] of [[id, id], [Bun.randomUUIDv7(), undefined]] as const) {
+    const again = fixture({ initial: figure(now), initialPosition: position });
+    expect(again.workspace.editor.selection().atom).toBe(atom);
+    await again.workspace.close(); again.mount.remove();
+  }
 });
 
 test("backgrounding remembers a selection and scrolling, and scene changes replace the last position", async () => {
@@ -447,4 +508,42 @@ test("fixture atoms survive mobile flush, reopen and refused-save recovery", asy
     const recovery = f.mount.querySelector<HTMLTextAreaElement>(".mobile-recovery textarea")!.value;
     for (const text of ["unsaved", "A source.", "Second line: café 😀.", "Figure caption", "Figure description", "* * *", "originals are not included"]) expect(recovery).toContain(text);
   } finally { f.workspace.editor.destroy(); f.mount.remove(); }
+});
+
+test("a scene larger than a review proposal may be still opens", async () => {
+  // Two tokens a paragraph, over the 100,000 a proposal is held to.
+  const body = JSON.stringify({ type: "doc", content: Array.from({ length: 50_001 }, () => ({ type: "paragraph" })) });
+  const f = fixture({ initial: { ...doc("a", ""), body } });
+  expect(f.workspace.editor.wordCount()).toBe(0);
+  await f.workspace.close(); f.mount.remove();
+});
+
+test("endnotes go on from the scenes before, and restart with the scene that says so", async () => {
+  const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "endnote", attrs: { id: "00000000-0000-4000-8000-000000000001", fmt: "text", body: "A source." } }] }] });
+  const f = fixture({ initial: { ...doc("a", ""), body, note_offset: 3 }, loadDoc: async id => ({ ...doc(id, ""), body, note_offset: 0 }) });
+  const number = () => f.mount.querySelector(".document-endnote-reader button")!.textContent;
+  expect(number()).toBe("4");
+  await f.workspace.openScene("b");
+  expect(number()).toBe("1");
+  await f.workspace.close(); f.mount.remove();
+});
+
+test("native Back closes an open endnote before it leaves the book", async () => {
+  let left = 0;
+  const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Dawn" },
+    { type: "endnote", attrs: { id: "00000000-0000-4000-8000-000000000001", fmt: "text", body: "A source." } }] }] });
+  const f = fixture({ initial: { ...doc("a", ""), body }, onLeave: () => { left++; } });
+  const note = f.mount.querySelector<HTMLButtonElement>(".document-endnote-reader button")!;
+  note.click();
+  expect(note.getAttribute("aria-expanded")).toBe("true");
+  f.workspace.back();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(note.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(note);
+  expect(left).toBe(0);
+  f.workspace.back();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(left).toBe(1);
+  f.mount.remove();
 });

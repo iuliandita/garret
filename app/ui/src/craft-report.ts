@@ -1,7 +1,8 @@
+import { spelled } from "./cast-marks";
 import { csvText } from "./csv-text";
 import { readableBody, schema } from "./editor";
-import { foldForFind } from "./find-locate";
-import { messages, t } from "./i18n";
+import { foldForFind, wholeCharacters } from "./find-locate";
+import { formatNumber, messages, t } from "./i18n";
 
 export const REPORT_VERSION = 1;
 export const MAX_REPORT_DOCUMENTS = 200;
@@ -95,7 +96,7 @@ export function knowledgeConsistency(input: {
   }
   for (const resource of input.resources) {
     if (!resource.available) push({ kind: "missing_resource", class: "structural", caption: resource.title,
-      detail: resource.removed_at === null ? t("craft.missing") : t("craft.removed") });
+      detail: t(resource.removed_at === null ? "craft.missing" : "craft.removed-missing") });
   }
   const aliases = new Map<string, string>();
   const used = new Set(Object.values(input.appearances).flat());
@@ -103,7 +104,7 @@ export function knowledgeConsistency(input: {
     if (!used.has(member.id)) push({ kind: "unused_entry", class: "suggestion", caption: member.name,
       detail: t("craft.consistency.no-appearance") });
     for (const alias of [member.name, ...member.aliases]) {
-      const folded = foldForFind(alias);
+      const folded = foldForFind(spelled(alias));
       const previous = aliases.get(folded);
       if (previous !== undefined && previous !== member.id) push({ kind: "alias_collision", class: "structural",
         caption: alias, detail: member.name });
@@ -126,10 +127,11 @@ interface Token {
   to: number;
 }
 
-const TOKEN = /[\p{L}\p{N}][\p{L}\p{M}\p{N}\x27’-]*/gu;
+/** An apostrophe or a hyphen is part of a word only between its letters. */
+const TOKEN = /[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}]|[\x27’-](?=[\p{L}\p{N}]))*/gu;
 
 function boundedInteger(value: number, max: number, name: string): number {
-  if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(`${name} must be between 1 and ${max}`);
+  if (!Number.isInteger(value) || value < 1 || value > max) throw new Error(t("craft.limit.range", { name, max: formatNumber(max) }));
   return value;
 }
 
@@ -178,9 +180,8 @@ function tokensOf(block: Block): Token[] {
 }
 
 function excerpt(block: Block, from: number, to: number): string {
-  const start = Math.max(0, from - block.from - 35);
-  const end = Math.min(block.text.length, to - block.from + 35);
-  return block.text.slice(start, end);
+  // Half a character is refused on its way to the host.
+  return block.text.slice(...wholeCharacters(block.text, Math.max(0, from - block.from - 35), Math.min(block.text.length, to - block.from + 35)));
 }
 
 function sentenceCounts(text: string): number[] {
@@ -204,22 +205,49 @@ function syllables(word: string): number {
   return Math.max(1, clusters);
 }
 
+/** What closes a quotation each of these opens: English, German, and both
+ * directions of the angled ones. Polish closes the low one with the English sign. */
+const CURLY_CLOSERS: Record<string, string> = { "“": "”", "„": "“”", "«": "»", "»": "«" };
+const CURLY_SIGNS = "“”„";
+const ANGLED_SIGNS = "«»";
+
 function dialogueRanges(text: string, convention: ReportOptions["quote_convention"]): { ranges: [number, number][]; unmatched: number } {
   const ranges: [number, number][] = [];
   let start = -1;
   let unmatched = 0;
+  // What closes each open quotation, the innermost last.
+  const open: string[] = [];
+  // One was opened inside another that is still open. None of that group is dialogue.
+  let uncertain = false;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
+    const ch = text[i]!;
     if (convention === "ascii_double") {
       if (ch !== '"') continue;
       if (start < 0) start = i + 1;
       else { ranges.push([start, i]); start = -1; }
-    } else if (ch === "“") {
-      if (start >= 0) unmatched++;
+      continue;
+    }
+    const angled = ANGLED_SIGNS.includes(ch);
+    if (!angled && !CURLY_SIGNS.includes(ch)) continue;
+    if (open.length === 0) {
+      const closer = CURLY_CLOSERS[ch];
+      if (closer === undefined) { unmatched++; continue; }
+      open.push(closer);
       start = i + 1;
-    } else if (ch === "”") {
-      if (start < 0) unmatched++;
-      else { ranges.push([start, i]); start = -1; }
+      uncertain = false;
+    } else if (angled !== ANGLED_SIGNS.includes(open[0]![0]!)) {
+      // The other kind marks a quotation within the dialogue.
+      continue;
+    } else if (open.at(-1)!.includes(ch)) {
+      open.pop();
+      if (open.length > 0) continue;
+      if (!uncertain) ranges.push([start, i]);
+      start = -1;
+    } else {
+      const closer = CURLY_CLOSERS[ch];
+      unmatched++;
+      uncertain = true;
+      if (closer !== undefined) open.push(closer);
     }
   }
   if (start >= 0) unmatched++;
@@ -244,6 +272,9 @@ function foldedProjection(text: string): { text: string; starts: number[]; ends:
 }
 
 export function createCraftReport(input: ReportOptions): {
+  /** Whether the document limit leaves room for another. Asked before one is
+   *  read; an unreadable document took its place too. */
+  room(): boolean;
   add(source: ReportSource): boolean;
   finish(): CraftReport;
 } {
@@ -276,12 +307,16 @@ export function createCraftReport(input: ReportOptions): {
     report.findings.push(value);
   };
 
-  function add(source: ReportSource): boolean {
-    if (report.coverage.truncated_by !== null) return false;
-    if (report.coverage.documents >= options.max_documents) {
+  function room(): boolean {
+    if (report.coverage.truncated_by === null &&
+        report.coverage.documents + report.coverage.unreadable_documents.length >= options.max_documents) {
       report.coverage.truncated_by = "documents";
-      return false;
     }
+    return report.coverage.truncated_by === null;
+  }
+
+  function add(source: ReportSource): boolean {
+    if (!room()) return false;
     let blocks: Block[];
     try { blocks = blocksOf(source.body); }
     catch {
@@ -306,11 +341,14 @@ export function createCraftReport(input: ReportOptions): {
       report.metrics.sentence_words.push(...sentenceCounts(metricText));
       const dialogue = dialogueRanges(metricText, options.quote_convention);
       report.metrics.unmatched_quotes += dialogue.unmatched;
+      // Both are in the order of the text, and no quotation overlaps another.
+      let quotation = 0;
       for (const token of metricTokens) {
         syllableTotal += syllables(token.text);
         const localStart = token.from - block.from;
         const localEnd = token.to - block.from;
-        if (dialogue.ranges.some(([from, to]) => localStart >= from && localEnd <= to)) report.metrics.dialogue_words++;
+        while (quotation < dialogue.ranges.length && dialogue.ranges[quotation]![1] < localEnd) quotation++;
+        if (quotation < dialogue.ranges.length && localStart >= dialogue.ranges[quotation]![0]) report.metrics.dialogue_words++;
       }
       for (let i = 1; i < tokens.length; i++) {
         const previous = tokens[i - 1]!;
@@ -372,7 +410,7 @@ export function createCraftReport(input: ReportOptions): {
     return report;
   }
 
-  return { add, finish };
+  return { room, add, finish };
 }
 
 function csvCell(value: unknown, text: boolean): string {

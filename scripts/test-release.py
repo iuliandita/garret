@@ -104,6 +104,14 @@ class ReleaseTests(unittest.TestCase):
             folder.mkdir(parents=True, exist_ok=True)
             for suffix in suffixes:
                 (folder / f"garret{suffix}").write_bytes(suffix.encode())
+            portable = folder / f"garret{suffixes[0]}"
+            sidecar = folder / f"{portable.name}.sha256"
+            sidecar.write_text(f"{hashlib.sha256(b'another build').hexdigest()}  {portable.name}\n")
+            with patch.object(release.subprocess, "check_output", return_value="revision\n"):
+                with self.assertRaises(ValueError):
+                    release.collect(platform)
+            self.assertFalse((self.root / "app/dist-release" / platform).exists())
+            sidecar.write_text(f"{hashlib.sha256(portable.read_bytes()).hexdigest()}  {portable.name}\n")
             with patch.object(release.subprocess, "check_output", return_value="revision\n"):
                 with patch.object(sys, "argv", ["release.py", "collect", platform]):
                     release.main()
@@ -345,7 +353,14 @@ class ReleaseTests(unittest.TestCase):
         release.require_published_signer(result.stdout, primary)
         signer = next(line.split()[2] for line in result.stdout.splitlines() if "VALIDSIG" in line)
         self.assertNotEqual(signer, primary)
+        public = subprocess.run(["gpg", "--batch", "--no-options", "--armor", "--export"], env=source_env,
+                                capture_output=True, text=True, check=True).stdout
+        (self.root / "docs").mkdir()
+        (self.root / "docs/release-signing-key.asc").write_text(public)
+        release.verify_manifest(out)
         (out / "SHA256SUMS").write_text("tampered manifest\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            release.verify_manifest(out)
         self.assertNotEqual(subprocess.run(verify, env=verify_env, capture_output=True).returncode, 0)
 
     @unittest.skipUnless(shutil.which("gpg"), "GPG is not installed")

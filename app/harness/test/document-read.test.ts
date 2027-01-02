@@ -9,6 +9,7 @@ const expected: Record<string, [string, number]> = {
   "legacy-marks-unicode": ["Prose 😀 Second paragraph.", 4],
   endnote: ["Prosetail", 1],
   figure: ["", 0],
+  "figure-aligned": ["", 0],
   "scene-break": ["", 0],
   mixed: ["Prose   ", 1],
   "figure-half": ["", 0],

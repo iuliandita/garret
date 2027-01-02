@@ -1,21 +1,20 @@
 import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
 import {
-  MARGIN_AXES,
-  designName,
-  editableInches,
-  getMarginUnit,
-  setMarginUnit,
-  onMarginUnitChange,
-  micrometresFromInches,
-  marginOf,
-  micrometresFromMillimetres,
-  millimetres,
-  pageReadout,
-  withMargin,
   type BookDesign,
   type BookDesignView,
+  convertMarginDrafts,
+  designName,
+  formatMarginIn,
+  getMarginUnit,
+  MARGIN_AXES,
   type MarginAxis,
+  marginOf,
+  onMarginUnitChange,
+  pageReadout,
+  parseMarginIn,
+  setMarginUnit,
+  withMargin,
 } from "./book-design";
 
 export interface ProofPageSetupDeps {
@@ -28,6 +27,9 @@ export interface ProofPageSetupDeps {
 export interface ProofPageSetup {
   show(): Promise<void>;
   hide(): void;
+  /** A change is being written, also after the controls were hidden. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -74,8 +76,8 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
   container.insertBefore(group, before ?? null);
 
   let unit = getMarginUnit();
-  const format = (um: number): string => unit === "mm" ? millimetres(um) : editableInches(um);
-  const parse = (value: string): number | null => unit === "mm" ? micrometresFromMillimetres(value) : micrometresFromInches(value);
+  const format = (um: number): string => formatMarginIn(unit, um);
+  const parse = (value: string): number | null => parseMarginIn(unit, value);
   const paintUnit = (): void => {
     for (const button of units.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.proofMarginUnit === unit));
     for (const [axis, input] of fields) {
@@ -86,16 +88,15 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
   const stopUnitSync = onMarginUnitChange((next) => {
     if (next === unit) return;
     if (current === null) { unit = next; paintUnit(); return; }
-    const drafts = [...fields.values()].map((input) => ({ input, um: parse(input.value) }));
-    if (drafts.some((draft) => draft.um === null)) return;
+    if (convertMarginDrafts(fields.values(), unit, next) !== null) return;
     unit = next;
-    for (const draft of drafts) draft.input.value = format(draft.um!);
     paintUnit();
   });
   let destroyed = false;
   let generation = 0;
   let saving = false;
   let pendingSave: Promise<void> = Promise.resolve();
+  let writes = 0;
   let current: BookDesign | null = null;
   let view: BookDesignView | null = null;
   const disable = (value: boolean): void => {
@@ -122,21 +123,23 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
   const save = async (change: (design: BookDesign) => BookDesign): Promise<void> => {
     if (destroyed || group.hidden || saving || current === null || view === null) return;
     saving = true; disable(true);
+    writes += 1;
     const mine = generation;
     try {
       const latest = await deps.readDesign();
-      if (destroyed || mine !== generation) return;
+      // Closing the preview meanwhile does not take the change back.
+      if (destroyed) return;
       const landed = await deps.writeDesign(change(latest.design));
       if (destroyed || mine !== generation) return;
       current = landed;
       paint(true);
       await deps.refresh();
     } catch (error) {
-      if (!destroyed && mine === generation) {
-        paint(true);
-        deps.onNotice(t("proof.setup.error", { error: messageOf(error) }));
-      }
+      if (destroyed) return;
+      if (mine === generation) paint(true);
+      deps.onNotice(t("proof.setup.error", { error: messageOf(error) }));
     } finally {
+      writes -= 1;
       if (!destroyed && mine === generation) { saving = false; disable(false); }
     }
   };
@@ -148,11 +151,9 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
     if (!(target instanceof HTMLButtonElement) || current === null || saving) return;
     const next = target.dataset.proofMarginUnit;
     if ((next !== "mm" && next !== "in") || next === unit) return;
-    const drafts = [...fields.values()].map((input) => ({ input, um: parse(input.value) }));
-    const invalid = drafts.find((draft) => draft.um === null);
-    if (invalid) { deps.onNotice(t("design.error.margin.unit", { typed: invalid.input.value, unit: t(`design.margin.unit.${unit}`) })); return; }
+    const typed = convertMarginDrafts(fields.values(), unit, next);
+    if (typed !== null) { deps.onNotice(t("design.error.margin.unit", { typed, unit: t(`design.margin.unit.${unit}`) })); return; }
     unit = next; setMarginUnit(next);
-    for (const draft of drafts) draft.input.value = format(draft.um!);
     paintUnit();
   });
   select.addEventListener("change", () => {
@@ -164,7 +165,7 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
     if (destroyed || group.hidden || saving || current === null || view === null) return;
     const typed = input.value;
     const um = parse(typed);
-    if (um === null) { paint(true); deps.onNotice(t("design.error.margin", { typed })); return; }
+    if (um === null) { paint(true); deps.onNotice(t("design.error.margin.unit", { typed, unit: t(`design.margin.unit.${unit}`) })); return; }
     if (um !== marginOf(current.margins, axis)) pendingSave = save((design) => ({ ...design, margins: withMargin(design.margins, axis, um) }));
   });
   for (const input of fields.values()) input.addEventListener("keydown", (event) => {
@@ -198,6 +199,8 @@ export function createProofPageSetup(container: HTMLElement, deps: ProofPageSetu
       } catch (error) { if (!destroyed && mine === generation) { clear(); deps.onNotice(t("proof.setup.error", { error: messageOf(error) })); } }
     },
     hide(): void { generation += 1; clear(); group.hidden = true; },
+    saving: () => writes > 0,
+    settled: () => pendingSave,
     destroy(): void { destroyed = true; stopUnitSync(); generation += 1; clear(); group.remove(); },
   };
 }

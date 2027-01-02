@@ -12,6 +12,7 @@ import {
   type RevisionPassRow,
   type RevisionPlanningApi,
 } from "../src/revision-panel";
+import { t } from "../src/i18n";
 import { NO_STATE_LABEL, REVISION_STATES, STATE_LABELS } from "../src/revision-states";
 
 interface Rig {
@@ -195,16 +196,87 @@ describe("revision planning", () => {
         tasks.push({ id: 12, body, item_id: itemId, target_caption: null, target_title: null, binned: false, pass_id: passId, done: false });
       },
       updateTask: async (id, body, passId) => { Object.assign(tasks.find((t) => t.id === id)!, { body, pass_id: passId }); },
-      setDone: async (id, done) => { tasks.find((t) => t.id === id)!.done = done; },
+      setDone: async (id, done) => { if (fail) throw new Error("offline"); tasks.find((t) => t.id === id)!.done = done; },
       deleteTask: async (id) => { tasks.splice(tasks.findIndex((t) => t.id === id), 1); },
     };
     const rig = mount({ selected: () => selected, planning: api, ...over });
-    return { rig, passes, tasks, created, select: (row: SelectedRow | null) => { selected = row; },
+    return { rig, api, passes, tasks, created, select: (row: SelectedRow | null) => { selected = row; },
       fail: (value: boolean) => { fail = value; },
       deferCreate: () => { pendingCreate = new Promise<void>((resolve) => { releaseCreate = resolve; }); },
       releaseCreate: () => { releaseCreate?.(); pendingCreate = null; },
     };
   }
+
+  const press = (p: ReturnType<typeof planningRig>, label: string): void =>
+    [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")].find((b) => b.textContent === label)!.click();
+
+  test("a pass name typed while its pass is removed can be added as a new one", async () => {
+    let release = (): void => undefined; const gone = new Promise<void>((resolve) => { release = resolve; });
+    const p = planningRig(); const remove = p.api.deletePass;
+    p.api.deletePass = async (id) => { await gone; await remove(id); };
+    try {
+      p.rig.panel.open(); await settle();
+      const pass = p.rig.el().querySelector<HTMLSelectElement>("#planning-pass-filter")!;
+      pass.value = "7"; pass.dispatchEvent(new Event("change"));
+      press(p, "Remove pass"); press(p, "Confirm: keep tasks ungrouped");
+      const name = p.rig.el().querySelector<HTMLInputElement>("#planning-pass-name")!;
+      name.value = "Voice"; name.dispatchEvent(new Event("input"));
+      release(); await settle(); await settle();
+      expect(name.value).toBe("Voice");
+      press(p, "Add pass"); await settle();
+      expect(p.passes.map((row) => row.name)).toEqual(["Voice"]);
+    } finally { teardown(p.rig); }
+  });
+
+  test("a repaint during a change leaves its buttons unavailable", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      body.value = "Check the knife"; body.dispatchEvent(new Event("input"));
+      p.deferCreate(); press(p, "Save task"); await settle();
+      const open = (): number => [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")].filter((b) => !b.disabled).length;
+      expect(open()).toBe(0);
+      const pass = p.rig.el().querySelector<HTMLSelectElement>("#planning-pass-filter")!;
+      pass.value = "7"; pass.dispatchEvent(new Event("change"));
+      expect(open()).toBe(0);
+      p.releaseCreate(); await settle(); await settle();
+      expect(open()).toBeGreaterThan(0);
+    } finally { teardown(p.rig); }
+  });
+
+  test("a task being written names its scene by the new title, open or closed", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const scope = p.rig.el().querySelector<HTMLSelectElement>("#planning-scope")!;
+      scope.value = "selected"; scope.dispatchEvent(new Event("change"));
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      body.value = "Check"; body.dispatchEvent(new Event("input"));
+      p.rig.el().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      p.select({ id: "one", title: "Landfall", state: null });
+      p.rig.panel.itemsChanged((id) => id === "one" ? "Landfall" : "");
+      p.rig.panel.open(); await settle();
+      const text = p.rig.el().textContent ?? "";
+      expect(text).toContain(t("planning.target", { title: "Landfall" }));
+      expect(text).not.toContain(t("planning.target", { title: "First scene" }));
+    } finally { teardown(p.rig); }
+  });
+
+  test("New pass lists the tasks of every pass again", async () => {
+    const p = planningRig();
+    p.passes.push({ id: 9, name: "Voice", purpose: null, open_count: 1, done_count: 0 });
+    p.tasks.push({ ...p.tasks[0]!, id: 13, pass_id: 9 });
+    try {
+      p.rig.panel.open(); await settle();
+      const shown = (): number => p.rig.el().querySelectorAll(".planning-task").length;
+      const pass = p.rig.el().querySelector<HTMLSelectElement>("#planning-pass-filter")!;
+      pass.value = "7"; pass.dispatchEvent(new Event("change"));
+      expect(shown()).toBe(1);
+      press(p, "New pass");
+      expect([pass.value, shown()]).toEqual(["all", 2]);
+    } finally { teardown(p.rig); }
+  });
 
   test("a failed draft keeps its text and original item through selection and pass changes", async () => {
     const p = planningRig();
@@ -233,6 +305,102 @@ describe("revision planning", () => {
       await settle();
       expect(p.created).toEqual([{ body: "Strengthen the ending", itemId: "one", passId: null }]);
     } finally { teardown(p.rig); }
+  });
+
+  test("a draft for the book is saved for the book whatever is listed meanwhile", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open();
+      await settle();
+      const scope = p.rig.el().querySelector<HTMLSelectElement>("#planning-scope")!;
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      const save = () => [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")].find((b) => b.textContent === "Save task")!.click();
+      const type = (text: string) => { body.value = text; body.dispatchEvent(new Event("input")); };
+      const list = (value: string) => { scope.value = value; scope.dispatchEvent(new Event("change")); };
+      type("Fix timeline"); list("selected"); save();
+      await settle();
+      expect(p.created).toEqual([{ body: "Fix timeline", itemId: null, passId: null }]);
+      // Nothing is selected: the draft has no target, and the next selection is it.
+      p.select(null);
+      type("Fix ending"); save();
+      await settle();
+      expect(p.created.length).toBe(1);
+      expect(p.rig.el().querySelector("#planning-message")?.textContent).toBe("Select an item first.");
+      p.select({ id: "two", title: "Second scene", state: null }); save();
+      await settle();
+      expect(p.created.at(-1)).toEqual({ body: "Fix ending", itemId: "two", passId: null });
+    } finally { teardown(p.rig); }
+  });
+
+  test("a failed save lists the tasks of the item selected meanwhile", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open();
+      await settle();
+      const scope = p.rig.el().querySelector<HTMLSelectElement>("#planning-scope")!;
+      scope.value = "selected";
+      scope.dispatchEvent(new Event("change"));
+      const listed = (): number => p.rig.el().querySelectorAll(".planning-task").length;
+      expect(listed()).toBe(1);
+      p.fail(true);
+      p.rig.el().querySelector<HTMLButtonElement>('.planning-task [data-action="done"]')!.click();
+      p.select({ id: "two", title: "Second scene", state: null });
+      p.rig.panel.selectionChanged();
+      await settle();
+      expect(listed()).toBe(0);
+      expect(p.rig.el().querySelector("#planning-message")?.textContent).toContain("offline");
+    } finally { teardown(p.rig); }
+  });
+
+  test("typing counts as unsaved until the store takes it or the writer discards it", async () => {
+    const p = planningRig();
+    const press = (text: string): void => [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")]
+      .find((b) => b.textContent === text)!.click();
+    const type = (id: string, text: string): void => {
+      const field = p.rig.el().querySelector<HTMLInputElement>(id)!;
+      field.value = text;
+      field.dispatchEvent(new Event("input"));
+    };
+    try {
+      p.rig.panel.open();
+      await settle();
+      expect(p.rig.panel.hasUnsaved()).toBe(false);
+      type("#planning-task-body", "Strengthen the ending");
+      p.fail(true);
+      press("Save task");
+      expect(p.rig.panel.busy()).toBe(true);
+      await settle();
+      expect([p.rig.panel.busy(), p.rig.panel.hasUnsaved()]).toEqual([false, true]);
+      p.fail(false);
+      press("Save task");
+      await settle();
+      expect(p.rig.panel.hasUnsaved()).toBe(false);
+      type("#planning-pass-name", "Dialogue");
+      expect(p.rig.panel.hasUnsaved()).toBe(true);
+      press("Discard pass draft");
+      expect(p.rig.panel.hasUnsaved()).toBe(false);
+    } finally { teardown(p.rig); }
+  });
+
+  test("the panel follows the selection, and a press never marks a row it does not name", async () => {
+    let row: SelectedRow = { id: "one", title: "First scene", state: "draft" };
+    const marked: string[] = [];
+    const r = mount({ selected: () => row, setState: async (id) => { marked.push(id); return "applied"; } });
+    try {
+      r.panel.open();
+      row = { id: "two", title: "Second scene", state: "done" };
+      r.button("draft").click();
+      await settle();
+      expect(marked).toEqual([]);
+      expect(r.status()).toBe("Second scene");
+      r.button("draft").click();
+      await settle();
+      expect(marked).toEqual(["two"]);
+      row = { id: "three", title: "Third scene", state: "draft" };
+      r.panel.selectionChanged();
+      expect(r.status()).toBe("Third scene");
+      expect(r.button("draft").getAttribute("aria-pressed")).toBe("true");
+    } finally { teardown(r); }
   });
 
   test("a live target opens its item; a binned or removed one says it cannot be opened", async () => {
@@ -285,6 +453,43 @@ describe("revision planning", () => {
       p.rig.el().querySelector<HTMLButtonElement>(".planning-task button:last-child")!.click();
       await settle();
       expect(p.tasks).toHaveLength(0);
+    } finally { teardown(p.rig); }
+  });
+
+  test("a task open in the form is not removed under unsaved words, and removing it empties the form", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const press = (name: string): void => p.rig.el().querySelector<HTMLButtonElement>(`.planning-task [data-action="${name}"]`)!.click();
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      press("edit");
+      body.value = "Fix the turn"; body.dispatchEvent(new Event("input"));
+      press("remove"); press("remove"); await settle();
+      expect(p.tasks).toHaveLength(1);
+      expect(body.value).toBe("Fix the turn");
+      expect(p.rig.el().textContent).toContain("Save or discard the current task draft first");
+
+      [...p.rig.el().querySelectorAll("button")].find((b) => b.textContent === "Discard draft")!.click();
+      press("edit"); press("remove"); press("remove");
+      await settle();
+      expect(p.tasks).toHaveLength(0);
+      expect(body.value).toBe("");
+    } finally { teardown(p.rig); }
+  });
+
+  test("words typed while their task is being removed stay as a new task", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const press = (name: string): void => p.rig.el().querySelector<HTMLButtonElement>(`.planning-task [data-action="${name}"]`)!.click();
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      press("edit"); press("remove"); press("remove");
+      body.value = "Keep me"; body.dispatchEvent(new Event("input"));
+      await settle();
+      expect(body.value).toBe("Keep me");
+      [...p.rig.el().querySelectorAll("button")].find((b) => b.textContent === "Save task")!.click();
+      await settle();
+      expect(p.created.map((task) => task.body)).toEqual(["Keep me"]);
     } finally { teardown(p.rig); }
   });
 

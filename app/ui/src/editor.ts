@@ -1,37 +1,43 @@
 import { createDocumentAuthoring, type DocumentAuthoring } from "./document-authoring";
-import { atomSignature, mayChangeAtoms, preserveAtoms, readerViews, refreshNoteReferences, type LoadFigurePreview } from "./document-reader";
+import { atomSignature, holdsAtom, mayChangeAtoms, preserveAtoms, readerViews, refreshNoteReferences, type LoadFigurePreview } from "./document-reader";
 // app/ui/src/editor.ts
 // A single-scene ProseMirror surface: typing latency needs a real typing
 // target, but manuscript virtualization is a second independent variable.
 // Holding it out keeps the navigator the only thing that differs between the
 // control and the test.
 import { baseKeymap, toggleMark as toggleMarkCommand } from "prosemirror-commands";
-import { history, redo, undo } from "prosemirror-history";
+import { closeHistory, history, isHistoryTransaction, redo, undo, undoDepth } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
-import { type MarkType, type Node as PmNode, Schema } from "prosemirror-model";
+import { DOMParser, DOMSerializer, type Mark, type MarkType, type Node as PmNode, Schema } from "prosemirror-model";
 import { EditorState, NodeSelection, Plugin, TextSelection, type Command, type Transaction } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import type { CorpusBlock } from "./fixture/source";
 import { countWords } from "./words";
-import { locateFirstMatch } from "./find-locate";
+import { locateFieldMatches, locateFirstMatch } from "./find-locate";
 import { nextMatchAfter, planReplacements, planSelected } from "./replace";
 import { focusPlugin, typewriterScrollTop } from "./writing-modes";
-import { type CommentAnchor, commentsKey, commentsPlugin } from "./comments";
+import { type CommentAnchor, commentsKey, commentsPlugin, type FollowedPassage, followPassage, type UnreadEdits } from "./comments";
 import { type CastNamePair, CAST_MARK_CLASS, castMarksKey, castMarksPlugin } from "./cast-marks";
 import { isOneWord, wordAround, type WordRange } from "./word-at";
 import { numericSpellingPlugin, spellRedrawKey, spellRedrawPlugin } from "./spell-redraw";
-import { EditSourceTracker, type EditSourceChange } from "./edit-source";
+import { editBetween, editsOf, EditSourceTracker, type EditSourceChange, type TextEdit } from "./edit-source";
 import { t } from "./i18n";
 import { validDocument, validDocumentShape } from "./document-format";
 import { clipboardPlaintext, positionalText, proseText, type PlaintextLabels } from "./document-projections";
+import { BreakParser, BreakSerializer } from "./clipboard-breaks";
 import { refusesPicture, remintClipboard, validateClipboardHtml } from "./document-clipboard";
 import { trailingTextblockPlugin, withTrailingTextblock } from "./trailing-block";
 import type { FieldLocator } from "./find-locate";
 
+/** The font weights that are not bold. */
+const LIGHT = ["normal", "lighter", "100", "200", "300", "400"];
+
 export const schema = new Schema({
   nodes: {
     doc: { content: "block+" },
-    paragraph: { group: "block", content: "(text|endnote)*", toDOM: () => ["p", 0] },
+    // The rule is what keeps a blank paragraph on paste: without one a <p> only
+    // separates text, and an empty one separates nothing.
+    paragraph: { group: "block", content: "(text|endnote)*", toDOM: () => ["p", 0], parseDOM: [{ tag: "p" }] },
     endnote: {
       inline: true, group: "inline", atom: true, marks: "",
       attrs: { id: {}, fmt: {}, body: {} },
@@ -40,7 +46,9 @@ export const schema = new Schema({
     },
     figure: {
       group: "block", atom: true, marks: "",
-      attrs: { id: {}, asset_id: {}, width: {}, caption: {}, alt: {} },
+      attrs: { id: {}, asset_id: {}, width: {}, caption: {}, alt: {},
+        // Left out of the saved text when undefined, which is centered.
+        align: { default: undefined }, caption_align: { default: undefined } },
       toDOM: node => ["figure", { class: "document-figure", "data-garret-figure": JSON.stringify(node.attrs), contenteditable: "false" },
         ["span", {}, t("document.figure-placeholder")], ["figcaption", {}, node.attrs.caption as string]],
       parseDOM: [{ tag: "figure[data-garret-figure]", getAttrs: dom => clipboardAttrs(dom, "figure") }],
@@ -56,7 +64,10 @@ export const schema = new Schema({
     em: {
       // `font-style=italic` is an exact value match, and `italic` is the literal
       // every source emits for it -- unlike font-weight below.
-      parseDOM: [{ tag: "i" }, { tag: "em" }, { style: "font-style=italic" }],
+      parseDOM: [
+        { tag: "i" }, { tag: "em" }, { style: "font-style=italic" },
+        { style: "font-style=normal", clearMark: (m) => m.type.name === "em" },
+      ],
       toDOM: () => ["em", 0],
     },
     strong: {
@@ -68,13 +79,15 @@ export const schema = new Schema({
       // or more.
       //
       // `clearMark` is the other half. A word processor wraps a run in <b> and
-      // un-bolds part of it with an explicit weight of 400, so without a rule
+      // un-bolds part of it with an explicit normal weight, so without a rule
       // that REMOVES the mark the whole run pastes in bold, silently changing
       // the writer's emphasis.
       parseDOM: [
         { tag: "strong" },
-        { tag: "b" },
-        { style: "font-weight=400", clearMark: (m) => m.type.name === "strong" },
+        // Google Docs wraps every copy in a <b> that says it is not bold.
+        { tag: "b", getAttrs: (b) => LIGHT.includes(b.style.fontWeight) ? false : null },
+        ...LIGHT.map((weight) => (
+          { style: `font-weight=${weight}`, clearMark: (m: Mark) => m.type.name === "strong" })),
         { style: "font-weight", getAttrs: (v) => /^(bold(er)?|[5-9]\d{2,})$/.test(v) && null },
       ],
       toDOM: () => ["strong", 0],
@@ -96,6 +109,9 @@ export const schema = new Schema({
   },
 });
 
+const clipboardSerializer = new BreakSerializer(DOMSerializer.nodesFromSchema(schema), DOMSerializer.marksFromSchema(schema));
+const clipboardParser = new BreakParser(schema, DOMParser.fromSchema(schema).rules);
+
 function clipboardAttrs(dom: HTMLElement, type: "endnote" | "figure"): Record<string, unknown> | false {
   try {
     const attrs: unknown = JSON.parse(dom.getAttribute("data-garret-" + type) ?? "null");
@@ -110,8 +126,12 @@ export function plaintextLabels(): PlaintextLabels {
     alt: t("document.field.alt"), loss: t("document.plaintext-loss") };
 }
 
+/** Marks the rest of a partly marked selection, and unmarks one that carries
+ *  the mark throughout: what the toolbar's pressed state announces. */
 export function toggleMark(type: MarkType): Command {
-  return (state, dispatch) => toggleMarkCommand(type)(state, dispatch && (tr => {
+  return (state, dispatch) => toggleMarkCommand(type, null, {
+    removeWhenPresent: state.selection.empty || carriedThroughout(state, type),
+  })(state, dispatch && (tr => {
     for (const range of state.selection.ranges) {
       tr.doc.nodesBetween(range.$from.pos, range.$to.pos, (node, pos) => {
         if (node.isAtom && !node.isText) tr.removeMark(pos, pos + node.nodeSize);
@@ -314,25 +334,35 @@ export function unionSelectionRect(
   return { left, top, right, bottom };
 }
 
+/** Whether all the selected text carries `type`. Spaces between words count
+ *  only when nothing else is selected: marking a selection leaves the spaces at
+ *  its ends alone, so they would keep it from ever being fully marked. */
+function carriedThroughout(state: EditorState, type: MarkType): boolean {
+  const { from, to } = state.selection;
+  const words = { seen: false, all: true };
+  const spaces = { seen: false, all: true };
+  state.doc.nodesBetween(from, to, (node, pos) => {
+    if (!node.isText) return true;
+    const text = node.text!.slice(Math.max(0, from - pos), to - pos);
+    const kind = text.trim() === "" ? spaces : words;
+    kind.seen = true;
+    if (!type.isInSet(node.marks)) kind.all = false;
+    return false;
+  });
+  // A selection holding no text at all (an empty paragraph swept over) is not
+  // "entirely marked": answering true there would light every control up over
+  // nothing.
+  return words.seen ? words.all : spaces.seen && spaces.all;
+}
+
 export function activeMarksIn(state: EditorState): ActiveMarks {
-  const { from, to, empty, $from } = state.selection;
+  const { empty, $from } = state.selection;
   const carried = (type: MarkType): boolean => {
     if (empty) {
       const marks = state.storedMarks ?? $from.marks();
       return type.isInSet(marks) !== null && type.isInSet(marks) !== undefined;
     }
-    let everywhere = true;
-    let sawText = false;
-    state.doc.nodesBetween(from, to, (node) => {
-      if (!node.isText) return true;
-      sawText = true;
-      if (!type.isInSet(node.marks)) everywhere = false;
-      return false;
-    });
-    // A selection holding no text at all (an empty paragraph swept over) is not
-    // "entirely marked": answering true there would light every control up over
-    // nothing.
-    return sawText && everywhere;
+    return carriedThroughout(state, type);
   };
   return {
     bold: carried(schema.marks.strong),
@@ -389,6 +419,14 @@ export function editorPlugins(): Plugin[] {
   ];
 }
 
+export interface TrackedRange {
+  current(): { from: number; to: number } | null;
+  /** Like `current`, but a passage that is gone is the empty range where it
+   *  was, which is how an orphaned comment is stored. */
+  reached(): { from: number; to: number } | null;
+  release(): void;
+}
+
 export interface Editor {
   editEndnote(): void;
   editFigure(): void;
@@ -417,6 +455,9 @@ export interface Editor {
   /** Prevent document-changing transactions while a host-side replacement is
    *  being reconciled. DOM editability alone does not stop toolbar commands. */
   setEditable(editable: boolean): void;
+  /** Whether an edit would be taken now: not while the scene is held, nor while
+   *  an endnote or figure is open. */
+  editable(): boolean;
   /** The muted line an empty, editable document shows where the first words
    *  go, or null for none. A view attribute drawn by the stylesheet, never a
    *  node: it cannot reach the body, history, counts or exports. */
@@ -442,8 +483,9 @@ export interface Editor {
    *  fires. A note is not an edit.
    *
    *  Called on every document open and after every create or resolve. Positions
-   *  arriving here describe the document as the store holds it, so nothing is
-   *  mapped and any earlier cap is cleared. */
+   *  arriving here describe the document as the store last held it. Edits made
+   *  since are applied to them, and a note already tracked keeps its live
+   *  position. Any earlier cap is cleared. */
   setCommentAnchors(anchors: readonly CommentAnchor[]): void;
   /** Replace which names the cast-marks plugin looks for. Sent as transaction
    *  META for the identical reason `setCommentAnchors` is: plugin state may
@@ -467,9 +509,19 @@ export interface Editor {
   /** Where those notes are NOW, after every transaction since. This is what
    *  rides the flush. */
   commentAnchors(): readonly CommentAnchor[];
+  /** Follow a passage through every later edit, by the rule comments follow
+   *  theirs. `current` answers null once the passage is gone, or the document
+   *  it was in is no longer the one that is open. */
+  trackRange(from: number, to: number): TrackedRange;
   /** Whether mapping was refused for this document. The flush must then send
    *  nothing rather than the positions it stopped maintaining. */
   commentsCapped(): boolean;
+  /** The edits made since this document opened while its notes are still
+   *  unread, or null once `setCommentAnchors` has been called. */
+  commentsUnread(): UnreadEdits | null;
+  /** Count edits from the last time this document was open as made before the
+   *  ones since. No effect once the notes are read. */
+  resumeUnreadComments(earlier: UnreadEdits): void;
   /** The plain text of a range, for quoting a passage a note is on. Empty for a
    *  range outside the document, which is what an orphan's collapsed pair is. */
   textIn(from: number, to: number): string;
@@ -478,7 +530,7 @@ export interface Editor {
    *  outlive the prose it points at. */
   selectRange(from: number, to: number): boolean;
   /** Restore a caret or selection against the live document without scrolling. */
-  restoreSelection(from: number, to: number): void;
+  restoreSelection(from: number, to: number, atom?: string): void;
   /** The current selection as document positions.
    *
    *  Exists because the browser's own selection is not readable under the test
@@ -487,7 +539,8 @@ export interface Editor {
    *  every implementation including none. The claim that a writer SEES the word
    *  selected is carried by the graded find run, which reads it off AT-SPI's
    *  text interface against a live window. */
-  selection(): { from: number; to: number };
+  /** `atom` is the id of a selected figure or note. */
+  selection(): { from: number; to: number; atom?: string };
   /** The selection's box in viewport coordinates, or null when the
    *  selection is collapsed or the view has no layout (happy-dom). The
    *  union of coordsAtPos at both ends, which is right for one line and a
@@ -498,10 +551,10 @@ export interface Editor {
    *  occurrence, replaces nothing and selects the next one instead - which is
    *  what "Replace" means on a panel the writer has only just opened.
    *
-   *  Returns whether text was replaced. False with a match still selected is
-   *  the ordinary first press; false with nothing selected means the document
-   *  holds no occurrence at all. */
-  replaceMatch(query: string, replacement: string): boolean;
+   *  Returns whether text was replaced. False is the ordinary first press: a
+   *  match is now selected. "same" means the selected one already read that way
+   *  and was passed over. Null means the document holds no occurrence. */
+  replaceMatch(query: string, replacement: string): boolean | "same" | null;
   /** Replace EVERY occurrence in the open document, in ONE transaction, and
    *  report how many, plus how many were LEFT because they span a paragraph
    *  break (replacing one of those would merge the two blocks - see replace.ts).
@@ -511,9 +564,15 @@ export interface Editor {
    *  press undo forty times, and must not be able to stop half way through by
    *  accident.
    *
+   *  `outside` counts the matches in endnotes, captions and alt texts, which
+   *  this does not reach.
+   *
    *  The open document only. See replace.ts for why that is a safety decision
    *  rather than an unfinished one. */
-  replaceAll(query: string, replacement: string): { replaced: number; spanning: number };
+  replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number; outside: number };
+  /** Whether the query occurs in this document only in endnotes, captions or
+   *  image descriptions, which neither replace touches. */
+  matchesOutsideText(query: string): boolean;
   /** Exposed for tests and for the Edit menu. The keymap already binds both, so
    *  these are a SECOND caller of the same command and not a second binding:
    *  the menu must not own a keystroke, or the shortcut it advertises and the
@@ -564,6 +623,14 @@ export interface ActiveMarks {
   underline: boolean;
 }
 
+/** A stored position can be from other text, and fall inside an emoji there is
+ *  now. Formatting from there would cut it in half. */
+function wholeCharacter(doc: PmNode, position: number): number {
+  const at = doc.resolve(position);
+  const text = at.textOffset === 0 ? undefined : at.parent.child(at.index()).text;
+  return (text?.codePointAt(at.textOffset - 1) ?? 0) > 0xffff ? position - 1 : position;
+}
+
 /** One textblock holding nothing: what a new scene is. A scene break, a figure
  *  or a second paragraph is already writing. */
 function isEmptyDoc(doc: PmNode): boolean {
@@ -573,6 +640,9 @@ function isEmptyDoc(doc: PmNode): boolean {
 
 export interface EditorOptions {
   authoring?: boolean;
+  /** Keep a paragraph last, as `authoring` does, so there is a place to write
+   *  after a closing scene break or figure. */
+  endsInText?: boolean;
   pickFigure?: () => Promise<import("./document-authoring").FigureAsset | null>;
   figureDetails?: (assetId: string) => Promise<import("./document-authoring").FigureDetails>;
   onAtomCommit?: () => Promise<boolean>;
@@ -598,6 +668,20 @@ export interface EditorOptions {
    *  createEditor so the view stays private, like onStateChange. */
   onFocus?: () => void;
   onBlur?: (event: FocusEvent) => void;
+}
+
+/** The marked name on both sides of a place between two elements: bold or
+ *  italic inside a name cuts its mark in pieces. */
+function markAround(parent: Node, offset: number): HTMLElement | null {
+  const reach = (start: Node | undefined, inner: "firstChild" | "lastChild"): HTMLElement | null => {
+    for (let node: Node | null = start ?? null; node !== null; node = node[inner]) {
+      if (node instanceof HTMLElement && node.classList.contains(CAST_MARK_CLASS)) return node;
+    }
+    return null;
+  };
+  const before = reach(parent.childNodes[offset - 1], "lastChild");
+  const after = reach(parent.childNodes[offset], "firstChild");
+  return before !== null && before.dataset.memberId === after?.dataset.memberId ? before : null;
 }
 
 export function createEditor(
@@ -663,13 +747,29 @@ export function createEditor(
     pane.scrollTop = typewriterScrollTop(box.top, box.height, pane.scrollTop, caretTop);
   }
 
+  const endsInText = opts.authoring === true || opts.endsInText === true;
   // Only the writer's editor keeps a textblock last. A read-only or review
   // body is shown and diffed as stored, so it gets neither plugin nor seeding.
-  const createState = (base: PmNode): EditorState => EditorState.create({
-    doc: opts.authoring ? withTrailingTextblock(base) : base,
-    plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(opts.authoring ? [trailingTextblockPlugin()] : [])],
-  });
+  // The textblock it adds is not in the stored document, so the first report of
+  // a change has to mention it too.
+  let seeded: TextEdit | null = null;
+  const takeSeeded = (): TextEdit[] => {
+    const edits = seeded === null ? [] : [seeded];
+    seeded = null;
+    return edits;
+  };
+  const createState = (base: PmNode): EditorState => {
+    const doc = endsInText ? withTrailingTextblock(base) : base;
+    const end = base.content.size;
+    seeded = doc.content.size === end ? null : [end, end, doc.content.size];
+    return EditorState.create({
+      doc,
+      plugins: [...editorPlugins(), preserveAtoms(opts.authoring), ...(endsInText ? [trailingTextblockPlugin()] : [])],
+    });
+  };
   let editable = true;
+  let pastingPlain = false;
+  const tracked = new Set<FollowedPassage>();
   let emptyHint: string | null = null;
   let authoring: DocumentAuthoring | undefined;
   let noteOffset = 0;
@@ -700,6 +800,8 @@ export function createEditor(
       }
       return attrs;
     },
+    clipboardSerializer,
+    clipboardParser,
     clipboardTextSerializer: slice => clipboardPlaintext(slice.content, plaintextLabels()),
     handleDOMEvents: {
       // A composition can open before its first character reaches the
@@ -722,14 +824,32 @@ export function createEditor(
     handlePaste(_view, event, slice) {
       try {
         validateClipboardHtml(event.clipboardData?.getData("text/html") ?? "");
+        if (slice.size === 0) {
+          // The rich form holds nothing readable, and replacing the selection
+          // with it would only delete what the writer selected. The plain form
+          // may still hold the words.
+          const plain = event.clipboardData?.getData("text/plain") ?? "";
+          if (plain === "" || pastingPlain) throw new Error("nothing to paste");
+          pastingPlain = true;
+          try { view.pasteText(plain, event); } finally { pastingPlain = false; }
+          return true;
+        }
         const reminted = remintClipboard(slice);
         const tr = view.state.tr.replaceSelection(reminted).setMeta("uiEvent", "paste").scrollIntoView();
+        // Pasted notes and breaks are additions. Pasting OVER one is not.
+        if (!holdsAtom(view.state.selection.content().content)) tr.setMeta("atomPaste", true);
         if (!validDocumentShape(tr.doc.toJSON())) throw new Error("invalid pasted document");
         view.dispatch(tr);
       } catch { opts.onClipboardRefused?.(); }
       return true;
     },
-    handleDrop(_view, _event, slice, moved) {
+    handleDrop(view, event, slice, moved) {
+      // Dropped where it came from: nothing moves, nothing to undo.
+      if (moved && !view.state.selection.empty) {
+        const at = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
+        const { from, to } = view.state.selection;
+        if (at !== undefined && at >= from && at <= to) return true;
+      }
       let atoms = false;
       slice.content.descendants(node => { if (node.isAtom && !node.isText) atoms = true; });
       if (!moved && atoms) { opts.onClipboardRefused?.(); return true; }
@@ -744,14 +864,23 @@ export function createEditor(
         return;
       }
       if (tr.docChanged) editSources.prepare(tr);
-      const next = before.apply(tr);
+      const { state: next, transactions } = before.applyTransaction(tr);
       // A transaction filter refused the edit: nothing to record or report.
       if (tr.docChanged && next === before) return;
       view.updateState(next);
+      if (tr.docChanged) for (const passage of tracked) passage.edited(tr, before, view.state);
       if (tr.docChanged) refreshNoteReferences(view, noteOffset, opts.authoring);
       if (tr.docChanged) {
         const change = editSources.record(tr, before, view.state, () => countWordsIn(before.doc));
-        opts.onChange?.(change);
+        opts.onChange?.({
+          ...change,
+          edits: editsOf(transactions),
+          prior: takeSeeded(),
+          before: before.doc,
+          ...(tr.getMeta("addToHistory") === false ? {} : {
+            undo: { before: undoDepth(before) as number, after: undoDepth(view.state) as number, reverting: isHistoryTransaction(tr) },
+          }),
+        });
       }
       // AFTER onChange, so a listener that reads the document sees the same
       // state this one does, and outside the docChanged guard because that is
@@ -774,8 +903,14 @@ export function createEditor(
       const tr = before.tr.replaceWith(0, before.doc.content.size, state.doc.content);
       editSources.prepare(tr);
       view.updateState(state);
+      tracked.clear();
       refreshNoteReferences(view, noteOffset, opts.authoring);
-      opts.onChange?.(editSources.record(tr, before, state, () => countWordsIn(before.doc)));
+      opts.onChange?.({
+        ...editSources.record(tr, before, state, () => countWordsIn(before.doc)),
+        edits: editBetween(before.doc, state.doc),
+        prior: takeSeeded(),
+        restored: state.doc,
+      });
       opts.onStateChange?.();
     },
     pickFigure: opts.pickFigure, figureDetails: opts.figureDetails,
@@ -810,9 +945,11 @@ export function createEditor(
       if (authoring?.pending()) throw new Error("an endnote draft is still open");
       const next = schema.nodeFromJSON(docJsonFrom(input) as unknown as Record<string, unknown>);
       view.updateState(createState(next));
+      tracked.clear();
       editSources.reset();
       refreshNoteReferences(view, noteOffset, opts.authoring);
     },
+    editable: () => editable && !authoring?.pending(),
     setEditable(next: boolean): void {
       editable = next;
       view.setProps({ editable: () => editable && !authoring?.pending() });
@@ -835,7 +972,7 @@ export function createEditor(
       );
       return true;
     },
-    replaceMatch(query: string, replacement: string): boolean {
+    replaceMatch(query: string, replacement: string): boolean | "same" | null {
       const { state } = view;
       const hit = planSelected(state.doc, query, {
         from: state.selection.from,
@@ -847,13 +984,18 @@ export function createEditor(
         // changed, which is the honest answer and the one the panel's count
         // depends on.
         const next = nextMatchAfter(state.doc, query, state.selection.from);
-        if (next === null) return false;
+        if (next === null) return null;
         view.dispatch(
           state.tr.setSelection(TextSelection.create(state.doc, next.from, next.to)).scrollIntoView(),
         );
         return false;
       }
-      const tr = state.tr.replaceWith(
+      const same = state.doc.textBetween(hit.from, hit.to) === replacement;
+      const tr = state.tr;
+      // Each press is undone on its own, also when two matches touch.
+      if (!same) closeHistory(tr);
+      // Rewriting text with itself would only cost it its marks and comments.
+      if (!same) tr.replaceWith(
         hit.from,
         hit.to,
         replacement.length === 0 ? [] : schema.text(replacement, [...hit.marks]),
@@ -867,26 +1009,32 @@ export function createEditor(
         tr.setSelection(TextSelection.create(tr.doc, next.from, next.to)).scrollIntoView();
       }
       view.dispatch(tr);
-      return true;
+      return same ? "same" : true;
     },
-    replaceAll(query: string, replacement: string): { replaced: number; spanning: number } {
+    replaceAll(query: string, replacement: string): { replaced: number; spanning: number; unchanged: number; outside: number } {
       const { state } = view;
       const { replacements: plan, spanning } = planReplacements(state.doc, query);
+      const outside = locateFieldMatches(state.doc, query).filter((match) => match.locator.field !== "prose").length;
       // A COST guard, not a correctness one, and stated as such so a reader does
       // not credit it for a refusal it never makes: dispatching a transaction
       // with no steps leaves docChanged false, fires no onChange, records no
       // history event and serializes identically. Removing it is unobservable
       // through this interface, which a mutation confirmed. What it buys is not
       // building and dispatching a transaction to do nothing.
-      if (plan.length === 0) return { replaced: 0, spanning };
-      const tr = state.tr.setMeta("wordSource", "unattributed");
+      if (plan.length === 0) return { replaced: 0, spanning, unchanged: 0, outside };
+      const tr = closeHistory(state.tr).setMeta("wordSource", "unattributed");
       // BACK TO FRONT. Applied left to right, every replacement shifts the
       // positions of the ones after it by the length difference, and a
       // replacement longer than its query lands progressively further into the
       // prose - silently, in the writer's manuscript.
+      let unchanged = 0;
       for (let i = plan.length - 1; i >= 0; i--) {
         const hit = plan[i];
         if (hit === undefined) continue;
+        if (state.doc.textBetween(hit.from, hit.to) === replacement) {
+          unchanged += 1;
+          continue;
+        }
         tr.replaceWith(
           hit.from,
           hit.to,
@@ -894,25 +1042,50 @@ export function createEditor(
         );
       }
       view.dispatch(tr);
-      return { replaced: plan.length, spanning };
+      return { replaced: plan.length - unchanged, spanning, unchanged, outside };
+    },
+    matchesOutsideText(query: string): boolean {
+      const found = locateFieldMatches(view.state.doc, query);
+      return found.length > 0 && found.every((match) => match.locator.field !== "prose");
     },
     setCommentAnchors(anchors: readonly CommentAnchor[]): void {
       view.dispatch(view.state.tr.setMeta(commentsKey, anchors));
     },
     commentAnchors: () => commentsKey.getState(view.state)?.anchors ?? [],
+    trackRange(from, to) {
+      const passage = followPassage(from, to);
+      tracked.add(passage);
+      const reached = () => {
+        if (!tracked.has(passage)) return null;
+        const at = passage.at();
+        // Text typed where the passage was leaves the ends reversed.
+        return at.from < at.to ? at : { from: at.to, to: at.to };
+      };
+      return {
+        current: () => {
+          const at = reached();
+          return at !== null && at.from < at.to ? at : null;
+        },
+        reached,
+        release: () => { tracked.delete(passage); },
+      };
+    },
     commentsCapped: () => commentsKey.getState(view.state)?.capped ?? false,
+    commentsUnread: () => commentsKey.getState(view.state)?.unread ?? null,
+    resumeUnreadComments(earlier) { view.dispatch(view.state.tr.setMeta(commentsKey, { earlier })); },
     setCastNames(names: readonly CastNamePair[]): void {
       view.dispatch(view.state.tr.setMeta(castMarksKey, { names }));
     },
     castMarkAtCaret(): { element: HTMLElement; memberId: string } | null {
       let dom: Node;
+      let offset: number;
       try {
-        ({ node: dom } = view.domAtPos(view.state.selection.from));
+        ({ node: dom, offset } = view.domAtPos(view.state.selection.from));
       } catch {
         return null;
       }
       const el = dom instanceof HTMLElement ? dom : dom.parentElement;
-      const mark = el?.closest<HTMLElement>(`.${CAST_MARK_CLASS}`) ?? null;
+      const mark = el?.closest<HTMLElement>(`.${CAST_MARK_CLASS}`) ?? markAround(dom, offset);
       if (mark === null) return null;
       const memberId = mark.dataset.memberId;
       if (memberId === undefined) return null;
@@ -936,7 +1109,7 @@ export function createEditor(
       return { from: start + inBlock.from, to: start + inBlock.to, text: inBlock.text };
     },
     redrawSpelling(from: number, to: number): void {
-      view.dispatch(view.state.tr.setMeta(spellRedrawKey, { from, to }));
+      view.dispatch(view.state.tr.setMeta(spellRedrawKey, { from, to: Math.min(to, view.state.doc.content.size) }));
       view.dispatch(view.state.tr.setMeta(spellRedrawKey, { clear: true }));
     },
     textIn(from: number, to: number): string {
@@ -954,16 +1127,24 @@ export function createEditor(
       );
       return true;
     },
-    restoreSelection(from: number, to: number): void {
+    restoreSelection(from: number, to: number, atom?: string): void {
       const { state } = view;
       const size = state.doc.content.size;
+      if (atom !== undefined && from >= 0 && from < size && state.doc.nodeAt(from)?.attrs.id === atom) {
+        view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, from)).setMeta("restoreSelection", true));
+        return;
+      }
       const clamp = (position: number): number =>
-        Number.isFinite(position) ? Math.max(0, Math.min(size, Math.trunc(position))) : 0;
+        Number.isFinite(position) ? wholeCharacter(state.doc, Math.max(0, Math.min(size, Math.trunc(position)))) : 0;
       view.dispatch(state.tr
         .setSelection(TextSelection.between(state.doc.resolve(clamp(from)), state.doc.resolve(clamp(to))))
         .setMeta("restoreSelection", true));
     },
-    selection: () => ({ from: view.state.selection.from, to: view.state.selection.to }),
+    selection() {
+      const { selection } = view.state;
+      const id: unknown = selection instanceof NodeSelection ? selection.node.attrs.id : undefined;
+      return { from: selection.from, to: selection.to, ...(typeof id === "string" ? { atom: id } : {}) };
+    },
     selectionRect(): SelectionBox | null {
       const { from, to } = view.state.selection;
       return unionSelectionRect(from, to, (pos) => view.coordsAtPos(pos));

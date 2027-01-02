@@ -1,3 +1,4 @@
+import { compareText, t } from "./i18n";
 import type { LibraryBook } from "./library";
 
 export interface LibraryGroup { id: string; name: string }
@@ -62,8 +63,17 @@ export function groupsOf(books: readonly LibraryBook[], kind: "series" | "univer
   const nameCount = new Map<string, number>();
   for (const labels of byId.values()) for (const label of labels) nameCount.set(label, (nameCount.get(label) ?? 0) + 1);
   return [...byId].map(([id, labels]) => ({
-    id, labels: [...labels].sort(), sameNameId: [...labels].some((label) => (nameCount.get(label) ?? 0) > 1),
-  })).sort((a, b) => a.labels[0].localeCompare(b.labels[0]));
+    id, labels: [...labels].sort(compareText), sameNameId: [...labels].some((label) => (nameCount.get(label) ?? 0) > 1),
+  })).sort((a, b) => compareText(a.labels[0]!, b.labels[0]!));
+}
+
+/** A group by name, and by the end of its id when the name is not enough. The
+ *  start of an id is its creation time, which groups made together share. */
+export function groupLabel(group: { id: string; labels: string[]; sameNameId: boolean }): string {
+  const labels = group.labels.join(t("library.group-conflict-separator"));
+  return group.sameNameId || group.labels.length > 1
+    ? t("library.group-disambiguated", { name: labels, id: group.id.slice(-8) })
+    : labels;
 }
 
 export interface SummarySelection {
@@ -73,6 +83,13 @@ export interface SummarySelection {
   failedUnknown: number;
   membershipUnknown: number;
   outsideScope: number;
+}
+
+/** The copy chosen to stand for a book, or null while there is none: also when
+ *  the chosen one has left the library and the others are a question again. */
+export function chosenCopy(copies: readonly LibraryBook[], representatives: ReadonlyMap<string, string>): string | null {
+  const path = representatives.get(copies[0]?.book_id ?? "");
+  return copies.some((copy) => copy.path === path) ? path! : null;
 }
 
 export function selectSummary(books: readonly LibraryBook[], scope: LibraryScope, representatives: ReadonlyMap<string, string>): SummarySelection {
@@ -88,8 +105,8 @@ export function selectSummary(books: readonly LibraryBook[], scope: LibraryScope
     if (book.error !== null) { failedUnknown++; continue; }
     if (book.book_id !== null && duplicates.has(book.book_id)) {
       const copies = duplicates.get(book.book_id)!;
-      const chosen = representatives.get(book.book_id);
-      if (chosen === undefined) {
+      const chosen = chosenCopy(copies, representatives);
+      if (chosen === null) {
         if (copies[0] === book) duplicateUnresolved.push(copies);
         continue;
       }

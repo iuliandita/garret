@@ -8,7 +8,7 @@ The recipe follows the native Rust/NDK build and generated Android project in
 [Gitlalchemy's Tauri 2 recipe](https://gitlab.com/fdroid/fdroiddata/-/blob/7a9b76e699384cd6cd0136cfd18a894a31df9499/metadata/com.thomas.pedot.gitlalchemy.yml).
 It uses the same universal arm64/x86_64 APK as GitHub, rather than introducing
 ABI version codes. Rust 1.98.1, NDK 30.0.16248370, Bun 1.4.2, Node 26.11.1 and
-Tauri CLI 2.11.5 match the release builder. Tauri invokes Cargo directly;
+Tauri CLI 2.11.5 match the release builder at the v0.0.4 tag. Tauri invokes Cargo directly;
 there is no cargo-ndk dependency to pin. The generated Gradle wrapper, Android
 plugin and Kotlin versions come from that exact CLI. The release image uses
 JDK 17; the F-Droid recipe uses Debian Trixie's OpenJDK 21 with Gradle 8.14.3

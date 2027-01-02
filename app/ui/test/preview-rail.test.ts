@@ -429,7 +429,7 @@ describe("what it renders", () => {
     const h = mount({}, preview({ items: 1040, words: 2000 }));
     await h.rail.open("epub");
     expect(document.querySelector("#preview-summary")?.textContent).toBe(
-      EN["preview.epub.summary.other"].replace("{items}", "1,040").replace("{words}", "2,000"),
+      "1,040 sections, 2,000 words.",
     );
   });
 
@@ -443,7 +443,7 @@ describe("what it renders", () => {
     const h = mount({}, preview({ items: 1040, words: 2000 }));
     await h.rail.open("epub");
     expect(summary()?.getAttribute("aria-label")).toBe(
-      EN["preview.epub.summary.other"].replace("{items}", "1,040").replace("{words}", "2,000"),
+      "1,040 sections, 2,000 words.",
     );
     // The same words in the same order, never a second phrasing: the two
     // readers are looking at one sentence.
@@ -836,6 +836,16 @@ describe("the proof copy", () => {
     expect(summary()?.textContent).toContain("312 pages");
   });
 
+  test.each([
+    [1, 1, 1, "1 page, 1 section, 1 word."],
+    [1, 2, 900, "1 page, 2 sections, 900 words."],
+    [2, 1, 900, "2 pages, 1 section, 900 words."],
+  ])("each count of %i, %i and %i has its own noun", async (leaves, items, words, said) => {
+    const h = mount({}, preview(), styleView(), proofView({ leaves, items, words }));
+    await h.rail.open("pdf");
+    expect(summary()?.textContent).toContain(said);
+  });
+
   test("EVERY sentence the proof's summary paints is in its name too", async () => {
     // The proof's summary is not one sentence: the leaf count, a missing face,
     // the gutter verdict and the truncation note all land in the same status
@@ -938,6 +948,25 @@ describe("the proof copy", () => {
     expect(leaves().length).toBe(0);
   });
 
+  test("a refresh that fails takes the old figures away with the pages", async () => {
+    let fail = false;
+    const h = mount({ readProof: async () => { if (fail) throw new Error("no display"); return proofView(); } });
+    await h.rail.open("pdf");
+    expect(summary()!.textContent).not.toBe("");
+    fail = true; press("#preview-refresh"); await settle();
+    expect([leaves().length, summary()!.textContent, summary()!.getAttribute("aria-label") ?? ""]).toEqual([0, "", ""]);
+  });
+
+  test("a design changed elsewhere shows in the proof's own controls", async () => {
+    const a5 = { name: "a5", width_um: 148_000, height_um: 210_000 };
+    let design = { ...DESIGN_VIEW, page_sizes: [...DESIGN_VIEW.page_sizes, a5] };
+    const h = mount({ readDesign: async () => design });
+    await h.rail.open("pdf");
+    design = { ...design, design: { ...DESIGN, page: a5 } };
+    h.rail.designChanged(); await settle();
+    expect(document.querySelector<HTMLSelectElement>("#proof-page-select")!.value).toBe("a5");
+  });
+
   test("changing an option repaints the format on screen", async () => {
     // The four options are the BOOK's design and both formats read them, so a
     // press here has to re-render whichever book the writer is looking at.
@@ -1030,6 +1059,21 @@ describe("chapter style acknowledgement ownership", () => {
     expect(h.proofReads).toBe(1);
     expect(flag("new_page").getAttribute("aria-pressed")).toBe("true");
     expect(flag("new_page").disabled).toBe(false);
+  });
+
+  test("an imported design replaces the chapter settings the controls write", async () => {
+    let stored = styleView(); const h = mount({ readStyle: async () => stored });
+    await h.rail.open("epub");
+    stored = { ...stored, style: { ...stored.style, caps_title: !stored.style.caps_title } };
+    h.rail.designReplaced();
+    flag("new_page").click(); // before the new ones are read: nothing to build on
+    expect(h.written).toEqual([]);
+    await tick();
+    expect(h.reads).toBe(2);
+    flag("new_page").click();
+    expect(h.written).toEqual([{ ...stored.style, new_page: !stored.style.new_page }]);
+    h.rail.close(); h.rail.designReplaced(); await tick();
+    expect(h.reads).toBe(2);
   });
 
   test("a closed rail ignores a late style failure and a late drain issues no preview request", async () => {

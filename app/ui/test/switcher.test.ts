@@ -35,6 +35,11 @@ const ZERO_LOSSES: ImportLosses = {
   note_formatting: 0,
   missing_note_bodies: 0,
   note_drawings: 0,
+  phonetic_guides: 0,
+  symbols: 0,
+  equations: 0,
+  bylines: 0,
+  embedded: 0,
   comments: 0,
   links: 0,
   fields: 0,
@@ -1459,26 +1464,19 @@ describe("an empty library says so", () => {
 });
 
 describe("the two listings are cancelled together", () => {
-  test("reloadImports rides reload's generation bump, so open() must call reload FIRST", async () => {
-    // `reloadImports` reads `generation` without bumping it. That is correct as
-    // written and it is ORDER-DEPENDENT in a way a reader could break by
-    // swapping two lines in open(). Nothing tested the ordering.
-    //
-    // A source parse, because the effect of getting it wrong is a stale import
-    // listing repainting under a newer one - which needs two overlapping opens
-    // with different results to observe, and the panel reloads both lists from
-    // the same call.
+  test("open() ends every earlier read before it starts one, and reading the list of books ends none", async () => {
+    // A source parse, because getting the order wrong shows only as an older
+    // listing repainting under a newer one, with two overlapping opens.
     const src = await Bun.file("app/ui/src/switcher.ts").text();
     const openBody = src.slice(src.indexOf("    open(focus): void {"));
-    const first = openBody.indexOf("const projectsLoaded = reload();");
-    const second = openBody.indexOf("        reloadImports(),");
-    expect(first).toBeGreaterThan(-1);
-    expect(second).toBeGreaterThan(-1);
-    expect(first).toBeLessThan(second);
+    const bump = openBody.indexOf("generation += 1;");
+    expect(bump).toBeGreaterThan(-1);
+    expect(openBody.indexOf("const projectsLoaded = reload();")).toBeGreaterThan(bump);
+    expect(openBody.indexOf("        reloadImports(),")).toBeGreaterThan(bump);
 
-    // And the asymmetry itself: exactly one of them bumps.
     const reloadBody = src.slice(src.indexOf("async function reload("), src.indexOf("function renderImports("));
-    expect(reloadBody).toContain("++generation");
+    expect(reloadBody).toContain("++listing");
+    expect(reloadBody).not.toContain("++generation");
     const importsBody = src.slice(src.indexOf("async function reloadImports("));
     expect(importsBody.slice(0, 200)).toContain("const mine = generation;");
     expect(importsBody.slice(0, 200)).not.toContain("++generation");
@@ -1546,6 +1544,32 @@ describe("restoring from a recovery point", () => {
     click(pointRow(rig.container, POINTS[1]!.id));
     await settle();
     expect(rig.calls.restored).toEqual([POINTS[1]!.id]);
+    teardown(rig);
+  });
+
+  test("a point damaged since it was verified offers the manuscript without its originals", async () => {
+    const asked: [string, boolean | undefined][] = [];
+    const whole: RecoveryPoint = { ...POINTS[0]!, verified: true, bundle: true };
+    let reason = "bundle cannot be restored: face.png: hash mismatch";
+    const rig = mount({
+      listRecoveryPoints: () => Promise.resolve([whole]),
+      restorePoint: (id, allow) => {
+        asked.push([id, allow]);
+        return allow ? Promise.resolve({ path: "/r.db", name: "Restored", mtime_ms: 1 } as never) : Promise.reject(new Error(reason));
+      },
+    });
+    await open(rig);
+    reason = "disk full";
+    click(pointRow(rig.container, whole.id));
+    await settle();
+    expect(rig.container.querySelector("[data-restore-with-gaps]")).toBeNull();
+    reason = "bundle cannot be restored: face.png: hash mismatch";
+    click(pointRow(rig.container, whole.id));
+    await settle();
+    expect(rig.calls.notices.at(-1)).toContain("without the original files");
+    click(rig.container.querySelector<HTMLElement>("[data-restore-with-gaps]")!);
+    await settle();
+    expect(asked).toEqual([[whole.id, false], [whole.id, false], [whole.id, true]]);
     teardown(rig);
   });
 
@@ -3173,4 +3197,120 @@ test("note import notices count plain-text formatting, missing bodies and drawin
   expect(notice).toContain("formatting in 2 notes (plain text retained)");
   expect(notice).toContain("1 missing note body (empty reference retained)");
   expect(notice).toContain("drawings in 3 notes");
+});
+
+test("another book's recovery points, archives and folder state are gone before its own are read", async () => {
+  let path = "/p/one.mss";
+  let wait: Promise<void> = Promise.resolve();
+  const rig = mount({
+    currentPath: () => path,
+    listRecoveryPoints: async () => { await wait; return POINTS; },
+    listArchives: async () => { await wait; return ARCHIVES; },
+    mirrorStatus: async () => { await wait; return MIRROR_ON; },
+  });
+  const rows = (): number => rig.container.querySelectorAll("[data-point-id], [data-archive-file]").length;
+  const toggle = (): string | null => el(rig.container, "project-mirror-toggle").textContent;
+  await open(rig);
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+  expect(toggle()).toBe("Turn the readable folder off");
+
+  let answer = (): void => undefined;
+  wait = new Promise((done) => { answer = done; });
+  // The same book again keeps its rows while they are read anew.
+  await open(rig);
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+  path = "/p/two.mss";
+  await open(rig);
+  expect(rows()).toBe(0);
+  expect(toggle()).toBe("Turn the readable folder on");
+  expect((el(rig.container, "mirror-check") as HTMLButtonElement).disabled).toBe(true);
+  expect(el(rig.container, "project-mirror-state").textContent).toContain("Checking");
+  answer();
+  await settle();
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+
+  // A switch that lands while the panel is open.
+  path = "/p/three.mss";
+  rig.switcher.setBookOpen(true);
+  expect(rows()).toBe(0);
+  await settle();
+  expect(rows()).toBe(POINTS.length + ARCHIVES.length);
+  teardown(rig);
+});
+
+describe("answers that arrive in another order", () => {
+  const rename = (title: string): HTMLInputElement => {
+    (document.getElementById("project-name-label") as HTMLElement).click();
+    const field = document.getElementById("project-name-field") as HTMLInputElement;
+    field.value = title;
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    return field;
+  };
+
+  test("a rename that lands after another book was opened leaves that book's name", async () => {
+    let finish!: (value: ProjectSummary) => void;
+    let path = "/p/one.mss";
+    const rig = mount({ currentPath: () => path, renameProject: () => new Promise((resolve) => { finish = resolve; }) });
+    const field = rename("Renamed");
+    expect(field.readOnly).toBe(true);
+    path = "/p/two.mss"; rig.switcher.refresh("Two");
+    finish({ path: "/p/one.mss", name: "Renamed", modified_at: 0 });
+    await settle();
+    expect([document.getElementById("project-name-label")!.textContent, field.readOnly]).toEqual(["Two", false]);
+    teardown(rig);
+  });
+
+  test("the archive button works again when a book was opened during an archive", async () => {
+    let finish!: (value: Archive) => void;
+    const rig = mount({ makeArchive: () => new Promise((resolve) => { finish = resolve; }) });
+    await open(rig);
+    const button = el(rig.container, "project-archive-now") as HTMLButtonElement;
+    click(button); await settle();
+    rig.switcher.setBookOpen(false); rig.switcher.setBookOpen(true); await settle();
+    finish(ARCHIVES[0]!); await settle();
+    expect(button.disabled).toBe(false);
+    teardown(rig);
+  });
+
+  test("a folder answer from before it was turned off does not turn it on again on screen", async () => {
+    const answers: ((value: MirrorReport) => void)[] = [];
+    const rig = mount({ mirrorStatus: () => new Promise((resolve) => { answers.push(resolve); }) });
+    const toggle = el(rig.container, "project-mirror-toggle");
+    await open(rig);
+    answers[0]!(MIRROR_ON); await settle();
+    // A check reads the status again when it ends.
+    click(el(rig.container, "mirror-check")); await settle();
+    click(toggle); await settle();
+    expect(answers.length).toBe(3);
+    answers[2]!(MIRROR_OFF); await settle();
+    answers[1]!(MIRROR_ON); await settle();
+    expect(toggle.textContent).toBe(t("switcher.mirror.enable"));
+    teardown(rig);
+  });
+
+  test("reading the list of books again does not drop the open book's recovery points", async () => {
+    let points!: (value: RecoveryPoint[]) => void;
+    const rig = mount({ listRecoveryPoints: () => new Promise((resolve) => { points = resolve; }) });
+    rig.switcher.open("list"); await settle();
+    rename("Renamed"); await settle();
+    points(POINTS); await settle();
+    expect(rig.container.querySelectorAll("[data-point-id]").length).toBe(2);
+    teardown(rig);
+  });
+});
+
+test("a title typed in the header counts as unsaved until the book has it", async () => {
+  let land!: (value: ProjectSummary) => void;
+  const rig = mount({ currentName: () => "One", renameProject: () => new Promise((resolve) => { land = resolve; }) });
+  const draft = rig.switcher.titleDraft;
+  rig.switcher.beginRename();
+  const field = document.getElementById("project-name-field") as HTMLInputElement;
+  expect(draft.hasUnsaved()).toBe(false);
+  field.value = "Two";
+  expect([draft.hasUnsaved(), draft.saving()]).toEqual([true, false]);
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(draft.saving()).toBe(true);
+  land({ path: "/p/one.mss", name: "Two", modified_at: 0 }); await draft.settled();
+  expect([draft.hasUnsaved(), draft.saving()]).toEqual([false, false]);
+  teardown(rig);
 });

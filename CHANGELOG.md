@@ -5,6 +5,38 @@ signatures are on [GitHub Releases](https://github.com/iuliandita/garret/release
 Read [compatibility and recovery](docs/COMPATIBILITY.md) before upgrading, and
 keep a backup of your books before trying a new version.
 
+## 0.0.13 - 2027-01-02
+
+- Figures and their captions can each be placed left, center or right, in the
+  editor and in PDF, EPUB, Word and Markdown package exports.
+- Text typed in side panels, comments, the synopsis, the cast and the timeline
+  is kept while a book loads, saves or closes, or garret asks before it is
+  dropped. On macOS, Quit in the application menu asks first too.
+- Comments, endnotes and proposals stay with their passage through edits, undo
+  and restores. A comment whose passage is gone is kept and marked.
+- Find and replace changes only the matches it shows, leaves endnotes, captions
+  and alternative text alone, and says how many it left.
+- Word and Markdown imports keep more text, notes, symbols, equations and
+  titles, and the import report names what was left out.
+- Exports keep scene breaks, emphasis, line breaks and note numbers through a
+  round trip, and never replace a file that is a book.
+- Every offered book font ships with garret and is embedded in the PDF proof, so
+  page breaks can move where a substitute was used before.
+- Readable-folder updates replace files whole and pick up after an interruption;
+  files edited outside wait for your review.
+- Recovery points, encrypted archives and moved books survive interruptions, and
+  the recovery status names a book that could not be restored. Salvage recovers
+  more damaged text and names what is missing.
+- Word counts, sessions and statistics stay right across books, days and clock
+  changes, and large books respond faster.
+- Android shows the same note numbers as desktop, says why a book stays shut, and
+  no longer requests network permission.
+- Preferences says when no spelling dictionary is installed.
+- Commands refuse repeated options and ones that do not apply to them; scripts
+  that passed extra options need them removed.
+- The book schema is unchanged from 0.0.12. A scene with a figure or caption
+  placed left or right does not open in 0.0.12 or earlier.
+
 ## 0.0.12 - 2026-11-06
 
 - Pictures, the readable folder and salvage refuse symbolic links and other

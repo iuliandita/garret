@@ -41,7 +41,7 @@ fn fixture() -> Fixture {
             {"type":"paragraph","content":[{"type":"text","text":"A literal [^1] & 😀"},
                 {"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000001","fmt":"text","body":format!("note {index}\nsecond <line>")}},
                 {"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000003","fmt":"text","body":format!("additional {index}")}}]},
-            {"type":"figure","attrs":{"id":"0199ed16-8c00-7000-8000-000000000002","asset_id":asset.id,"width":if index == 0 {"page"} else {"half"},"caption":format!("caption {index} & <text>"),"alt":"A \"quoted\" <view> & sky"}},
+            {"type":"figure","attrs":{"id":"0199ed16-8c00-7000-8000-000000000002","asset_id":asset.id,"width":if index == 0 {"page"} else {"half"},"caption":format!("caption {index} & <text>\nPhoto: N"),"alt":"A \"quoted\" <view> & sky"}},
             {"type":"scene_break"}
         ]}).to_string();
         let conn = rusqlite::Connection::open(&db).unwrap();
@@ -160,7 +160,7 @@ fn publication_package_strips_image_metadata(format: crate::export::Format) {
         let cover_name = crate::pictures::attach(&crate::pictures::dir_for(&db), &source).unwrap();
         crate::covers::set_cover(&store, "front", &cover_name).unwrap();
         {
-            let (written, _, _, report, _) = publishing_fixture(|| render_project(
+            let (written, _, _, report, _, _) = publishing_fixture(|| render_project(
                 &db, "Book", format, &crate::identity::Vault::default(), crate::strings::Strings::english(),
             )).unwrap();
             assert_eq!(report.checks.iter().find(|check| check.name == crate::identity::CHECK_ASSETS).unwrap().state,
@@ -179,7 +179,7 @@ fn publication_package_strips_image_metadata(format: crate::export::Format) {
                 assert_no_metadata(bytes);
                 assert!(crate::pictures::inspect_original(bytes).is_ok(), "{name}");
                 if !name.starts_with("OEBPS/cover.") {
-                    let hash = format!("{:x}", Sha256::digest(bytes));
+                    let hash = crate::hex::encode(Sha256::digest(bytes));
                     assert!(name.contains(&hash), "{name}");
                     assert!(assets.iter().all(|asset| !name.contains(&asset.sha256)));
                 }
@@ -188,7 +188,7 @@ fn publication_package_strips_image_metadata(format: crate::export::Format) {
         assert_eq!(std::fs::read(crate::pictures::dir_for(&db).join(cover_name)).unwrap(), *original);
     }
     if format == crate::export::Format::Epub {
-        let (proof, _, _, report, _) = render_project(&db, "Book", crate::export::Format::Pdf,
+        let (proof, _, _, report, _, _) = render_project(&db, "Book", crate::export::Format::Pdf,
             &crate::identity::Vault::default(), crate::strings::Strings::english()).unwrap();
         // The proof embeds the same sanitized copies, never the originals.
         for (asset, original) in assets.iter().zip(&originals) {
@@ -337,7 +337,7 @@ fn docx_non_contiguous_note_scope_resumes_its_planned_start() {
     ]}]}).to_string())));
     let scopes = crate::publication_plan::Scopes {
         by_item: HashMap::from([("a".into(), 0), ("b".into(), 1), ("c".into(), 0)]),
-        rows: vec![crate::publication_plan::Scope { label: "Outer".into(), end: "c".into() }, crate::publication_plan::Scope { label: "Inner".into(), end: "b".into() }],
+        rows: vec![crate::publication_plan::Scope { label: "Outer".into(), end: "c".into(), owner: None }, crate::publication_plan::Scope { label: "Inner".into(), end: "b".into(), owner: None }],
     };
     let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
     assert_eq!(plan.notes.iter().map(|note| note.number).collect::<Vec<_>>(), [1, 1, 2]);
@@ -350,6 +350,59 @@ fn docx_non_contiguous_note_scope_resumes_its_planned_start() {
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(PathBuf::from(out).join("non-contiguous.docx"), rendered.bytes).unwrap();
     }
+}
+
+#[test]
+fn docx_turns_a_photo_upright_because_word_ignores_its_rotation_note() {
+    let fixture = fixture();
+    let photo = fixture.root.path().join("turned.jpg");
+    std::fs::write(&photo, crate::publication_plan::image_metadata::tests::jpeg_fixture(6)).unwrap();
+    let asset = crate::figures::test_support::import(&fixture.db, &fixture.store, &photo);
+    let mut body: serde_json::Value = serde_json::from_str(&fixture.store.load_doc(&fixture.scenes[1]).unwrap().body).unwrap();
+    body["content"][1]["attrs"]["asset_id"] = json!(asset.id);
+    let conn = rusqlite::Connection::open(&fixture.db).unwrap();
+    conn.execute("UPDATE doc SET body=?1 WHERE item_id=?2", rusqlite::params![body.to_string(), fixture.scenes[1]]).unwrap();
+    with_plan(&fixture, None, |book, walk, plan| {
+        let rendered = crate::docx::render_planned(book, &walk.bodies, "en", Some(plan)).unwrap();
+        let entries = crate::epub::read_zip(&rendered.bytes).unwrap();
+        let turned = (crate::pictures::Format::Png, asset.height_px, asset.width_px);
+        assert_ne!(turned.1, turned.2);
+        assert!(entries.iter().filter(|(path, _)| path.starts_with("word/media/"))
+            .any(|(_, bytes)| crate::pictures::inspect_original(bytes).unwrap() == turned));
+    });
+}
+
+#[test]
+fn epub_contents_put_chapter_notes_beside_a_nested_chapter() {
+    let chapters = vec![
+        ("p".to_string(), "Part *One* [a]".to_string(), 0), ("a".to_string(), "A".to_string(), 1),
+        ("s".to_string(), "Scene".to_string(), 2), ("b".to_string(), "B".to_string(), 1),
+    ];
+    let book = crate::export::Book { publication: None, single_scene: false, name: "Notes", contents_title: "Contents", front: &[], chapters: &chapters, back: &[] };
+    let bodies = HashMap::from([("s".to_string(), json!({"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"First line\nsecond line"},
+        {"type":"endnote","attrs":{"id":"0199ed16-8c00-7000-8000-000000000001","fmt":"text","body":"A note"}}
+    ]}]}).to_string())]);
+    let scopes = crate::publication_plan::Scopes {
+        by_item: chapters.iter().map(|(id, _, _)| (id.clone(), 0)).collect(),
+        rows: vec![crate::publication_plan::Scope { label: "A".into(), end: "s".into(), owner: Some("a".into()) }],
+    };
+    let plan = crate::publication_plan::Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
+    let epub = crate::epub::render(&crate::epub::Epub { book: &book, plan: Some(&plan), notes_title: "Notes",
+        bodies: &bodies, book_id: None, story_id: None, language: "en", font: "serif", style: Default::default(),
+        openings: Default::default(), cover: None, modified: "2026-10-17T00:00:00Z", pin: None });
+    let entries = crate::epub::read_zip(&epub).unwrap();
+    let all: String = entries.iter().filter(|(name, _)| name.ends_with(".xhtml")).map(|(_, data)| String::from_utf8_lossy(data).into_owned()).collect();
+    assert!(all.contains("First line<br/>second line"));
+    let nav = String::from_utf8_lossy(&entries.iter().find(|(name, _)| name.ends_with("nav.xhtml")).unwrap().1).into_owned();
+    assert!(nav.contains(">Part *One* [a]</a>"), "{nav}");
+    assert!(!nav.contains("<li>\n<ol>") && !nav.contains("<li></li>"), "{nav}");
+    // Depth of each label: the notes sit level with A and B, under the part.
+    let depth = |label: &str| {
+        let before = &nav[..nav.find(&format!(">{label}</a>")).unwrap_or_else(|| panic!("{label}: {nav}"))];
+        before.matches("<ol>").count() - before.matches("</ol>").count()
+    };
+    assert_eq!([depth("A"), depth("Scene"), depth("Notes: A"), depth("B")], [2, 3, 2, 2], "{nav}");
 }
 
 #[test]
@@ -396,11 +449,11 @@ fn check_links(entries: &[(String, Vec<u8>)]) {
                             .unwrap()
                             .into_owned();
                         match attr.key.as_ref() {
-                            b"id" => {
+                            "id" => {
                                 positions.insert((path.clone(), value.clone()), local.len());
                                 assert!(local.insert(value), "duplicate ID in {path}");
                             }
-                            b"href" | b"src" => links.push((path.clone(), value)),
+                            "href" | "src" => links.push((path.clone(), value)),
                             _ => {}
                         }
                     }
@@ -540,7 +593,7 @@ fn scoped_epub_notes_media_and_fallback_links_resolve() {
                         "epub:type=\"noteref\"",
                         "epub:type=\"endnote\"",
                         "epub:type=\"backlink\"",
-                        "<figcaption>caption 0 &amp; &lt;text&gt;</figcaption>",
+                        "<figcaption>caption 0 &amp; &lt;text&gt;<br/>Photo: N</figcaption>",
                         "alt=\"A &quot;quoted&quot; &lt;view&gt; &amp; sky\"",
                         "<hr class=\"scene-break\"/>",
                         "literal [^1]",
@@ -778,7 +831,7 @@ fn scoped_markdown_uses_the_publication_plan_and_round_trips_its_package() {
     for numbering in ["book", "story", "chapter"] {
         fixture.store.set_meta("notes.numbering", numbering).unwrap();
         for story in [None, Some(fixture.stories[0].as_str())] {
-            let (written, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Markdown,
+            let (written, _, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Markdown,
                 &crate::identity::Vault::default(), crate::strings::Strings::english(), None, story)).unwrap();
             let text = written.text();
             assert!(text.starts_with(crate::markdown::MARKER));
@@ -931,7 +984,7 @@ fn pdf_publication_reuses_scopes_assets_in_production() {
         for selected in [false, true] {
             let story = selected.then_some(fixture.stories[0].as_str());
             with_plan(&fixture, story, |book, _, plan| {
-                let (written, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Pdf,
+                let (written, _, _, _, _, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Collected", crate::export::Format::Pdf,
                     &crate::identity::Vault::default(), crate::strings::Strings::english(), None, story)).unwrap();
                 let html = written.text();
                 let flow = html.split("<div id=\"proof-flow\">\n").nth(1).unwrap().split("</div>\n<div id=\"proof-leaves\">").next().unwrap();
@@ -961,7 +1014,7 @@ fn pdf_publication_reuses_scopes_assets_in_production() {
             });
         }
     }
-    let (written, _, _, _, _) = render_project(&fixture.db, "Collected", crate::export::Format::Pdf,
+    let (written, _, _, _, _, _) = render_project(&fixture.db, "Collected", crate::export::Format::Pdf,
         &crate::identity::Vault::default(), crate::strings::Strings::english()).unwrap();
     assert!(written.text().contains("proof-noteref"));
     assert_eq!(fixture.store.user_version().unwrap(), 18);
@@ -1052,7 +1105,7 @@ fn xml_export_cleanup_covers_publication_attributes_and_note_scope_titles() {
     let conn = rusqlite::Connection::open(&fixture.db).unwrap();
     conn.execute("UPDATE doc SET body=?1 WHERE item_id=?2", rusqlite::params![source, scene.id]).unwrap();
     for format in [crate::export::Format::Epub, crate::export::Format::Docx] {
-        let (written, _, _, _, removed) = publishing_fixture(|| render_scope_with(&fixture.db, "Book", format,
+        let (written, _, _, _, removed, _) = publishing_fixture(|| render_scope_with(&fixture.db, "Book", format,
             &crate::identity::Vault::default(), crate::strings::Strings::new(&LOCALE), None, None)).unwrap();
         assert_eq!(removed, if format == crate::export::Format::Epub { 10 } else { 8 });
         let xml = super::xml_metadata_tests::xml_parts(&written);
@@ -1075,7 +1128,7 @@ fn schema18_reader_exports_existing_nodes_without_the_fixture_override() {
     let (store, id, body) = crate::store::test_support::reader_fixture(&db);
     assert!(!PUBLICATION_FIXTURE.get());
     for format in [crate::export::Format::Markdown, crate::export::Format::Epub, crate::export::Format::Docx, crate::export::Format::Pdf] {
-        let (written, _, _, _, _) = render_project(&db, "Reader", format,
+        let (written, _, _, _, _, _) = render_project(&db, "Reader", format,
             &crate::identity::Vault::default(), crate::strings::Strings::english()).unwrap();
         assert!(!written.bytes.is_empty());
     }
@@ -1145,4 +1198,53 @@ fn a_preview_image_that_changed_on_disk_is_refused() {
     let served = crate::figures::archive_asset(&fixture.store.figure_assets().unwrap(), &fixture.db, &format!("assets/{}.png", asset.sha256)).unwrap();
     std::fs::write(crate::pictures::dir_for(&fixture.db).join(&asset.stored_name), b"changed").unwrap();
     assert!(crate::figures::archive_image(&fixture.db, &served).unwrap_err().contains("mismatch"));
+}
+
+#[test]
+fn every_format_keeps_the_place_of_a_figure_and_its_caption() {
+    use crate::export::Format;
+    let fixture = fixture();
+    let place = |align: serde_json::Value| {
+        let body: String = rusqlite::Connection::open(&fixture.db).unwrap()
+            .query_row("SELECT body FROM doc WHERE item_id=?1", [&fixture.scenes[1]], |row| row.get(0)).unwrap();
+        let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let attrs = body["content"][1]["attrs"].as_object_mut().unwrap();
+        attrs.remove("align"); attrs.remove("caption_align");
+        attrs.extend(align.as_object().unwrap().clone());
+        rusqlite::Connection::open(&fixture.db).unwrap()
+            .execute("UPDATE doc SET body=?1 WHERE item_id=?2", rusqlite::params![body.to_string(), fixture.scenes[1]]).unwrap();
+    };
+    let render = |format| publishing_fixture(|| render_scope_with(&fixture.db, "Collected", format,
+        &crate::identity::Vault::default(), crate::strings::Strings::english(), None, Some(fixture.stories[1].as_str()))).unwrap().0;
+    let part = |format, name: &str| {
+        let entries = crate::epub::read_zip(&render(format).bytes).unwrap();
+        entries.iter().filter(|(path, _)| path.ends_with(name)).map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned()).collect::<String>()
+    };
+    // Centered books keep the output they always had.
+    assert!(part(Format::Epub, ".xhtml").contains("<figure class=\"half\">"));
+    assert!(!part(Format::Epub, "style.css").contains("placed"));
+    assert!(!part(Format::Docx, "word/document.xml").contains("w:ind w:left"));
+    assert!(!render(Format::Markdown).text().contains("align"));
+    for (attrs, class, indent, image, caption) in [
+        (json!({"align":"left"}), "half placed left", (0, 4680), "left", "center"),
+        (json!({"align":"right","caption_align":"left"}), "half placed right caption-left", (4680, 0), "right", "left"),
+        (json!({"caption_align":"right"}), "half placed caption-right", (2340, 2340), "center", "right"),
+    ] {
+        place(attrs.clone());
+        assert!(part(Format::Epub, ".xhtml").contains(&format!("<figure class=\"{class}\">")), "{class}");
+        assert!(part(Format::Epub, "style.css").contains("figure.placed.half { width: 50%;"));
+        let document = part(Format::Docx, "word/document.xml");
+        let ind = format!("<w:ind w:left=\"{}\" w:right=\"{}\" w:firstLine=\"0\"/>", indent.0, indent.1);
+        assert!(document.contains(&format!("{ind}<w:jc w:val=\"{image}\"/></w:pPr><w:r><w:drawing>")), "{document}");
+        assert!(document.contains(&format!("<w:keepLines/>{ind}<w:jc w:val=\"{caption}\"/>")), "{document}");
+        let markdown = render(Format::Markdown);
+        let package = tempfile::tempdir().unwrap();
+        crate::markdown_package::publish(&package.path().join("book.md"), &markdown.bytes, &markdown.assets).unwrap();
+        let parsed = crate::import::read_package(markdown.text(), "book", package.path()).unwrap();
+        let back = parsed.imported.items.iter().filter_map(|item| item.body.as_ref())
+            .flat_map(|body| serde_json::from_str::<serde_json::Value>(body).unwrap()["content"].as_array().unwrap().clone())
+            .find(|block| block["type"] == "figure").unwrap();
+        for key in ["align", "caption_align"] { assert_eq!(back["attrs"].get(key), attrs.get(key), "{key}"); }
+        assert!(crate::import::read_package(&markdown.text().replace("align\":\"", "align\":\"x"), "book", package.path()).is_err());
+    }
 }

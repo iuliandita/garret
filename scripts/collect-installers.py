@@ -8,7 +8,9 @@ platform, source, destination = sys.argv[1:]
 source, destination = Path(source), Path(destination)
 formats = {"linux": ("deb", "rpm", "AppImage"), "windows": ("exe",), "windows-arm64": ("exe",)}.get(platform, ("dmg",))
 for extension in formats:
-    matches = list(source.glob(f"**/*.{extension}"))
+    # Tauri keeps AppImage bundling tools under appimage/tools/.
+    pattern = "appimage/*.AppImage" if extension == "AppImage" else f"**/*.{extension}"
+    matches = list(source.glob(pattern))
     if extension == "exe":
         matches = [path for path in matches if path.name.endswith("-setup.exe")]
     if len(matches) != 1:

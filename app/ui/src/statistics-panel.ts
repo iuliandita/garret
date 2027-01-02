@@ -65,6 +65,8 @@ export interface StatisticsPanelDeps {
 export interface StatisticsPanel {
   open(): Promise<void>;
   isOpen(): boolean;
+  /** Today is another day now, and every figure by day is about the old one. */
+  dayChanged(): void;
   destroy(): void;
 }
 
@@ -253,7 +255,12 @@ export function createStatisticsPanel(deps: StatisticsPanelDeps): StatisticsPane
     let perDoc: DocumentStatisticsCounts;
     let today: TodayFigures;
     try {
-      await deps.drain();
+      try {
+        await deps.drain();
+      } catch {
+        if (!destroyed && mine === generation) status.textContent = t("stats.error.unsaved");
+        return;
+      }
       perDoc = await deps.documentCounts();
       today = await deps.today();
     } catch {
@@ -359,11 +366,14 @@ export function createStatisticsPanel(deps: StatisticsPanelDeps): StatisticsPane
   async function onTracking(): Promise<void> {
     if (switching) return;
     switching = true;
+    sourceError.hidden = true;
     try {
       await deps.setTracking(current === "on" ? "off" : "on");
-    } catch {
-      // The switch failed to persist; the panel re-reads and shows what the
-      // host actually holds, which is the honest answer either way.
+    } catch (error) {
+      // The panel re-reads and shows what the host actually holds, and says
+      // why that is not what was asked for.
+      sourceError.textContent = t("stats.sources.error", { error: error instanceof Error ? error.message : String(error) });
+      sourceError.hidden = false;
     } finally {
       switching = false;
     }
@@ -412,6 +422,15 @@ export function createStatisticsPanel(deps: StatisticsPanelDeps): StatisticsPane
     },
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    dayChanged(): void {
+      // A command still running reads everything again when it ends.
+      if (panel.hidden || running) return;
+      const focused = document.activeElement as HTMLElement | null;
+      const inside = focused !== null && panel.contains(focused);
+      void refresh().then(() => {
+        if (inside) refocus(focused);
+      });
     },
     destroy(): void {
       destroyed = true;

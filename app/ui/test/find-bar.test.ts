@@ -95,19 +95,21 @@ interface RigOptions {
   find?: (query: string, limit: number) => Promise<FindResults>;
   /** Whether the single replace changed any text. False is the ordinary first
    *  press: a match got selected and nothing was written. */
-  replaced?: boolean;
+  replaced?: boolean | "same";
   /** How many occurrences replaceAll reports. 0 is the "none in this scene"
    *  answer and is a different status line, not a failure. */
   replacedAll?: number;
   /** How many matches replaceAll reports as LEFT because they cross a paragraph
    *  break. Replacing one of those would merge the two blocks. */
   spanningAll?: number;
+  /** How many sit in endnotes, captions and alt texts. */
+  outsideAll?: number;
   /** Whether the whole-manuscript replace is offered at all. The corpus path
    *  does not offer it, and the button must be ABSENT there rather than
    *  present and inert. */
   book?: boolean;
   /** What the host reports the manuscript-wide replace did. */
-  bookResult?: { replaced: number; spanning: number; documents: number; snapshot: { label: string } };
+  bookResult?: { replaced: number; spanning: number; outside?: number; documents: number; snapshot: { label: string } };
   /** Make the manuscript-wide replace reject. */
   bookFails?: boolean;
 }
@@ -157,7 +159,7 @@ function mount(options: RigOptions = {}): Rig {
     replaceAll: (query, replacement) => {
       calls.push("replaceAll");
       replacements.push({ kind: "replaceAll", query, replacement });
-      return { replaced: options.replacedAll ?? 1, spanning: options.spanningAll ?? 0 };
+      return { replaced: options.replacedAll ?? 1, spanning: options.spanningAll ?? 0, outside: options.outsideAll ?? 0 };
     },
     replaceEverywhere:
       options.book === false
@@ -342,7 +344,7 @@ describe("searching", () => {
 
   test("the query is trimmed and the cap is sent", async () => {
     const rig = mount();
-    rig.type("  inn  ");
+    rig.type(" \u0085 inn \ufeff ");
     rig.runSearch();
     await settle();
 
@@ -404,7 +406,7 @@ describe("searching", () => {
     rig.runSearch();
     await settle();
 
-    expect(rig.rows()[0]?.getAttribute("aria-label")).toBe("Arrival, chapter: the inn");
+    expect(rig.rows()[0]?.getAttribute("aria-label")).toBe("Arrival, Chapter: the inn");
   });
 
   test("a title-only hit shows its type, not its title a second time", async () => {
@@ -427,8 +429,8 @@ describe("searching", () => {
 
     const row = rig.rows()[0];
     expect(row?.querySelector(".find-title")?.textContent).toBe("The Winter Book");
-    expect(row?.querySelector(".find-snippet")?.textContent).toBe("part");
-    expect(row?.getAttribute("aria-label")).toBe("The Winter Book, part, title match");
+    expect(row?.querySelector(".find-snippet")?.textContent).toBe("Part");
+    expect(row?.getAttribute("aria-label")).toBe("The Winter Book, Part, title match");
   });
 
   test("reports the count, and says when the list is capped", async () => {
@@ -454,7 +456,15 @@ describe("searching", () => {
     await settle();
 
     expect(rig.status()).not.toContain("Showing");
-    expect(rig.status()).toContain("1 result for");
+    expect(rig.status()).toContain("1 item with matches for “inn”");
+  });
+
+  test("documents that could not be searched are mentioned", async () => {
+    const rig = mount({ find: () => Promise.resolve(results({ results: [], total: 0, skipped: 2 })) });
+    rig.type("inn");
+    rig.runSearch();
+    await settle();
+    expect(rig.status()).toBe("No matches for “inn”. 2 documents could not be read and were not searched.");
   });
 
   test("no matches says so rather than showing an empty list", async () => {
@@ -466,6 +476,22 @@ describe("searching", () => {
     expect(rig.rows()).toHaveLength(0);
     expect(rig.status()).toContain("No matches");
     expect(rig.status()).toContain("zzzz");
+  });
+
+  test("new words clear the rows at once, the same words keep them", async () => {
+    const waiting = [deferred<FindResults>(), deferred<FindResults>()];
+    let call = 0;
+    const rig = mount({ find: () => call++ === 0 ? Promise.resolve(results({ results: [hit()], total: 1 })) : waiting[call - 2]!.promise });
+    rig.type("inn");
+    rig.runSearch();
+    await settle();
+    rig.runSearch();
+    await settle();
+    expect(rig.rows()).toHaveLength(1);
+    rig.type("harbour");
+    rig.runSearch();
+    await settle();
+    expect(rig.rows()).toHaveLength(0);
   });
 
   test("a failure is reported and clears the stale list", async () => {
@@ -923,6 +949,22 @@ describe("driving the results from the keyboard", () => {
     expect(rig.queries()).toHaveLength(searchesBefore);
   });
 
+  test("Enter after the query changed searches instead of opening the old row", async () => {
+    const rig = await searched();
+    const searchesBefore = rig.queries().length;
+    pressInput(rig, "ArrowDown");
+    rig.type("lighthouse");
+    rig.input().dispatchEvent(new Event("input", { bubbles: true }));
+    expect(rig.input().hasAttribute("aria-activedescendant")).toBe(false);
+
+    pressInput(rig, "Enter");
+    await settle();
+
+    expect(rig.opened()).toEqual([]);
+    expect(rig.queries()).toHaveLength(searchesBefore + 1);
+    expect(rig.queries().at(-1)?.query).toBe("lighthouse");
+  });
+
   test("Enter with nothing highlighted still searches", async () => {
     // The order matters to a writer: type, Enter, arrow, Enter. Breaking the
     // first Enter to make the second work would be a bad trade.
@@ -1347,6 +1389,33 @@ describe("matches that cross a paragraph break are reported, never hidden", () =
     expect(rig.status()).toContain("3 matches were left alone");
     expect(rig.status()).not.toContain("No occurrences");
   });
+
+  test("matches outside the text are named by both replaces", async () => {
+    const snapshot = { label: "Before" };
+    const rig = await searched({ replacedAll: 1, spanningAll: 1, outsideAll: 1, bookResult: { replaced: 5, spanning: 0, outside: 2, documents: 3, snapshot } });
+    rig.clickReplaceAll();
+    expect(rig.dones()[0]).toEndWith(" " + t("find.report.outside.one", { count: "1" }));
+    await settle();
+    rig.clickReplaceBook(); rig.clickReplaceBook(); await settle();
+    expect(rig.dones()[1]).toContain(" " + t("find.report.outside.other", { count: "2" }) + " ");
+  });
+
+  test("passing over a match that already reads that way is not a first press", async () => {
+    const rig = await searched({ replaced: "same" });
+    rig.typeReplacement("Alpha");
+    rig.clickReplaceOne();
+    expect(rig.status()).toStartWith(t("find.replaced.same", { replacement: "Alpha" }));
+    expect(rig.status()).not.toContain("again");
+  });
+
+  test("a failed search leaves no earlier count for the whole-book question", async () => {
+    let fail = false;
+    const rig = await searched({ find: () => fail ? Promise.reject(new Error("gone")) : Promise.resolve(results({ total: 1 })) });
+    fail = true;
+    rig.runSearch(); await settle();
+    rig.clickReplaceBook();
+    expect(rig.status()).toContain(t("find.replace-book.unsearched", { query: "alpha" }));
+  });
 });
 
 describe("replacing throughout the manuscript", () => {
@@ -1444,6 +1513,17 @@ describe("replacing throughout the manuscript", () => {
     expect(said).toContain("2 matches were left alone");
   });
 
+  test("the question names the word that will be replaced, not the one last searched", async () => {
+    const rig = mount();
+    open(rig);
+    rig.type("alpha"); rig.runSearch();
+    await settle();
+    rig.type("beta");
+    rig.clickReplaceBook();
+    expect(rig.status()).toContain("beta");
+    expect(rig.status()).not.toContain("alpha");
+  });
+
   test("changing the QUERY retires the confirmation", async () => {
     // A confirmation that outlives what it was confirming is not a
     // confirmation: the writer armed it for one word and would rewrite another.
@@ -1532,6 +1612,32 @@ test("each matching field has an accessible target that forwards its exact locat
   expect(rig.openedLocators()).toEqual([locators[2]]);
 });
 
+test("arrow keys pass through every field of one scene and on to the next", async () => {
+  const at = (item_id: string, field: FieldLocator["field"]): FieldLocator =>
+    ({ item_id, instance_id: field === "prose" ? null : field, field, from: 1, to: 4 });
+  const first = [at("s1", "prose"), at("s1", "note")], second = [at("s2", "prose")];
+  const rig = mount({ find: async () => results({ results: [
+    hit({ item_id: "s1", locators: first }), hit({ item_id: "s2", locators: second }),
+  ] }) });
+  rig.type("inn"); rig.runSearch(); await settle();
+  for (let i = 0; i < 2; i++) pressInput(rig, "ArrowDown");
+  pressInput(rig, "Enter");
+  expect(rig.openedLocators()).toEqual([first[1]]);
+  pressInput(rig, "ArrowDown");
+  pressInput(rig, "Enter");
+  expect(rig.openedLocators()).toEqual([first[1], second[0]]);
+});
+
+
+test("every endnote that matches has a row with its own words", async () => {
+  const note = (instance_id: string, from: number, snippet?: string): FieldLocator => ({ item_id: "s1", instance_id, field: "note", from, to: from + 3, ...(snippet ? { snippet } : {}) });
+  const locators = [note("one", 0, "inn by the sea"), note("one", 9), note("two", 4, "the inn again")];
+  const rig = mount({ find: async () => results({ results: [hit({ locators })] }) });
+  rig.type("inn"); rig.runSearch(); await settle();
+  expect(rig.rows().map(row => row.querySelector(".find-snippet")?.textContent)).toEqual(["Endnotes: inn by the sea", "Endnotes: the inn again"]);
+  rig.rows()[1]!.click();
+  expect(rig.openedLocators()).toEqual([locators[2]]);
+});
 
 test("prose snippets omit the field label while note, caption and alt keep it", async () => {
   const locators: FieldLocator[] = ["prose", "note", "caption", "alt"].map(field => ({

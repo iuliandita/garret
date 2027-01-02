@@ -36,7 +36,7 @@ import { storyIds } from "./collection";
 // PURE, and in its own module rather than inside `outline.ts`, for the recorded
 // reason `loading.ts` and `flushAnchorsFor` exist: a rule that cannot be reached
 // by a test is a rule mutations survive.
-import { RESERVED_ROOT_TYPES } from "./item-types";
+import { BIBLE_TYPE, RESERVED_ROOT_TYPES, TRASH_TYPE } from "./item-types";
 import type { ProjectItem } from "./store/source";
 
 export interface Placement {
@@ -219,6 +219,14 @@ export function planPlacement(
   itemType: string,
   preset: ProjectPreset = "novel",
 ): Placement {
+  // A deleted row anchors nothing: a scene made beside it would open like any
+  // other and never reach the book.
+  if (selectedId !== null) {
+    const root = ancestorsOrSelf(items, selectedId).at(-1);
+    // Nor does one in the reference section: a chapter that came back from the
+    // trash inside a note would take the new scene out of the book with it.
+    if (root?.parent_id === null && (root.type === TRASH_TYPE || (root.type === BIBLE_TYPE && itemType in HOLDERS))) selectedId = null;
+  }
   // NOTHING SELECTED, or a selection the walk does not contain -- the caller
   // asked about a row that has since gone, which is the same answer. It appends
   // at the root, and it STILL BUILDS THE HOLDER: a chapter created into an
@@ -238,29 +246,35 @@ export function planPlacement(
   if (preset === "collection" && (itemType === "chapter" || itemType === "scene")) {
     const stories = storyIds(chapterItemsIn(items));
     const story = chain.find((row) => stories.has(row.id));
+    const top = chain.at(-1);
+    // A chapter in front or back matter is not a story.
+    const outside = top !== undefined && isReservedRoot(top);
+    if (itemType === "chapter" && outside) return rootAnswer();
+    const at = chain[0];
+    if (itemType === "scene" && story !== undefined && at?.type === "scene") {
+      return { holders: [], parentId: at.parent_id, afterId: at.id };
+    }
     if (itemType === "chapter" && story !== undefined) {
       return { holders: [], parentId: story.parent_id, afterId: story.id };
     }
     if (itemType === "scene" && story === undefined) {
       const selectedIndex = items.findIndex((row) => row.id === selectedId);
-      const selected = chain[0];
-      if (selected?.type === "part") {
+      if (at?.type === "part" && !outside) {
         const next = items[selectedIndex + 1];
-        if (next === undefined || next.depth <= selected.depth) {
-          return { holders: ["chapter"], parentId: selected.id, afterId: null };
+        if (next === undefined || next.depth <= at.depth) {
+          return { holders: ["chapter"], parentId: at.id, afterId: null };
         }
         let lastStory: ProjectItem | undefined;
         for (let index = selectedIndex + 1; index < items.length; index++) {
           const row = items[index]!;
-          if (row.depth <= selected.depth) break;
+          if (row.depth <= at.depth) break;
           if (stories.has(row.id)) lastStory = row;
         }
         if (lastStory !== undefined) return { holders: [], parentId: lastStory.id, afterId: null };
       }
       const preceding = items.slice(0, selectedIndex < 0 ? items.length : selectedIndex).reverse().find((row) => stories.has(row.id));
       if (preceding !== undefined) return { holders: [], parentId: preceding.id, afterId: null };
-      const top = chain.at(-1);
-      const part = top !== undefined && !isReservedRoot(top) ? chain.find((row) => row.type === "part") : undefined;
+      const part = !outside ? chain.find((row) => row.type === "part") : undefined;
       return { holders: ["chapter"], parentId: part?.id ?? null, afterId: part === undefined ? rootAppendPoint(items) : null };
     }
   }

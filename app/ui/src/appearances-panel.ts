@@ -60,6 +60,14 @@ export interface AppearancesPanel {
   open(itemId: string, title: string): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Ticks the book does not hold yet, also while another panel is showing. */
+  hasUnsaved(): boolean;
+  /** Back to the ticks `hasUnsaved` is about. */
+  reopen(): void;
+  saving(): boolean;
+  settled(): Promise<void>;
+  /** The outline was read again: the row may have been renamed. */
+  itemsChanged(titleOf: (itemId: string) => string): void;
   destroy(): void;
 }
 
@@ -111,6 +119,14 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
    *  must not repaint or report: the writer would be told about a row they are
    *  no longer looking at. */
   let generation = 0;
+  /** One save at a time: two on their way at once could land in the other order. */
+  let writing: Promise<void> | null = null;
+  /** The last save of each row that has one on its way. */
+  const saves = new Map<string, Promise<void>>();
+  /** What the book holds for this row, in the order the boxes are painted. */
+  let kept = "";
+  /** What the save on its way will make of its row. */
+  let sent: { row: { id: string; title: string }; ticks: string } | null = null;
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
@@ -121,6 +137,7 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     // a panel the writer has already dismissed.
     generation += 1;
     editing = null;
+    kept = "";
     setOpen(false);
     list.replaceChildren();
     status.textContent = "";
@@ -133,6 +150,13 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     return [...list.querySelectorAll<HTMLInputElement>("input[type='checkbox']")]
       .filter((box) => box.checked)
       .map((box) => box.value);
+  }
+
+  const hasUnsaved = (): boolean => editing !== null && ticked().join() !== kept;
+
+  function reopen(): void {
+    setOpen(true);
+    panel.focus();
   }
 
   /** Paint one checkbox per cast member, grouped by kind.
@@ -210,6 +234,7 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
       }
       list.append(group);
     }
+    kept = ticked().join();
   }
 
   function commit(): void {
@@ -222,11 +247,16 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     const chosen = ticked();
     generation += 1;
     const mine = generation;
-    void deps
-      .write(row.id, chosen)
+    sent = { row, ticks: chosen.join() };
+    const send = (): Promise<void> => deps.write(row.id, chosen);
+    const run = (writing === null ? send() : writing.then(send))
       .then(() => {
-        if (destroyed || mine !== generation) return;
-        close();
+        if (destroyed) return;
+        // Also when a later save is waiting: that one may fail.
+        if (editing === row) kept = chosen.join();
+        if (mine !== generation) return;
+        // Ticked while it was being saved: still there for the next Save.
+        if (ticked().join() === chosen.join()) close();
         deps.onDone(
           chosen.length === 0
             ? t("appears.done.cleared", { title: row.title })
@@ -234,12 +264,18 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
         );
       })
       .catch((err: unknown) => {
-        if (destroyed || mine !== generation) return;
+        // Also for a row the writer has left: nothing else would tell them.
+        if (destroyed) return;
         // LEFT OPEN, with the boxes as the writer left them. Closing would take
         // their unsaved choice off the screen at the moment they are told the
         // save did not land.
         deps.onNotice(t("appears.error.write", { error: String(err) }));
+      })
+      .finally(() => { if (writing === run) { writing = null; sent = null; }
+        if (saves.get(row.id) === run) saves.delete(row.id);
       });
+    writing = run;
+    saves.set(row.id, run);
   }
 
   const onSaveClick = (): void => commit();
@@ -253,11 +289,23 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     titleId: "appears-heading",
     close,
     returnFocus: deps.onDismiss,
-    inspector: true,
+    // Another panel took its place: the ticks wait for the writer to come back.
+    inspector: {
+      replace(): boolean {
+        if (hasUnsaved()) setOpen(false);
+        else close();
+        return true;
+      },
+    },
   });
 
   return {
     async open(itemId: string, title: string): Promise<void> {
+      if (editing !== null && ticked().join() !== (sent !== null && sent.row === editing ? sent.ticks : kept)) {
+        reopen();
+        if (editing.id !== itemId) deps.onNotice(t("appears.unsaved", { title: editing.title }));
+        return;
+      }
       // CAPTURED SYNCHRONOUSLY, before either read is even started. See the
       // header: the navigator's selection is live behind this panel.
       editing = { id: itemId, title };
@@ -276,6 +324,9 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
       let members: CastMemberRow[];
       let held: readonly string[];
       try {
+        // A read beside a save of this same row would be too early.
+        while (saves.has(itemId)) await saves.get(itemId);
+        if (destroyed || mine !== generation) return;
         // TOGETHER, not one after the other: they are independent reads and the
         // panel cannot paint until it has both, so serialising them would cost
         // the writer two round trips to see one list.
@@ -308,6 +359,17 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    hasUnsaved,
+    reopen,
+    saving: () => writing !== null,
+    async settled(): Promise<void> {
+      await writing;
+    },
+    itemsChanged(titleOf): void {
+      if (editing === null) return;
+      editing.title = titleOf(editing.id);
+      status.textContent = t("appears.about", { title: editing.title });
     },
     destroy(): void {
       if (destroyed) return;

@@ -65,6 +65,22 @@ test("explicit author, safe rich DOM and partial acceptance preserve exact autho
   expect(r.calls.done).toBe(1);
 });
 
+test("text rewritten elsewhere holds decisions back until the proposal is read again", async () => {
+  const held = deferred<void>(); let wait = false; let rev = 4;
+  const r = rig({ load: async (item) => { if (wait) await held.promise; const state = r.state(item); return { ...state, document: { ...state.document, rev } }; } });
+  await r.panel.open("scene", "One"); await r.select(); r.author(); r.writeMessage("half");
+  const accept = (): HTMLButtonElement => r.get('[data-decision="accept"]');
+  const choose = (): void => r.get<HTMLInputElement>('[data-hunk="10"]').click();
+  choose(); r.panel.sourceChanged("other");
+  expect(accept().disabled).toBe(false);
+  wait = true; rev = 5; r.panel.sourceChanged();
+  expect(accept().disabled).toBe(true);
+  held.resolve(); await tick(); await tick();
+  expect(r.get<HTMLTextAreaElement>("#review-message").value).toBe("half");
+  choose(); accept().click(); await tick();
+  expect(r.calls.decisions).toEqual([["scene", 7, 2, 5, [10], "accept", 3]]);
+});
+
 test("conflicted selection disables acceptance but permits rejection", async () => {
   const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.author();
   r.get<HTMLInputElement>('[data-hunk="11"]').click();
@@ -92,6 +108,18 @@ test("failed message and explicit refresh preserve the draft and captured group"
   expect(r.panel.hasUnsaved()).toBe(true);
   expect(await r.panel.open("other", "Other")).toBe(false);
   expect(r.get<HTMLElement>(".review-target").textContent).toBe("One");
+});
+
+for (const asked of [false, true]) test(`behind the Library the question is asked in front of it (already asked ${asked})`, async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.writeMessage("unsent");
+  const before = asked ? r.panel.requestClose() : null;
+  r.el.inert = true;
+  const answer = (at: number) => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const keeping = r.panel.confirmLeave(); answer(0);
+  expect([await keeping, await before, r.panel.hasUnsaved()]).toEqual([false, asked ? false : null, true]);
+  const leaving = r.panel.confirmLeave(); answer(1);
+  expect([await leaving, r.panel.hasUnsaved()]).toEqual([true, false]);
+  r.el.inert = false;
 });
 
 test("close defaults to keep; discard is explicit; lock during prompt retains work", async () => {
@@ -248,4 +276,103 @@ test("opaque review atoms render their exact payload safely in manuscript order"
     .toEqual(atoms.map((token) => token.kind === "atom" ? JSON.stringify(token.node) : ""));
   expect(rendered.firstElementChild?.textContent).toBe(`😀${JSON.stringify(atoms[0].kind === "atom" ? atoms[0].node : null)}🦊`);
   expect(rendered.querySelectorAll("img,script").length).toBe(0);
+});
+
+test("Escape asks about unsent text, and a second Escape keeps editing", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.writeMessage("unsent");
+  const escape = () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); };
+  r.get<HTMLTextAreaElement>("#review-message").focus(); escape();
+  expect(r.get<HTMLElement>("#review-leave").hidden).toBe(false);
+  escape();
+  expect(r.get<HTMLElement>("#review-leave").hidden).toBe(true);
+  expect(r.el.hidden).toBe(false); expect(r.panel.hasUnsaved()).toBe(true);
+});
+
+test("opening a proposal keeps the keyboard on it", async () => {
+  const r = rig(); await r.panel.open("scene", "One");
+  r.get<HTMLButtonElement>('[data-group="7"]').focus(); await r.select();
+  expect((document.activeElement as HTMLElement).dataset.group).toBe("7");
+});
+
+test("a proposal whose details could not be read again is no longer marked as open", async () => {
+  let fail = false;
+  const r = rig({ group: async (id) => { if (fail) throw new Error("gone"); return group(id); } });
+  await r.panel.open("scene", "One"); await r.select();
+  const pressed = () => r.get<HTMLButtonElement>('[data-group="7"]').getAttribute("aria-pressed");
+  expect(pressed()).toBe("true");
+  fail = true; r.click("review.refresh"); await tick();
+  expect(pressed()).toBe("false");
+});
+
+test("a deleted word is proposed where the reviewer deleted it, not at its twin", async () => {
+  const twice = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "We had had enough." }] }] });
+  const r = rig({ load: async (id) => { const state = r.state(id); state.document.body = twice; return state; } });
+  await r.panel.open("scene", "One"); r.author(); r.click("review.new");
+  const prose = r.get<HTMLElement>("#review-draft-editor .ProseMirror");
+  prose.focus();
+  const words = prose.querySelector("p")!.firstChild!;
+  document.getSelection()!.setBaseAndExtent(words, 3, words, 7);
+  document.dispatchEvent(new Event("selectionchange"));
+  prose.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", keyCode: 8, bubbles: true, cancelable: true } as KeyboardEventInit));
+  await tick();
+  expect(prose.textContent).toBe("We had enough.");
+  r.click("review.submit"); await tick();
+  expect(r.calls.proposals[0]![3]).toEqual([{ from: 4, to: 8, before: [{ kind: "text", text: "had " }], after: [] }]);
+});
+
+test("another page of proposals closes the open one, whose buttons would still act", async () => {
+  const older = { ...summary, id: 3 };
+  const r = rig({ load: async (id, before) => { const state = r.state(id);
+    state.page = before === null ? { groups: [summary], before_id: 7 } : { groups: [older], before_id: null }; return state; } });
+  await r.panel.open("scene", "One"); await r.select();
+  r.writeMessage("half a thought");
+  r.click("review.next");
+  expect(r.get<HTMLElement>("#review-detail").childElementCount).toBe(0);
+  await tick();
+  expect(r.get<HTMLElement>("#review-detail").childElementCount).toBe(0);
+  expect(r.el.querySelector("[data-group='3']")).not.toBeNull();
+  r.click("review.first"); await tick(); await r.select();
+  expect(r.get<HTMLTextAreaElement>("#review-message").value).toBe("half a thought");
+});
+
+test("a slow refresh keeps the proposal picked while it was running", async () => {
+  const slow = deferred<ReviewState>(); let loads = 0;
+  const both = (id: string): ReviewState => { const state = r.state(id); state.page.groups = [summary, { ...summary, id: 8 }]; return state; };
+  const r = rig({ load: async (id) => loads++ === 1 ? slow.promise : both(id) });
+  await r.panel.open("scene", "One"); await r.select(7);
+  r.click("review.refresh"); await r.select(8);
+  slow.resolve(both("scene")); await tick(); await tick();
+  expect(r.get<HTMLElement>('[data-group="8"]').getAttribute("aria-pressed")).toBe("true");
+  expect(r.get<HTMLElement>('[data-group="7"]').getAttribute("aria-pressed")).toBe("false");
+});
+
+test("a pending change shows the words around it, a conflicted one has no place", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select();
+  expect([...r.el.querySelectorAll(".review-passage")].map((line) => line.textContent)).toEqual([t("review.passage", { lead: "", tail: "ne" })]);
+});
+
+test("ticks stay when the same proposal is read again and nothing has changed", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.author();
+  r.get<HTMLInputElement>('[data-hunk="10"]').click();
+  await r.select();
+  expect(r.get<HTMLInputElement>('[data-hunk="10"]').checked).toBe(true);
+  r.get<HTMLButtonElement>('[data-decision="accept"]').click(); await tick();
+  expect(r.calls.decisions).toEqual([["scene", 7, 2, 4, [10], "accept", 3]]);
+});
+
+test("another name for the scene shows in the open panel", async () => {
+  const r = rig(); await r.panel.open("scene", "Arrival");
+  r.panel.itemsChanged((id) => id === "scene" ? "Landfall" : "");
+  expect(r.el.textContent).toContain("Landfall");
+  expect(r.el.textContent).not.toContain("Arrival");
+});
+
+test("a proposal given up for leaving can be begun again when the writer stays", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.writeMessage("unsent"); r.click("review.new");
+  const drafts = (): number => r.el.querySelectorAll(".ProseMirror").length;
+  expect(drafts()).toBe(1);
+  const leaving = r.panel.confirmLeave(); r.click("review.discard");
+  expect([await leaving, drafts()]).toEqual([true, 0]);
+  r.panel.setLeaving(true); r.panel.setLeaving(false);
+  expect(drafts()).toBe(1);
 });

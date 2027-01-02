@@ -218,6 +218,23 @@ suite("the element", () => {
     });
   });
 
+  test("an older answer arriving last does not replace a newer one", async () => {
+    const answers: ((value: MirrorReport) => void)[] = [];
+    const indicator = createMirrorIndicator({
+      container,
+      status: () => new Promise<MirrorReport>((resolve) => answers.push(resolve)),
+    });
+    const element = container.querySelector("#mirror-indicator") as HTMLElement;
+    const older = indicator.refresh();
+    const newer = indicator.refresh();
+    answers[1]!(report());
+    await newer;
+    answers[0]!(report({ updating: true }));
+    await older;
+    expect(element.dataset.state).toBe("current");
+    indicator.destroy();
+  });
+
   test("destroy releases the subscription and empties the container", () => {
     let released = 0;
     const indicator = createMirrorIndicator({

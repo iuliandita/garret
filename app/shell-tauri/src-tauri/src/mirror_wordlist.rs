@@ -185,7 +185,7 @@ pub fn maintain(dir: &std::path::Path, words: Result<Vec<String>, String>) -> Ou
         Ok(record) => record,
         Err(why) => return Outcome::Failed(why),
     };
-    let on_disk = match read_regular(&dir.join(WORDLIST_NAME)) {
+    let on_disk = match read_regular(dir, WORDLIST_NAME) {
         Ok(on_disk) => on_disk,
         Err(why) => return Outcome::Failed(why),
     };
@@ -242,10 +242,10 @@ fn reap_temps(dir: &std::path::Path) {
 /// full is an error, never an absent baseline: treating it as absent would let
 /// a later adoption claim a file nobody can prove the application wrote.
 fn read_owner(dir: &std::path::Path) -> Result<Option<Ownership>, String> {
-    let path = dir.join(OWNER_NAME);
-    let Some(bytes) = read_regular(&path)? else {
+    let Some(bytes) = read_regular(dir, OWNER_NAME)? else {
         return Ok(None);
     };
+    let path = dir.join(OWNER_NAME);
     let way_out =
         format!("delete it and {WORDLIST_NAME} to let the application write the list again");
     let record: Ownership = serde_json::from_slice(&bytes)
@@ -267,13 +267,11 @@ fn write_owner(dir: &std::path::Path, record: &Ownership) -> Result<(), String> 
 /// Read a file that must be a plain file. A symlink or anything else at a name
 /// this module owns is refused: following one would write the list wherever
 /// the link points.
-fn read_regular(path: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
-    let parent = path.parent().ok_or("wordlist has no directory")?;
-    let name = path.file_name().and_then(|name| name.to_str()).ok_or("invalid wordlist name")?;
-    match crate::mirror::io::read(parent, name, crate::MAX_IMPORT_BYTES) {
+fn read_regular(dir: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    match crate::mirror::io::read(dir, name, crate::MAX_IMPORT_BYTES) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => Err(format!("{}: {error}", dir.join(name).display())),
     }
 }
 

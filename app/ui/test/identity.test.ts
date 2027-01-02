@@ -205,7 +205,7 @@ describe("the report's words", () => {
     expect(states.length).toBe(3);
     expect(severities.length).toBe(2);
     expect(kinds.length).toBe(4);
-    expect(surfaces.length).toBe(17);
+    expect(surfaces.length).toBe(19);
     for (const name of checks) {
       expect({ name, key: `preflight.check.${name}` in EN }).toEqual({ name, key: true });
     }
@@ -344,6 +344,16 @@ describe("what the report claims it compared", () => {
     });
     expect(crossIdentityClaim(ran)).toBe(EN["preflight.surfaces.claim"]);
     expect(crossIdentityClaim(ran)).toContain("occurrence");
+  });
+
+  test("next to a name it found, it does not say that none was found", () => {
+    for (const kind of ["cross_identity", "cross_identity_unpinned"]) {
+      const found = report({
+        checks: [{ name: "cross_identity", state: "ran" }],
+        findings: [{ kind, severity: "warning", surface: "document_body", item_id: "s1", offset: 3, matched: "Bram Kell" }],
+      });
+      expect(crossIdentityClaim(found)).toBe(EN["preflight.surfaces.found"]);
+    }
   });
 
   test("with nothing to compare against, it says so and does not claim a pass", () => {

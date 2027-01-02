@@ -4,7 +4,11 @@
 // Every assertion here compares strings, ids and booleans, never elements: the
 // recorded trap is that `expect(<happy-dom node>)` serializes megabytes on
 // failure and has taken a 2.7 s suite to 150 s.
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, describe, expect, test } from "bun:test";
+
+if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
+
 import {
   CAPPED_NOTE,
   EMPTY_BODY,
@@ -37,6 +41,13 @@ function row(over: Partial<CommentRow> = {}): CommentRow {
 }
 
 interface Rig {
+  /** Where each passage started that the panel stopped following. */
+  released: number[];
+  holdCreate?: Promise<void>;
+  holdDrain?: Promise<void>;
+  holdList?: Promise<void>;
+  saveFailed?: boolean;
+  scene?: string;
   panel: CommentsPanel;
   container: HTMLElement;
   notices: string[];
@@ -51,6 +62,7 @@ interface Rig {
   selection: { from: number; to: number };
   capped: boolean;
   quote: string;
+  reached?: { from: number; to: number };
 }
 
 function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote">> = {}): Rig {
@@ -62,6 +74,7 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
     notices: [],
     dones: [],
     created: [],
+    released: [],
     resolved: [],
     bodies: [],
     revealed: [],
@@ -74,10 +87,12 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
   };
   rig.panel = createCommentsPanel({
     container,
-    drain: async () => undefined,
-    activeDocId: () => "scene-0",
-    list: async () => rig.rows,
+    drain: async () => { await rig.holdDrain; },
+    blocked: () => rig.saveFailed === true ? "not saved" : null,
+    activeDocId: () => rig.scene ?? "scene-0",
+    list: async () => { const rows = rig.rows; await rig.holdList; return rows; },
     create: async (_itemId, body, from, to, quote) => {
+      await rig.holdCreate;
       rig.created.push({ body, from, to, quote });
       const made = row({ id: 99, body, anchor_from: from, anchor_to: to, quote });
       rig.rows = [...rig.rows, made];
@@ -94,6 +109,8 @@ function mount(over: Partial<Pick<Rig, "rows" | "selection" | "capped" | "quote"
     anchorOf: (id) => rig.anchors.get(id),
     quoteAt: (from, to) => (from < to ? rig.quote : ""),
     selectionRange: () => rig.selection,
+    track: (from, to) => ({ current: () => ({ from, to }), reached: () => rig.reached ?? { from, to }, release: () => { rig.released.push(from); } }),
+    adopt: (id, _sent, now) => { rig.anchors.set(id, { id, ...now, resolved: false }); },
     reveal: (from, to) => {
       rig.revealed.push({ from, to });
       return from < to;
@@ -175,12 +192,12 @@ describe("the accessible name of a row", () => {
     expect(name).toContain("1 minute ago");
   });
 
-  test("an orphan's name says the passage was deleted instead of quoting it", () => {
+  test("an orphan's name says the passage is gone instead of quoting it", () => {
     // Built from the STATE, not by reading the rendered row back out of the DOM
     // - the recorded word-count rule.
     const name = commentLabel(row(), "the moon", true, NOW);
 
-    expect(name).toContain("deleted");
+    expect(name).toContain("passage is gone");
     expect(name).not.toContain("“the moon”");
   });
 
@@ -343,6 +360,52 @@ describe("adding a note", () => {
     expect(rig.dones).toContain("Comment added.");
   });
 
+  test("a passage deleted while the note is stored leaves the note orphaned", async () => {
+    const rig = rigFor({ selection: { from: 10, to: 20 } });
+    await rig.panel.open("compose");
+    (el("comments-compose") as HTMLTextAreaElement).value = "does she know?";
+    rig.reached = { from: 10, to: 10 };
+    click("#comments-add");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rig.anchors.get(99)).toEqual({ id: 99, from: 10, to: 10, resolved: false });
+  });
+
+  test("a note is still added when another is started while the prose is being saved", async () => {
+    const rig = rigFor({ selection: { from: 1, to: 6 } });
+    let drained = (): void => undefined;
+    rig.holdDrain = new Promise((resolve) => { drained = resolve; });
+    await rig.panel.open("compose");
+    const field = el("comments-compose") as HTMLTextAreaElement;
+    field.value = "first";
+    click("#comments-add");
+    rig.selection = { from: 6, to: 11 };
+    await rig.panel.open("compose");
+    field.value = "second";
+    drained();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rig.anchors.get(99)).toMatchObject({ from: 1, to: 6 });
+    expect(field.value).toBe("second");
+  });
+
+  test("a second note started during a save does not let go of the first one's passage", async () => {
+    const rig = rigFor({ selection: { from: 1, to: 6 } });
+    let land = (): void => undefined;
+    rig.holdCreate = new Promise((resolve) => { land = resolve; });
+    await rig.panel.open("compose");
+    (el("comments-compose") as HTMLTextAreaElement).value = "who is alpha?";
+    click("#comments-add");
+    await new Promise((r) => setTimeout(r, 0));
+    rig.selection = { from: 6, to: 11 };
+    await rig.panel.open("compose");
+    expect(rig.released).toEqual([]);
+    land();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(rig.anchors.get(99)).toMatchObject({ from: 1, to: 6 });
+    expect(rig.released).toEqual([1]);
+    rig.panel.destroy();
+    expect(rig.released).toEqual([1, 6]);
+  });
+
   test("pressing add with no selection at all creates nothing and says so", async () => {
     const rig = rigFor({ selection: { from: 3, to: 3 } });
     await rig.panel.open("compose");
@@ -400,6 +463,24 @@ describe("rewriting", () => {
     expect(rig.created).toEqual([]);
   });
 
+  test("neither Edit nor a new comment replaces text that was not saved", async () => {
+    const rig = rigFor({ rows: [row({ id: 1, body: "first" })], selection: { from: 1, to: 4 } });
+    const field = () => el("comments-compose") as HTMLTextAreaElement;
+    await rig.panel.open("compose");
+    field().value = "half a thought";
+    click(".comment-edit");
+    expect([field().value, rig.notices.length]).toEqual(["half a thought", 1]);
+    field().value = "";
+    click(".comment-edit");
+    field().value = "second";
+    await rig.panel.open("compose");
+    expect([field().value, rig.notices.length, el("comments-add").textContent]).toEqual(["second", 2, "Save comment"]);
+    // Nothing typed since: the old note's words are not the new comment's.
+    field().value = "first";
+    await rig.panel.open("compose");
+    expect([field().value, rig.notices.length, el("comments-add").textContent]).toEqual(["", 2, "Add comment"]);
+  });
+
   test("cancel puts the field back to composing", async () => {
     const rig = rigFor({ rows: [row({ id: 1, body: "first" })] });
     await rig.panel.open();
@@ -452,4 +533,82 @@ describe("housekeeping", () => {
 
     expect(rig.panel.isOpen()).toBe(false);
   });
+});
+
+describe("another scene opens", () => {
+  const field = (): HTMLTextAreaElement => document.querySelector<HTMLTextAreaElement>("#comments-compose")!;
+  const press = (selector: string): void => { document.querySelector<HTMLButtonElement>(selector)!.click(); };
+  const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+  test("a note being rewritten is neither saved from there nor lost", async () => {
+    const rig = mount({ rows: [row()] });
+    await rig.panel.open(); press(".comment-edit"); field().value = "changed";
+    rig.scene = "scene-1"; rig.rows = []; rig.panel.documentChanged(); await flushed();
+    expect(document.querySelector("#comments-compose-quote")?.textContent).toContain("another scene");
+    press("#comments-add"); await flushed();
+    expect([rig.bodies.length, rig.notices.length, field().value]).toEqual([0, 1, "changed"]);
+    rig.scene = "scene-0"; rig.rows = [row()]; rig.panel.documentChanged(); await flushed();
+    press("#comments-add"); await flushed();
+    expect(rig.bodies).toEqual([{ id: 1, body: "changed" }]);
+    rig.panel.destroy();
+  });
+
+  test("an unchanged rewrite ends", async () => {
+    const rig = mount({ rows: [row()] });
+    await rig.panel.open(); press(".comment-edit");
+    rig.scene = "scene-1"; rig.rows = []; rig.panel.documentChanged(); await flushed();
+    expect(field().value).toBe("");
+    expect(rig.panel.hasUnsaved()).toBe(false);
+    rig.panel.destroy();
+  });
+
+  for (const heard of [false, true]) {
+    test(`a late list never reaches the next scene (${heard ? "closed panel" : "before the panel hears of it"})`, async () => {
+      let open!: () => void;
+      const rig = mount({ rows: [row()] }); rig.holdList = new Promise((done) => { open = done; });
+      void rig.panel.open(); await flushed();
+      if (heard) {
+        press("#comments-panel .panel-close");
+        rig.scene = "scene-1"; rig.panel.documentChanged(); rig.scene = "scene-0";
+      } else rig.scene = "scene-1";
+      open(); await flushed();
+      expect(rig.synced).toEqual([]);
+      rig.panel.destroy();
+    });
+  }
+});
+
+test("a note is not added when the scene could not be saved", async () => {
+  const rig = mount({ selection: { from: 10, to: 20 } }); rig.saveFailed = true;
+  await rig.panel.open("compose");
+  const field = document.querySelector<HTMLTextAreaElement>("#comments-compose")!; field.value = "note";
+  document.querySelector<HTMLButtonElement>("#comments-add")!.click(); await new Promise((done) => setTimeout(done, 0));
+  expect([rig.created.length, rig.dones.length, rig.notices.length, field.value]).toEqual([0, 0, 1, "note"]);
+  rig.panel.destroy();
+});
+
+test("the keyboard reaches a note's passage and stays in the list after a change", async () => {
+  const rig = mount({ rows: [row(), row({ id: 2 }), row({ id: 3 })] });
+  await rig.panel.open();
+  const quote = document.querySelector<HTMLButtonElement>(".comment-quote")!;
+  expect([quote.tabIndex, quote.getAttribute("aria-hidden"), quote.getAttribute("aria-label")]).toEqual([0, null, "go to this passage: the moon"]);
+  const resolve = document.querySelector<HTMLButtonElement>('.comment-resolve[data-comment-id="2"]')!;
+  resolve.focus(); resolve.click(); await new Promise((done) => setTimeout(done, 0));
+  const at = document.activeElement as HTMLElement;
+  expect([at.className, at.dataset.commentId]).toEqual(["comment-resolve", "3"]);
+  rig.panel.destroy();
+});
+
+test("editing again before the list is read starts from the saved text", async () => {
+  const rig = rigFor({ rows: [row({ body: "first" })] });
+  await rig.panel.open();
+  const field = el("comments-compose") as HTMLTextAreaElement;
+  click(".comment-edit"); field.value = "second";
+  let listed = (): void => undefined;
+  rig.holdList = new Promise((resolve) => { listed = resolve; });
+  click("#comments-add");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  click(".comment-edit");
+  expect(field.value).toBe("second");
+  listed();
 });

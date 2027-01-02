@@ -23,7 +23,7 @@
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
 import { closeOnOutsideClick } from "./dismiss-outside";
-import { foldForFind } from "./find-locate";
+import { foldForFind, trimQuery } from "./find-locate";
 import { isOpenableType } from "./open";
 
 /** What the panel needs of an item. A structural subset of the store's
@@ -43,12 +43,10 @@ export interface QuickOpenDeps {
   /** The LIVE walk. Called on every open, never cached. */
   items: () => readonly QuickOpenItem[];
   /** Opens a scene, through the page's existing activation path so everything
-   *  already true about opening stays true and is not restated here. */
+   *  already true about opening stays true and is not restated here. It also
+   *  selects the scene's row once the scene is open. */
   openItem: (itemId: string) => void;
-  /** Moves the navigator's selection. Called for EVERY chosen row, not only for
-   *  a part or a chapter: the selection is what Outline > Delete, a create and
-   *  Alt+Arrow all act on, so a jump that moves the open document and not the
-   *  selection leaves those commands pointing at the row the writer left. */
+  /** Moves the navigator's selection to a part or a chapter. */
   selectItem: (itemId: string) => void;
   /** Where focus goes when the panel is dismissed without choosing. */
   onDismiss: () => void;
@@ -83,7 +81,7 @@ export function matchItems(
   items: readonly QuickOpenItem[],
   query: string,
 ): { shown: QuickOpenItem[]; total: number } {
-  const needle = foldForFind(query.trim());
+  const needle = foldForFind(trimQuery(query));
   if (needle.length === 0) {
     // Everything, in walk order. An empty field is not "no results" - the panel
     // opens on it, and a panel that opens empty looks broken.
@@ -226,19 +224,13 @@ export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
     // for is the find panel's recorded mistake - it took a whole slice and a
     // screenshot to notice, because no gate could see it.
     setOpen(false);
-    // THE SELECTION MOVES FIRST, for a scene as well as for a container.
-    // Opening a scene marks it as the open row and leaves the KEYBOARD where it
-    // was, and every selection-driven command reads that: Outline > Delete bins
-    // the row the writer left, a create lands under it, Alt+Arrow reorders it.
-    // So "go to chapter forty and delete this scene" deleted a scene the writer
-    // could not see - silently, in their manuscript. The find panel has always
-    // selected before opening; this panel did not, and the two were the same
-    // operation. Measured by mreplace-cli, which binned the boot scene.
-    deps.selectItem(item.id);
     // Only a scene holds a document. A part or a chapter is selected and no
     // more, which is the honest answer to "take me there" for a row that
-    // cannot open.
+    // cannot open. A scene's row is selected by `openItem`, once it is open:
+    // Delete, a create and Alt+Arrow act on the selection, and a scene that
+    // failed to open must not become the one they act on.
     if (isOpenableType(item.type)) deps.openItem(item.id);
+    else deps.selectItem(item.id);
   }
 
   const onInputKeyDown = (event: Event): void => {

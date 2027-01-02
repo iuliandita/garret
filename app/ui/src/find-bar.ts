@@ -27,9 +27,10 @@
 /** One matched item, as the host serializes it. snake_case because these are
  *  plain serde field names: Tauri lower-camels command ARGUMENTS and leaves
  *  returned struct fields alone. */
-import type { FieldLocator } from "./find-locate";
+import { trimQuery, type FieldLocator } from "./find-locate";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
+import { itemTypeLabel } from "./item-types";
 import { createPanelShell } from "./panel-shell";
 
 export interface FindHit {
@@ -76,15 +77,25 @@ export interface FindBarDeps {
    *  or a chapter, which holds no document. */
   selectItem: (itemId: string) => void;
   /** Replace the selected occurrence in the OPEN SCENE and select the next.
-   *  Returns whether text changed: false with a match now selected is the
-   *  ordinary first press, false with nothing selected means the scene holds no
-   *  occurrence. Optional because the corpus path has no scene to act on. */
-  replaceMatch?: (query: string, replacement: string) => boolean;
+   *  Returns whether text changed: false is the ordinary first press, with a
+   *  match now selected; "same" passed over one that already read that way; null
+   *  means the scene holds no occurrence. Optional because the corpus path has no scene to act on. */
+  replaceMatch?: (query: string, replacement: string) => boolean | "same" | null;
   /** Replace every occurrence in the OPEN SCENE, in one undoable transaction.
    *  `spanning` counts matches LEFT ALONE because they cross a paragraph break -
-   *  replacing one of those merges the two blocks. Optional for the same
-   *  reason. */
-  replaceAll?: (query: string, replacement: string) => { replaced: number; spanning: number };
+   *  replacing one of those merges the two blocks. `outside` counts those in
+   *  endnotes, captions and alt texts. Optional for the same reason. */
+  replaceAll?: (query: string, replacement: string) => { replaced: number; spanning: number; unchanged?: number; outside?: number };
+  /** False while another view covers the open scene: replacing would change
+   *  text the writer cannot see. */
+  sceneVisible?: () => boolean;
+  /** Whether a panel lies over the open scene, which hides it the same way. */
+  sceneCovered?: () => boolean;
+  /** Whether the open scene holds the query only where Replace does not reach:
+   *  in an endnote, a caption or an image description. */
+  outsideText?: (query: string) => boolean;
+  /** Why the open scene takes no edits right now, or null when it does. */
+  heldBecause?: () => string | null;
   /** Rewrite the term across the WHOLE manuscript, in the host, having first
    *  taken a named snapshot of every document.
    *
@@ -95,7 +106,7 @@ export interface FindBarDeps {
   replaceEverywhere?: (
     query: string,
     replacement: string,
-  ) => Promise<{ replaced: number; spanning: number; documents: number; snapshot: { label: string } }>;
+  ) => Promise<{ replaced: number; spanning: number; outside?: number; documents: number; snapshot: { label: string } }>;
   /** Non-latching. A failed search must never suppress the autosave banner. */
   /** GOOD NEWS, and a different channel from onNotice deliberately. Both used
    *  to go through onNotice, which raised a red role="alert" bar that could not
@@ -260,6 +271,15 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   }
 
   function renderSummary(query: string, found: FindResults): void {
+    renderCount(query, found);
+    if (found.skipped === 0) return;
+    status.textContent = t("find.replaced.appended", {
+      said: status.textContent ?? "",
+      summary: plural("find.summary.skipped", found.skipped, { count: formatNumber(found.skipped) }),
+    });
+  }
+
+  function renderCount(query: string, found: FindResults): void {
     if (found.total === 0) {
       status.textContent = t("find.summary.none", { query });
       return;
@@ -287,8 +307,9 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     for (const hit of found.results) {
       const fields = new Set<string>();
       const targets = hit.locators?.filter(locator => {
-        if (fields.has(locator.field)) return false;
-        fields.add(locator.field); return true;
+        const place = [locator.field, locator.instance_id].join(" ");
+        if (fields.has(place)) return false;
+        fields.add(place); return true;
       });
       for (const [index, locator] of (targets?.length ? targets : [undefined]).entries()) {
       const row = document.createElement("div");
@@ -316,9 +337,10 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       // is there; repeating the title -- which is what the first version did --
       // renders the same string twice, one line under the other.
       const titleOnly = hit.snippet === "";
+      const kind = itemTypeLabel(hit.kind);
       const snippet = document.createElement("span");
       snippet.className = "find-snippet";
-      snippet.textContent = titleOnly ? hit.kind : [locator && locator.field !== "prose" ? t(`document.field.${locator.field}`) : "", index ? shownQuery : hit.snippet].filter(Boolean).join(": ");
+      snippet.textContent = titleOnly ? kind : [locator && locator.field !== "prose" ? t(`document.field.${locator.field}`) : "", locator?.snippet ?? (index ? shownQuery : hit.snippet)].filter(Boolean).join(": ");
 
       // The whole row's accessible name, because WebKitGTK prunes untyped
       // generic containers -- the two spans above are exactly that, and the
@@ -328,8 +350,8 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       row.setAttribute(
         "aria-label",
         titleOnly
-          ? t("find.result.label.title", { title: hit.title, kind: hit.kind })
-          : t("find.result.label", { title: hit.title, kind: hit.kind, snippet: snippet.textContent }),
+          ? t("find.result.label.title", { title: hit.title, kind })
+          : t("find.result.label", { title: hit.title, kind, snippet: snippet.textContent }),
       );
 
       row.append(title, snippet);
@@ -350,7 +372,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   let shownQuery = "";
 
   async function search(): Promise<void> {
-    const query = input.value.trim();
+    const query = trimQuery(input.value);
     const mine = ++generation;
     highlighted = null;
     input.removeAttribute("aria-activedescendant");
@@ -365,6 +387,13 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       results.replaceChildren();
       return;
     }
+    // The rows belong to the words they were found with, so they cannot wait
+    // under new ones. The same words again keep them until the answer comes.
+    if (query !== shownQuery) {
+      shownQuery = "";
+      shownSummary = "";
+      results.replaceChildren();
+    }
     status.textContent = t("find.searching");
     let found: FindResults;
     try {
@@ -376,6 +405,10 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     } catch (error: unknown) {
       if (destroyed || mine !== generation) return;
       status.textContent = t("find.failed");
+      // Nothing is known about these words now, also where an earlier search
+      // had found them: a count kept here would be read as this one's answer.
+      shownQuery = "";
+      shownSummary = "";
       results.replaceChildren();
       deps.onNotice(t("find.error", { error: messageOf(error) }));
       return;
@@ -405,7 +438,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
    *  way round: a button beside a box reading X must replace X, and a writer who
    *  edited the box without pressing Return would otherwise watch Replace act on
    *  the previous word with nothing on screen saying why. */
-  const liveQuery = (): string => input.value.trim();
+  const liveQuery = (): string => trimQuery(input.value);
 
   /** Whether the panel can act, and what to say when it cannot.
    *
@@ -420,10 +453,18 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     return true;
   };
 
+  const refuseHeld = (): boolean => {
+    const why = deps.sceneVisible?.() === false ? t("find.replaced.off-screen")
+      : deps.sceneCovered?.() === true ? t("find.replaced.covered") : deps.heldBecause?.() ?? null;
+    if (why === null) return false;
+    status.textContent = why;
+    return true;
+  };
+
   const onReplaceOne = (): void => {
     const query = liveQuery();
     if (deps.replaceMatch === undefined) return;
-    if (refuseWithoutQuery(query)) return;
+    if (refuseWithoutQuery(query) || refuseHeld()) return;
     const changed = deps.replaceMatch(query, replaceInput.value);
     // Deliberately NOT re-running the search. The writer is stepping through
     // occurrences one press at a time, and re-listing on every press would move
@@ -432,7 +473,10 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // line is the ONLY channel reporting the 200-result cap, so replacing it
     // leaves a truncated list on screen with nothing saying it is truncated -
     // which is the failure the cap message exists to prevent.
-    const said = changed ? t("find.replaced.single") : t("find.replaced.none");
+    const said = changed === null
+      ? t(deps.outsideText?.(query) === true ? "find.replaced.outside-text" : "find.replaced.none-left", { query })
+      : changed === "same" ? t("find.replaced.same", { replacement: replaceInput.value })
+      : changed ? t("find.replaced.single") : t("find.replaced.none");
     status.textContent =
       shownSummary === "" ? said : t("find.replaced.appended", { said, summary: shownSummary });
   };
@@ -442,24 +486,27 @@ export function createFindBar(deps: FindBarDeps): FindBar {
    *  `spanning` is never folded into the count and never left out: a writer told
    *  "replaced 5" who can still see a sixth highlighted has been misled, and the
    *  reason is not something they could work out. */
-  const replaceReport = (replaced: number, spanning: number): string => {
+  const replaceReport = (replaced: number, spanning: number, outside: number): string => {
     const head = plural("find.report.scene", replaced, { count: formatNumber(replaced) });
-    if (spanning === 0) return head;
+    if (spanning === 0) return withOutside(head, outside);
     const left = plural("find.spanning.left", spanning, { count: formatNumber(spanning) });
     const verb = plural("find.spanning.verb", spanning);
-    return t("find.report.scene.spanning", { head, left, verb });
+    return withOutside(t("find.report.scene.spanning", { head, left, verb }), outside);
   };
+
+  const withOutside = (said: string, outside: number): string => outside === 0 ? said
+    : t("find.replaced.appended", { said, summary: plural("find.report.outside", outside, { count: formatNumber(outside) }) });
 
   const onReplaceAll = (): void => {
     const query = liveQuery();
     if (deps.replaceAll === undefined) return;
-    if (refuseWithoutQuery(query)) return;
-    const { replaced, spanning } = deps.replaceAll(query, replaceInput.value);
+    if (refuseWithoutQuery(query) || refuseHeld()) return;
+    const { replaced, spanning, unchanged = 0, outside = 0 } = deps.replaceAll(query, replaceInput.value);
     if (replaced === 0) {
       status.textContent =
-        spanning === 0
-          ? t("find.replaced.no-occurrences", { query })
-          : replaceReport(0, spanning);
+        spanning === 0 && unchanged === 0
+          ? t(deps.outsideText?.(query) === true ? "find.replaced.outside-text" : "find.replaced.no-occurrences", { query })
+          : replaceReport(0, spanning, outside);
       return;
     }
     // NOT written to the status line. Re-searching is the right thing to do
@@ -468,7 +515,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // sets the status to "Searching..." SYNCHRONOUSLY, in this same tick. A
     // count written above would never reach a paint. The notice is the only
     // channel that survives, so it is the only one used.
-    deps.onDone(replaceReport(replaced, spanning));
+    deps.onDone(replaceReport(replaced, spanning, outside));
     void search();
   };
 
@@ -477,6 +524,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   const bookReport = (
     replaced: number,
     spanning: number,
+    outside: number,
     documents: number,
     label: string,
   ): string => {
@@ -492,7 +540,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       const verb = plural("find.spanning.verb", spanning);
       out += t("find.report.book.spanning", { left, verb });
     }
-    return t("find.report.book.saved", { report: out, label });
+    return t("find.report.book.saved", { report: withOutside(out, outside), label });
   };
 
   /** Has the whole-manuscript replace been ASKED for but not confirmed? One
@@ -524,7 +572,9 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       const confirmation = t("find.replace-book.armed");
       replaceBook.textContent = confirmation;
       replaceBook.setAttribute("aria-label", confirmation);
-      status.textContent = [shownSummary, confirmation].filter(Boolean).join(" ");
+      // The count on screen belongs to the last search, which can be another word.
+      const about = shownQuery === query ? shownSummary : t("find.replace-book.unsearched", { query });
+      status.textContent = [about, confirmation].filter(Boolean).join(" ");
       replaceBook.setAttribute("data-armed", "true");
       // ARMED ONLY. This is the one chrome action with no inverse short of the
       // history, and the press that follows is the one that cannot be taken
@@ -542,7 +592,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
       .replaceEverywhere(query, replaceInput.value)
       .then((out) => {
         if (destroyed) return;
-        deps.onDone(bookReport(out.replaced, out.spanning, out.documents, out.snapshot.label));
+        deps.onDone(bookReport(out.replaced, out.spanning, out.outside ?? 0, out.documents, out.snapshot.label));
         void search();
       })
       .catch((err: unknown) => {
@@ -569,7 +619,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     // and "search" before that. Unambiguous because arrowing is the only way to
     // highlight from the keyboard, and a new search clears the highlight.
     const rows = rowElements();
-    const row = rows.find((r) => r.dataset.itemId === highlighted);
+    const row = rows.find((r) => r.id === highlighted);
     if (row !== undefined) {
       activate(row);
       return;
@@ -577,9 +627,9 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     void search();
   };
 
-  /** The row Enter would act on, or null. An ITEM ID, not an index: a row is
-   *  identified by the item it names everywhere else in this unit, and an index
-   *  would be one re-render away from naming a different scene. */
+  /** The row Enter would act on, or null. The ROW's id, not the item's: a scene
+   *  that matches in its prose and in a note has a row for each. Not an index
+   *  either, which would be one re-render away from naming a different scene. */
   let highlighted: string | null = null;
 
   function rowElements(): HTMLElement[] {
@@ -593,7 +643,7 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   function moveHighlight(step: number): void {
     const rows = rowElements();
     if (rows.length === 0) return;
-    const at = rows.findIndex((r) => r.dataset.itemId === highlighted);
+    const at = rows.findIndex((r) => r.id === highlighted);
     const next = at < 0 ? (step > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + step));
     const row = rows[next];
     if (row === undefined) return;
@@ -603,12 +653,18 @@ export function createFindBar(deps: FindBarDeps): FindBar {
     row.scrollIntoView({ block: "nearest" });
   }
 
-  function setHighlight(row: HTMLElement): void {
+  function clearHighlight(): void {
     for (const other of results.querySelectorAll('[aria-selected="true"]')) {
       other.setAttribute("aria-selected", "false");
     }
+    highlighted = null;
+    input.removeAttribute("aria-activedescendant");
+  }
+
+  function setHighlight(row: HTMLElement): void {
+    clearHighlight();
     row.setAttribute("aria-selected", "true");
-    highlighted = row.dataset.itemId ?? null;
+    highlighted = row.id;
     // Focus stays in the query field - the writer is still typing - so the
     // focused combobox owns the current option in its controlled listbox.
     input.setAttribute("aria-activedescendant", row.id);
@@ -702,6 +758,8 @@ export function createFindBar(deps: FindBarDeps): FindBar {
   // Any change to what would be replaced, or to what it would become, retires a
   // confirmation that was about something else.
   input.addEventListener("input", disarmBook);
+  // Enter on another word searches for it; the row belonged to the last one.
+  input.addEventListener("input", clearHighlight);
   replaceInput.addEventListener("input", disarmBook);
   input.addEventListener("keydown", onInputKeyDown);
   results.addEventListener("click", onResultsClick);

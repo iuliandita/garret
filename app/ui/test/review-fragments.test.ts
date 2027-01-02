@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { Schema, type Node as PmNode, type NodeSpec, type MarkSpec } from "prosemirror-model";
 import { EditorState } from "prosemirror-state";
 import { schema } from "../src/editor";
-import { parseReviewBody, proposalBetween, type FragmentToken, type ReviewHunk, type ReviewAtom } from "../src/review-fragments";
+import { parseReviewBody, parseSceneBody, passageAround, proposalBetween, type FragmentToken, type ReviewHunk, type ReviewAtom } from "../src/review-fragments";
 
 const doc = (...paragraphs: string[]): PmNode => schema.node("doc", null,
   paragraphs.map((text) => schema.node("paragraph", null, text ? schema.text(text) : undefined)));
@@ -118,6 +118,12 @@ describe("proposalBetween", () => {
     expect(() => proposalBetween(schema.node("doc"), doc(""))).toThrow();
   });
 
+  test("a scene past a proposal's size still opens", () => {
+    const body = JSON.stringify(doc("x".repeat(16 * 1024 * 1024)).toJSON());
+    expect(parseSceneBody(body, schema).textContent.length).toBe(16 * 1024 * 1024);
+    expect(() => parseReviewBody(body, schema)).toThrow("exceeds limit");
+  });
+
   test("large text uses run fragments and host size bounds", () => {
     const before = doc("x".repeat(200_000));
     const hunk = proposalBetween(before, EditorState.create({ doc: before }).tr.insertText("y", 100_001).doc)!;
@@ -224,4 +230,29 @@ test("strict review atom reader rejects lossy attributes, formats, IDs, marks an
     { ...figure, attrs: { ...figure.attrs, asset_id: "missing" } },
     { ...figure, attrs: { ...figure.attrs, alt: undefined } },
   ]) expect(() => parseReviewBody(JSON.stringify(atomBody(note, f)), atomSchema)).toThrow();
+});
+
+test("beside repeated text a proposal is about the copy the reviewer edited", () => {
+  const before = doc("We had had enough.");
+  const cut = doc("We had enough.");
+  expect(proposalBetween(before, cut)).toMatchObject({ from: 8, to: 12 });
+  const first = proposalBetween(before, cut, 4)!;
+  expect(first).toEqual({ from: 4, to: 8, before: [text("had ")], after: [] });
+  // Typing the word in again is the same question the other way round.
+  expect(proposalBetween(cut, before, 4)).toEqual({ from: 4, to: 4, before: [], after: [text("had ")] });
+  // An edit that was taken back, or one further left than the change can go.
+  expect(proposalBetween(before, cut, 1)).toMatchObject({ from: 8, to: 12 });
+  expect(proposalBetween(doc("one two"), doc("one six"), 1)).toMatchObject({ from: 5, to: 8 });
+});
+
+test("the passage around a change tells two alike apart", () => {
+  const scene = doc("The cat sat.", "The cat ran.", "x".repeat(80));
+  expect(passageAround(scene, 5, 8, [text("cat")])).toEqual({ lead: "The ", tail: " sat." });
+  expect(passageAround(scene, 19, 22, [text("cat")])).toEqual({ lead: "The ", tail: " ran." });
+  // Between two paragraphs, their words; at the edge of one, its neighbour's.
+  expect(passageAround(scene, 14, 14, [])).toEqual({ lead: "The cat sat.", tail: "The cat ran." });
+  expect(passageAround(scene, 13, 13, [])).toEqual({ lead: "The cat sat.", tail: "The cat ran." });
+  expect(passageAround(scene, 29, 29, [])).toEqual({ lead: "The cat ran.", tail: `${"x".repeat(60)}\u2026` });
+  expect(passageAround(scene, 5, 8, [text("dog")])).toBeNull();
+  expect(passageAround(scene, 5, 500, [text("cat")])).toBeNull();
 });

@@ -241,6 +241,8 @@ pub(crate) struct DecisionPreview {
     hunk_id: i64,
     decision: &'static str,
     proposal_author: String,
+    from: usize,
+    to: usize,
     before: Vec<FragmentToken>,
     after: Vec<FragmentToken>,
 }
@@ -261,6 +263,10 @@ pub(crate) struct ReturnPreview {
     item_id: String,
     scene_title: String,
     doc_rev: i64,
+    /// The scene as it is, which the decisions are about, and with them made,
+    /// which the new suggestions are about.
+    body: String,
+    decided_body: String,
     decisions: Vec<DecisionPreview>,
     new_hunks: Vec<HunkPreview>,
     new_messages: Vec<NewMessagePreview>,
@@ -269,6 +275,7 @@ pub(crate) struct ReturnPreview {
 fn returned_preview(
     token: &str,
     scene_title: String,
+    body: &str,
     plan: &ReviewPlan,
 ) -> Result<ReturnPreview, String> {
     let mut decisions = Vec::new();
@@ -287,6 +294,8 @@ fn returned_preview(
             hunk_id: id,
             decision: action,
             proposal_author: group.author_name.clone(),
+            from: hunk.from,
+            to: hunk.to,
             before: hunk.original.before.clone(),
             after: hunk.original.after.clone(),
         });
@@ -296,6 +305,8 @@ fn returned_preview(
         item_id: plan.expected.item_id.clone(),
         scene_title,
         doc_rev: plan.expected.doc_rev,
+        body: body.into(),
+        decided_body: plan.rejected_projection.clone(),
         decisions,
         source_authors: plan
             .new_hunks
@@ -468,8 +479,8 @@ pub(crate) async fn review_export_save(
         let title = strings.t("review.transport.save");
         let label = strings.t("review.transport.filter");
         let dialog = SaveDialog {
-            title: &title,
-            filter_label: &label,
+            title,
+            filter_label: label,
             extensions: &["docx"],
             default_name: format!("{}.review.docx", super::export::export_slug(&name)),
         };
@@ -544,6 +555,7 @@ fn finish_copy(
     still_owned: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     still_owned()?;
+    super::export::refuse_book_file(dest)?;
     fs::rename(stage, dest).map_err(|e| e.to_string())
 }
 fn cleanup_failed<T>(stage: &Path, result: Result<T, String>) -> Result<T, String> {
@@ -560,6 +572,7 @@ fn read_package(path: &Path) -> Result<Vec<u8>, String> {
     if !before.is_file() || before.len() > MAX_FILE {
         return Err("review source must be an ordinary file of at most 64 MiB".into());
     }
+    crate::private_fs::refuse_held(path)?;
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(target_os = "linux")]
@@ -575,7 +588,7 @@ fn read_package(path: &Path) -> Result<Vec<u8>, String> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(0x0020_0000);
+        options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT);
     }
     let file = options.open(path).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
@@ -639,7 +652,8 @@ pub(crate) async fn review_return_preview(
             .review_scene_snapshot(&item_id)
             .map_err(|e| e.to_string())?;
         let plan = review_docx::inspect_return(&bytes, &snapshot)?;
-        let preview = returned_preview(&token, title(project, &item_id)?, &plan)?;
+        project.store.review_return_fits(&plan).map_err(|e| e.to_string())?;
+        let preview = returned_preview(&token, title(project, &item_id)?, &snapshot.body, &plan)?;
         access(&app, project, generation, owner_epoch)?;
         pending.install(&token, Operation::Return(plan))?;
         Ok(Some(preview))
@@ -967,6 +981,21 @@ mod tests {
         }
     }
     #[test]
+    fn review_transport_export_never_replaces_a_book() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["another.docx", "another.db"] {
+            let book = dir.path().join(name);
+            crate::store::Store::open(&book).unwrap().checkpoint().unwrap();
+            let before = fs::read(&book).unwrap();
+            let stage = stage_copy(&book, b"review").unwrap();
+            assert!(finish_copy(&stage, &book, || Ok(())).unwrap_err().contains("book's own file"));
+            assert_eq!(fs::read(&book).unwrap(), before);
+        }
+        let dest = dir.path().join("review.docx");
+        finish_copy(&stage_copy(&dest, b"review").unwrap(), &dest, || Ok(())).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"review");
+    }
+    #[test]
     fn review_transport_export_refuses_an_unreadable_vault() {
         let dir = tempfile::tempdir().unwrap();
         let (project, item_id, _) = identity_fixture(dir.path(), "Scene", "clean");
@@ -1095,9 +1124,11 @@ mod tests {
             rejected_projection: changed.clone(),
             accepted_projection: "untrusted diagnostic projection".into(),
         };
-        let preview = returned_preview("token", "Scene".into(), &plan).unwrap();
+        let preview = returned_preview("token", "Scene".into(), &snapshot.body, &plan).unwrap();
         assert_eq!(preview.decisions[0].proposal_author, "Mara");
         assert_eq!(preview.decisions[0].after, hunk.after);
+        assert_eq!((preview.decisions[0].from, preview.decisions[0].to), (hunk.from, hunk.to));
+        assert_eq!((preview.body, preview.decided_body), (doc.body.clone(), changed.clone()));
         let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
         assert!(apply_into(&mut project, &dirty, &plan, &ReviewReturnAuthors::default()).is_err());
         assert!(!crate::mirror_pending(&dirty));

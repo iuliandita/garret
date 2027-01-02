@@ -1,8 +1,10 @@
 import { isCompositionKey } from "./composition-key";
+import { closeOnFocusElsewhere } from "./dismiss-outside";
 import { formatNumber, plural, t } from "./i18n";
 import { createIcon } from "./icons";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
 import { isContextMenuChord } from "./nav-context-menu";
+import { itemTypeLabel, MATTER_ROOT_TYPES } from "./item-types";
 import { isOpenableType } from "./open";
 import { manuscriptItemsIn, planMove, type MoveDirection, type OutlineOutcome } from "./outline";
 import { formatCount } from "./outline-counts";
@@ -42,18 +44,6 @@ export function createOutlineViewTransitions(deps: {
     returnToEditor() { ++generation; deps.returnToEditor(); },
     cancel() { ++generation; },
   };
-}
-
-function itemTypeLabel(type: string): string {
-  switch (type) {
-    case "part": return t("outline-view.type.part");
-    case "chapter": return t("outline-view.type.chapter");
-    case "scene": return t("outline-view.type.scene");
-    case "front": return t("outline-view.type.front");
-    case "back": return t("outline-view.type.back");
-    case "matter": return t("outline-view.type.matter");
-    default: return type;
-  }
 }
 
 export function outlinePage(items: readonly ProjectItem[], page: number): { rows: ProjectItem[]; page: number; pages: number; total: number } {
@@ -188,6 +178,10 @@ export function planDrop(
   const at = siblings.indexOf(anchor) + (edge === "after" ? 1 : 0);
   const to = at > from ? at - 1 : at;
   if (to === from) return { kind: "same" };
+  // Front and back matter stay at the ends of the book: `planMove` stops there,
+  // and a run that stopped halfway would land where nobody pointed.
+  const crossed = siblings.slice(Math.min(from, to), Math.max(from, to) + 1);
+  if (dragged.parent_id === null && crossed.some((row) => MATTER_ROOT_TYPES.includes(row.type))) return { kind: "refused" };
   const steps: MoveDirection[] = Array.from({ length: Math.abs(to - from) }, () => (to < from ? "up" : "down"));
   return { kind: "reorder", steps, line: edge === "before" ? { id: anchor.id, edge } : { id: rows[end - 1]!.id, edge } };
 }
@@ -199,7 +193,14 @@ export interface OutlineView {
   mode(): OutlineViewMode;
   setItems(items: readonly ProjectItem[]): void;
   setCounts(counts: ReadonlyMap<string, number>): void;
+  /** Saved text changed outside the editor: read-through shows it again. */
+  sourceChanged(): void;
+  /** A synopsis was saved: read it again. */
+  synopsisChanged(id: string): void;
   selectById(id: string | null): void;
+  /** Select an item and put the keyboard on it, or on the heading of a view
+   *  that does not show it. */
+  focusItem(id: string): void;
   destroy(): void;
 }
 
@@ -372,7 +373,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       // chip read as a button beside the real buttons. Parts and chapters are
       // not openable, so theirs is plain text and the row itself selects.
       const title: HTMLElement = openable
-        ? button(item.title, () => { selectedId = item.id; activeId = item.id; deps.onOpen(item.id); }, false, "open-title", item.id)
+        ? button(item.title, () => deps.onOpen(item.id), false, "open-title", item.id)
         : document.createElement("span");
       if (!openable) title.textContent = item.title;
       title.classList.add("outline-view-title");
@@ -399,7 +400,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       if (openable) {
         // "Open" on the row, "Open in editor" to a screen reader: the long
         // label beside Move pushed the column past the pane's right edge.
-        const open = button(t("outline-view.open.short"), () => { selectedId = item.id; activeId = item.id; deps.onOpen(item.id); }, false, "open", item.id);
+        const open = button(t("outline-view.open.short"), () => deps.onOpen(item.id), false, "open", item.id);
         open.setAttribute("aria-label", t("outline-view.open"));
         controls.append(open);
       }
@@ -581,7 +582,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       }
       case "activate": {
         const item = items.find((candidate) => candidate.id === id);
-        if (item !== undefined && isOpenableType(item.type)) { selectedId = id; deps.onOpen(id); return; }
+        if (item !== undefined && isOpenableType(item.type)) { deps.onOpen(id); return; }
         selectedId = id;
         deps.onSelect(id);
         paint();
@@ -654,6 +655,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
   };
   document.addEventListener("keydown", onDocumentKey);
   document.addEventListener("click", onDocumentClick, true);
+  const stopFocusElsewhere = closeOnFocusElsewhere(menu.element, () => menu.isOpen(), closeMenu);
 
   // DRAG TO REORDER. Pointer events with capture on the grip, not HTML5
   // drag and drop: WebKitGTK's native drag starts a toolkit drag session that
@@ -736,8 +738,30 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     try { if (grip.hasPointerCapture(pointerId)) grip.releasePointerCapture(pointerId); } catch { /* already released with the element */ }
   }
 
-  function paintReading(): void {
+  let readingRows: { id: string; revision: HTMLElement; content: HTMLElement }[] = [];
+  let rereadQueued = false;
+
+  /** Fill the page's documents where they stand, so a reread moves neither the
+   *  reader's place nor the focus. */
+  function readRows(): void {
     const generation = ++readGeneration;
+    for (const { id, revision, content } of readingRows) {
+      void deps.readDocument!(id).then((loaded) => {
+        if (generation !== readGeneration || element.hidden) return;
+        const fragment = savedProse(loaded.body, content.ownerDocument);
+        revision.textContent = t("reference.revision", { revision: formatNumber(loaded.rev) });
+        if (fragment === null) content.textContent = t("reference.unsupported");
+        else content.replaceChildren(fragment);
+      }).catch(() => {
+        if (generation === readGeneration && !element.hidden) {
+          revision.textContent = t("reading.unavailable");
+          content.textContent = t("reading.unavailable");
+        }
+      });
+    }
+  }
+
+  function paintReading(): void {
     const focusAction = element.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action : undefined;
     const focusItemId = element.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.itemId : undefined;
     const projection = readingPage(items, page);
@@ -760,6 +784,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     }
     const surface = document.createElement("div");
     surface.className = "reading-documents";
+    readingRows = [];
     for (const row of projection.rows) {
       const article = document.createElement("article");
       article.className = "reading-document";
@@ -776,21 +801,13 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       article.append(label, revision, open, content);
       surface.append(article);
       if (deps.readDocument === undefined) { revision.textContent = t("reading.unavailable"); content.textContent = t("reading.unavailable"); continue; }
-      void deps.readDocument(row.item.id).then((loaded) => {
-        if (generation !== readGeneration || element.hidden) return;
-        const fragment = savedProse(loaded.body, content.ownerDocument);
-        revision.textContent = t("reference.revision", { revision: formatNumber(loaded.rev) });
-        if (fragment === null) content.textContent = t("reference.unsupported");
-        else content.replaceChildren(fragment);
-      }).catch(() => {
-        if (generation === readGeneration && !element.hidden) {
-          revision.textContent = t("reading.unavailable");
-          content.textContent = t("reading.unavailable");
-        }
-      });
+      readingRows.push({ id: row.item.id, revision, content });
     }
     if (projection.total === 0) surface.textContent = t("outline-view.empty");
+    readRows();
+    const onHeading = element.contains(document.activeElement) && document.activeElement?.tagName === "H1";
     element.replaceChildren(heading, scope, nav, surface);
+    if (onHeading) { heading.tabIndex = -1; heading.focus(); }
     if (focusAction !== undefined) {
       const same = [...element.querySelectorAll<HTMLButtonElement>("button[data-action]")]
         .find((control) => control.dataset.action === focusAction && control.dataset.itemId === focusItemId && !control.disabled);
@@ -801,6 +818,14 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     }
   }
 
+  function selectById(id: string | null): void {
+    selectedId = id;
+    if (currentMode !== "table" && currentMode !== "cards") return;
+    const index = manuscriptItemsIn(items).findIndex((item) => item.id === id);
+    if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1;
+    paint();
+  }
+
   return {
     element,
     show(mode) { ++readGeneration; if (currentMode === "manuscript") { synopsisCache.clear(); synopsisFailures.clear(); } currentMode = mode; page = 1; element.hidden = false; paint(); element.querySelector<HTMLElement>("h1")?.setAttribute("tabindex", "-1"); element.querySelector<HTMLElement>("h1")?.focus(); },
@@ -808,13 +833,28 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     mode: () => currentMode,
     setItems(next) { items = next; synopsisCache.clear(); synopsisFailures.clear(); if (currentMode !== "reading") { const index = manuscriptItemsIn(items).findIndex((item) => item.id === selectedId); if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1; } paint(); },
     setCounts(next) { counts = next; if (currentMode !== "reading") paint(); },
-    selectById(id) { selectedId = id; if (currentMode === "table" || currentMode === "cards") { const index = manuscriptItemsIn(items).findIndex((item) => item.id === id); if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1; paint(); } },
+    sourceChanged() {
+      // Several documents taken at once are one reread.
+      if (rereadQueued) return;
+      rereadQueued = true;
+      const shown = readGeneration;
+      // A page painted since then was read after the change.
+      queueMicrotask(() => { rereadQueued = false; if (currentMode === "reading" && shown === readGeneration) readRows(); });
+    },
+    synopsisChanged(id) { synopsisCache.delete(id); synopsisFailures.delete(id); if (currentMode !== "reading") paint(); },
+    selectById,
+    focusItem(id) {
+      selectById(id);
+      focusRow(id);
+      if (!element.contains(document.activeElement)) element.querySelector<HTMLElement>("h1")?.focus();
+    },
     destroy() {
       ++readGeneration;
       tableResize?.disconnect();
       cancelDrag();
       document.removeEventListener("keydown", onDocumentKey);
       document.removeEventListener("click", onDocumentClick, true);
+      stopFocusElsewhere();
       menu.destroy();
       element.remove();
     },

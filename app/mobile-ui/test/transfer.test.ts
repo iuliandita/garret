@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { expect, test } from "bun:test";
 import { mobileMessages } from "../src/messages";
@@ -38,7 +39,7 @@ test("import previews escape titles and publish only after the localized keep-bo
     press(mount, m.keepBoth); await settled();
     expect(calls).toEqual(["mobile_transfer_confirm", "mobile_transfer_status"]);
     expect(mount.querySelector('[role="status"]')!.textContent).toBe(m.importDone);
-    press(mount, m.close); await done;
+    press(mount, m.close); expect(await done).toBe("new-copy");
     expect(calls.at(-1)).toBe("mobile_transfer_finish"); mount.remove();
   }
 });
@@ -61,6 +62,34 @@ test("cancellation waits for a late native result before offering Close", async 
   expect(mount.textContent).toContain("unverified");
   press(mount, "Close"); await done;
   expect(calls.indexOf("mobile_transfer_finish")).toBeGreaterThan(calls.indexOf("mobile_transfer_cancel")); mount.remove();
+});
+test("a transfer that is still running leaves the focus on its button", async () => {
+  const mount = document.createElement("section"); document.body.append(mount);
+  let phase = "writing"; let asked = 0; let fail = false;
+  const done = showTransfer(mount, { locale: "en", theme: "dark", generation: 3, direction: "export", existing: { token: "job", phase },
+    invoke: async <T>(command: string) => {
+      if (command !== "mobile_transfer_status") return undefined as T;
+      asked += 1; if (fail) throw new Error("busy");
+      return { token: "job", phase } as T;
+    },
+  });
+  const turn = async () => { const before = asked; while (asked === before) await new Promise(resolve => setTimeout(resolve, 50)); await settled(); };
+  const cancel = () => Array.from(mount.querySelectorAll("button")).find(node => node.textContent === "Cancel")!;
+  const held = cancel(); held.focus();
+  await turn(); await turn();
+  expect([held.isConnected, document.activeElement === held]).toEqual([true, true]);
+  const status = () => mount.querySelector('[role="status"]')!.textContent;
+  const writing = status();
+  fail = true; await turn(); expect(status()).not.toBe(writing);
+  fail = false; await turn(); expect(status()).toBe(writing);
+  phase = "reading"; await turn();
+  expect(document.activeElement).toBe(cancel());
+  phase = "cancelled"; await turn();
+  press(mount, "Close"); await done; mount.remove();
+});
+test("German speaks to the writer formally, as the desktop does", () => {
+  const informal = /(?<!\p{L})(du|dich|dir|dein\p{L}*)(?!\p{L})/iu;
+  expect(Object.values(mobileMessages("de")).filter(text => informal.test(text))).toEqual([]);
 });
 test("export explicitly saves a new key first and passes only opaque operation data", async () => {
   const mount = document.createElement("section"); document.body.append(mount);
@@ -200,4 +229,50 @@ test.each(["en", "de"] as const)("export waits for a tap before each save picker
     expect(calls).toEqual(["mobile_transfer_choose", "mobile_transfer_status"]);
     press(mount, m.close); await done; mount.remove();
   }
+});
+
+test("an import does not show the choice of receiving app, which is for exports", async () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync(new URL("../style.css", import.meta.url), "utf8"); document.head.append(style);
+  const mount = document.createElement("section"); mount.className = "mobile-library"; document.body.append(mount);
+  const shown: string[] = [];
+  for (const direction of ["import", "export"] as const) {
+    void showTransfer(mount, { locale: "en", theme: "light", generation: 1, direction,
+      invoke: async <T>() => ({ token: "job", phase: "idle" }) as T });
+    shown.push(getComputedStyle(mount.querySelector("select")!.parentElement!).display);
+    mount.replaceChildren(); delete (window as { __mobileTransfer?: boolean }).__mobileTransfer;
+  }
+  style.remove(); mount.remove();
+  expect(shown).toEqual(["none", "grid"]);
+});
+
+test("the receiving app cannot be changed while the export starts", async () => {
+  const mount = document.createElement("section"); document.body.append(mount);
+  let start!: (value: TransferStatus) => void;
+  const done = showTransfer(mount, { locale: "en", theme: "light", generation: 1, direction: "export",
+    invoke: async <T>(command: string) => command === "mobile_transfer_start"
+      ? await new Promise<TransferStatus>(resolve => { start = resolve; }) as T : undefined as T,
+  });
+  const recipient = mount.querySelector("select")!;
+  press(mount, mobileMessages("en").newKey);
+  expect(recipient.disabled).toBe(true);
+  start({ token: "job", phase: "failed", code: "transfer_storage" } as TransferStatus); await settled();
+  expect(recipient.disabled).toBe(false);
+  press(mount, "Close"); await done; mount.remove();
+});
+test("an older status answer does not take a finished import back", async () => {
+  const mount = document.createElement("section"); document.body.append(mount);
+  const m = mobileMessages("en"); const answers: ((value: TransferStatus) => void)[] = [];
+  const done = showTransfer(mount, { locale: "en", theme: "light", generation: 1, direction: "import", existing: { token: "job", phase: "reading" },
+    invoke: async <T>(command: string) => command === "mobile_transfer_status"
+      ? await new Promise<TransferStatus>(resolve => { answers.push(resolve); }) as T : undefined as T,
+  });
+  while (answers.length === 0) await new Promise(resolve => setTimeout(resolve, 20));
+  press(mount, m.cancel); await settled();
+  expect(answers.length).toBe(2);
+  answers[1]({ token: "job", phase: "cancelled" }); await settled();
+  const shown = mount.querySelector('[role="status"]')!.textContent;
+  answers[0]({ token: "job", phase: "reading" }); await settled();
+  expect(mount.querySelector('[role="status"]')!.textContent).toBe(shown);
+  press(mount, m.close); await done; mount.remove();
 });

@@ -54,6 +54,20 @@ test.each([
   } finally { editor.destroy(); mount.remove(); }
 });
 
+test("a long column of one-word paragraphs pastes", () => {
+  for (const break_ of ["\n", "\n\n", "\r\n"]) {
+    const text = Array.from({ length: 60 }, (_, at) => at % 2 ? "December" : "November").join(break_);
+    const mount = document.createElement("div"); document.body.append(mount);
+    let refused = 0;
+    const editor = createEditor(mount, { kind: "blocks", blocks: [] }, { onClipboardRefused: () => refused++ });
+    try {
+      send(mount, "paste", transfer(text));
+      expect(refused).toBe(0);
+      expect(editor.serialize().split("December")).toHaveLength(31);
+    } finally { editor.destroy(); mount.remove(); }
+  }
+});
+
 test("ordinary long prose still pastes, including rich text offering an image", () => {
   const text = "The writer kept 12 pages, and revised the next chapter. ".repeat(4096).trim();
   for (const rich of [false, true]) {
@@ -74,4 +88,34 @@ test("ordinary long prose still pastes, including rich text offering an image", 
       expect(schema.nodeFromJSON(JSON.parse(editor.serialize())).textContent).toBe("");
     } finally { editor.destroy(); mount.remove(); }
   }
+});
+
+test.each([
+  ["rich text only", transfer("", "", ["text/rtf"])],
+  ["a lone rule", transfer("", "<html><body><!--StartFragment--><hr><!--EndFragment--></body></html>", ["text/html"])],
+] as const)("pasting %s keeps the selected words and says so", (_name, data) => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  let refused = 0;
+  const editor = createEditor(mount, { kind: "blocks", blocks: [{ type: "paragraph", text: "Keep this prose." }] }, { onClipboardRefused: () => refused++ });
+  try {
+    editor.selectRange(1, 5);
+    const before = editor.serialize();
+    send(mount, "paste", data);
+    expect(editor.serialize()).toBe(before);
+    expect(refused).toBe(1);
+  } finally { editor.destroy(); mount.remove(); }
+});
+
+test("the plain words are pasted when the rich form holds nothing readable", () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  let refused = 0;
+  const editor = createEditor(mount, { kind: "blocks", blocks: [{ type: "paragraph", text: "Keep this prose." }] }, { onClipboardRefused: () => refused++ });
+  try {
+    editor.selectRange(1, 5);
+    send(mount, "paste", transfer("actual words", "<html><body><!--StartFragment--><hr><!--EndFragment--></body></html>", ["text/html", "text/plain"]));
+    expect(editor.serialize()).toContain("actual words this prose.");
+    expect(refused).toBe(0);
+    editor.undo();
+    expect(editor.serialize()).toContain("Keep this prose.");
+  } finally { editor.destroy(); mount.remove(); }
 });

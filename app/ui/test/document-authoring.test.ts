@@ -1,6 +1,6 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, expect, test } from "bun:test";
-import { AllSelection, EditorState, NodeSelection } from "prosemirror-state";
+import { AllSelection, EditorState, NodeSelection, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { undo, redo } from "prosemirror-history";
 import { createEditor, editorPlugins, schema, type Editor } from "../src/editor";
@@ -28,6 +28,17 @@ function notes(editor: Editor) {
   return JSON.parse(editor.serialize()).content.flatMap((block: { content?: { type: string; attrs: { id: string; fmt: string; body: string } }[] }) => block.content ?? [])
     .filter((node: { type: string }) => node.type === "endnote") as { attrs: { id: string; fmt: string; body: string } }[];
 }
+
+for (const asked of [false, true]) test(`an endnote behind the Library is asked about in front of it (already asked ${asked})`, async () => {
+  const { editor } = rig(); editor.editEndnote(); field().value = "Clue";
+  const before = asked ? editor.confirmAtomDraft() : null;
+  const panel = document.querySelector<HTMLElement>("#endnote-editor")!; panel.inert = true;
+  const answer = (at: number) => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const keeping = editor.confirmAtomDraft(); answer(0);
+  expect([await keeping, await before, editor.atomDraftPending(), field().value]).toEqual([false, asked ? false : null, true, "Clue"]);
+  const leaving = editor.confirmAtomDraft(); answer(1);
+  expect([await leaving, editor.atomDraftPending(), notes(editor).length]).toEqual([true, false, 0]);
+});
 
 test("figure registration precedes placement; properties, retry and undo retain identity", async () => {
   const mount = document.createElement("div"); document.body.append(mount);
@@ -72,6 +83,23 @@ test("figure registration precedes placement; properties, retry and undo retain 
   alt.value = "Changed mountain"; press("authoring.save"); await tick();
   expect(figures()[0].attrs.alt).toBe("Changed mountain");
   editor.undo(); expect(figures()[0].attrs.alt).toBe("A mountain");
+  // Centered is what a figure starts as, and it is not written down.
+  const align = document.querySelector<HTMLSelectElement>("#figure-align")!;
+  const captionAlign = document.querySelector<HTMLSelectElement>("#figure-caption-align")!;
+  const open = async () => { mount.querySelector<HTMLButtonElement>("figure button")!.click(); await tick(); };
+  expect(Object.keys(figures()[0].attrs)).toEqual(["id", "asset_id", "width", "caption", "alt"]);
+  await open();
+  expect([align.value, captionAlign.value]).toEqual(["", ""]);
+  align.value = "right"; captionAlign.value = "left"; press("authoring.save"); await tick();
+  expect(figures()[0].attrs).toMatchObject({ align: "right", caption_align: "left", alt: "A mountain" });
+  expect({ ...mount.querySelector<HTMLElement>("figure")!.dataset }).toMatchObject({ align: "right", captionAlign: "left" });
+  // The form shows the figure, not what it was last left at.
+  editor.undo(); await open();
+  expect([align.value, captionAlign.value]).toEqual(["", ""]);
+  press("authoring.cancel"); await tick(); editor.redo(); await open();
+  expect([align.value, captionAlign.value]).toEqual(["right", "left"]);
+  align.value = ""; captionAlign.value = ""; press("authoring.save"); await tick();
+  expect(Object.keys(figures()[0].attrs)).toEqual(["id", "asset_id", "width", "caption", "alt"]);
 });
 
 test("a figure placed at the end of a scene leaves a paragraph to write in, in one change and one undo", async () => {
@@ -239,4 +267,134 @@ test("scene breaks insert and delete explicitly with undo/redo; literal asterisk
     expect(redo(view.state, tr => view.dispatch(tr))).toBe(true);
     expect(view.state.doc.textContent).toBe("* * *");
   } finally { authoring.destroy(); view.destroy(); }
+});
+
+test.each(["figure", "scene_break"] as const)("a block made beside a selected %s replaces nothing", async (kind) => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  const kept = kind === "figure"
+    ? schema.nodes.figure!.create({ id: crypto.randomUUID(), asset_id: crypto.randomUUID(), alt: "first", caption: "", width: "full" })
+    : schema.nodes.scene_break!.create();
+  const doc = schema.node("doc", null, [schema.node("paragraph", null, schema.text("before")), kept, schema.node("paragraph", null, schema.text("after"))]);
+  const view = new EditorView(mount, { state: EditorState.create({ doc, plugins: editorPlugins() }) });
+  const authoring = createDocumentAuthoring(view, { canEdit: () => true, committed: async () => true, draftChanged() {}, noteOffset: () => 0,
+    pickFigure: async () => asset, figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }) });
+  const kinds = () => (view.state.doc.toJSON().content as { type: string }[]).map((node) => node.type);
+  try {
+    const pick = () => view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 8)));
+    pick(); authoring.sceneBreak();
+    expect(kinds()).toEqual(["paragraph", kind, "scene_break", "paragraph"]);
+    expect(undo(view.state, tr => view.dispatch(tr))).toBe(true);
+    // With a figure selected, the command opens that figure instead.
+    if (kind === "figure") return;
+    pick(); await authoring.figure(); await tick();
+    document.querySelector<HTMLTextAreaElement>("#figure-alt")!.value = "second";
+    press("authoring.save"); await tick();
+    expect(kinds()).toEqual(["paragraph", "scene_break", "figure", "paragraph"]);
+  } finally { authoring.destroy(); view.destroy(); }
+});
+
+test.each(["scene_break", "figure"] as const)("a %s made with an endnote or words selected goes after them", async (kind) => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  const note = schema.nodes.endnote!.create({ id: crypto.randomUUID(), fmt: "text", body: "kept" });
+  const doc = schema.node("doc", null, schema.node("paragraph", null, [schema.text("one"), note, schema.text("two")]));
+  const view = new EditorView(mount, { state: EditorState.create({ doc, plugins: editorPlugins() }) });
+  const authoring = createDocumentAuthoring(view, { canEdit: () => true, committed: async () => true, draftChanged() {}, noteOffset: () => 0,
+    pickFigure: async () => asset, figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }) });
+  const shape = () => (view.state.doc.toJSON().content as { type: string; content?: { type: string; text?: string }[] }[])
+    .map((node) => node.content?.map((inner) => inner.text ?? inner.type).join("+") ?? node.type);
+  const insert = async () => {
+    if (kind === "scene_break") { authoring.sceneBreak(); return; }
+    await authoring.figure(); await tick();
+    press("authoring.save"); await tick();
+  };
+  try {
+    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 4)));
+    await insert();
+    expect(shape()).toEqual(["one+endnote", kind, "two"]);
+    expect(undo(view.state, tr => view.dispatch(tr))).toBe(true);
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 4)));
+    await insert();
+    expect(shape()).toEqual(["one", kind, "endnote+two"]);
+  } finally { authoring.destroy(); view.destroy(); }
+});
+
+test("a figure inserted with the whole scene selected goes after the scene", async () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  const doc = schema.node("doc", null, [schema.nodes.scene_break!.create(), schema.node("paragraph", null, schema.text("words"))]);
+  const view = new EditorView(mount, { state: EditorState.create({ doc, plugins: editorPlugins() }) });
+  const authoring = createDocumentAuthoring(view, { canEdit: () => true, committed: async () => true, draftChanged() {}, noteOffset: () => 0,
+    pickFigure: async () => asset, figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }) });
+  try {
+    view.dispatch(view.state.tr.setSelection(new AllSelection(view.state.doc)));
+    await authoring.figure(); await tick();
+    document.querySelector<HTMLTextAreaElement>("#figure-alt")!.value = "a map";
+    press("authoring.save"); await tick();
+    expect((view.state.doc.toJSON().content as { type: string }[]).map((node) => node.type))
+      .toEqual(["scene_break", "paragraph", "figure", "paragraph"]);
+    expect(view.state.doc.textContent).toBe("words");
+  } finally { authoring.destroy(); view.destroy(); }
+});
+
+test("the caret after a scene break is before the text that follows", () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const doc = schema.node("doc", null, schema.node("paragraph", null, schema.text("one\u{1F600}two")));
+  const view = new EditorView(mount, { state: EditorState.create({ doc, plugins: editorPlugins() }) });
+  const authoring = createDocumentAuthoring(view, { canEdit: () => true, committed: async () => true, draftChanged() {}, noteOffset: () => 0 });
+  try {
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 4)));
+    authoring.sceneBreak();
+    view.dispatch(view.state.tr.insertText("x"));
+    expect((view.state.doc.toJSON().content as { content?: { text: string }[] }[]).map((node) => node.content?.[0]?.text))
+      .toEqual(["one", undefined, "x\u{1F600}two"]);
+  } finally { authoring.destroy(); view.destroy(); }
+});
+
+test("a figure that cannot be added offers nothing of the one before it", async () => {
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  let fail = false;
+  const editor = createEditor(mount, { kind: "pmjson", json: { type: "doc", content: [{ type: "paragraph" }] } }, {
+    authoring: true, onAtomCommit: async () => true,
+    pickFigure: async () => { if (fail) throw new Error("unreadable"); return asset; },
+    figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }),
+  });
+  editors.push(editor);
+  const panel = document.querySelector<HTMLElement>("#endnote-editor")!;
+  const alt = document.querySelector<HTMLTextAreaElement>("#figure-alt")!;
+  const shown = (el: HTMLElement): boolean => el.closest("[hidden]") === null;
+  const save = [...panel.querySelectorAll("button")].find((button) => button.textContent === t("authoring.save"))!;
+  editor.editFigure(); await tick();
+  alt.value = "A mountain"; press("authoring.save"); await tick();
+  fail = true; editor.editFigure(); await tick();
+  expect([shown(panel), shown(alt), shown(save), panel.textContent!.includes(t("figure.open-failed"))]).toEqual([true, false, false, true]);
+  expect(document.activeElement?.textContent).toBe(t("authoring.cancel"));
+  // Nothing was made, so nothing is asked and the next try starts over.
+  fail = false; editor.editFigure(); await tick();
+  expect([shown(alt), shown(save), alt.value]).toEqual([true, true, ""]);
+  press("authoring.cancel");
+  fail = true; editor.editFigure(); await tick();
+  expect(await editor.confirmAtomDraft()).toBe(true);
+  expect(shown(panel)).toBe(false);
+  editor.editFigure(); await tick();
+  editor.editEndnote();
+  expect([shown(field()), shown(save), document.activeElement === field()]).toEqual([true, true, true]);
+});
+
+test("the figure editor starts where its buttons can be reached in a low window", async () => {
+  const height = window.innerHeight; Object.assign(window, { innerHeight: 240 });
+  const mount = document.createElement("div"); document.body.append(mount);
+  const asset = { id: crypto.randomUUID(), width_px: 1200, height_px: 800, orientation: 1 };
+  const editor = createEditor(mount, { kind: "pmjson", json: { type: "doc", content: [{ type: "paragraph" }] } }, {
+    authoring: true, pickFigure: async () => asset,
+    figureDetails: async () => ({ asset, column_inches: 5, height_inches: 8, original_warning: null }),
+  });
+  editors.push(editor);
+  try {
+    editor.editFigure(); await tick();
+    const panel = document.querySelector<HTMLElement>("#endnote-editor")!;
+    expect([panel.style.top, panel.style.getPropertyValue("--editor-top")]).toEqual(["24px", "24px"]);
+  } finally { Object.assign(window, { innerHeight: height }); }
 });

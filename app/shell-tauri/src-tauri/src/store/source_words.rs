@@ -515,13 +515,10 @@ pub(crate) fn flush_movements_by_item(
     });
     let bounded = attribution.len() <= MAX_ATTRIBUTIONS
         && matches!(segments, Some(total) if total <= MAX_ATTRIBUTIONS);
-    let mut by_item = std::collections::HashMap::new();
-    let mut duplicates = std::collections::HashSet::new();
+    let mut by_item = std::collections::HashMap::<&str, Vec<&FlushAttribution>>::new();
     if bounded {
         for entry in attribution {
-            if by_item.insert(entry.item_id.as_str(), entry).is_some() {
-                duplicates.insert(entry.item_id.as_str());
-            }
+            by_item.entry(&entry.item_id).or_default().push(entry);
         }
     }
     let mut actual_items = std::collections::HashSet::new();
@@ -535,18 +532,17 @@ pub(crate) fn flush_movements_by_item(
     let mut out = Vec::new();
     for (item_id, added, deleted) in actual {
         let supplied = bounded
-            .then(|| by_item.get(item_id.as_str()).copied())
+            .then(|| by_item.get(item_id.as_str()))
             .flatten()
-            .filter(|entry| !duplicates.contains(entry.item_id.as_str()))
-            .filter(|entry| !duplicate_actual.contains(entry.item_id.as_str()))
-            .filter(|entry| valid_attribution(entry, *added, *deleted));
-        if let Some(entry) = supplied {
-            out.extend(entry.changes.iter().map(|change| (item_id.clone(), DatedMovement {
+            .filter(|_| !duplicate_actual.contains(item_id.as_str()))
+            .filter(|entries| valid_attribution(entries, *added, *deleted));
+        if let Some(entries) = supplied {
+            out.extend(entries.iter().flat_map(|entry| entry.changes.iter().map(|change| (item_id.clone(), DatedMovement {
                 source: change.source,
                 added: change.added,
                 deleted: change.deleted,
                 day: (change.source == WordSource::Typing).then(|| entry.day.clone()),
-            })));
+            }))));
         } else if *added != 0 || *deleted != 0 {
             out.push((item_id.clone(), DatedMovement {
                 source: WordSource::Unattributed,
@@ -559,12 +555,17 @@ pub(crate) fn flush_movements_by_item(
     out
 }
 
-fn valid_attribution(entry: &FlushAttribution, actual_added: u64, actual_deleted: u64) -> bool {
-    if !valid_day(&entry.day) {
+/// One entry for each day a document was worked on since its last save.
+fn valid_attribution(entries: &[&FlushAttribution], actual_added: u64, actual_deleted: u64) -> bool {
+    let mut days = std::collections::HashSet::new();
+    if !entries
+        .iter()
+        .all(|entry| valid_day(&entry.day) && days.insert(entry.day.as_str()))
+    {
         return false;
     }
     let mut net = 0i128;
-    for change in &entry.changes {
+    for change in entries.iter().flat_map(|entry| &entry.changes) {
         if change.added > MAX_SAFE_INTEGER || change.deleted > MAX_SAFE_INTEGER {
             return false;
         }
@@ -994,6 +995,37 @@ mod tests {
             }
         );
         assert_eq!(summary.today_typing, Some(4));
+    }
+
+    #[test]
+    fn a_save_that_covers_midnight_credits_each_day() {
+        let dir = tempdir().unwrap();
+        let store = Store::open(&dir.path().join("book.db")).unwrap();
+        let id = scene(&store, "Scene");
+        let on = |day: &str, added| FlushAttribution {
+            day: day.into(),
+            ..typed(&id, added).remove(0)
+        };
+        store
+            .flush_with_sources(
+                &[flush_entry(&id, "one two three", 1)],
+                &[on("2026-09-20", 2), on("2026-09-21", 1)],
+            )
+            .unwrap();
+        let today = |day| store.source_word_summary(day).unwrap().today_typing;
+        assert_eq!(today("2026-09-20"), Some(2));
+        assert_eq!(today("2026-09-21"), Some(1));
+
+        // The same day twice is not an account of this save.
+        store
+            .flush_with_sources(
+                &[flush_entry(&id, "one two three four five", 2)],
+                &[on("2026-09-21", 1), on("2026-09-21", 1)],
+            )
+            .unwrap();
+        assert_eq!(today("2026-09-21"), Some(1));
+        let totals = store.source_word_summary("2026-09-21").unwrap().totals;
+        assert_eq!((totals.typing.added, totals.unattributed.added), (3, 2));
     }
 
     #[test]

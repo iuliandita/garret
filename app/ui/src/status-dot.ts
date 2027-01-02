@@ -85,6 +85,9 @@ export interface StatusDotDeps {
    *  while the folder is off. */
   openMirrorSetup?: () => void;
   openEncryptedBackups?: () => void;
+  /** Called before the popover shows, so its sentences can say their ages as
+   *  of now. */
+  onOpen?: () => void;
 }
 
 export interface StatusDot {
@@ -183,7 +186,8 @@ export function createStatusDot(deps: StatusDotDeps): StatusDot {
   };
 
   const onClick = (): void => {
-    const opening = popover.hidden;
+    const opening = Boolean(popover.hidden);
+    if (opening) deps.onOpen?.();
     setOpen(opening);
     if (opening) popover.focus();
   };

@@ -13,17 +13,22 @@
 // one: `open()` replaces the panel's children outright, which is what keeps
 // read/edit and one event/another event from being four states of one
 // long-lived form instead of two renders of a short-lived one.
+import { escapeIsFor } from "./dismiss-outside";
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, t } from "./i18n";
 import { placeBubble, type Rect } from "./bubble-placement";
+import { isOpenableType } from "./open";
 import { matchItems, type QuickOpenItem } from "./quick-open";
 import { calendarDate, type TimelineBranch, type TimelineCalendar, type TimelineEvent, type TimelineTrack } from "./timeline-model";
+import { isBlank, wholeNumber } from "./whole-number";
 import type { CastMemberRow } from "./cast-panel";
 
 export interface TimelineCardDeps {
   /** `<body>`, or a test's stand-in. */
   container: HTMLElement;
   cast(): readonly CastMemberRow[];
+  /** What the track is called now: a cast track follows its member's name. */
+  trackName(track: TimelineTrack): string;
   /** Openable items, for the scene picker's substring match. */
   items(): readonly QuickOpenItem[];
   /** The scene's title, or undefined for a binned or missing id -- the same
@@ -36,9 +41,13 @@ export interface TimelineCardDeps {
   /** One field at a time so the caller can turn each into its own undo
    *  step (`timeline-model.ts`'s `set`), matching the outline's own grain. */
   onSave(eventId: string, patch: Partial<Omit<TimelineEvent, "id">>): void;
+  /** False while the timeline takes no changes. The form then stays as it is. */
+  canSave?(): boolean;
   onDelete(eventId: string): void;
   onOpenScene(sceneId: string): void;
   onDismiss(): void;
+  /** Saved from the form itself: the event it was opened for. */
+  onSaved(eventId: string): void;
 }
 
 export interface TimelineCard {
@@ -53,8 +62,17 @@ export interface TimelineCard {
   ): void;
   close(): void;
   isOpen(): boolean;
+  /** The event it shows, or null. */
+  eventId(): string | null;
+  /** The form holds something the event does not. */
+  hasUnsaved(): boolean;
+  /** Saves and closes an edited form. False when it could not be saved: the
+   *  form is still there with what the writer typed. */
+  commit(): boolean;
   destroy(): void;
 }
+
+type EventPatch = Partial<Omit<TimelineEvent, "id">>;
 
 const SCENE_PICK_LIMIT = 8;
 
@@ -75,6 +93,8 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
   let currentEvent: TimelineEvent | null = null;
   let currentTracks: readonly TimelineTrack[] = [];
+  /** The form on screen: what it changes, and the save behind its button. */
+  let form: { edited(): boolean; save(): boolean } | null = null;
   let armed = false;
   let destroyed = false;
 
@@ -92,6 +112,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
   function renderRead(anchor: Rect, pane: Rect): void {
     if (currentEvent === null) return;
     const ev = currentEvent;
+    form = null;
     panel.replaceChildren();
 
     const title = document.createElement("h2");
@@ -109,8 +130,9 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
     if (ev.tracks.length > 0) {
       const trackNames = ev.tracks
-        .map((id) => currentTracks.find((tr) => tr.id === id)?.name)
-        .filter((n): n is string => n !== undefined);
+        .map((id) => currentTracks.find((tr) => tr.id === id))
+        .filter((tr): tr is TimelineTrack => tr !== undefined)
+        .map(deps.trackName);
       const tracksLine = document.createElement("p");
       tracksLine.textContent = t("timeline.card.tracks", { tracks: trackNames.join(", ") });
       panel.append(tracksLine);
@@ -158,7 +180,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     const openBtn = document.createElement("button");
     openBtn.type = "button";
     openBtn.textContent = t("timeline.card.open-scene");
-    const sceneOk = ev.scene !== null && deps.sceneTitle(ev.scene) !== undefined;
+    const sceneOk = openableItems().some((i) => i.id === ev.scene);
     openBtn.disabled = !sceneOk;
     openBtn.addEventListener("click", () => {
       if (ev.scene === null) return;
@@ -181,10 +203,12 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       if (armed) {
         deps.onDelete(ev.id);
         close();
+        deps.onDismiss();
         return;
       }
       armed = true;
       renderRead(anchor, pane);
+      panel.querySelector<HTMLElement>("[data-armed]")?.focus();
     });
     buttons.append(deleteBtn);
 
@@ -192,13 +216,18 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     place(anchor, pane);
   }
 
+  /** A chapter or part has no page to open. */
+  function openableItems(): QuickOpenItem[] {
+    return deps.items().filter((i) => isOpenableType(i.type));
+  }
+
   function renderEdit(anchor: Rect, pane: Rect): void {
     if (currentEvent === null) return;
     const ev = currentEvent;
     panel.replaceChildren();
 
-    const form = document.createElement("form");
-    form.addEventListener("submit", (e) => e.preventDefault());
+    const formEl = document.createElement("form");
+    formEl.addEventListener("submit", (e) => e.preventDefault());
 
     const titleLabel = document.createElement("label");
     titleLabel.textContent = t("timeline.card.field.title");
@@ -209,11 +238,11 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       if (isCompositionKey(e)) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        save();
+        saveForm();
       }
     });
     titleLabel.append(titleInput);
-    form.append(titleLabel);
+    formEl.append(titleLabel);
 
     const atLabel = document.createElement("label");
     atLabel.textContent = t("timeline.card.field.at");
@@ -222,7 +251,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     atInput.step = "1";
     atInput.value = String(ev.at);
     atLabel.append(atInput);
-    form.append(atLabel);
+    formEl.append(atLabel);
 
     const untilLabel = document.createElement("label");
     untilLabel.textContent = t("timeline.card.field.until");
@@ -231,7 +260,12 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     untilInput.step = "1";
     untilInput.value = ev.until === null ? "" : String(ev.until);
     untilLabel.append(untilInput);
-    form.append(untilLabel);
+    formEl.append(untilLabel);
+    const dayError = document.createElement("p");
+    dayError.className = "timeline-card-error";
+    dayError.setAttribute("role", "alert");
+    dayError.hidden = true;
+    formEl.append(dayError);
 
     const trackFieldset = document.createElement("fieldset");
     const trackLegend = document.createElement("legend");
@@ -245,10 +279,15 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       box.dataset.trackId = tr.id;
       box.checked = ev.tracks.includes(tr.id);
       trackBoxes.push(box);
-      label.append(box, document.createTextNode(tr.name));
+      label.append(box, document.createTextNode(deps.trackName(tr)));
       trackFieldset.append(label);
     }
-    form.append(trackFieldset);
+    const trackError = document.createElement("p");
+    trackError.className = "timeline-card-error";
+    trackError.setAttribute("role", "alert");
+    trackError.hidden = true;
+    trackFieldset.append(trackError);
+    formEl.append(trackFieldset);
 
     // MOVES AN EVENT BETWEEN MAIN AND BRANCHES (plan item 1). The main line
     // is `branch: null` -- there is no branch record for it (design section
@@ -269,7 +308,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     }
     branchSelect.value = ev.branch ?? "";
     branchLabel.append(branchSelect);
-    form.append(branchLabel);
+    formEl.append(branchLabel);
 
     // The scene picker: a substring field over the openable items, EXACTLY
     // quick-open.ts's own ranking (`matchItems`), imported rather than
@@ -315,7 +354,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     };
 
     const paintScenePicker = (): void => {
-      const { shown } = matchItems(deps.items(), sceneInput.value);
+      const { shown } = matchItems(openableItems(), sceneInput.value);
       sceneShown = shown.slice(0, SCENE_PICK_LIMIT);
       sceneActive = 0;
       sceneResults.replaceChildren();
@@ -333,6 +372,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     const pickScene = (item: QuickOpenItem): void => {
       sceneChoice = item.id;
       sceneInput.value = item.title;
+      sceneShown = [];
       sceneResults.replaceChildren();
       sceneInput.removeAttribute("aria-activedescendant");
     };
@@ -365,7 +405,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       pickScene(picked);
     });
     sceneLabel.append(sceneInput);
-    form.append(sceneLabel, sceneResults);
+    formEl.append(sceneLabel, sceneResults);
 
     const castFieldset = document.createElement("fieldset");
     const castLegend = document.createElement("legend");
@@ -382,51 +422,101 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
       label.append(box, document.createTextNode(member.name));
       castFieldset.append(label);
     }
-    form.append(castFieldset);
+    formEl.append(castFieldset);
 
     const noteLabel = document.createElement("label");
     noteLabel.textContent = t("timeline.card.field.note");
     const noteInput = document.createElement("textarea");
     noteInput.value = ev.note;
     noteLabel.append(noteInput);
-    form.append(noteLabel);
+    formEl.append(noteLabel);
 
     const buttons = document.createElement("div");
     buttons.className = "timeline-card-buttons";
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.textContent = t("timeline.card.save");
-    saveBtn.addEventListener("click", () => save());
+    saveBtn.addEventListener("click", () => saveForm());
     buttons.append(saveBtn);
-    form.append(buttons);
+    formEl.append(buttons);
 
-    panel.append(form);
+    panel.append(formEl);
+    const initial = values();
+    form = { edited: () => wrongDay() !== undefined || Object.keys(changes()).length > 0, save };
     place(anchor, pane);
     titleInput.focus();
     titleInput.select();
 
-    function save(): void {
-      if (currentEvent === null) return;
-      const at = Number.parseInt(atInput.value, 10);
-      const untilRaw = untilInput.value.trim();
-      const until = untilRaw === "" ? null : Number.parseInt(untilRaw, 10);
+    function saveForm(): void {
+      const { id } = ev;
+      if (save()) deps.onSaved(id);
+    }
+
+    function values(): Omit<TimelineEvent, "id"> {
       const tracks = trackBoxes.filter((b) => b.checked).map((b) => b.dataset.trackId!);
-      const cast = castBoxes.filter((b) => b.checked).map((b) => b.dataset.castId!);
-      deps.onSave(currentEvent.id, {
+      // A deleted character has no box here. Keeping the link lets a restore
+      // bring the character back to the event.
+      const offered = new Set(castBoxes.map((b) => b.dataset.castId!));
+      const cast = [
+        ...ev.cast.filter((id) => !offered.has(id)),
+        ...castBoxes.filter((b) => b.checked).map((b) => b.dataset.castId!),
+      ];
+      return {
         title: titleInput.value,
-        at: Number.isFinite(at) ? at : ev.at,
-        until: until === null || Number.isFinite(until) ? until : ev.until,
+        at: wholeNumber(atInput) ?? ev.at,
+        until: isBlank(untilInput) ? null : wholeNumber(untilInput) ?? ev.until,
         tracks,
         branch: branchSelect.value === "" ? null : branchSelect.value,
         scene: sceneChoice,
         cast,
         note: noteInput.value,
-      });
+      };
+    }
+
+    const wrongDay = (): HTMLInputElement | undefined => [atInput, untilInput]
+      .find((input) => wholeNumber(input) === null && !(input === untilInput && isBlank(input)));
+
+    /** Only the fields the writer changed, so each undo step is a real one. */
+    function changes(): EventPatch {
+      const now = values();
+      return Object.fromEntries(
+        Object.entries(now).filter(([field, value]) =>
+          JSON.stringify(value) !== JSON.stringify(initial[field as keyof typeof initial])),
+      );
+    }
+
+    function save(): boolean {
+      if (currentEvent === null) return true;
+      const wrong = wrongDay();
+      dayError.hidden = wrong === undefined;
+      if (wrong !== undefined) {
+        dayError.textContent = t("timeline.day.whole");
+        wrong.focus();
+        return false;
+      }
+      const patch = changes();
+      // An event on no track is on no lane, and could never be opened again.
+      if (trackBoxes.length > 0 && !trackBoxes.some((b) => b.checked)) {
+        trackError.textContent = t("timeline.card.tracks.required");
+        trackError.hidden = false;
+        trackBoxes[0]!.focus();
+        return false;
+      }
+      const id = currentEvent.id;
+      if (Object.keys(patch).length > 0) {
+        if (deps.canSave?.() === false) return false;
+        deps.onSave(id, patch);
+      }
       close();
+      return true;
     }
   }
 
+  const hasUnsaved = (): boolean => form !== null && form.edited();
+  const commit = (): boolean => !hasUnsaved() || form!.save();
+
   function close(): void {
+    form = null;
     panel.hidden = true;
     panel.replaceChildren();
     currentEvent = null;
@@ -436,7 +526,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
   const onKeyDown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent) || isCompositionKey(event)) return;
     if (event.key !== "Escape") return;
-    if (panel.hidden) return;
+    if (panel.hidden || !escapeIsFor(panel, event)) return;
     event.preventDefault();
     close();
     deps.onDismiss();
@@ -445,6 +535,8 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     if (panel.hidden) return;
     const target = event.target;
     if (target instanceof Node && panel.contains(target)) return;
+    // Clicking away keeps what was typed. Escape is the way to drop it.
+    if (!commit()) return;
     close();
     deps.onDismiss();
   };
@@ -453,6 +545,7 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
 
   return {
     open(event, tracks, anchor, pane, mode) {
+      if (!commit()) return;
       currentEvent = event;
       currentTracks = tracks;
       armed = false;
@@ -466,6 +559,9 @@ export function createTimelineCard(deps: TimelineCardDeps): TimelineCard {
     },
     close,
     isOpen: () => !panel.hidden,
+    eventId: () => currentEvent?.id ?? null,
+    hasUnsaved,
+    commit,
     destroy() {
       if (destroyed) return;
       destroyed = true;

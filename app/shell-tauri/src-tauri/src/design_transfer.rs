@@ -80,6 +80,7 @@ struct SidecarValues {
 }
 
 fn read_source(path: &Path) -> Result<Vec<u8>, String> {
+    crate::private_fs::refuse_held(path)?;
     let file = crate::backup_bundle::open_regular_with_limit(path, MAX_SOURCE_BYTES)
         .map_err(|e| format!("design source {e}"))?;
     let mut bytes = Vec::new();
@@ -301,7 +302,7 @@ fn token(
     hash.update(bytes);
     hash.update(serde_json::to_vec(current).map_err(|e| e.to_string())?);
     hash.update(generation.to_le_bytes());
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(crate::hex::encode(hash.finalize()))
 }
 
 fn effective(store: &Store, values: &[Option<Option<String>>]) -> Result<(), String> {

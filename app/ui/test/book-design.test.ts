@@ -79,10 +79,11 @@ describe("reading millimetres a writer typed", () => {
     expect(micrometresFromMillimetres("19.05")).toBe(19_050);
     expect(micrometresFromMillimetres("15")).toBe(15_000);
     expect(micrometresFromMillimetres("  15  ")).toBe(15_000);
+    expect(micrometresFromMillimetres("15,5")).toBe(15_500);
   });
 
   test("anything that is not a positive number of millimetres is nothing", () => {
-    for (const bad of ["", "  ", "0", "-15", "1e3", "15mm", "15,5", ".5", "15.", "NaN", "Infinity"]) {
+    for (const bad of ["", "  ", "0", "-15", "1e3", "15mm", "1.000,5", "1,2,3", ",5", ".5", "15.", "NaN", "Infinity"]) {
       expect({ bad, um: micrometresFromMillimetres(bad) }).toEqual({ bad, um: null });
     }
   });
@@ -152,4 +153,11 @@ describe("naming what the host offers", () => {
     const keys = Object.keys(EN).filter((k) => k.startsWith("design.page.") || k.startsWith("design.preset."));
     expect(keys.length).toBeGreaterThan(4);
   });
+});
+
+test("measurements carry the decimal mark of the interface language", () => {
+  const module = new URL("../src/book-design.ts", import.meta.url).pathname;
+  const shown = (locale: string): string => Bun.spawnSync([process.execPath, "-e",
+    `globalThis.__appLocale = "${locale}"; const { localDecimal } = await import(${JSON.stringify(module)}); console.log(localDecimal("12.7"), localDecimal("1000"));`]).stdout.toString().trim();
+  expect([shown("en"), shown("de")]).toEqual(["12.7 1000", "12,7 1000"]);
 });

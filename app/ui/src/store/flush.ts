@@ -7,7 +7,7 @@
 // Timers and the clock are injected so this is testable without a GUI, without
 // a host, and without waiting in real time.
 import { percentiles } from "../measure/stats";
-import type { EditSourceChange, WordSource } from "../edit-source";
+import { EditAccount, type EditSourceChange, type TextEdit, type WordSource } from "../edit-source";
 
 export const DEBOUNCE_MS = 1000;
 
@@ -43,6 +43,11 @@ export interface FlushAttribution {
   changes: SourceMovement[];
 }
 
+/** What the editor did to each document since its last save, in order. The host
+ *  follows a pending proposal through these: from the two texts alone it cannot
+ *  tell which of two identical words was removed. */
+export type FlushEdits = Record<string, TextEdit[]>;
+
 export interface FlushStats {
   count: number;
   entries: number;
@@ -65,7 +70,7 @@ export interface FlushStats {
 export type SaveState = "saved" | "pending" | "failed";
 
 export interface FlushSchedulerOptions {
-  invoke: (entries: FlushEntry[], attribution?: FlushAttribution[]) => Promise<FlushAck[]>;
+  invoke: (entries: FlushEntry[], attribution?: FlushAttribution[], edits?: FlushEdits) => Promise<FlushAck[]>;
   /** Where one document's comments currently are, read AT FLUSH TIME rather
    *  than at markDirty time. Two reasons, and both matter:
    *
@@ -145,9 +150,13 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     onStateChange,
   } = opts;
 
+  interface DatedMovement extends SourceMovement {
+    day?: string;
+  }
+
   interface SourceLedger {
-    /** Finished source segments, aggregated in first-seen order. */
-    changes: SourceMovement[];
+    /** Finished source segments, aggregated by day in first-seen order. */
+    changes: DatedMovement[];
     /** The one source segment whose end is not known until the next transition
      * or the body is claimed for a write. */
     current?: { source: WordSource; beforeWords: number };
@@ -157,11 +166,15 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     /** The last claimed count lets a same-source edit during an in-flight write
      * start at the exact checkpoint it follows. */
     claimed?: { source: WordSource; words: number };
+    /** The local day of the open segment. Read at the edit, because the save
+     * that reports it can run after midnight. */
+    day?: string;
   }
 
   interface DirtyDocument {
     body: string;
     ledger?: SourceLedger;
+    edits: EditAccount;
   }
 
   const MAX_SOURCE_SEGMENTS = 256;
@@ -185,9 +198,9 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     return typeof value === "number" && Number.isFinite(value) && value >= 0 && Number.isInteger(value);
   }
 
-  function appendMovement(ledger: SourceLedger, source: WordSource, before: number, after: number): void {
-    const movement = ledger.changes.find((change) => change.source === source) ?? (() => {
-      const created: SourceMovement = { source, added: 0, deleted: 0 };
+  function appendMovement(ledger: SourceLedger, source: WordSource, before: number, after: number, day = ledger.day): void {
+    const movement = ledger.changes.find((change) => change.source === source && change.day === day) ?? (() => {
+      const created: DatedMovement = { source, added: 0, deleted: 0, day };
       ledger.changes.push(created);
       return created;
     })();
@@ -201,14 +214,18 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       current: ledger.current && { ...ledger.current },
       segments: ledger.segments,
       claimed: ledger.claimed && { ...ledger.claimed },
+      day: ledger.day,
     };
   }
 
   function mergeLedger(before: SourceLedger | undefined, after: SourceLedger | undefined): SourceLedger | undefined {
     if (!before) return cloneLedger(after);
     if (!after) return cloneLedger(before);
-    const merged: SourceLedger = { changes: before.changes.map((change) => ({ ...change })), segments: before.segments + after.segments };
-    for (const change of after.changes) appendMovement(merged, change.source, 0, change.added), appendMovement(merged, change.source, change.deleted, 0);
+    const merged: SourceLedger = { changes: before.changes.map((change) => ({ ...change })), segments: before.segments + after.segments, day: after.day ?? before.day };
+    for (const change of after.changes) {
+      appendMovement(merged, change.source, 0, change.added, change.day);
+      appendMovement(merged, change.source, change.deleted, 0, change.day);
+    }
     merged.current = after.current && { ...after.current };
     merged.claimed = after.claimed && { ...after.claimed };
     return merged.segments > MAX_SOURCE_SEGMENTS ? undefined : merged;
@@ -272,24 +289,63 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
     ledger.segments++;
   }
 
-  function claimAttribution(itemId: string, document: DirtyDocument): FlushAttribution | undefined {
+  /** Typing that runs past midnight is two days' work. The open segment ends at
+   *  the text as it stood before this edit. */
+  function turnDay(document: DirtyDocument): void {
     const ledger = document.ledger;
-    if (!ledger || !ledger.current || !wordCountOf || !localDay || ledger.segments > MAX_SOURCE_SEGMENTS) return undefined;
+    if (!ledger || ledger.day === undefined || !localDay || !wordCountOf) return;
+    try {
+      const today = localDay();
+      if (today === ledger.day) return;
+      if (ledger.current) {
+        const words = wordCountOf(document.body);
+        if (!usableCount(words) || ledger.segments >= MAX_SOURCE_SEGMENTS) {
+          document.ledger = undefined;
+          return;
+        }
+        appendMovement(ledger, ledger.current.source, ledger.current.beforeWords, words);
+        ledger.current = { source: ledger.current.source, beforeWords: words };
+        ledger.segments++;
+      }
+      ledger.day = today;
+    } catch {
+      document.ledger = undefined;
+    }
+  }
+
+  /** A day that cannot be read leaves the batch unattributed. */
+  function stampDay(document: DirtyDocument): void {
+    if (!document.ledger || document.ledger.day !== undefined || !localDay) return;
+    try {
+      document.ledger.day = localDay();
+    } catch {
+      document.ledger = undefined;
+    }
+  }
+
+  /** One entry for each day the words were written on. */
+  function claimAttribution(itemId: string, document: DirtyDocument): FlushAttribution[] {
+    const ledger = document.ledger;
+    if (!ledger || !ledger.current || !wordCountOf || !ledger.day || ledger.segments > MAX_SOURCE_SEGMENTS) return [];
     let finalWords: number;
-    let day: string;
     try {
       finalWords = wordCountOf(document.body);
-      day = localDay();
     } catch {
-      return undefined;
+      return [];
     }
-    if (!usableCount(finalWords) || !day) return undefined;
+    if (!usableCount(finalWords)) return [];
     appendMovement(ledger, ledger.current.source, ledger.current.beforeWords, finalWords);
     ledger.claimed = { source: ledger.current.source, words: finalWords };
     claimedBaselines.set(itemId, ledger.claimed);
     ledger.current = undefined;
-    const changes = ledger.changes.filter((change) => change.added > 0 || change.deleted > 0).map((change) => ({ ...change }));
-    return changes.length === 0 ? undefined : { item_id: itemId, day, changes };
+    const days = new Map<string, SourceMovement[]>();
+    for (const { day, ...change } of ledger.changes) {
+      if (day === undefined || (change.added === 0 && change.deleted === 0)) continue;
+      const changes = days.get(day) ?? [];
+      changes.push(change);
+      days.set(day, changes);
+    }
+    return [...days].map(([day, changes]) => ({ item_id: itemId, day, changes }));
   }
 
   function saveState(): SaveState {
@@ -337,12 +393,14 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
         base_rev: revs.get(item_id) ?? 0,
         comments: commentsOf?.(item_id),
       }));
-      const attribution = [...captured].flatMap(([itemId, document]) => {
-        const claimed = claimAttribution(itemId, document);
-        return claimed ? [claimed] : [];
-      });
+      const attribution = [...captured].flatMap(([itemId, document]) => claimAttribution(itemId, document));
+      const edits: FlushEdits = {};
+      for (const [itemId, document] of captured) {
+        const sent = document.edits.toSend();
+        if (sent !== undefined) edits[itemId] = sent;
+      }
       startedAt = now();
-      return invoke(entries, attribution.length > 0 ? attribution : undefined);
+      return invoke(entries, attribution.length > 0 ? attribution : undefined, Object.keys(edits).length > 0 ? edits : undefined);
     };
     inFlight = send()
       .then((acks) => {
@@ -401,15 +459,21 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       // describe.
       if (stopped) return;
       if (failedFlag) {
-        const document = dirty.get(itemId) ?? { body };
+        const document = dirty.get(itemId) ?? { body, edits: new EditAccount() };
+        turnDay(document);
         document.body = body;
+        document.edits.add(change);
         recordChange(itemId, document, change);
+        stampDay(document);
         dirty.set(itemId, document);
         return;
       }
-      const document = dirty.get(itemId) ?? { body };
+      const document = dirty.get(itemId) ?? { body, edits: new EditAccount() };
+      turnDay(document);
       document.body = body;
+      document.edits.add(change);
       recordChange(itemId, document, change);
+      stampDay(document);
       dirty.set(itemId, document);
       // Armed by the FIRST unflushed edit and never re-armed by later ones.
       if (timer === null) timer = setTimer(fire, debounceMs);
@@ -447,15 +511,21 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       dirty.clear();
     },
     async drain(): Promise<void> {
-      while (!failedFlag && dirty.size > 0) {
-        if (timer !== null) {
-          clearTimer(timer);
-          timer = null;
+      // UNTIL NOTHING IS LEFT, which is known only after a wait: words typed
+      // while a save was under way are new work, and that save's own follow-up
+      // is a later one.
+      for (;;) {
+        if (!failedFlag && dirty.size > 0) {
+          if (timer !== null) {
+            clearTimer(timer);
+            timer = null;
+          }
+          fire();
         }
-        fire();
-        await inFlight;
+        const waited = inFlight;
+        await waited;
+        if (failedFlag || (dirty.size === 0 && inFlight === waited)) break;
       }
-      await inFlight;
     },
   };
 }

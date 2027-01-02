@@ -28,7 +28,7 @@ use std::collections::HashMap;
 /// The one media type an OCF container declares, byte for byte.
 pub const MIMETYPE: &str = "application/epub+zip";
 
-pub use crate::package_format::{crc32, iso8601_utc, read_zip, zip, Entry};
+pub use crate::package_format::{crc32, iso8601_utc, read_zip, zip, zip_checked, Entry};
 #[cfg(test)]
 use crate::package_format::MAX_ENTRY_BYTES;
 
@@ -66,6 +66,9 @@ pub const ORNAMENT_ABOVE_CLASS: &str = "ornament-above";
 /// The classes a sunk chapter opening carries on its first block.
 pub const SINK_THIRD_CLASS: &str = "sink-third";
 pub const SINK_HALF_CLASS: &str = "sink-half";
+/// What stands where an untitled item's heading would.
+const UNTITLED_CLASS: &str = "untitled";
+
 /// A typed part or chapter heading that starts a new page within its document.
 /// The first heading of a spine document already begins on a new page.
 pub const START_CLASS: &str = "start";
@@ -206,7 +209,13 @@ pub fn document_xhtml(body: &str) -> Option<String> {
 fn append_inline(node: &serde_json::Value, out: &mut String) {
     if node.get("type").and_then(|t| t.as_str()) == Some("text") {
         if let Some(text) = node.get("text").and_then(|t| t.as_str()) {
-            out.push_str(&wrap_marks(&xml_escape(text), node));
+            // A line break inside the text ends its paragraph, so the marks
+            // close and reopen around it instead of spanning two elements.
+            let lines: Vec<String> = text
+                .split('\n')
+                .map(|line| if line.is_empty() { String::new() } else { wrap_marks(&xml_escape(line), node) })
+                .collect();
+            out.push_str(&lines.join("\n"));
         }
         return;
     }
@@ -378,6 +387,33 @@ pub fn render(epub: &Epub) -> Vec<u8> {
     render_checked(epub).unwrap_or_else(|error| panic!("EPUB identity: {error}"))
 }
 
+const UNTITLED_CSS: &str = ".untitled { margin: 2em 0 1em; }\n.untitled + p { text-indent: 0; }\n";
+
+fn places_figures(document: &serde_json::Value) -> bool {
+    document["content"].as_array().into_iter().flatten()
+        .any(|block| block["attrs"]["align"].is_string() || block["attrs"]["caption_align"].is_string())
+}
+
+/// The classes of a figure. One with the centered default keeps the single class
+/// it always had; the caption of any other sits under the image, not the column.
+fn placement_class(attrs: &serde_json::Value) -> String {
+    let mut class = attrs["width"].as_str().unwrap().to_string();
+    let (align, caption) = (attrs["align"].as_str(), attrs["caption_align"].as_str());
+    if align.is_some() || caption.is_some() { class.push_str(" placed"); }
+    if let Some(side) = align { class.push_str(&format!(" {side}")); }
+    if let Some(side) = caption { class.push_str(&format!(" caption-{side}")); }
+    class
+}
+
+/// Only in a book that places a figure other than centered.
+const PLACED_CSS: &str = "\
+    figure.placed.half { width: 50%; margin-left: auto; margin-right: auto; }\n\
+    figure.placed.half img { max-width: 100%; }\n\
+    figure.placed.left { margin-left: 0; }\n\
+    figure.placed.right { margin-right: 0; }\n\
+    figure.caption-left figcaption { text-align: left; }\n\
+    figure.caption-right figcaption { text-align: right; }\n";
+
 const ATOM_CSS: &str = "figure { margin: 1.5em 0; break-inside: avoid; }\n\
     figure img { display: block; width: 100%; max-width: 100%; height: auto; margin: auto; }\n\
     figure.half img { max-width: 50%; }\n\
@@ -412,7 +448,7 @@ fn render_blocks(
                 {
                     if node["type"] == "text" {
                         inline.push_str(&wrap_marks(
-                            &xml_escape(node["text"].as_str().unwrap()),
+                            &xml_escape(node["text"].as_str().unwrap()).replace('\n', "<br/>"),
                             node,
                         ));
                     } else {
@@ -435,7 +471,7 @@ fn render_blocks(
             Some("figure") => {
                 let attrs = &block["attrs"];
                 let asset = &plan.assets[attrs["asset_id"].as_str().unwrap()];
-                out.push_str(&format!("<figure class=\"{}\"><img src=\"../{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n", attrs["width"].as_str().unwrap(), xml_escape(&asset.href), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap())));
+                out.push_str(&format!("<figure class=\"{}\"><img src=\"../{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n", placement_class(attrs), xml_escape(&asset.href), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap()).replace('\n', "<br/>")));
             }
             Some("scene_break") => out.push_str("<hr class=\"scene-break\"/>\n"),
             _ => unreachable!("validated publication block"),
@@ -499,7 +535,8 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
             if opens {
                 docs.push(Doc {
                     href: format!("{:04}.xhtml", docs.len() + 1),
-                    title: if scaffold_free { epub.book.name.to_string() } else { title.clone() },
+                    // A page needs a title even where the writer gave none.
+                    title: if scaffold_free || title.trim().is_empty() { epub.book.name.to_string() } else { title.clone() },
                     epub_type,
                     section_type: if run_index == 2 && is_references_title(title) {
                         BIBLIOGRAPHY_TYPE
@@ -516,7 +553,12 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     }
     let mut previous_run = None;
     let mut opening_pending = false;
-    for (run_index, doc_index, opens, anchor, (id, title, depth)) in layout {
+    let mut untitled = false;
+    // The depth of a references page indented under another back page, while
+    // its own section is open. One that opens a document needs no second one.
+    let mut nested_references: Option<i64> = None;
+    let mut rows = layout.into_iter().peekable();
+    while let Some((run_index, doc_index, opens, anchor, (id, title, depth))) = rows.next() {
         if previous_run != Some(run_index) {
             previous_run = Some(run_index);
             opening_pending = false;
@@ -529,6 +571,15 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
             opening_pending = epub.book.chapters.last().is_some_and(|(last, _, _)| last == id);
         } else if opens || styled || page { opening_pending = styled; }
         let doc = &mut docs[doc_index];
+        if run_index == 2
+            && !opens
+            && nested_references.is_none()
+            && doc.section_type != BIBLIOGRAPHY_TYPE
+            && is_references_title(title)
+        {
+            nested_references = Some(*depth);
+            doc.body.push_str(&format!("<section epub:type=\"{BIBLIOGRAPHY_TYPE}\">\n"));
+        }
         let fragment = format!("h{anchor}");
         targets.insert(id.clone(), format!("{}#{fragment}", doc.href));
         // A spine document already begins on a new page, so only a typed
@@ -567,7 +618,14 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         } else {
             heading_classes.splice(0..0, lead);
         }
-        if !scaffold_free {
+        if !scaffold_free && title.trim().is_empty() {
+            // The space a heading leaves, and the place links go to, without
+            // a heading that says nothing.
+            heading_classes.retain(|class| *class != "book-body-heading");
+            heading_classes.insert(0, UNTITLED_CLASS);
+            untitled = true;
+            doc.body.push_str(&format!("<div id=\"{fragment}\"{}></div>\n", class_attr(&heading_classes)));
+        } else if !scaffold_free {
             doc.body.push_str(&format!(
                 "<h{level} id=\"{fragment}\"{}>{}</h{level}>\n",
                 class_attr(&heading_classes),
@@ -601,11 +659,21 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
                 doc.body.push_str(&format!("<p{class}>{block}</p>\n"));
             }
         }
+        // Closed before the endnotes, which can be those of the page around it.
+        if let Some(references) = nested_references {
+            let ends = rows.peek().is_none_or(|(_, next_doc, _, _, (_, _, next_depth))| {
+                *next_doc != doc_index || *next_depth <= references
+            });
+            if ends {
+                nested_references = None;
+                doc.body.push_str("</section>\n");
+            }
+        }
         for (scope, notes) in plan.endnotes.get(id).into_iter().flat_map(|scopes| scopes.iter().rev()) {
             let row = &plan.scopes.rows[*scope];
             let heading = if row.label.is_empty() { epub.notes_title.to_string() } else { format!("{}: {}", epub.notes_title, row.label) };
             let target = format!("notes-{}", scope + 1);
-            note_navigation.push((id.clone(), format!("{}#{target}", doc.href), heading.clone()));
+            note_navigation.push((id.clone(), row.owner.clone(), format!("{}#{target}", doc.href), heading.clone()));
             doc.body.push_str(&format!("<section epub:type=\"endnotes\" role=\"doc-endnotes\"><h2 id=\"{target}\">{}</h2><ol>\n", xml_escape(&heading)));
             for index in notes {
                 let note = &plan.notes[*index];
@@ -642,7 +710,12 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     ));
     later.push(Entry::text(
         &format!("{OEBPS}/{CSS_HREF}"),
-        &if plan.has_new { format!("{}{}", stylesheet(epub.font, &epub.style), ATOM_CSS) } else { stylesheet(epub.font, &epub.style) },
+        &[
+            stylesheet(epub.font, &epub.style).as_str(),
+            if plan.has_new { ATOM_CSS } else { "" },
+            if plan.documents.values().any(places_figures) { PLACED_CSS } else { "" },
+            if untitled { UNTITLED_CSS } else { "" },
+        ].concat(),
     ));
 
     let mut emitted_assets = std::collections::HashSet::new();
@@ -716,13 +789,16 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     );
     let item_order: HashMap<_, _> = epub.book.front.iter().chain(epub.book.chapters).chain(epub.book.back)
         .enumerate().map(|(index, row)| (row.0.as_str(), index)).collect();
-    let mut navigation: Vec<_> = contents.iter().map(|entry| (
+    let mut navigation: Vec<_> = contents.iter().filter(|entry| entry.is_printed()).map(|entry| (
         item_order[entry.id.as_str()], 0, entry.level, entry.title.clone(),
         targets.get(&entry.id).cloned().unwrap_or_else(|| TITLE_HREF.to_string()),
     )).collect();
-    navigation.extend(note_navigation.into_iter().map(|(id, href, title)| (
-        item_order[id.as_str()], 1, crate::export::heading_level(0), title, href,
-    )));
+    // Notes stand beside the chapter they belong to, at that chapter's level.
+    navigation.extend(note_navigation.into_iter().map(|(id, owner, href, title)| {
+        let level = contents.iter().find(|entry| Some(&entry.id) == owner.as_ref())
+            .map_or(crate::export::heading_level(0), |entry| entry.level);
+        (item_order[id.as_str()], 1, level, title, href)
+    }));
     navigation.sort_by_key(|row| (row.0, row.1));
 
     // THE NESTING, and it is the one piece of this file with a state machine in
@@ -732,13 +808,18 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
     // leaves the parent item open, and staying level closes one item and opens
     // the next. Written from the levels 041 carried out of the render and never
     // from the depths, so an entry and its heading cannot disagree.
+    //
+    // An entry sits under the nearest listed one above it that is shallower. A
+    // level nobody listed is not a step: it would open an item with no label,
+    // which readers reject, and would hang a chapter off the title page.
     let mut open = 0usize;
+    let mut above: Vec<usize> = Vec::new();
     for (_, _, level, title, href) in navigation {
-        let want = level.saturating_sub(crate::export::heading_level(0));
+        while above.last().is_some_and(|last| *last >= level) { above.pop(); }
+        let want = above.len();
+        above.push(level);
         if want > open {
-            for _ in open..want {
-                nav.push_str("\n<ol>\n<li>");
-            }
+            nav.push_str("\n<ol>\n<li>");
             open = want;
         } else {
             while open > want {
@@ -811,7 +892,7 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         ),
     ));
     entries.extend(later);
-    Ok(zip(&entries))
+    zip_checked(&entries)
 }
 
 /// The book as a `Manuscript`, which is what every caller of a renderer in this
@@ -920,6 +1001,17 @@ mod tests {
             assert_eq!(read[n].0, entry.name);
             assert_eq!(read[n].1, entry.bytes);
         }
+    }
+
+    #[test]
+    fn a_formatted_line_break_keeps_its_marks_inside_each_paragraph() {
+        let body = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+            {"type":"text","text":"One\nTwo\n","marks":[{"type":"em"},{"type":"strong"}]},
+            {"type":"text","text":"three"}]}]}"#;
+        assert_eq!(
+            document_xhtml(body).unwrap(),
+            "<strong><em>One</em></strong>\n<strong><em>Two</em></strong>\nthree"
+        );
     }
 
     #[test]
@@ -1304,6 +1396,14 @@ mod tests {
     }
 
     #[test]
+    fn an_untitled_scene_is_left_out_of_the_contents() {
+        let rows = chapters(&[("a", "", 0), ("b", " ", 1), ("c", "Named", 2)]);
+        let archive = render(&input(&plain("My Novel", &rows), &bodies(&[])));
+        let nav = named(&archive, &format!("{OEBPS}/{NAV_HREF}"));
+        assert_eq!(hrefs_of(&nav, "<a "), vec![TITLE_HREF.to_string(), "0001.xhtml#h3".to_string()], "{nav}");
+    }
+
+    #[test]
     fn a_book_with_no_items_is_its_title_page_and_a_contents_naming_it() {
         // 041's rule -- a heading over nothing is a section the writer did not
         // ask for -- met in a format whose package MUST carry a navigation
@@ -1536,6 +1636,22 @@ mod tests {
         );
         assert!(doc.contains("<p>second</p>"), "{doc}");
         assert_eq!(doc.matches(OPENING_CLASS).count(), 1, "{doc}");
+    }
+
+    #[test]
+    fn an_untitled_page_has_a_title_and_no_empty_heading() {
+        let rows = chapters(&[("a", "", 0), ("b", " ", 1), ("c", "Named", 0)]);
+        let book = plain("The Book", &rows);
+        let out = render(&input(&book, &bodies(&[])));
+        let first = named(&out, &format!("{OEBPS}/{TEXT_DIR}/0001.xhtml"));
+        assert!(first.contains("<title>The Book</title>"), "{first}");
+        assert!(first.contains("<div id=\"h1\" class=\"untitled\"></div>"), "{first}");
+        assert!(first.contains("<div id=\"h2\" class=\"untitled\"></div>"), "{first}");
+        assert!(!first.contains("\"></h"), "{first}");
+        assert!(named(&out, &format!("{OEBPS}/{CSS_HREF}")).contains(UNTITLED_CSS));
+        let titled = chapters(&[("c", "Named", 0)]);
+        let out = render(&input(&plain("The Book", &titled), &bodies(&[])));
+        assert!(!named(&out, &format!("{OEBPS}/{CSS_HREF}")).contains("untitled"));
     }
 
     #[test]
@@ -2089,6 +2205,32 @@ mod tests {
     }
 
     #[test]
+    fn the_contents_nests_only_under_entries_it_lists() {
+        // Levels 2 then 1 with nothing above them: neither belongs under the
+        // title page, and the second is not inside the first.
+        for (depths, want) in [
+            (&[2, 1, 2][..], "T A B ( C )"),
+            (&[1, 1, 0, 1], "T A B C ( D )"),
+            (&[0, 2, 2, 1, 0], "T A ( B C D ) E"),
+        ] {
+            let names = ["A", "B", "C", "D", "E"];
+            let rows: Vec<_> = depths.iter().zip(names).map(|(depth, name)| (name, name, *depth)).collect();
+            let rows = chapters(&rows);
+            let book = plain("T", &rows);
+            let archive = render(&input(&book, &bodies(&[])));
+            let nav = named(&archive, &format!("{OEBPS}/{NAV_HREF}"));
+            let list = nav.split_once("<ol>").unwrap().1.split_once("</nav>").unwrap().0;
+            let mut shape = Vec::new();
+            for piece in list.split('<').skip(1) {
+                let (tag, text) = piece.split_once('>').unwrap();
+                match tag { "ol" => shape.push("("), "/ol" => shape.push(")"), _ => {} }
+                if !text.trim().is_empty() { shape.push(text.trim()); }
+            }
+            assert_eq!(shape.join(" "), format!("{want} )"), "{depths:?}");
+        }
+    }
+
+    #[test]
     fn the_stylesheet_carries_no_at_rule_at_any_setting() {
         // THE PAGE'S HALF OF THIS RULE IS `scopeStylesheet`, which REFUSES an
         // at-rule rather than mangling one: `@media` and `@font-face` do not
@@ -2247,8 +2389,12 @@ mod tests {
     }
 
     fn back_section(title: &str) -> String {
+        back_page(&[("r", title, 0)])
+    }
+
+    fn back_page(pages: &[(&str, &str, i64)]) -> String {
         let body = chapters(&[("a", "One", 0)]);
-        let back = chapters(&[("r", title, 0)]);
+        let back = chapters(pages);
         let book = Book {
             publication: None,
             name: "N",
@@ -2274,6 +2420,24 @@ mod tests {
             assert!(page.contains("<p>Austen, J. Emma. 1815.</p>"), "{page}");
             assert!(page.contains("<p>Woolf, V. The Waves. 1931.</p>"), "{page}");
         }
+    }
+
+    #[test]
+    fn a_references_page_under_another_back_page_is_its_own_bibliography_section() {
+        let nested = |tail: &[(&str, &str, i64)]| {
+            let mut pages = vec![("w", "Afterword", 0), ("r", "References", 1), ("s", "Letters", 2)];
+            pages.extend(tail);
+            back_page(&pages)
+        };
+        for page in [nested(&[]), nested(&[("t", "Thanks", 1)]), nested(&[("t", "Thanks", 0)])] {
+            assert_eq!(page.matches("<section").count(), page.matches("</section>").count(), "{page}");
+        }
+        let page = nested(&[("t", "Thanks", 1)]);
+        let (outer, rest) = page.split_once("<section epub:type=\"bibliography\">").expect("a bibliography");
+        let (inner, after) = rest.split_once("</section>").unwrap();
+        assert!(outer.contains("<section epub:type=\"backmatter\">") && outer.contains("Afterword"), "{page}");
+        assert!(["References", "Woolf", "Letters"].iter().all(|text| inner.contains(text)), "{page}");
+        assert!(after.contains("Thanks") && !after.contains("bibliography"), "{page}");
     }
 
     #[test]

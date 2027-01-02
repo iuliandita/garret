@@ -47,12 +47,33 @@ pub(crate) enum Claim {
 /// is that two different libraries get two different names and one library
 /// gets the same name on every launch.
 fn library_key(data_home: &Path) -> u64 {
+    let data_home = resolved(data_home);
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in data_home.as_os_str().as_encoded_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
     hash
+}
+
+/// One spelling for one folder: a trailing slash or a linked parent must not
+/// look like another library. A folder that does not exist yet is resolved from
+/// its nearest existing parent, so creating it does not change the answer.
+fn resolved(data_home: &Path) -> PathBuf {
+    for existing in data_home.ancestors() {
+        if let Ok(real) = existing.canonicalize() {
+            let mut whole = real;
+            // Nothing past here exists, so no link can change what `..` means.
+            for part in data_home.strip_prefix(existing).into_iter().flat_map(Path::components) {
+                match part {
+                    std::path::Component::ParentDir => { whole.pop(); }
+                    part => whole.push(part),
+                }
+            }
+            return whole;
+        }
+    }
+    data_home.components().collect()
 }
 
 /// `<runtime_dir>/cc.local.app-<key>.sock`.
@@ -215,6 +236,59 @@ fn claim_in_with(
     }
 }
 
+/// What a launch found when it asked for the library itself.
+pub(crate) enum Hold {
+    /// Ours for as long as the file stays open.
+    Held(std::fs::File),
+    /// Another process has it and has been asked to come forward.
+    Forwarded,
+    /// Nobody can say, or its window cannot be reached; run unguarded.
+    Unavailable(String),
+}
+
+/// Two launches can look for the socket in different places: a shell without
+/// `XDG_RUNTIME_DIR` uses the system's temporary folder. The library is the one
+/// place both know, so a lock in it decides, and the file names the socket.
+pub(crate) fn hold(data_home: &Path, socket: Option<&Path>) -> Hold {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    let dir = data_home.join(crate::APP_DIR);
+    let path = dir.join("window.lock");
+    let failed = |error: io::Error| Hold::Unavailable(format!("{}: {error}", path.display()));
+    let opened = crate::private_fs::create_dir_all(&dir).and_then(|()| {
+        crate::private_fs::file_options().read(true).write(true).create(true).truncate(false).open(&path)
+    });
+    let mut file = match opened {
+        Ok(file) => file,
+        Err(error) => return failed(error),
+    };
+    match file.try_lock() {
+        Ok(()) => {
+            let name = socket.map(|socket| socket.as_os_str().as_bytes()).unwrap_or_default();
+            match file.set_len(0).and_then(|()| file.write_all(name)) {
+                Ok(()) => Hold::Held(file),
+                Err(error) => failed(error),
+            }
+        }
+        Err(std::fs::TryLockError::WouldBlock) => {
+            let mut name = Vec::new();
+            if let Err(error) = file.take(SOCKET_PATH_MAX as u64 + 1).read_to_end(&mut name) {
+                return failed(error);
+            }
+            let asked = UnixStream::connect(PathBuf::from(std::ffi::OsString::from_vec(name))).and_then(|mut stream| {
+                if peer_uid(&stream)? != rustix::process::geteuid().as_raw() {
+                    return Err(io::Error::other("instance peer belongs to another user"));
+                }
+                stream.write_all(b"focus\n")
+            });
+            match asked {
+                Ok(()) => Hold::Forwarded,
+                Err(error) => Hold::Unavailable(format!("it is already open, but its window cannot be reached: {error}")),
+            }
+        }
+        Err(std::fs::TryLockError::Error(error)) => failed(error),
+    }
+}
+
 /// Accepts forever on its own thread; every connection is one request to come
 /// forward. A bounded read drains the short request without waiting for EOF;
 /// idle connections time out so the listener can accept the next launch.
@@ -341,6 +415,22 @@ mod tests {
     }
 
     #[test]
+    fn a_launch_with_another_runtime_folder_finds_the_open_window() {
+        let (home, run, other) = (tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap());
+        let (Claim::Owned(listener, path), Claim::Owned(_second, second_path)) = (claim_in(run.path(), home.path()), claim_in(other.path(), home.path())) else {
+            panic!("each folder has a free socket");
+        };
+        let Hold::Held(held) = hold(home.path(), Some(&path)) else { panic!("the first launch holds the library") };
+        let (tx, rx) = mpsc::channel();
+        serve(listener, move || tx.send(()).unwrap());
+        assert!(matches!(hold(home.path(), Some(&second_path)), Hold::Forwarded));
+        rx.recv_timeout(Duration::from_secs(5)).expect("the owner must be asked to come forward");
+        drop(held);
+        let Hold::Held(_held) = hold(home.path(), None) else { panic!("a closed library is free again") };
+        assert!(matches!(hold(home.path(), Some(&path)), Hold::Unavailable(_)));
+    }
+
+    #[test]
     fn a_socket_file_with_nobody_behind_it_is_taken_over() {
         let run = tempdir().unwrap();
         let home = Path::new("/home/someone/.local/share");
@@ -358,6 +448,23 @@ mod tests {
         let b = socket_path(run, Path::new("/tmp/rig/data"));
         assert_ne!(a, b);
         assert_eq!(a, socket_path(run, Path::new("/home/a/.local/share")));
+    }
+
+    #[test]
+    fn one_library_keeps_its_socket_however_its_folder_is_written() {
+        let run = Path::new("/run/user/1000");
+        let root = tempdir().unwrap();
+        let home = root.path().join("data/share");
+        let before = socket_path(run, &home);
+        let roundabout = root.path().join("missing/../data/share");
+        assert_eq!(socket_path(run, &roundabout), before);
+        std::fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(root.path().join("data"), root.path().join("link")).unwrap();
+        let mut slash = home.clone().into_os_string();
+        slash.push("/");
+        for spelling in [home.clone(), PathBuf::from(slash), root.path().join("data/./share"), root.path().join("link/share")] {
+            assert_eq!(socket_path(run, &spelling), before, "{}", spelling.display());
+        }
     }
 
     #[test]

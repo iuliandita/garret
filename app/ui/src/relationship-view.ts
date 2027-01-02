@@ -1,4 +1,5 @@
-import { formatNumber, plural, t } from "./i18n";
+import { compareText, formatNumber, plural, t } from "./i18n";
+import { wholeCharacters } from "./find-locate";
 
 export interface RelationshipEndpoint { kind: string; id: string }
 export interface RelationshipPoint extends RelationshipEndpoint { caption: string; available: boolean }
@@ -19,7 +20,24 @@ export function relationshipPoints(points: readonly RelationshipPoint[], links: 
     all.set(key, { ...endpoint, caption: previous?.caption ?? link[`${side}_caption`],
       available: (previous?.available ?? true) && link[`${side}_available`] });
   }
-  return [...all.values()].sort((a, b) => compare(a.caption, b.caption) || compare(relationshipKey(a), relationshipKey(b)));
+  return [...all.values()].sort((a, b) => compareText(a.caption, b.caption) || compare(relationshipKey(a), relationshipKey(b)));
+}
+
+/** The end of the id, for each of several points a reader cannot tell apart. */
+export function distinctions(points: readonly RelationshipPoint[]): Map<string, string> {
+  const groups = new Map<string, RelationshipPoint[]>();
+  for (const point of points) {
+    const group = JSON.stringify([point.caption, point.kind]);
+    const members = groups.get(group) ?? []; members.push(point); groups.set(group, members);
+  }
+  const suffixes = new Map<string, string>();
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    let length = 4;
+    while (new Set(group.map((point) => point.id.slice(-length))).size < group.length) length++;
+    for (const point of group) suffixes.set(relationshipKey(point), point.id.slice(-length));
+  }
+  return suffixes;
 }
 
 export function createRelationshipView(container: HTMLElement) {
@@ -74,7 +92,7 @@ export function createRelationshipView(container: HTMLElement) {
       for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
       svg.append(node); return node;
     };
-    const clip = (value: string, room: number): string => value.length > room ? value.slice(0, room - 1).trimEnd() + "\u2026" : value;
+    const clip = (value: string, room: number): string => value.length > room ? value.slice(...wholeCharacters(value, 0, room - 1)).trimEnd() + "\u2026" : value;
     const lastY = FIRST + shown.length * ROW - ROW / 2;
     add("path", { class: "relationship-trunk", d: ["M", TRUNK, TOP, "V", lastY].join(" ") });
     add("circle", { class: "relationship-hub", cx: TRUNK, cy: TOP, r: 4 });
@@ -140,18 +158,7 @@ export function createRelationshipView(container: HTMLElement) {
   return {
     update(nextPoints: readonly RelationshipPoint[], nextLinks: readonly RelationshipLink[], preferred?: RelationshipEndpoint): void {
       links = nextLinks; points = relationshipPoints(nextPoints, links);
-      const groups = new Map<string, RelationshipPoint[]>();
-      for (const point of points) {
-        const group = JSON.stringify([point.caption, point.kind]);
-        const members = groups.get(group) ?? []; members.push(point); groups.set(group, members);
-      }
-      suffixes = new Map();
-      for (const group of groups.values()) {
-        if (group.length < 2) continue;
-        let length = 4;
-        while (new Set(group.map((point) => point.id.slice(-length))).size < group.length) length++;
-        for (const point of group) suffixes.set(relationshipKey(point), point.id.slice(-length));
-      }
+      suffixes = distinctions(points);
       if (!points.some((point) => relationshipKey(point) === selected)) {
         selected = preferred && points.some((point) => relationshipKey(point) === relationshipKey(preferred))
           ? relationshipKey(preferred) : points[0] ? relationshipKey(points[0]) : "";

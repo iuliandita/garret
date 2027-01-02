@@ -37,6 +37,7 @@ mod epub;
 mod publication_plan;
 mod export;
 mod find;
+mod hex;
 mod identity;
 mod import;
 mod markdown;
@@ -60,6 +61,8 @@ mod printer;
 mod printer_windows;
 #[cfg(all(windows, feature = "pdf-smoke"))]
 mod pdf_smoke;
+#[cfg(any(test, all(windows, feature = "pdf-smoke")))]
+mod csp_probe;
 mod privacy;
 mod privacy_host;
 #[cfg(target_os = "linux")]
@@ -85,6 +88,7 @@ mod salvage;
 mod store;
 mod strings;
 mod validation;
+mod wal_damage;
 #[cfg(test)]
 mod mobile;
 #[cfg(test)]
@@ -239,7 +243,9 @@ struct MirrorDirty(std::sync::atomic::AtomicBool, std::sync::atomic::AtomicBool)
 /// because this is three fields that must agree: reporting `last_ok = false`
 /// beside a cleared `last_error` would give the `failing` state nothing to
 /// name, and the design requires it to name the cause.
-struct MirrorState(std::sync::Mutex<mirror::PassOutcome>);
+///
+/// WITH THE BOOK IT BELONGS TO: one book's failure is not the next one's.
+struct MirrorState(std::sync::Mutex<(PathBuf, mirror::PassOutcome)>);
 
 struct MirrorPreviewTicket {
     token: String,
@@ -282,6 +288,9 @@ struct MirrorPauseState {
     /// captured for it is still alive; dead entries are pruned on every switch,
     /// so this cannot grow into a library-sized project map.
     live: std::collections::HashMap<String, std::sync::Weak<std::sync::Mutex<PauseIds>>>,
+    /// Books left with a pass still owed. The writer has moved on to another
+    /// book, and nothing else would bring their folder up to date.
+    left: Vec<MirrorContext>,
 }
 
 impl MirrorPauseState {
@@ -291,7 +300,7 @@ impl MirrorPauseState {
         if let Some(book_id) = book_id {
             live.insert(book_id.to_string(), std::sync::Arc::downgrade(&current));
         }
-        Self { current, live }
+        Self { current, live, left: Vec::new() }
     }
 
     fn select(&mut self, book_id: &str) -> PauseHandle {
@@ -328,14 +337,19 @@ struct MirrorPassing(std::sync::Mutex<()>);
 ///
 /// `locked`'s rule: a panicked writer must not make the status surface
 /// unrenderable. A default outcome reads as "never run", which is the honest
-/// answer when the record is unreadable.
-fn last_outcome(state: &State<'_, MirrorState>) -> mirror::PassOutcome {
-    state.0.lock().map(|g| g.clone()).unwrap_or_default()
+/// answer when the record is unreadable. So does one about another book.
+fn last_outcome(state: &MirrorState, book: Option<&Path>) -> mirror::PassOutcome {
+    state.0.lock().ok()
+        .filter(|recorded| book == Some(recorded.0.as_path()))
+        .map(|recorded| recorded.1.clone())
+        .unwrap_or_default()
 }
 
 #[derive(Clone)]
 struct MirrorContext {
     path: PathBuf,
+    /// The file the book was opened from, as `Store::file` knows it.
+    file: Option<(u64, u64)>,
     book_id: String,
     registry_home: Option<PathBuf>,
     name: String,
@@ -352,6 +366,7 @@ fn mirror_context(state: &StoreState, paused: &MirrorPaused) -> Option<MirrorCon
     let paused = paused_handle(paused)?;
     Some(MirrorContext {
         path: project.path.clone(),
+        file: project.store.file(),
         book_id: project.book_id.clone(),
         registry_home: project.registry_home.clone(),
         name: project.name.clone(),
@@ -376,6 +391,7 @@ fn take_dirty_mirror_context(
     let paused = paused_handle(paused)?;
     Some(MirrorContext {
         path: project.path.clone(),
+        file: project.store.file(),
         book_id: project.book_id.clone(),
         registry_home: project.registry_home.clone(),
         name: project.name.clone(),
@@ -389,6 +405,46 @@ fn take_dirty_mirror_context(
 fn mark_mirror_dirty(dirty: &MirrorDirty) -> bool {
     dirty.0.store(true, Ordering::Relaxed);
     !dirty.1.swap(true, Ordering::Relaxed)
+}
+
+/// Run a change the readable folder carries: what it returns, and whether the
+/// page has to be told the folder is behind.
+fn marked_change<T>(
+    state: &StoreState,
+    dirty: &MirrorDirty,
+    act: impl FnOnce(&mut OpenProject) -> std::result::Result<T, String>,
+) -> std::result::Result<(T, bool), String> {
+    let mut guard = locked(state);
+    let out = act(open_project_mut(&mut guard)?)?;
+    // After the change committed, so a refusal schedules no pass.
+    Ok((out, mark_mirror_dirty(dirty)))
+}
+
+/// `marked_change` for a command: the page is told once the store is free.
+fn mirrored_change<T>(
+    window: &tauri::Window,
+    state: &StoreState,
+    dirty: &MirrorDirty,
+    act: impl FnOnce(&mut OpenProject) -> std::result::Result<T, String>,
+) -> std::result::Result<T, String> {
+    let (out, emit) = marked_change(state, dirty, act)?;
+    if emit {
+        let _ = window.emit(MIRROR_EVENT, ());
+    }
+    Ok(out)
+}
+
+/// Ask for a pass of the captured project, if it is still the open one.
+fn owe_mirror_pass_if_current(
+    state: &StoreState,
+    paused: &MirrorPaused,
+    dirty: &MirrorDirty,
+    context: &MirrorContext,
+) -> bool {
+    let guard = locked(state);
+    guard.as_ref().is_some_and(|project| project.generation == context.generation)
+        && paused_handle(paused).is_some_and(|handle| std::sync::Arc::ptr_eq(&handle, &context.paused))
+        && mark_mirror_dirty(dirty)
 }
 
 fn mirror_pending(dirty: &MirrorDirty) -> bool {
@@ -460,7 +516,10 @@ fn finish_mirror_pass(
         return false;
     }
     if let Ok(mut recorded) = outcome.0.lock() {
-        recorded.record(result, now);
+        if recorded.0 != context.path {
+            *recorded = (context.path.clone(), mirror::PassOutcome::default());
+        }
+        recorded.1.record(result, now);
     }
     dirty.1.store(dirty.0.load(Ordering::Relaxed), Ordering::Relaxed);
     true
@@ -640,7 +699,7 @@ fn flush_into(
     entries: &[store::FlushEntry],
     generation: u64,
 ) -> std::result::Result<Vec<store::FlushAck>, String> {
-    flush_into_with_sources(project, entries, generation, &[])
+    flush_into_with_sources(project, entries, generation, &[], &store::FlushEdits::new())
 }
 
 fn flush_into_with_sources(
@@ -648,6 +707,7 @@ fn flush_into_with_sources(
     entries: &[store::FlushEntry],
     generation: u64,
     sources: &[store::source_words::FlushAttribution],
+    edits: &store::FlushEdits,
 ) -> std::result::Result<Vec<store::FlushAck>, String> {
     if !accepts_generation(project.generation, generation) {
         return Err(format!(
@@ -655,8 +715,10 @@ fn flush_into_with_sources(
             project.generation
         ));
     }
-    let acks = project.store.flush_with_sources_and_session(
-        entries, sources, project.analytics.as_ref(), project.tracking_on,
+    // Read before the save, because afterwards the text it replaced is gone.
+    let replaced = project.store.unkept_text(entries);
+    let acks = project.store.flush_edited(
+        entries, sources, project.analytics.as_ref(), project.tracking_on, edits,
     ).map_err(|e| e.to_string())?;
     // A timeline's flushed body is JSON but never a ProseMirror document, so
     // handing it to `record` would fail the parse and count a healthy
@@ -688,6 +750,9 @@ fn flush_into_with_sources(
     if let Err(e) = project.store.record_versions(entries) {
         eprintln!("history: could not record a version: {e}");
     }
+    if let Err(e) = replaced.and_then(|texts| project.store.keep_replaced(&texts)) {
+        eprintln!("history: could not keep the replaced text: {e}");
+    }
     Ok(acks)
 }
 
@@ -698,6 +763,7 @@ fn doc_flush(
     dirty: State<'_, MirrorDirty>,
     entries: Vec<store::FlushEntry>,
     sources: Option<serde_json::Value>,
+    edits: Option<serde_json::Value>,
     generation: u64,
 ) -> std::result::Result<Vec<store::FlushAck>, String> {
     let sources: Vec<store::source_words::FlushAttribution> = sources
@@ -705,7 +771,7 @@ fn doc_flush(
         .unwrap_or_default();
     let (acks, emit) = {
         let mut guard = locked(&state);
-        let acks = flush_into_with_sources(open_project_mut(&mut guard)?, &entries, generation, &sources)?;
+        let acks = flush_into_with_sources(open_project_mut(&mut guard)?, &entries, generation, &sources, &store::flush_edits(edits))?;
         // SCHEDULED, NEVER RUN HERE. The mirror pass happens on a background
         // thread, off this mutex, at most once per `STALENESS_BOUND_MS`.
         // After the flush COMMITTED, so a rejected generation does not schedule
@@ -725,8 +791,8 @@ fn doc_flush(
 /// handle on the inverse of the largest operation this application performs, so
 /// it has to say what happened rather than whatever a caller passed. Quoted, so
 /// a term with a space in it still reads as one thing.
-pub fn replace_snapshot_label(query: &str, replacement: &str) -> String {
-    format!("Before replacing \"{query}\" with \"{replacement}\"")
+pub fn replace_snapshot_label(strings: &strings::Strings, query: &str, replacement: &str) -> String {
+    strings.f("history.before_replace", &[("query", query), ("replacement", replacement)])
 }
 
 /// The testable core of `project_replace`.
@@ -737,6 +803,7 @@ pub fn replace_snapshot_label(query: &str, replacement: &str) -> String {
 /// which rows changed -- which is exactly where a cached total drifts.
 fn replace_across(
     project: &mut OpenProject,
+    strings: &strings::Strings,
     query: &str,
     replacement: &str,
 ) -> std::result::Result<store::history::ReplaceReport, String> {
@@ -749,7 +816,7 @@ fn replace_across(
     if replacement.contains('\n') || replacement.contains('\r') {
         return Err("a replacement cannot contain a line break".to_string());
     }
-    let label = replace_snapshot_label(query.trim(), replacement);
+    let label = replace_snapshot_label(strings, query.trim(), replacement);
     let report = project
         .store
         .replace_everywhere(&project.excluded, &folded, replacement, &label)
@@ -765,12 +832,8 @@ fn replace_across(
 /// handle on the inverse of a body rewrite, so it has to say what happened.
 /// The design gives the sentence and the singular
 /// (`readable-mirror-design.md` section 5).
-pub fn accept_snapshot_label(changes: usize) -> String {
-    if changes == 1 {
-        "Before accepting 1 change from the readable folder".to_string()
-    } else {
-        format!("Before accepting {changes} changes from the readable folder")
-    }
+pub fn accept_snapshot_label(strings: &strings::Strings, changes: usize) -> String {
+    strings.count("history.before_accept", "n", changes as u64)
 }
 
 /// What an acceptance did, as the page is told it.
@@ -805,12 +868,13 @@ struct AcceptOutcome {
 /// full recount here would be the recorded 58 ms regression wearing a hat.
 fn accept_into(
     project: &mut OpenProject,
+    strings: &strings::Strings,
     rows: &[mirror::Change],
     ids: &[String],
 ) -> std::result::Result<AcceptOutcome, String> {
     let doc_revs = project.store.document_revs().map_err(|e| e.to_string())?;
     let plan = mirror::accept_plan(rows, &doc_revs, ids)?;
-    let label = accept_snapshot_label(plan.accepts.len());
+    let label = accept_snapshot_label(strings, plan.accepts.len());
     let report = project
         .store
         .accept_from_mirror(&plan.accepts, &label)
@@ -851,12 +915,14 @@ fn undo_mirror_accept_into(
 /// this refuses is the operation without its snapshot, and that is the point.
 #[command_boundary::command]
 fn project_replace(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
+    strings: State<'_, HostStrings>,
     query: String,
     replacement: String,
 ) -> std::result::Result<store::history::ReplaceReport, String> {
-    let mut guard = locked(&state);
-    replace_across(open_project_mut(&mut guard)?, &query, &replacement)
+    mirrored_change(&window, &state, &dirty, |project| replace_across(project, &strings.0, &query, &replacement))
 }
 
 /// A create against one open project, with the index registration a new scene
@@ -939,7 +1005,9 @@ fn with_outline_generation<T>(
 
 #[command_boundary::command]
 fn item_create(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     generation: u64,
     parent_id: Option<String>,
     item_type: String,
@@ -949,32 +1017,27 @@ fn item_create(
     // 027 and what the navigator's context menu still wants.
     after_id: Option<String>,
 ) -> std::result::Result<store::ItemCreated, String> {
-    let mut guard = locked(&state);
-    with_outline_generation(open_project_mut(&mut guard)?, generation, |project| {
-        create_into_after(
-            project,
-            parent_id.as_deref(),
-            &item_type,
-            &title,
-            after_id.as_deref(),
-        )
+    mirrored_change(&window, &state, &dirty, |project| {
+        with_outline_generation(project, generation, |project| {
+            create_into_after(project, parent_id.as_deref(), &item_type, &title, after_id.as_deref())
+        })
     })
 }
 
 #[command_boundary::command]
 fn item_rename(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     generation: u64,
     id: String,
     title: String,
     base_rev: i64,
 ) -> std::result::Result<i64, String> {
-    let mut guard = locked(&state);
-    with_outline_generation(open_project_mut(&mut guard)?, generation, |project| {
-        project
-            .store
-            .item_rename(&id, &title, base_rev)
-            .map_err(|e| e.to_string())
+    mirrored_change(&window, &state, &dirty, |project| {
+        with_outline_generation(project, generation, |project| {
+            project.store.item_rename(&id, &title, base_rev).map_err(|e| e.to_string())
+        })
     })
 }
 
@@ -1004,22 +1067,19 @@ fn item_set_state(
 
 #[command_boundary::command]
 fn item_move(
+    window: tauri::Window,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     generation: u64,
     id: String,
     new_parent_id: Option<String>,
     after_id: Option<String>,
     base_rev: i64,
 ) -> std::result::Result<store::ItemMoved, String> {
-    let mut guard = locked(&state);
-    with_outline_generation(open_project_mut(&mut guard)?, generation, |project| {
-        move_within(
-            project,
-            &id,
-            new_parent_id.as_deref(),
-            after_id.as_deref(),
-            base_rev,
-        )
+    mirrored_change(&window, &state, &dirty, |project| {
+        with_outline_generation(project, generation, |project| {
+            move_within(project, &id, new_parent_id.as_deref(), after_id.as_deref(), base_rev)
+        })
     })
 }
 
@@ -1065,7 +1125,17 @@ fn move_within(
     // LEFT, which means the moved item was in the set. Because the set is the
     // UNION, both sections are covered by the same two reads. A plain reorder within the manuscript is neither, and
     // that is the case a writer performs constantly.
-    let entered = new_parent_id.is_some_and(|p| project.excluded.contains(p));
+    //
+    // The bin and the bible themselves go by their type: nested in the
+    // manuscript they are not in the set, and back at the root they belong in
+    // it again.
+    let entered = match new_parent_id {
+        Some(parent) => project.excluded.contains(parent),
+        None => matches!(
+            project.store.item_type(id).map_err(|e| e.to_string())?.as_deref(),
+            Some(store::TRASH_TYPE | store::BIBLE_TYPE)
+        ),
+    };
     let left = project.excluded.contains(id);
     if entered || left {
         project.refresh_excluded();
@@ -1267,16 +1337,18 @@ fn rename_open(store: &store::Store, name: &str) -> std::result::Result<String, 
 fn project_rename(
     app: tauri::AppHandle,
     state: State<'_, StoreState>,
+    dirty: State<'_, MirrorDirty>,
     name: String,
 ) -> std::result::Result<projects::ProjectSummary, String> {
-    let mut guard = locked(&state);
-    let project = guard
-        .as_mut()
-        .ok_or_else(|| "no project is open".to_string())?;
-    let stored = rename_open(&project.store, &name)?;
-    project.name = stored.clone();
-    let summary = summary_of(project);
-    drop(guard);
+    // The folder's manifest carries the name.
+    let ((stored, summary), emit) = marked_change(&state, &dirty, |project| {
+        let stored = rename_open(&project.store, &name)?;
+        project.name = stored.clone();
+        Ok((stored, summary_of(project)))
+    })?;
+    if emit {
+        let _ = app.emit(MIRROR_EVENT, ());
+    }
     set_window_title(&app, &stored);
     Ok(summary)
 }
@@ -1431,6 +1503,7 @@ fn import_path(
             format!("cannot read {}: {reason}", path.display())
         }
     };
+    private_fs::refuse_held(path)?;
     let source =
         backup_bundle::open_regular_with_limit(path, MAX_IMPORT_BYTES).map_err(read_error)?;
     // Keep the checked handle and enforce the bound again if its file grows.
@@ -1468,10 +1541,11 @@ fn import_path(
         if markdown::is_dialect(&source) {
             let parsed = import::read_package(&source, stem, path.parent().ok_or("missing Markdown package root")?)?;
             package = Some(parsed);
-            (&package.as_ref().unwrap().imported, docx_import::Losses::default())
+            let imported = &package.as_ref().unwrap().imported;
+            (imported, docx_import::Losses { bylines: imported.bylines, ..Default::default() })
         } else {
             imported = import::parse(&source, stem);
-            (&imported, docx_import::Losses::default())
+            (&imported, docx_import::Losses { bylines: imported.bylines, ..Default::default() })
         }
     };
     let rows: Vec<store::ImportRow<'_>> = parsed
@@ -1631,9 +1705,22 @@ fn set_open_project_locked(
         .is_none_or(|open| open.path != project.path || open.book_id != project.book_id);
     let book_id = project.book_id.clone();
     project.generation = generation;
-    *guard = Some(project);
+    let outgoing = guard.replace(project);
     if switched {
         if let Ok(mut pauses) = paused.0.lock() {
+            if let Some(outgoing) = outgoing.filter(|_| !same_book && dirty.0.load(Ordering::Relaxed)) {
+                pauses.left.retain(|context| context.path != outgoing.path);
+                let current = pauses.current.clone();
+                pauses.left.push(MirrorContext {
+                    file: outgoing.store.file(),
+                    path: outgoing.path,
+                    book_id: outgoing.book_id,
+                    registry_home: outgoing.registry_home,
+                    name: outgoing.name,
+                    generation: outgoing.generation,
+                    paused: current,
+                });
+            }
             pauses.select(&book_id);
         }
         // Another physical copy may have different prose at equal revisions.
@@ -1950,16 +2037,103 @@ fn progress_for(
     Ok(Progress { total, today: sources.today_typing, collecting: sources.collecting })
 }
 
+/// What the days kept say, and the three older keys as they were written with
+/// them. Those differing means an older version has counted since.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct WritingLog {
+    days: Vec<WritingDay>,
+    day: String,
+    minutes: u64,
+    last: u64,
+}
+
+impl WritingLog {
+    /// Takes the day out, so putting it back makes it the newest.
+    fn take(&mut self, day: &str) -> WritingDay {
+        match self.days.iter().position(|kept| kept.day == day) {
+            Some(at) => self.days.remove(at),
+            None => WritingDay { day: day.to_string(), earlier: 0, runs: Vec::new() },
+        }
+    }
+
+    /// Adds what an older version counted. It kept a number and the last
+    /// minute, so that minute is known and the others are not.
+    fn adopt(&mut self, day: &str, minutes: u64, last: Option<u64>) {
+        let same_day = self.day == day;
+        if minutes == 0 || (same_day && minutes == self.minutes && last == Some(self.last)) {
+            return;
+        }
+        // It starts again at zero after showing another date. A number that did
+        // not grow while the last minute changed is such a fresh count.
+        let gained = match minutes.checked_sub(self.minutes) {
+            Some(more) if same_day && more > 0 => more,
+            _ => minutes,
+        };
+        let mut counted = self.take(day);
+        let named = match last {
+            Some(last) => {
+                counted.add(last);
+                1
+            }
+            None => 0,
+        };
+        counted.earlier = counted.earlier.saturating_add(gained.saturating_sub(named));
+        self.days.push(counted);
+    }
+}
+
+/// The minutes counted for one local day.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WritingDay {
+    day: String,
+    /// Counted by a version that kept a number and not which minutes they were.
+    earlier: u64,
+    /// Inclusive runs of epoch minutes, in order and not touching.
+    runs: Vec<(u64, u64)>,
+}
+
+impl WritingDay {
+    fn minutes(&self) -> u64 {
+        self.runs.iter().fold(self.earlier, |sum, (from, to)| {
+            sum.saturating_add(to.saturating_sub(*from).saturating_add(1))
+        })
+    }
+
+    fn add(&mut self, minute: u64) {
+        if self.runs.iter().any(|(from, to)| (*from..=*to).contains(&minute)) {
+            return;
+        }
+        self.runs.push((minute, minute));
+        self.runs.sort_unstable();
+        let mut joined: Vec<(u64, u64)> = Vec::with_capacity(self.runs.len());
+        for (from, to) in self.runs.drain(..) {
+            match joined.last_mut() {
+                Some(last) if from <= last.1.saturating_add(1) => last.1 = last.1.max(to),
+                _ => joined.push((from, to)),
+            }
+        }
+        self.runs = joined;
+    }
+}
+
+/// How many days keep their minutes. Enough for a clock that was wrong by a
+/// few days to find the real one as it was left.
+const WRITING_DAYS_KEPT: usize = 8;
+
 /// Minutes of `today` in which the manuscript changed, counting this `minute`
 /// when `note` is set. `progress_for`'s discipline: a free function so the rule
-/// is testable, the day re-anchored on the first call that finds it turned, a
-/// row that is missing or unparseable rebuilt rather than trusted.
+/// is testable, a row that is missing or unparseable rebuilt rather than
+/// trusted.
 ///
 /// THE RULE IS ONE SENTENCE: a minute counts when an edit landed in it. Not a
 /// timer, not idle detection, no threshold anybody would have to be told. The
 /// page calls with `note` once per minute at most (and never when tracking is
-/// off), the host still refuses to count the same minute twice, so the write
-/// here is at most one `meta` row per minute of writing.
+/// off), and the host refuses to count the same minute twice, also one the
+/// clock was set back to, so the writes here are at most one per minute of
+/// writing.
+///
+/// A READ WRITES NOTHING. A date that is wrong for a moment must not end the
+/// day it was taken from.
 fn writing_time_for(
     store: &store::Store,
     today: &str,
@@ -1969,34 +2143,52 @@ fn writing_time_for(
     if !looks_like_a_date(today) {
         return Err(format!("{today:?} is not a date"));
     }
-    let meta = |key: &str| store.get_meta(key).map_err(|e| e.to_string());
-    let stored_day = meta(projects::TIME_DAY_KEY)?;
-    let minutes = meta(projects::TIME_MINUTES_KEY)?.and_then(|v| v.parse::<u64>().ok());
-    let last = meta(projects::TIME_LAST_MINUTE_KEY)?.and_then(|v| v.parse::<u64>().ok());
-
-    let (mut minutes, mut last) = match (stored_day.as_deref(), minutes) {
-        (Some(day), Some(minutes)) if day == today => (minutes, last),
-        _ => {
-            // A new day, or nothing trustworthy: anchor today at zero. Only
-            // written when something is about to be counted or the row is
-            // absent, so a read on a quiet day does not write.
-            (0, None)
-        }
-    };
-    let day_turned = stored_day.as_deref() != Some(today);
-    let counts = note && last != Some(minute);
-    if counts {
-        minutes += 1;
-        last = Some(minute);
+    if note {
+        // All four rows or none: a day without its minutes would take over the
+        // number of the day before.
+        store.with_immediate(|store| counted_writing_time(store, today, minute, true))
+    } else {
+        counted_writing_time(store, today, minute, false)
     }
-    if counts || day_turned {
+}
+
+fn counted_writing_time(
+    store: &store::Store,
+    today: &str,
+    minute: u64,
+    note: bool,
+) -> std::result::Result<u64, String> {
+    let meta = |key: &str| store.get_meta(key).map_err(|e| e.to_string());
+    let number = |key: &str| meta(key).map(|value| value.and_then(|v| v.parse::<u64>().ok()));
+    // Oldest writing first, so the day dropped is the one left longest ago.
+    let mut log: WritingLog = meta(projects::TIME_COUNTED_KEY)?
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default();
+    let older = (
+        meta(projects::TIME_DAY_KEY)?,
+        number(projects::TIME_MINUTES_KEY)?,
+        number(projects::TIME_LAST_MINUTE_KEY)?,
+    );
+    if let Some(day) = &older.0 {
+        log.adopt(day, older.1.unwrap_or(0), older.2);
+    }
+    let mut current = log.take(today);
+    if note {
+        current.add(minute);
+    }
+    let minutes = current.minutes();
+    // Also when this minute counted before: an older version goes by these three
+    // alone, and may have put another day there.
+    if note && older != (Some(today.to_string()), Some(minutes), Some(minute)) {
+        log.days.push(current);
+        log.days.drain(..log.days.len().saturating_sub(WRITING_DAYS_KEPT));
+        (log.day, log.minutes, log.last) = (today.to_string(), minutes, minute);
+        let counted = serde_json::to_string(&log).map_err(|e| e.to_string())?;
         let set = |key: &str, value: &str| store.set_meta(key, value).map_err(|e| e.to_string());
+        set(projects::TIME_COUNTED_KEY, &counted)?;
         set(projects::TIME_DAY_KEY, today)?;
         set(projects::TIME_MINUTES_KEY, &minutes.to_string())?;
-        set(
-            projects::TIME_LAST_MINUTE_KEY,
-            &last.map(|m| m.to_string()).unwrap_or_default(),
-        )?;
+        set(projects::TIME_LAST_MINUTE_KEY, &minute.to_string())?;
     }
     Ok(minutes)
 }
@@ -2023,8 +2215,7 @@ fn writing_time_note(
     writing_time_for(&project.store, &today, epoch_minute(), true)
 }
 
-/// Today's minutes, counting nothing. Re-anchors when the day has turned, the
-/// way `project_progress` does.
+/// Today's minutes, counting nothing and writing nothing.
 #[command_boundary::command]
 fn writing_time_today(
     state: State<'_, StoreState>,
@@ -2176,7 +2367,9 @@ const FIND_MAX_LIMIT: usize = find::DEFAULT_LIMIT;
 /// `None` with no error, which this codebase has already recorded as a silent
 /// and destructive failure mode for `parentId`. A typo in either of these is a
 /// loud deserialization error instead.
-#[command_boundary::command]
+///
+/// `async` keeps the scan off the main thread, which is the window's own.
+#[command_boundary::command(async)]
 fn project_find(
     state: State<'_, StoreState>,
     query: String,
@@ -2207,7 +2400,9 @@ fn find_open_project(
 ) -> std::result::Result<find::FindResults, String> {
     let path = {
         let guard = locked(state);
-        open_project(&guard)?.path.clone()
+        let project = open_project(&guard)?;
+        book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
+        project.path.clone()
     };
     scan(&path, query, limit)
 }
@@ -2401,6 +2596,7 @@ fn capture_archive_source(state: &StoreState, generation: Option<u64>) -> Result
         name: project.name.clone(),
         book_id: project.book_id.clone(),
         registry_home: project.registry_home.clone(),
+        file: project.store.file(),
     })
 }
 
@@ -2441,7 +2637,10 @@ fn project_archive_now(
 /// Where the readable manuscript is, whether it is on, and how much is there.
 ///
 /// Resolved exactly as `archive_status` is, and like it NEVER AN ERROR.
-#[command_boundary::command]
+///
+/// `async` keeps it off the main thread: it waits for a pass in flight, and
+/// checking the folder's record renders the whole book.
+#[command_boundary::command(async)]
 fn mirror_status(
     state: State<'_, StoreState>,
     data_home: State<'_, DataHome>,
@@ -2465,16 +2664,18 @@ fn mirror_status(
     let context = mirror_context(&state, &paused);
     let dir = projects::mirror_dir(&data_home.0, root.0.as_deref(), &key);
     let enabled = settings.mirrored_book_ids.contains(&id);
-    let digest = context.as_ref().filter(|context| enabled && context.book_id == id)
+    let updating = mirror_pending(&dirty);
+    // A folder that is behind has no record to check yet.
+    let digest = context.as_ref().filter(|context| enabled && !updating && context.book_id == id)
         .and_then(|context| mirror_identity::capture(
             &context.path, &context.book_id, &context.name, &dir, &data_home.0,
         ).ok().map(|captured| captured.digest));
     mirror::describe_checked(
         &dir,
         enabled,
-        &last_outcome(&outcome),
+        &last_outcome(&outcome, context.as_ref().map(|context| context.path.as_path())),
         &context.as_ref().map(|context| paused_ids(&context.paused)).unwrap_or_default(),
-        mirror_pending(&dirty),
+        updating,
         digest,
     )
 }
@@ -2501,11 +2702,17 @@ fn changes_in(
     let Ok(store) = store::Store::open_readonly(source) else {
         return Vec::new();
     };
+    // One moment of the book: prose shown with a later save's revision could be
+    // replaced without that save ever having been on screen.
+    let Ok(view) = store.read_view() else {
+        return Vec::new();
+    };
     let (Ok(items), Ok(bodies), Ok(doc_revs)) =
         (store.items(), store.documents(), store.document_revs())
     else {
         return Vec::new();
     };
+    drop(view);
     drop(store);
     // The pass's filter, restated for the same walk. A change set built over a
     // wider walk than the pass writes would offer the writer rows for files the
@@ -2626,9 +2833,10 @@ fn mirror_check(
 /// names in advance as where its defect class returns, and every guard on it is
 /// there because of that:
 ///
-///  - The page names IDS and nothing else. There is no argument that carries a
-///    body, a path or a revision, so nothing the webview sends can decide what
-///    is written -- only which of the rows the host itself derived is taken.
+///  - The page names IDS, and the hash of each file as the writer saw it. The
+///    hash can only refuse. There is no argument that carries a body, a path or
+///    a revision, so nothing the webview sends can decide what is written --
+///    only which of the rows the host itself derived is taken.
 ///  - The change set is rebuilt HERE rather than trusted from the panel's last
 ///    read, and `accept_plan` refuses any id whose row is not applicable.
 ///  - The store guard is taken AFTER the directory work and dropped BEFORE it.
@@ -2644,7 +2852,9 @@ fn mirror_accept(
     root: State<'_, MirrorRoot>,
     paused: State<'_, MirrorPaused>,
     passing: State<'_, MirrorPassing>,
+    strings: State<'_, HostStrings>,
     ids: Vec<String>,
+    seen: std::collections::HashMap<String, String>,
 ) -> std::result::Result<AcceptOutcome, String> {
     let context = mirror_context(&state, &paused)
         .ok_or_else(|| "no project is open".to_string())?;
@@ -2660,6 +2870,7 @@ fn mirror_accept(
         return Err(error);
     }
     let rows = changes_in(&dir, &context.path, &found);
+    mirror::require_seen(&rows, &ids, &seen)?;
 
     let outcome = {
         let mut guard = locked(&state);
@@ -2669,7 +2880,7 @@ fn mirror_accept(
         {
             return Err("the open project changed while reading the readable folder".to_string());
         }
-        accept_into(open_project_mut(&mut guard)?, &rows, &ids)?
+        accept_into(open_project_mut(&mut guard)?, &strings.0, &rows, &ids)?
     };
 
     // AFTER THE COMMIT AND OUTSIDE THE LOCK. The words are in the book either
@@ -2743,6 +2954,27 @@ fn pass_mirror(
     pass_mirror_while_held(context, data_home, root, now)
 }
 
+/// Bring the folders of books the writer has left up to date. Failures are
+/// printed: the status line describes the open book, not these.
+fn pass_left_books(
+    paused: &MirrorPaused,
+    data_home: &Path,
+    root: Option<&Path>,
+    passing: &std::sync::Mutex<()>,
+) {
+    let Ok(_passing) = passing.lock() else { return };
+    let left = paused.0.lock().map(|mut pauses| std::mem::take(&mut pauses.left)).unwrap_or_default();
+    for context in left {
+        let result = mirror_dir_for(&context, data_home, root).and_then(|dir| match dir {
+            Some(_) => pass_mirror_while_held(&context, data_home, root, store::now_ms()).map(|_| ()),
+            None => Ok(()),
+        });
+        if let Err(error) = result {
+            eprintln!("mirror: pass failed for the previous book: {error}");
+        }
+    }
+}
+
 fn pass_mirror_while_held(
     context: &MirrorContext,
     data_home: &Path,
@@ -2799,6 +3031,9 @@ fn pass_scenes_while_held(
         now,
         &paused,
     )?;
+    if let Ok(mut set) = context.paused.lock() {
+        set.extend(report.newly_paused.iter().cloned());
+    }
     let captured = if report.wordlist.problem().is_some() || report.paused {
         Err("the mirror contents were not fully checked".to_string())
     } else {
@@ -2946,7 +3181,7 @@ fn mirror_enable(
     let report = mirror::describe_checked(
         &dir,
         on,
-        &last_outcome(&outcome),
+        &last_outcome(&outcome, Some(&context.path)),
         &paused_ids(&context.paused),
         mirror_pending(&dirty),
         digest,
@@ -3002,7 +3237,7 @@ fn project_restore_point(
     let restored = if allow_picture_gaps {
         let (summary, gaps) = projects::restore_point_with_picture_gaps(&point, &dest, &slug, store::now_ms())?;
         if !gaps.is_empty() {
-            eprintln!("recovery: restored project with picture gaps: {}", gaps.join(", "));
+            eprintln!("recovery: restored project from a point with these problems: {}", gaps.join(", "));
         }
         summary
     } else {
@@ -3072,7 +3307,7 @@ fn confirm_close(
     close_point: State<'_, ClosePoint>,
     paused: State<'_, MirrorPaused>,
     passing: State<'_, MirrorPassing>,
-) {
+) -> bool {
     window.state::<close_state::CloseState>().confirm(
         attempt,
         || {
@@ -3116,7 +3351,7 @@ fn confirm_close(
         || {
             let _ = window.close();
         },
-    );
+    )
 }
 
 /// The open-time scan, on its own thread.
@@ -3133,10 +3368,11 @@ fn confirm_close(
 fn spawn_mirror_scan(app: &tauri::AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
-        let (Some(state), Some(home), Some(root), Some(pause), Some(passing)) = (
+        let (Some(state), Some(home), Some(root), Some(dirty), Some(pause), Some(passing)) = (
             handle.try_state::<StoreState>(),
             handle.try_state::<DataHome>(),
             handle.try_state::<MirrorRoot>(),
+            handle.try_state::<MirrorDirty>(),
             handle.try_state::<MirrorPaused>(),
             handle.try_state::<MirrorPassing>(),
         ) else {
@@ -3156,7 +3392,10 @@ fn spawn_mirror_scan(app: &tauri::AppHandle) {
         };
         let found = if let Some(dir) = dir {
             let (found, error, moved) = detect_mirror(&dir, &context.paused);
-            if moved {
+            // A run that was stopped may have left the folder behind the book,
+            // and nothing but a pass can tell.
+            let owed = owe_mirror_pass_if_current(&state, &pause, &dirty, &context);
+            if moved || owed {
                 let _ = handle.emit(MIRROR_EVENT, ());
             }
             if error.is_some() {
@@ -3202,11 +3441,7 @@ fn require_mirror_canonical(
     if context.registry_home.is_some() {
         book_open::require_canonical(settings, &context.book_id, &context.path)?;
     }
-    let reader = store::Store::open_readonly(&context.path).map_err(|error| error.to_string())?;
-    if project_book_id(&reader)? != context.book_id {
-        return Err("the readable folder source identity changed; reopen the book".into());
-    }
-    Ok(())
+    book_open::require_identity(&context.path, &context.book_id, context.file)
 }
 
 fn mirror_dir_for(
@@ -3397,6 +3632,7 @@ fn mirror_at_close(
     paused: &MirrorPaused,
     passing: &std::sync::Mutex<()>,
 ) {
+    pass_left_books(paused, data_home, root, passing);
     let Some(context) = mirror_context(state, paused) else {
         return;
     };
@@ -3458,6 +3694,31 @@ fn holding_close(window: tauri::Window, attempt: u64) {
 fn request_quit(window: tauri::Window) {
     let _ = window.close();
 }
+
+/// The system menu's own Quit ends the process without a close request, so the
+/// page never gets to flush or ask about unsaved work. This is the same menu
+/// with a Quit that closes the window instead.
+#[cfg(target_os = "macos")]
+fn menu_with_guarded_quit(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem};
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    let application = items.first().and_then(|item| item.as_submenu())
+        .ok_or_else(|| std::io::Error::other("the application menu is missing"))?;
+    let entries = application.items()?;
+    let quit = entries.last().and_then(|item| item.as_predefined_menuitem())
+        .ok_or_else(|| std::io::Error::other("the application menu has no Quit item"))?;
+    let label = quit.text()?;
+    if !label.contains("Quit") {
+        return Err(std::io::Error::other("the application menu does not end in Quit").into());
+    }
+    application.remove(quit)?;
+    application.append(&MenuItem::with_id(app, GUARDED_QUIT, label, true, Some("Cmd+Q"))?)?;
+    Ok(menu)
+}
+
+#[cfg(target_os = "macos")]
+const GUARDED_QUIT: &str = "guarded-quit";
 
 /// The writer declined the close at the unsaved-work prompt. The next request
 /// starts a new attempt and asks again.
@@ -3839,8 +4100,8 @@ enum Choice {
 }
 
 /// Which project a launch with no APP_PROJECT opens. Deliberately does NOT
-/// consult the filesystem: the caller checks existence and passes only paths
-/// that exist, which is what makes this testable without a fixture on disk.
+/// consult the filesystem, which is what makes this testable without a fixture
+/// on disk. A remembered book that is not there is still the one to open.
 ///
 /// `library_db_files` must arrive NEWEST FIRST. With no record of a last
 /// project, the most recently modified manuscript is the best available guess
@@ -3926,21 +4187,12 @@ fn project_book_id(store: &store::Store) -> Result<String, String> {
 /// (`APP_PROJECT`, and the `Start::Last` startup open). Borrowed from
 /// `project_open`'s own shape, which already performs the same three steps for
 /// a switch; the no-project boot borrows nothing it does not have.
-fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, registered: bool) -> OpenProject {
-    let book_id = project_book_id(&store).unwrap_or_else(|error| {
-        eprintln!("{}: {error}", project_path.display());
-        process::exit(1);
-    });
+fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, registered: bool) -> Result<OpenProject, String> {
+    let book_id = project_book_id(&store)?;
     // Same reason the store is opened before the window: a project whose
     // documents cannot be read at all is a broken file, and a window over one
     // looks exactly like a healthy run that measured nothing.
-    let words = match store.word_index() {
-        Ok(index) => index,
-        Err(e) => {
-            eprintln!("{}: cannot count the project: {e}", project_path.display());
-            process::exit(1);
-        }
-    };
+    let words = store.word_index().map_err(|e| format!("cannot count the project: {e}"))?;
     let excluded = store
         .items()
         .map(|items| store::excluded_from_book(&items))
@@ -3958,7 +4210,7 @@ fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, 
         Ok(runtime) => runtime,
         Err(error) => { eprintln!("analytics: could not start the book session: {error}"); None }
     };
-    OpenProject {
+    Ok(OpenProject {
         name: project_name(&store, project_path),
         store,
         book_id,
@@ -3969,7 +4221,7 @@ fn open_and_prepare(store: store::Store, project_path: &Path, data_home: &Path, 
         tracking_on: projects::read_settings(data_home).time_tracking == projects::TimeTracking::On,
         words,
         excluded,
-    }
+    })
 }
 
 fn startup_needs_choice(path: &Path, data_home: &Path) -> bool {
@@ -3993,11 +4245,7 @@ fn open_from_library(
     library: &Path,
     strings: &strings::Strings,
 ) -> (PathBuf, Option<store::Store>) {
-    let last = projects::read_settings(data_home)
-        .last_project
-        .map(PathBuf::from)
-        // startup_choice consults no filesystem, so existence is decided here.
-        .filter(|p| p.exists());
+    let last = projects::read_settings(data_home).last_project.map(PathBuf::from);
     // Newest first, and only the ones that actually open. `list` deliberately
     // INCLUDES unreadable projects so the switcher can show them, but launching
     // straight into one would be a window with no manuscript and no explanation.
@@ -4011,12 +4259,10 @@ fn open_from_library(
         if startup_needs_choice(&path, data_home) {
             return (path, None);
         }
-        if let Some(store) = try_open(&path, strings, false) {
-            return (path, Some(store));
-        }
-        // Recorded but unopenable. Falling through to the library beats
-        // refusing to launch over a stale preference.
-        eprintln!("{}: falling back to the library", path.display());
+        // Gone with its drive, or unopenable: the page says so and offers the
+        // Library. Opening another book here would replace the remembered one.
+        let store = try_open(&path, strings, false);
+        return (path, store);
     }
 
     let choice = startup_choice(None, &db_files);
@@ -4028,13 +4274,20 @@ fn open_from_library(
                 eprintln!("cannot create {}: {e}", library.display());
                 process::exit(1);
             }
-            library.join(DEFAULT_PROJECT)
+            projects::starter_path(library, DEFAULT_PROJECT)
         }
     };
     if path.exists() && startup_needs_choice(&path, data_home) {
         return (path, None);
     }
-    let store = open_or_exit(&path, strings, creating_default);
+    let store = if creating_default {
+        open_or_exit(&path, strings, true)
+    } else {
+        match try_open(&path, strings, false) {
+            Some(store) => store,
+            None => return (path, None),
+        }
+    };
     // ONLY on the Default branch. `try_open` also serves `Choice::Last` and
     // `Choice::Newest`, and naming there would relabel a project that has been
     // nameless since before names were recorded -- which `summarize` treats
@@ -4054,7 +4307,13 @@ fn content_invocation_allowed(label: &str) -> bool {
 fn main() {
     // Before tauri::Builder: seeding needs no window, no webview and no event
     // loop, and building one would only add ways for it to fail.
-    let argv: Vec<String> = std::env::args().collect();
+    let argv: Vec<String> = match std::env::args_os().map(|argument| argument.into_string()).collect() {
+        Ok(argv) => argv,
+        Err(argument) => {
+            eprintln!("{}: this name is not valid Unicode; rename the file or go through a link to it", argument.display());
+            process::exit(2);
+        }
+    };
     if argv.get(1).map(String::as_str) == Some("--seed") {
         let (fixture, db) = match (argv.get(2), argv.get(3)) {
             (Some(f), Some(d)) => (f, d),
@@ -4087,6 +4346,9 @@ fn main() {
     // opened only when NO subcommand was given, which is this one condition.
     if let Some(command) = argv.get(1) {
         if cli::is_subcommand(command) {
+            if let Some(code) = cli::refuse_usage(&argv[1..]) {
+                process::exit(code);
+            }
             if cli::uses_profile(command) {
                 let home = data_home();
                 if let Err(error) = data_migration::check_cli(&home) {
@@ -4184,6 +4446,19 @@ fn main() {
         if let Some((_, path)) = &owned_socket { instance::release(path); }
         process::exit(1);
     }
+    #[cfg(unix)]
+    let _held = match instance::hold(&data_home, owned_socket.as_ref().map(|(_, path)| path.as_path())) {
+        instance::Hold::Held(file) => Some(file),
+        instance::Hold::Forwarded => {
+            eprintln!("another window is already open on this library; asked it to come forward");
+            if let Some((_, path)) = &owned_socket { instance::release(path); }
+            process::exit(0);
+        }
+        instance::Hold::Unavailable(why) => {
+            eprintln!("cannot rule out a second window on this library: {why}");
+            None
+        }
+    };
     let library = projects::library_dir(&data_home);
 
     // MUST be set before the window (and its webview's web process) exists.
@@ -4202,8 +4477,12 @@ fn main() {
     // between the two reads. This is also earlier than every prior launch
     // read it, which is what makes `startup_settings.start` available for the
     // match immediately below.
+    if let Err(error) = projects::finish_unfinished_moves(&data_home) {
+        eprintln!("unfinished move: {error}");
+    }
     let startup_settings = projects::read_settings(&data_home);
     let startup_strings = startup_settings.locale.strings();
+    let launch_locale = privacy_host::LaunchLocale(startup_settings.locale.clone());
     let startup_privacy = privacy::Privacy::load(&data_home);
     let privacy_locked = startup_privacy.locked();
     #[cfg(target_os = "macos")]
@@ -4240,7 +4519,8 @@ fn main() {
                 pending_project = Some(p.to_path_buf());
                 None
             } else {
-                Some(open_and_prepare(open_or_exit(p, &startup_strings, false), p, &data_home, false))
+                Some(open_and_prepare(open_or_exit(p, &startup_strings, false), p, &data_home, false)
+                    .unwrap_or_else(|error| { eprintln!("{}: {error}", p.display()); process::exit(1); }))
             }
         }
         None => match startup_settings.start {
@@ -4248,8 +4528,11 @@ fn main() {
                 let (path, store) = open_from_library(&data_home, &library, &startup_strings);
                 match store {
                     None => { pending_project = Some(path); None }
-                    Some(store) => match book_open::register(&store, &path, &data_home, mirror_root.as_deref(), None) {
-                    Ok(_) => Some(open_and_prepare(store, &path, &data_home, true)),
+                    Some(store) => match book_open::register(&store, &path, &data_home, mirror_root.as_deref(), None)
+                        .and_then(|_| open_and_prepare(store, &path, &data_home, true)) {
+                    Ok(project) => Some(project),
+                    // The window still opens: the page tries this book again,
+                    // says what is wrong with it and offers the Library.
                     Err(error) => {
                         eprintln!("{}: {error}", path.display());
                         pending_project = Some(path);
@@ -4389,6 +4672,16 @@ fn main() {
                 ctx.app_handle().config().app.security.csp.as_ref(),
             )
         });
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu_with_guarded_quit).on_menu_event(|app, event| {
+        if event.id().as_ref() == GUARDED_QUIT {
+            // The question about unsaved work is asked in the window.
+            focus_main(app);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.close();
+            }
+        }
+    });
     #[cfg(windows)]
     let builder = builder.register_uri_scheme_protocol("proof", |ctx, request| {
         printer_windows::serve(ctx.webview_label(), request)
@@ -4539,7 +4832,6 @@ fn main() {
             commands::export::__wire_project_export,
             commands::export::__wire_epub_preview,
             commands::export::__wire_epub_preview_image,
-            #[cfg(any(target_os = "linux", windows))]
             commands::export::__wire_pdf_preview,
             __wire_project_find,
             commands::settings::__wire_settings_set_theme,
@@ -4550,6 +4842,7 @@ fn main() {
             commands::settings::__wire_settings_set_mark_cast_names,
             commands::settings::__wire_settings_set_library_summary,
             commands::spell::__wire_settings_set_spelling,
+            commands::spell::__wire_spelling_missing,
             commands::settings::__wire_settings_set_time_tracking,
             commands::settings::__wire_settings_set_zoom,
             commands::settings::__wire_settings_set_sidebar_word_counts,
@@ -4697,6 +4990,7 @@ fn main() {
                 opened.as_ref().map(|project| project.book_id.as_str()),
             );
             app.manage(startup_privacy);
+            app.manage(launch_locale);
             app.manage(privacy_host::Barrier(AtomicBool::new(privacy_locked)));
             app.manage(privacy_host::Epoch(AtomicU64::new(0)));
             app.manage(privacy_host::PageReady(AtomicBool::new(false)));
@@ -4713,9 +5007,7 @@ fn main() {
                 last: Mutex::new(None),
             });
             app.manage(MirrorDirty(AtomicBool::new(false), AtomicBool::new(false)));
-            app.manage(MirrorState(std::sync::Mutex::new(
-                mirror::PassOutcome::default(),
-            )));
+            app.manage(MirrorState(std::sync::Mutex::default()));
             app.manage(MirrorPaused(std::sync::Mutex::new(initial_pauses)));
             app.manage(MirrorPassing(std::sync::Mutex::new(())));
             app.manage(MirrorPreviewState(std::sync::Mutex::new(None)));
@@ -4759,6 +5051,7 @@ fn main() {
                         else {
                             return;
                         };
+                        pass_left_books(&pause, &home.0, root.0.as_deref(), &passing.0);
                         let now = store::now_ms();
                         if !mirror::due(dirty.0.load(Ordering::Relaxed), last_run, now) {
                             continue;
@@ -5075,7 +5368,7 @@ mod tests {
         close_point_wanted, create_into, data_home_from, find_in,
         find_open_project, flush_into, import_named as import_named_with,
         import_path as import_path_with, import_report,
-        begin_mirror_pass_if_current, finish_mirror_pass, install_detect_result, install_paused,
+        begin_mirror_pass_if_current, finish_mirror_pass, install_detect_result, last_outcome, install_paused,
         js_string, locked, looks_like_a_date, may_open, mime_for, mirror_context, missing_assets_page, move_within,
         name_if_unnamed, new_book_dir_with, preferences_js, progress_for, recovery_interval,
         enable_outcome, mark_mirror_dirty, mirror_pending, pass_mirror, pass_scenes_while_held, rename_open, replace_across, replace_snapshot_label,
@@ -5191,6 +5484,39 @@ mod tests {
     }
 
     #[test]
+    fn a_remembered_book_whose_drive_is_away_is_not_replaced_by_another() {
+        let home = tempfile::tempdir().unwrap();
+        let library = projects::library_dir(home.path());
+        std::fs::create_dir_all(&library).unwrap();
+        drop(store::Store::open(&library.join("other.db")).unwrap());
+        let away = home.path().join("drive").join("novel.db");
+        let remembered = away.to_string_lossy().into_owned();
+        projects::update_settings(home.path(), |settings| {
+            settings.books.push(remembered.clone());
+            settings.last_project = Some(remembered.clone());
+        }).unwrap();
+        let (path, store) = super::open_from_library(home.path(), &library, &super::strings::Strings::english());
+        assert_eq!((path, store.is_none()), (away.clone(), true));
+        assert!(!away.exists());
+        assert_eq!(projects::read_settings(home.path()).last_project, Some(remembered));
+        assert!(super::may_open(&library, None, &projects::known(home.path()), &away));
+    }
+
+    #[test]
+    fn a_book_with_a_damaged_document_is_reported_instead_of_ending_the_launch() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("book.db");
+        let store = store::Store::open(&path).unwrap();
+        store.ensure_starter_structure(&super::strings::Strings::english()).unwrap();
+        drop(store);
+        rusqlite::Connection::open(&path).unwrap()
+            .execute("UPDATE doc SET body = CAST(x'FFFE' AS TEXT)", []).unwrap();
+        let store = store::Store::open(&path).unwrap();
+        let error = super::open_and_prepare(store, &path, home.path(), true).err().unwrap();
+        assert!(error.contains("cannot count the project"), "{error}");
+    }
+
+    #[test]
     fn recovery_target_retains_missing_book_identity_but_checks_replacement_files() {
         let home = tempfile::tempdir().unwrap();
         let path = home.path().join("book.db");
@@ -5215,7 +5541,7 @@ mod tests {
         let path = home.path().join("book.db");
         let dir = home.path().join("mirror");
         let context = super::MirrorContext {
-            path: path.clone(), book_id: "book-id".into(), registry_home: None,
+            file: None, path: path.clone(), book_id: "book-id".into(), registry_home: None,
             name: "Book".into(), generation: 7,
             paused: std::sync::Arc::new(std::sync::Mutex::new(Default::default())),
         };
@@ -5247,7 +5573,7 @@ mod tests {
             projects::record_book_location(settings, &id, &src);
         }).unwrap();
         let mut context = super::MirrorContext {
-            path: src.clone(), book_id: id.clone(), registry_home: Some(home.clone()),
+            file: crate::private_fs::file_id(&src), path: src.clone(), book_id: id.clone(), registry_home: Some(home.clone()),
             name: "Book".into(), generation: 1,
             paused: Arc::new(Mutex::new(PauseIds::new())),
         };
@@ -5257,6 +5583,9 @@ mod tests {
         }).unwrap();
         assert!(super::mirror_dir_for(&context, &home, None).is_err());
         context.path = copy.clone();
+        #[cfg(unix)]
+        assert!(super::mirror_dir_for(&context, &home, None).is_err());
+        context.file = crate::private_fs::file_id(&copy);
         assert!(super::mirror_dir_for(&context, &home, None).unwrap().is_some());
         store::Store::open(&copy).unwrap().fork_book_identity(&id).unwrap();
         assert!(super::mirror_dir_for(&context, &home, None).is_err());
@@ -5272,6 +5601,7 @@ mod tests {
         let root = tmp.path().join("mirror");
         enable_test_mirror(&data_home, &book_id);
         let context = super::MirrorContext {
+            file: crate::private_fs::file_id(&src),
             path: src,
             book_id,
             registry_home: None,
@@ -5545,7 +5875,7 @@ mod tests {
         assert_eq!(rows[0].state, mirror::PROSE);
 
         let mut project = open_for_test(&src);
-        let outcome = accept_into(&mut project, &rows, std::slice::from_ref(&entry.id)).unwrap();
+        let outcome = accept_into(&mut project, &english(), &rows, std::slice::from_ref(&entry.id)).unwrap();
         assert_eq!(outcome.report.documents.len(), 1);
         assert!(store::document_text(&project.store.load_doc(&entry.id).unwrap().body)
             .unwrap()
@@ -5635,6 +5965,7 @@ mod tests {
         let context = super::MirrorContext {
             book_id,
             registry_home: None,
+            file: crate::private_fs::file_id(&src),
             path: src,
             name: "My Book".to_string(),
             generation: 1,
@@ -5687,6 +6018,29 @@ mod tests {
         assert!(next.paused.lock().unwrap().contains("externally-edited-scene"));
         assert!(dirty.0.load(Ordering::Relaxed));
         assert!(dirty.1.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_book_left_with_a_pass_owed_still_has_its_folder_updated() {
+        let tmp = tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a.db"), tmp.path().join("b.db"));
+        let root = tmp.path().join("mirror");
+        let mut project = open_for_test(&a);
+        let scene = create_into(&mut project, None, "scene", "The last scene").unwrap();
+        let book_id = project.book_id.clone();
+        let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(Some(&book_id))));
+        let state = StoreState(Mutex::new(Some(project)));
+        let dirty = MirrorDirty(AtomicBool::new(true), AtomicBool::new(true));
+        let left = mirror_context(&state, &paused).unwrap();
+        enable_test_mirror(tmp.path(), &book_id);
+        let dir = super::mirror_dir_for(&left, tmp.path(), Some(&root)).unwrap().expect("the folder is on");
+
+        set_open_project(&state, &paused, &dirty, open_for_test(&b));
+        super::pass_left_books(&paused, tmp.path(), Some(&root), &Mutex::new(()));
+
+        let written = mirror::read_manifest(&dir).unwrap().expect("the pass ran");
+        assert!(written.entries.iter().any(|entry| entry.id == scene.id));
+        assert!(paused.0.lock().unwrap().left.is_empty());
     }
 
     #[test]
@@ -5745,13 +6099,27 @@ mod tests {
     }
 
     #[test]
+    fn a_change_outside_the_editor_owes_the_folder_a_pass_and_a_refusal_does_not() {
+        let tmp = tempdir().unwrap();
+        let state = StoreState(Mutex::new(Some(open_for_test(&tmp.path().join("a.db")))));
+        let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
+        let refused: Result<((), bool), String> = super::marked_change(&state, &dirty, |_| Err("no".into()));
+        assert!(refused.is_err());
+        assert!(!mirror_pending(&dirty));
+        let (_, emit) = super::marked_change(&state, &dirty, |project| {
+            project.store.item_create(None, "scene", "One").map_err(|e| e.to_string())
+        }).unwrap();
+        assert!(emit && mirror_pending(&dirty));
+    }
+
+    #[test]
     fn mirror_completion_keeps_a_flush_that_landed_during_the_pass_pending() {
         let tmp = tempdir().unwrap();
         let a = tmp.path().join("a.db");
         let state = StoreState(Mutex::new(Some(open_for_test(&a))));
         let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
         let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
-        let outcome = MirrorState(Mutex::new(mirror::PassOutcome::default()));
+        let outcome = MirrorState(Mutex::default());
 
         assert!(mark_mirror_dirty(&dirty));
         let context = take_dirty_mirror_context(&state, &paused, &dirty).unwrap();
@@ -5838,7 +6206,7 @@ mod tests {
         let state = StoreState(Mutex::new(Some(open_for_test(&src))));
         let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
         let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(true));
-        let outcome = MirrorState(Mutex::new(mirror::PassOutcome::default()));
+        let outcome = MirrorState(Mutex::default());
         let context = mirror_context(&state, &paused).unwrap();
         let data_home = tmp.path().join("data");
         let root = tmp.path().join("mirror");
@@ -5858,7 +6226,7 @@ mod tests {
             Err("folder unavailable".to_string()), store::now_ms(),
         ));
         assert!(!mirror_pending(&dirty));
-        assert_eq!(outcome.0.lock().unwrap().last_error.as_deref(), Some("folder unavailable"));
+        assert_eq!(outcome.0.lock().unwrap().1.last_error.as_deref(), Some("folder unavailable"));
     }
 
     #[test]
@@ -5868,7 +6236,7 @@ mod tests {
         let state = StoreState(Mutex::new(Some(open_for_test(&a))));
         let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
         let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
-        let outcome = MirrorState(Mutex::new(mirror::PassOutcome::default()));
+        let outcome = MirrorState(Mutex::default());
 
         assert!(mark_mirror_dirty(&dirty));
         let old = take_dirty_mirror_context(&state, &paused, &dirty).unwrap();
@@ -5879,7 +6247,27 @@ mod tests {
             &state, &paused, &dirty, &outcome, &old, Ok(()), store::now_ms(),
         ));
         assert!(mirror_pending(&dirty), "the stale pass did not clear the new generation");
-        assert!(outcome.0.lock().unwrap().last_run_ms.is_none(), "a stale pass rewrote the outcome");
+        assert!(outcome.0.lock().unwrap().1.last_run_ms.is_none(), "a stale pass rewrote the outcome");
+    }
+
+    #[test]
+    fn a_folder_failure_is_not_reported_for_the_next_book() {
+        let tmp = tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a.db"), tmp.path().join("b.db"));
+        let state = StoreState(Mutex::new(Some(open_for_test(&a))));
+        let paused = MirrorPaused(Mutex::new(super::MirrorPauseState::new(locked(&state).as_ref().map(|p| p.book_id.as_str()))));
+        let dirty = MirrorDirty(AtomicBool::new(false), AtomicBool::new(false));
+        let outcome = MirrorState(Mutex::default());
+        let first = mirror_context(&state, &paused).unwrap();
+        assert!(finish_mirror_pass(&state, &paused, &dirty, &outcome, &first, Err("full".into()), 5));
+        assert_eq!(last_outcome(&outcome, Some(&first.path)).last_error.as_deref(), Some("full"));
+
+        set_open_project(&state, &paused, &dirty, open_for_test(&b));
+        let second = mirror_context(&state, &paused).unwrap();
+        assert_eq!(last_outcome(&outcome, Some(&second.path)), mirror::PassOutcome::default());
+        assert!(finish_mirror_pass(&state, &paused, &dirty, &outcome, &second, Ok(()), 6));
+        assert_eq!(last_outcome(&outcome, Some(&second.path)).last_run_ms, Some(6));
+        assert_eq!(last_outcome(&outcome, Some(&first.path)), mirror::PassOutcome::default());
     }
 
     #[test]
@@ -5896,6 +6284,9 @@ mod tests {
         assert!(begin_mirror_pass_if_current(&state, &paused, &dirty, &context));
         assert!(mirror_pending(&dirty));
         assert!(!begin_mirror_pass_if_current(&state, &paused, &dirty, &context));
+        assert!(reset_mirror_dirty_if_current(&state, &paused, &dirty, &context));
+        assert!(super::owe_mirror_pass_if_current(&state, &paused, &dirty, &context));
+        assert!(dirty.0.load(Ordering::Relaxed));
         set_open_project(&state, &paused, &dirty, open_for_test(&a));
         assert!(
             !reset_mirror_dirty_if_current(&state, &paused, &dirty, &context),
@@ -5906,6 +6297,7 @@ mod tests {
         set_open_project(&state, &paused, &dirty, open_for_test(&b));
         assert!(!mirror_pending(&dirty));
         assert!(!begin_mirror_pass_if_current(&state, &paused, &dirty, &context));
+        assert!(!super::owe_mirror_pass_if_current(&state, &paused, &dirty, &context));
         assert!(!mirror_pending(&dirty), "a stale pass marked the new book pending");
     }
 
@@ -6372,6 +6764,29 @@ mod tests {
         assert_eq!(project.word_count().words, 0, "moved out of the book");
     }
 
+    /// Nested in the manuscript the bible leaves the excluded set, so its way
+    /// back to the root has to return it there.
+    #[test]
+    fn a_bible_moved_back_to_the_root_is_out_of_the_book_again() {
+        let dir = tempdir().unwrap();
+        let mut project = opened(&dir.path().join("counted.db"));
+        let scene = create_into(&mut project, None, "scene", "Scene").unwrap();
+        let bible = create_into(&mut project, None, store::BIBLE_TYPE, "Bible").unwrap();
+        let note = create_into(&mut project, Some(&bible.id), "scene", "Note").unwrap();
+        flush_into(&mut project, &[FlushEntry {
+            item_id: note.id.clone(),
+            body: body("the harbour was built twice"),
+            base_rev: note.doc_rev.unwrap(),
+            comments: None,
+        }], 1).unwrap();
+        assert_eq!(project.word_count().words, 0);
+        let moved = move_within(&mut project, &bible.id, Some(&scene.id), None, 1).unwrap();
+        move_within(&mut project, &bible.id, None, None, moved.rev).unwrap();
+        assert!(project.excluded.contains(&note.id));
+        assert_eq!(project.word_count().words, 0);
+        assert_eq!(replace_across(&mut project, &english(), "harbour", "wharf").unwrap().replaced, 0);
+    }
+
     /// THE SECOND DEFECT. A manuscript-wide replace would rewrite the writer's
     /// world building -- prose they never saw in a result list, with only a
     /// snapshot to get it back.
@@ -6394,7 +6809,7 @@ mod tests {
         .unwrap();
         let (_, note) = note_in_bible(&mut project, "Places", "the harbour was built twice");
 
-        let report = replace_across(&mut project, "harbour", "wharf").unwrap();
+        let report = replace_across(&mut project, &english(), "harbour", "wharf").unwrap();
         assert_eq!(report.documents, 1, "one document, and it is the scene");
         assert!(
             project
@@ -6505,7 +6920,7 @@ mod tests {
             .synopsis_set(&scene.id, "they meet at the harbour")
             .unwrap();
 
-        let report = replace_across(&mut project, "harbour", "wharf").unwrap();
+        let report = replace_across(&mut project, &english(), "harbour", "wharf").unwrap();
 
         assert_eq!(report.documents, 1, "one document, and it is the scene");
         assert!(
@@ -6715,7 +7130,7 @@ mod tests {
             )
             .unwrap();
 
-        let report = replace_across(&mut project, "harbour", "wharf").unwrap();
+        let report = replace_across(&mut project, &english(), "harbour", "wharf").unwrap();
 
         assert_eq!(report.documents, 1, "one document, and it is the scene");
         assert!(
@@ -7426,6 +7841,20 @@ mod tests {
     }
 
     #[test]
+    fn the_first_save_of_an_imported_scene_keeps_the_imported_text() {
+        let dir = tempdir().unwrap();
+        let mut project = opened(&dir.path().join("imported.db"));
+        let ids = project.store.import_tree(&[(None, "scene", "One", Some(&body("imported words")))]).unwrap();
+        // A save in the same millisecond as the import has no order to keep.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let save = [FlushEntry { item_id: ids[0].clone(), body: body("first save"), base_rev: 1, comments: None }];
+        flush_into(&mut project, &save, 1).unwrap();
+        let versions = project.store.doc_versions(&ids[0]).unwrap();
+        let bodies: Vec<_> = versions.iter().map(|v| project.store.version_body(v.id).unwrap()).collect();
+        assert_eq!(bodies, [body("first save"), body("imported words")]);
+    }
+
+    #[test]
     fn flushing_one_document_twice_does_not_double_its_words() {
         // The defect a naive cache ships: `total += count(body)` on every flush.
         // Typing into one scene flushes it about once a second, so the total
@@ -7852,6 +8281,7 @@ mod tests {
             start: crate::projects::Start::Blank,
             recent: Vec::new(),
             home_identity: None,
+            unknown: serde_json::Map::new(),
         };
         let js = preferences_js(&settings);
         assert!(js.contains("window.__appZoom='150'"), "{js}");
@@ -9568,24 +9998,138 @@ mod tests {
     }
 
     #[test]
-    fn a_new_day_starts_at_zero_and_is_anchored_by_the_read_that_finds_it() {
+    fn a_new_day_starts_at_zero_and_reading_it_keeps_the_day_before() {
         let dir = tempdir().unwrap();
         let store = seeded_project(&dir.path().join("book.db"));
-        super::writing_time_for(&store, "2026-09-02", 1000, true).unwrap();
-        assert_eq!(
-            super::writing_time_for(&store, "2026-09-03", 2000, false).unwrap(),
-            0
-        );
-        assert_eq!(
-            store.get_meta(crate::projects::TIME_DAY_KEY).unwrap(),
-            Some("2026-09-03".to_string())
-        );
-        assert_eq!(stored_minutes(&store), Some("0".to_string()));
+        let time = |day: &str, minute, note| super::writing_time_for(&store, day, minute, note).unwrap();
+        time("2026-09-02", 1000, true);
+        assert_eq!(time("2026-09-03", 2000, false), 0);
+        assert_eq!(time("2026-09-02", 1001, false), 1, "looking at another date cleared this one");
         // And the old day's last minute cannot suppress the new day's first.
+        assert_eq!(time("2026-09-03", 1000, true), 1);
+        assert_eq!(time("2026-09-02", 1001, true), 2, "writing under a wrong date cleared the real one");
+    }
+
+    #[test]
+    fn minutes_written_again_after_the_clock_went_back_count_once() {
+        let dir = tempdir().unwrap();
+        let store = seeded_project(&dir.path().join("book.db"));
+        let note = |minute| super::writing_time_for(&store, "2026-09-02", minute, true).unwrap();
+        assert_eq!([1000, 1001, 1003, 1000, 1001, 1002, 1003, 999].map(note), [1, 2, 3, 3, 3, 4, 4, 5]);
         assert_eq!(
-            super::writing_time_for(&store, "2026-09-03", 1000, true).unwrap(),
-            1
+            store.get_meta(crate::projects::TIME_COUNTED_KEY).unwrap().unwrap(),
+            r#"{"days":[{"day":"2026-09-02","earlier":0,"runs":[[999,1003]]}],"day":"2026-09-02","minutes":5,"last":999}"#
         );
+    }
+
+    #[test]
+    fn minutes_counted_by_an_older_version_are_kept() {
+        let dir = tempdir().unwrap();
+        let store = seeded_project(&dir.path().join("book.db"));
+        let older = |minutes: &str, last: &str| {
+            store.set_meta(crate::projects::TIME_DAY_KEY, "2026-09-02").unwrap();
+            store.set_meta(crate::projects::TIME_MINUTES_KEY, minutes).unwrap();
+            store.set_meta(crate::projects::TIME_LAST_MINUTE_KEY, last).unwrap();
+        };
+        let note = |minute| super::writing_time_for(&store, "2026-09-02", minute, true).unwrap();
+        older("12", "1000");
+        assert_eq!([1000, 1001].map(note), [12, 13]);
+        // The book went back to the older version for two more minutes.
+        older("15", "1010");
+        assert_eq!([1010, 1011].map(note), [15, 16]);
+        assert_eq!(stored_minutes(&store), Some("16".to_string()));
+    }
+
+    /// `writing_time_for` as 0.0.12 shipped it.
+    fn older_version(store: &crate::store::Store, today: &str, minute: u64, note: bool) -> u64 {
+        use crate::projects::{TIME_DAY_KEY, TIME_LAST_MINUTE_KEY, TIME_MINUTES_KEY};
+        let number = |key| store.get_meta(key).unwrap().and_then(|v| v.parse::<u64>().ok());
+        let same = store.get_meta(TIME_DAY_KEY).unwrap().as_deref() == Some(today);
+        let (mut minutes, mut last) = match number(TIME_MINUTES_KEY) {
+            Some(minutes) if same => (minutes, number(TIME_LAST_MINUTE_KEY)),
+            _ => (0, None),
+        };
+        let counts = note && last != Some(minute);
+        if counts {
+            minutes += 1;
+            last = Some(minute);
+        }
+        if counts || !same {
+            store.set_meta(TIME_DAY_KEY, today).unwrap();
+            store.set_meta(TIME_MINUTES_KEY, &minutes.to_string()).unwrap();
+            store.set_meta(TIME_LAST_MINUTE_KEY, &last.map(|m| m.to_string()).unwrap_or_default()).unwrap();
+        }
+        minutes
+    }
+
+    #[test]
+    fn a_book_used_by_an_older_version_in_between_keeps_every_minute_once() {
+        const A: &str = "2026-09-02";
+        const B: &str = "2026-09-03";
+        // (older version, day, minute, note), then what day A must read.
+        type Step = (bool, &'static str, u64, bool);
+        let cases: [(&str, &[Step], u64); 8] = [
+            ("its minute outlives a day written after it",
+             &[(false, A, 1000, true), (false, A, 1001, true), (true, A, 1002, true), (false, B, 2500, true)], 3),
+            ("a minute it counted again is one minute",
+             &[(false, A, 1000, true), (false, A, 1001, true), (true, A, 1000, true)], 2),
+            ("its count starts again after it showed another date",
+             &[(false, A, 1000, true), (false, A, 1001, true), (true, B, 0, false), (true, A, 1002, true)], 3),
+            ("and can reach the number it had before",
+             &[(false, A, 1000, true), (true, B, 0, false), (true, A, 1002, true)], 2),
+            ("or reach it with a minute nobody named",
+             &[(false, A, 1000, true), (false, A, 1001, true), (true, B, 0, false), (true, A, 1002, true), (true, A, 1003, true)], 4),
+            ("a minute counted again before it is still one",
+             &[(false, A, 1000, true), (false, A, 1002, true), (false, A, 1000, true), (true, A, 1000, true), (true, A, 1001, true)], 3),
+            ("a minute counted again after it showed another date",
+             &[(false, A, 1000, true), (true, B, 0, false), (false, A, 1000, true), (true, A, 1001, true), (true, A, 1002, true)], 3),
+            ("its minutes are taken over once",
+             &[(true, A, 1000, true), (true, A, 1001, true), (false, A, 1001, true), (false, A, 1002, true)], 3),
+        ];
+        for (name, steps, expected) in cases {
+            let dir = tempdir().unwrap();
+            let store = seeded_project(&dir.path().join("book.db"));
+            for (older, day, minute, note) in steps {
+                if *older {
+                    older_version(&store, day, *minute, *note);
+                } else {
+                    super::writing_time_for(&store, day, *minute, *note).unwrap();
+                }
+            }
+            assert_eq!(super::writing_time_for(&store, A, 9000, false).unwrap(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_count_that_cannot_be_written_whole_changes_nothing() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("book.db");
+        let store = seeded_project(&path);
+        for minute in [1000, 1001] {
+            super::writing_time_for(&store, "2026-09-02", minute, true).unwrap();
+        }
+        let other = rusqlite::Connection::open(&path).unwrap();
+        other
+            .execute_batch(
+                "CREATE TRIGGER refuse BEFORE UPDATE ON meta WHEN new.key = 'time_minutes'
+                 BEGIN SELECT RAISE(ABORT, 'full'); END",
+            )
+            .unwrap();
+        assert!(super::writing_time_for(&store, "2026-09-03", 2500, true).is_err());
+        other.execute_batch("DROP TRIGGER refuse").unwrap();
+        assert_eq!(super::writing_time_for(&store, "2026-09-03", 2500, false).unwrap(), 0);
+        assert_eq!(super::writing_time_for(&store, "2026-09-02", 2500, false).unwrap(), 2);
+    }
+
+    #[test]
+    fn only_the_days_written_in_last_keep_their_minutes() {
+        let dir = tempdir().unwrap();
+        let store = seeded_project(&dir.path().join("book.db"));
+        for day in 1..=9 {
+            super::writing_time_for(&store, &format!("2026-09-0{day}"), 1000, true).unwrap();
+        }
+        let read = |day: &str| super::writing_time_for(&store, day, 1000, false).unwrap();
+        assert_eq!([read("2026-09-01"), read("2026-09-02"), read("2026-09-09")], [0, 1, 1]);
     }
 
     #[test]
@@ -9639,7 +10183,7 @@ mod tests {
         super::flush_into_with_sources(&mut project, &[crate::store::FlushEntry {
             item_id: item.id.clone(), body: body("one two three four five"),
             base_rev: item.doc_rev.unwrap(), comments: None,
-        }], 1, &sources).unwrap();
+        }], 1, &sources, &Default::default()).unwrap();
         assert_eq!(progress_for(&project.store, 5, "2026-08-16").unwrap().today, Some(2));
         assert_eq!(progress_for(&project.store, 5, "2026-08-17").unwrap().today, Some(0));
         let sources: Vec<crate::store::source_words::FlushAttribution> = serde_json::from_value(serde_json::json!([{
@@ -9649,7 +10193,7 @@ mod tests {
         }])).unwrap();
         super::flush_into_with_sources(&mut project, &[crate::store::FlushEntry {
             item_id: item.id, body: body("one"), base_rev: 2, comments: None,
-        }], 1, &sources).unwrap();
+        }], 1, &sources, &Default::default()).unwrap();
         assert_eq!(progress_for(&project.store, 1, "2026-08-16").unwrap().today, Some(-2));
     }
 
@@ -9675,7 +10219,7 @@ mod tests {
         super::flush_into_with_sources(&mut project, &[crate::store::FlushEntry {
             item_id: item.id, body: body("one two"),
             base_rev: item.doc_rev.unwrap(), comments: None,
-        }], 1, &sources).unwrap();
+        }], 1, &sources, &Default::default()).unwrap();
 
         assert!(super::source_words_collecting_into(&project, 2, false).is_err());
         assert!(super::source_words_reset_into(&project, 2).is_err());
@@ -9779,7 +10323,7 @@ mod tests {
             ids.push(c.id);
         }
 
-        let report = replace_across(&mut project, "moon", "sun").unwrap();
+        let report = replace_across(&mut project, &english(), "moon", "sun").unwrap();
 
         assert_eq!(report.replaced, 6);
         assert_eq!(report.documents, 3);
@@ -9816,7 +10360,7 @@ mod tests {
         .unwrap();
         let before = project.store.load_doc(&c.id).unwrap().body;
 
-        let report = replace_across(&mut project, "moon", "sun").unwrap();
+        let report = replace_across(&mut project, &english(), "moon", "sun").unwrap();
         assert_ne!(project.store.load_doc(&c.id).unwrap().body, before);
 
         snapshot_restore_into(&mut project, report.snapshot.id).unwrap();
@@ -9854,7 +10398,7 @@ mod tests {
             "the fixture's bin is not a bin"
         );
 
-        let report = replace_across(&mut project, "moon", "sun").unwrap();
+        let report = replace_across(&mut project, &english(), "moon", "sun").unwrap();
 
         assert_eq!(report.documents, 1);
         assert!(project
@@ -9896,7 +10440,7 @@ mod tests {
         .unwrap();
         let before = project.store.load_doc(&c.id).unwrap().body;
 
-        let err = replace_across(&mut project, "moon", "sun\nrise").unwrap_err();
+        let err = replace_across(&mut project, &english(), "moon", "sun\nrise").unwrap_err();
 
         assert!(err.contains("line break"), "got {err}");
         assert_eq!(project.store.load_doc(&c.id).unwrap().body, before);
@@ -9910,7 +10454,7 @@ mod tests {
     fn an_empty_query_is_refused_rather_than_matching_everything() {
         let dir = tempdir().unwrap();
         let mut project = opened(&dir.path().join("p.db"));
-        assert!(replace_across(&mut project, "   ", "x").is_err());
+        assert!(replace_across(&mut project, &english(), "   ", "x").is_err());
         assert!(project.store.snapshots().unwrap().is_empty());
     }
 
@@ -9920,7 +10464,7 @@ mod tests {
         // application performs. Quoted, so a term with a space still reads as
         // one thing.
         assert_eq!(
-            replace_snapshot_label("old man", "young woman"),
+            replace_snapshot_label(&english(), "old man", "young woman"),
             "Before replacing \"old man\" with \"young woman\"",
         );
     }
@@ -10081,6 +10625,31 @@ mod tests {
         assert_eq!(super::capture_archive_source(&state, Some(2)).unwrap().path, path);
     }
 
+    #[test]
+    fn a_cover_that_does_not_open_is_not_measured_from_its_header() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("book.db");
+        let project = open_for_test(&path);
+        let pictures = crate::pictures::dir_for(&path);
+        std::fs::create_dir_all(&pictures).unwrap();
+        let source = root.path().join("in.png");
+        std::fs::write(&source, include_bytes!("../fixtures/two-halves.png")).unwrap();
+        let front = crate::pictures::attach(&pictures, &source).unwrap();
+        crate::covers::set_cover(&project.store, "front", &front).unwrap();
+        let mut bytes = std::fs::read(pictures.join(&front)).unwrap();
+        // The header still gives a size; the pixels behind it do not decompress.
+        let pixels = bytes.windows(4).position(|kind| kind == b"IDAT").unwrap() + 4;
+        bytes[pixels] ^= 0xff;
+        std::fs::write(pictures.join(&front), bytes).unwrap();
+        let covers = crate::commands::covers::read_covers(&project).unwrap();
+        assert!(covers.sides[0].view.data_uri.is_none());
+        assert!(covers.sides[0].check.is_none());
+        std::fs::remove_file(pictures.join(&front)).unwrap();
+        let front = crate::pictures::attach(&pictures, &source).unwrap();
+        crate::covers::set_cover(&project.store, "front", &front).unwrap();
+        assert!(crate::commands::covers::read_covers(&project).unwrap().sides[0].check.is_some());
+    }
+
     // ---- accepting from the readable folder --------------------------
 
     #[test]
@@ -10090,13 +10659,17 @@ mod tests {
         // happened rather than whatever a caller passed. `replace_snapshot_label`
         // is the precedent and this is the same rule.
         assert_eq!(
-            accept_snapshot_label(1),
+            accept_snapshot_label(&english(), 1),
             "Before accepting 1 change from the readable folder"
         );
         assert_eq!(
-            accept_snapshot_label(12),
+            accept_snapshot_label(&english(), 12),
             "Before accepting 12 changes from the readable folder"
         );
+        let german = crate::strings::Strings::new(&crate::strings::DE);
+        assert_eq!(accept_snapshot_label(&german, 1), "Vor dem Übernehmen von 1 Änderung aus dem lesbaren Ordner");
+        assert_eq!(accept_snapshot_label(&german, 12), "Vor dem Übernehmen von 12 Änderungen aus dem lesbaren Ordner");
+        assert_eq!(replace_snapshot_label(&german, "Mond", "{query}"), "Vor dem Ersetzen von „Mond“ durch „{query}“");
     }
 
     #[test]
@@ -10115,7 +10688,7 @@ mod tests {
         let mut project = open_for_test(&src);
         let before = project.word_count().words;
         let rows = changes_in(&out, &src, &mirror::detect(&out));
-        let outcome = accept_into(&mut project, &rows, &[id.clone()]).unwrap();
+        let outcome = accept_into(&mut project, &english(), &rows, &[id.clone()]).unwrap();
 
         assert_eq!(outcome.report.documents.len(), 1);
         assert_eq!(
@@ -10151,7 +10724,7 @@ mod tests {
         rewrite_one_file(&out, &path, "she rewrote the whole scene in another editor");
         let mut project = open_for_test(&src);
         let rows = changes_in(&out, &src, &mirror::detect(&out));
-        let outcome = accept_into(&mut project, &rows, &[id.clone()]).unwrap();
+        let outcome = accept_into(&mut project, &english(), &rows, &[id.clone()]).unwrap();
         let accepted = outcome.report.documents[0].clone();
         let before = project.store.load_doc(&id).unwrap();
 
@@ -10187,7 +10760,7 @@ mod tests {
         let mut project = open_for_test(&src);
         let before = project.store.load_doc(&id).unwrap();
         let rows = changes_in(&out, &src, &mirror::detect(&out));
-        assert!(accept_into(&mut project, &rows, &[id.clone()]).is_err());
+        assert!(accept_into(&mut project, &english(), &rows, &[id.clone()]).is_err());
         assert_eq!(project.store.load_doc(&id).unwrap().body, before.body);
         assert_eq!(project.store.load_doc(&id).unwrap().rev, before.rev);
         assert!(project.store.snapshots().unwrap().is_empty());

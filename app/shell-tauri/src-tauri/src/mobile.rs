@@ -95,10 +95,11 @@ struct Document {
     body: String,
     rev: i64,
     comments: Vec<CommentAnchor>,
+    note_offset: usize,
 }
 
 fn scenes(store: &store::Store) -> Result<Vec<Scene>, String> {
-    let items = store.items().map_err(|error| error.to_string())?;
+    let items = store::reading_order(store.items().map_err(|error| error.to_string())?);
     let excluded = store::excluded_from_book(&items);
     let mut context: Vec<(i64, SceneContext)> = Vec::new();
     let mut scenes = Vec::new();
@@ -107,7 +108,7 @@ fn scenes(store: &store::Store) -> Result<Vec<Scene>, String> {
         if excluded.contains(&item.id) {
             continue;
         }
-        if item.item_type == "part" || item.item_type == "chapter" {
+        if matches!(item.item_type.as_str(), "part" | "chapter" | store::FRONT_MATTER_TYPE | store::BACK_MATTER_TYPE | store::MATTER_TYPE) {
             context.push((
                 item.depth,
                 SceneContext {
@@ -241,7 +242,11 @@ fn mobile_catalog(host: State<'_, MobileHost>) -> Result<Catalog, String> {
 }
 
 #[tauri::command]
-fn mobile_create(host: State<'_, MobileHost>, name: String) -> Result<Book, String> {
+fn mobile_create(host: State<'_, MobileHost>, name: String, locale: String) -> Result<Book, String> {
+    create_book(&host, &name, &locale)
+}
+
+fn create_book(host: &MobileHost, name: &str, locale: &str) -> Result<Book, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 120 {
         return Err("book name must contain 1 to 120 characters".into());
@@ -267,7 +272,7 @@ fn mobile_create(host: State<'_, MobileHost>, name: String) -> Result<Book, Stri
         .set_meta(NAME_KEY, name)
         .map_err(|error| error.to_string())?;
     store
-        .ensure_starter_structure(&strings::Strings::new(&strings::EN))
+        .ensure_starter_structure(&strings::Strings::new(strings::locale_for(locale)))
         .map_err(|error| error.to_string())?;
     store.checkpoint().map_err(|error| error.to_string())?;
     drop(store);
@@ -347,13 +352,16 @@ fn open_book(host: &MobileHost, id: &str) -> Result<Book, String> {
         .get_meta(NAME_KEY)
         .map_err(|error| error.to_string())?
         .unwrap_or_default();
-    next_generation(&mut session)?;
+    // The page closes a book by the generation in this answer. Once the session
+    // holds the book, nothing may fail before the page has it.
+    let scenes = scenes(&store)?;
+    let generation = next_generation(&mut session)?;
     session.open = Some(OpenBook {
         id: id.into(),
-        name,
+        name: name.clone(),
         store,
     });
-    book_view(&session)
+    Ok(Book { id: id.into(), name, generation, scenes })
 }
 
 #[tauri::command]
@@ -396,7 +404,18 @@ fn mobile_document(
             resolved: comment.resolved,
         })
         .collect();
+    // A scene that cannot be counted must not keep this one from opening.
+    let note_offset = open
+        .store
+        .note_index()
+        .map_err(|error| error.to_string())
+        .and_then(|notes| crate::publication_plan::note_offset(&open.store, &notes, &item_id))
+        .unwrap_or_else(|error| {
+            eprintln!("notes: could not number this scene: {error}");
+            0
+        });
     Ok(Document {
+        note_offset,
         item_id,
         body: doc.body,
         rev: doc.rev,
@@ -410,6 +429,7 @@ fn mobile_flush(
     generation: u64,
     entries: Vec<store::FlushEntry>,
     attribution: Option<Vec<store::source_words::FlushAttribution>>,
+    edits: Option<serde_json::Value>,
 ) -> Result<Vec<store::FlushAck>, String> {
     let session = host
         .session
@@ -427,12 +447,13 @@ fn mobile_flush(
     {
         return Err("scene is not in the open book".into());
     }
-    crate::mobile_core::flush(
+    crate::mobile_core::flush_edited(
         &open.store,
         session.generation,
         generation,
         &entries,
         attribution.as_deref().unwrap_or(&[]),
+        &store::flush_edits(edits),
     )
 }
 
@@ -464,10 +485,7 @@ fn manuscript_items(store: &store::Store) -> Result<Vec<store::Item>, String> {
     let excluded = store::excluded_from_book(&items);
     Ok(items
         .into_iter()
-        .filter(|item| {
-            !excluded.contains(&item.id)
-                && matches!(item.item_type.as_str(), "part" | "chapter" | "scene")
-        })
+        .filter(|item| !excluded.contains(&item.id))
         .collect())
 }
 fn writing_scene(store: &store::Store, id: &str) -> Result<(), String> {
@@ -1147,7 +1165,9 @@ async fn read_picked(app: &tauri::AppHandle, token: &str, kind: Kind) -> Result<
             code.as_str(),
             "transfer_too_large" | "transfer_key" | "transfer_storage" | "transfer_restart" | "transfer_lifecycle"
         ) {
-            if code == "transfer_key" { "transfer_wrong_key".into() } else { code }
+            if code == "transfer_key" { "transfer_wrong_key".into() }
+            else if kind == Kind::Archive { transfer::read_refusal(code, limit) }
+            else { code }
         } else {
             "transfer_provider".into()
         }
@@ -1213,7 +1233,9 @@ async fn pick_write(
         return Err(provider_error(code));
     }
     write_state(&app.state::<MobileHost>(), token, false)?;
-    transfer::write_verified(&stage)?;
+    // The copy is out and verified. A marker left behind goes with the stage,
+    // and removing that reports its own failure.
+    let _ = transfer::write_verified(&stage);
     phase(app, token, "preparing")?;
     Ok(())
 }
@@ -1539,6 +1561,18 @@ mod tests {
     }
     use super::*;
 
+    #[test]
+    fn a_new_book_is_named_in_the_language_of_the_device() {
+        for (locale, chapter, scene) in [("de", "Kapitel 1", "Szene 1"), ("en", "Chapter 1", "Scene 1")] {
+            let root = tempfile::tempdir().unwrap();
+            let (host, _) = host(root.path());
+            let made = create_book(&host, "Hafen", locale).unwrap();
+            let store = store::Store::open_readonly(&host.books.join(format!("{}.db", made.id))).unwrap();
+            let titles: Vec<_> = store.items().unwrap().into_iter().map(|item| item.title).collect();
+            assert_eq!(titles, [chapter, scene]);
+        }
+    }
+
     fn host(root: &std::path::Path) -> (MobileHost, String) {
         let books = root.join("books");
         fs::create_dir(&books).unwrap();
@@ -1573,6 +1607,18 @@ mod tests {
         let (host, id) = host(root.path());
         let book = open_book(&host, &id).unwrap();
         (root, host, book)
+    }
+
+    #[test]
+    fn mobile_open_that_cannot_read_the_outline_leaves_no_book_open() {
+        let root = tempfile::tempdir().unwrap();
+        let (host, damaged) = host(root.path());
+        let healthy = uuid::Uuid::now_v7().to_string();
+        fs::copy(book_path(&host, &damaged).unwrap(), book_path(&host, &healthy).unwrap()).unwrap();
+        rusqlite::Connection::open(book_path(&host, &damaged).unwrap()).unwrap()
+            .execute("UPDATE item SET title = CAST(x'ff' AS TEXT) WHERE type = 'scene'", []).unwrap();
+        assert!(open_book(&host, &damaged).is_err());
+        assert_eq!(open_book(&host, &healthy).unwrap().id, healthy);
     }
 
     #[test]
@@ -1838,6 +1884,21 @@ mod tests {
         assert!(host
             .move_scene(book.generation, &scene.id, None, None, rev)
             .is_err());
+        // A scene in front matter stays where it is when its own place is sent back.
+        let (front, inside) = host
+            .drafting(book.generation, |store| {
+                let front = store.item_create(None, store::FRONT_MATTER_TYPE, "Front matter").unwrap();
+                let inside = store.item_create(Some(&front.id), "scene", "Epigraph").unwrap();
+                Ok((front, inside))
+            })
+            .unwrap();
+        let shown = host.drafting(book.generation, manuscript_items).unwrap();
+        assert!(shown.iter().any(|row| row.id == front.id));
+        let kept = host
+            .move_scene(book.generation, &inside.id, Some(&front.id), None, inside.rev)
+            .unwrap();
+        let row = kept.iter().find(|row| row.id == inside.id).unwrap();
+        assert_eq!(row.parent_id.as_deref(), Some(front.id.as_str()));
         host.drafting(book.generation, |store| {
             let stored = store.items().unwrap();
             assert_eq!(
@@ -1848,6 +1909,29 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+    #[test]
+    fn mobile_outline_reads_front_matter_first_and_offers_every_neighbour() {
+        let (_root, host, book) = drafting_host();
+        let scene = &book.scenes[0];
+        let (note, below, epigraph, afterword) = host.drafting(book.generation, |store| {
+            let note = store.item_create(None, store::NOTE_TYPE, "Loose note").unwrap();
+            let below = store.item_create(Some(&note.id), "scene", "Below").unwrap();
+            let back = store.item_create(None, store::BACK_MATTER_TYPE, "Back matter").unwrap();
+            let afterword = store.item_create(Some(&back.id), "scene", "Afterword").unwrap();
+            let front = store.item_create(None, store::FRONT_MATTER_TYPE, "Front matter").unwrap();
+            let page = store.item_create(Some(&front.id), store::MATTER_TYPE, "Dedication").unwrap();
+            let epigraph = store.item_create(Some(&page.id), "scene", "Epigraph").unwrap();
+            Ok((note, below, epigraph, afterword))
+        }).unwrap();
+        let listed = host.drafting(book.generation, scenes).unwrap();
+        assert_eq!(listed.iter().map(|row| &row.id).collect::<Vec<_>>(), [&epigraph.id, &scene.id, &below.id, &afterword.id]);
+        assert_eq!(listed[0].context.iter().map(|parent| parent.kind.as_str()).collect::<Vec<_>>(), ["front", "matter"]);
+        assert_eq!(listed[3].context[0].kind, "back");
+        // The parent is listed, so sending a scene's own place back keeps it.
+        assert!(host.drafting(book.generation, manuscript_items).unwrap().iter().any(|row| row.id == note.id));
+        let kept = host.move_scene(book.generation, &below.id, Some(&note.id), None, below.rev).unwrap();
+        assert_eq!(kept.iter().find(|row| row.id == below.id).unwrap().parent_id.as_deref(), Some(note.id.as_str()));
     }
     #[test]
     fn mobile_drafting_mutations_refuse_containers_excluded_destinations_and_older_sessions() {
@@ -2227,20 +2311,10 @@ mod tests {
             assert!(!stage.join("key.in").exists());
             assert!(!stage.join("snapshot.point").exists());
             finish_transfer(&host, &status.token).unwrap();
-            assert_eq!(stage.exists(), uncertain);
-            if uncertain {
-                if cipher {
-                    assert_eq!(
-                        fs::read(stage.join("archive.out")).unwrap(),
-                        b"encrypted archive"
-                    );
-                } else {
-                    assert!(!stage.join("archive.out").exists());
-                }
-                assert_eq!(
-                    fs::read_dir(&stage).unwrap().count(),
-                    if cipher { 2 } else { 1 }
-                );
+            assert_eq!(stage.exists(), uncertain && cipher);
+            if stage.exists() {
+                assert_eq!(fs::read(stage.join("archive.out")).unwrap(), b"encrypted archive");
+                assert_eq!(fs::read_dir(&stage).unwrap().count(), 2);
             }
         }
         let stale = transfer::stage(&host.transfers, &uuid::Uuid::now_v7().to_string()).unwrap();
@@ -2249,7 +2323,7 @@ mod tests {
         transfer::sweep(&host.transfers, false).unwrap();
         assert!(!stale.exists());
         assert!(!host.transfers.join("probe-stale").exists());
-        assert_eq!(transfer::retained(&host.transfers).unwrap(), 2);
+        assert_eq!(transfer::retained(&host.transfers).unwrap(), 1);
         discard_transfers(&host).unwrap();
         assert_eq!(transfer::retained(&host.transfers).unwrap(), 0);
         assert_eq!(fs::read(book_path(&host, &id).unwrap()).unwrap(), original);

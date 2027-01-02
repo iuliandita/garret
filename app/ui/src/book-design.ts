@@ -18,7 +18,7 @@
 // legal", because `design::check` in the host owns that and two statements of
 // it would drift.
 
-import { messages, t } from "./i18n";
+import { formatNumber, messages, t } from "./i18n";
 
 /** Micrometres. One inch is exactly 25 400 of them, so every trim size and
  *  margin quoted in inch fractions is an exact integer, and so is every
@@ -108,7 +108,13 @@ export function editableInches(um: number): string {
 }
 
 function trim(fixed: string): string {
-  return fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
+  return localDecimal(fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed);
+}
+
+/** A plain number with the decimal mark of the interface language, and no
+ *  grouping: a margin field holds the same text and reads it back. */
+export function localDecimal(plain: string): string {
+  return plain.replace(".", formatNumber(1.5).charAt(1));
 }
 
 /** The line under the page-size buttons. ALWAYS PAINTED, for every design,
@@ -151,8 +157,10 @@ function micrometresFrom(typed: string, unit: number): number | null {
   // accepts a bare decimal can accept a minus sign as well. A mutation adding
   // `-?` here is an EQUIVALENT program, and is recorded as one rather than
   // chased with a test that cannot tell the two apart.
-  if (!/^\d+(\.\d+)?$/.test(text)) return null;
-  const um = Math.round(Number(text) * unit);
+  // A comma is the decimal mark on many keyboards. No margin needs it for
+  // thousands.
+  if (!/^\d+([.,]\d+)?$/.test(text)) return null;
+  const um = Math.round(Number(text.replace(",", ".")) * unit);
   return um > 0 ? um : null;
 }
 
@@ -178,4 +186,18 @@ export function setMarginUnit(unit: MarginUnit): void {
 export function onMarginUnitChange(listener: (unit: MarginUnit) => void): () => void {
   unitListeners.add(listener);
   return () => unitListeners.delete(listener);
+}
+
+export const formatMarginIn = (unit: MarginUnit, um: number): string => unit === "mm" ? millimetres(um) : editableInches(um);
+export const parseMarginIn = (unit: MarginUnit, text: string): number | null =>
+  unit === "mm" ? micrometresFromMillimetres(text) : micrometresFromInches(text);
+
+/** Rewrite unsaved margin fields in another unit, all or none. Returns the first
+ *  text that is not a measurement, or null when every field was converted. */
+export function convertMarginDrafts(inputs: Iterable<HTMLInputElement>, from: MarginUnit, to: MarginUnit): string | null {
+  const drafts = [...inputs].map((input) => ({ input, um: parseMarginIn(from, input.value) }));
+  const invalid = drafts.find((draft) => draft.um === null);
+  if (invalid) return invalid.input.value;
+  for (const draft of drafts) draft.input.value = formatMarginIn(to, draft.um!);
+  return null;
 }

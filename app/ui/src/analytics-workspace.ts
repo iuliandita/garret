@@ -1,10 +1,13 @@
-import { formatNumber, formatShortDate, plural, t } from "./i18n";
+import { formatClock, formatNumber, formatShortDate, plural, t } from "./i18n";
 import { createHelpTip } from "./help-tip";
 import { HostCommandError } from "./command-error";
 import type { LibraryBook, LibraryOverview } from "./library";
-import { duplicateCopies, groupsOf, type LibraryScope } from "./library-summary";
+import { chosenCopy, duplicateCopies, groupLabel, groupsOf, type LibraryScope } from "./library-summary";
 import type { BookStats } from "./library-summary";
 import { localDate } from "./goals";
+import { staysOnSurface, tabStaysIn } from "./modal-keys";
+import { askUpgrade } from "./upgrade-prompt";
+import { isBlank, wholeNumber } from "./whole-number";
 import {
   SOURCES, emptyTotals, forecast, selectLibraryBooks, streak, summarize,
   type AdjustmentInput, type AnalyticsView, type Category, type CustomCategory, type Report, type Segment, type Totals,
@@ -31,7 +34,15 @@ function matchesBook(book: LibraryBook, value: LibraryAnalyticsReport | BookStat
     && JSON.stringify(value.membership.universe) === JSON.stringify(book.universe);
 }
 
-export interface AnalyticsWorkspace { open(): Promise<void>; close(): void; destroy(): void }
+export interface AnalyticsWorkspace {
+  open(): Promise<void>; close(): void;
+  /** Whether a correction, a goal or an activity name is typed and not sent. */
+  hasUnsaved(): boolean;
+  /** Whether a change is on its way to the book. */
+  saving(): boolean;
+  settled(): Promise<void>;
+  destroy(): void;
+}
 
 const BUILTINS: Category[] = [
   { id: "drafting", name: "" }, { id: "revision", name: "" },
@@ -103,9 +114,9 @@ function categorySelect(categories: readonly Category[], selected: string | null
     const option = node("option");
     option.value = category.id;
     option.textContent = categoryName(category, customs);
-    option.selected = category.id === selected;
     select.append(option);
   }
+  if (selected !== null && categories.some((category) => category.id === selected)) select.value = selected;
   return select;
 }
 
@@ -121,9 +132,9 @@ function numeric(value: number | null, id: string): HTMLInputElement {
 }
 
 function readNumber(input: HTMLInputElement, max = 9_007_199_254_740_991): number | null {
-  if (input.value.trim() === "") return null;
-  const value = Number(input.value);
-  if (!Number.isSafeInteger(value) || value < 0 || value > max) throw new Error(t("analytics.error.number"));
+  if (isBlank(input)) return null;
+  const value = wholeNumber(input);
+  if (value === null || value < 0 || value > max) throw new Error(t("analytics.error.number"));
   return value;
 }
 
@@ -135,11 +146,14 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   const root = node("section", "analytics-workspace");
   root.id = "analytics-workspace";
   root.hidden = true;
-  root.setAttribute("role", "region");
+  // It covers the page, and nothing under it may be reached from here.
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-modal", "true");
+  root.tabIndex = -1;
   root.setAttribute("aria-label", t("analytics.title"));
   const header = node("header", "analytics-header");
   const title = node("h2", "", "analytics.title");
-  const closeButton = button("analytics.close", "analytics-close", () => close());
+  const closeButton = button("analytics.close", "analytics-close", () => void leave());
   header.append(title, closeButton);
   const status = node("p", "analytics-status");
   status.id = "analytics-status";
@@ -164,6 +178,21 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   let bookWords = 0;
   let libraryWords = 0;
   let libraryUnreadable = 0;
+  // Open corrections by segment, each with what its fields held when opened, so
+  // a repaint can put back what the writer has typed since.
+  const corrections = new Map<string, { form: HTMLElement; opened: string[] }>();
+
+  // What the writer has typed or chosen and not sent yet, for the same reason.
+  let activityName = "";
+  let activityChoice: string | null = null;
+  let goalTyped: string | null = null;
+
+  /** One change at a time, each on what the one before it left. */
+  let changing: Promise<void> = Promise.resolve();
+  const waiting = new Set<string>();
+  let opening = 0;
+  let failures = 0;
+  let leaving = false;
 
   const currentArgs = (): Record<string, unknown> => {
     if (view === null) throw new Error(t("analytics.error.closed"));
@@ -173,21 +202,32 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     status.textContent = message;
     status.setAttribute("role", failure ? "alert" : "status");
   };
-  async function mutate(command: string, args: Record<string, unknown>, focusId?: string): Promise<void> {
+  async function mutate(command: string, args: Record<string, unknown>, focusId?: string, onDone?: () => void): Promise<void> {
     if (destroyed || root.hidden || view === null) return;
-    const epoch = request;
-    const boundary = currentArgs();
-    const active = (): boolean => !destroyed && !root.hidden && request === epoch;
+    const mine = opening;
+    const active = (): boolean => !destroyed && !root.hidden && mine === opening;
+    // A second press for the change that is on its way.
+    const change = JSON.stringify([mine, command, args]);
+    if (waiting.has(change)) return;
+    waiting.add(change);
+    const run = changing.then(() => mutateNow(command, args, active, focusId, onDone)).finally(() => waiting.delete(change));
+    changing = run;
+    await run;
+  }
+  async function mutateNow(command: string, args: Record<string, unknown>, active: () => boolean, focusId?: string, onDone?: () => void): Promise<void> {
     try {
+      if (!active()) return;
       await deps.drain();
       if (!active()) return;
-      await deps.invoke(command, { ...boundary, ...args });
+      await deps.invoke(command, { ...currentArgs(), ...args });
       if (!active()) return;
+      onDone?.();
       const reloadEpoch = request + 1;
       await reload();
       if (!destroyed && !root.hidden && request === reloadEpoch && focusId) document.getElementById(focusId)?.focus();
     } catch (error) {
       if (!active()) return;
+      failures += 1;
       const message = command === "analytics_custom_add" && error instanceof HostCommandError
         && error.detail === "analytics_category_name_taken"
         ? t("analytics.category.duplicate") : t("analytics.error.action", { error: String(error) });
@@ -195,10 +235,29 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     }
   }
 
+  const correctionFields = (form: HTMLElement): (HTMLInputElement | HTMLSelectElement)[] => [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement>(":is(input,select)")];
+  /** Close a correction that was sent, or keep what was typed since. */
+  function correctionSent(id: string, sent: string[]): void {
+    const held = corrections.get(id);
+    if (held === undefined) return;
+    const now = correctionFields(held.form).map(fieldValue);
+    if (now.join("\n") === sent.join("\n")) corrections.delete(id);
+    else held.opened = sent;
+  }
+  const fieldValue = (field: HTMLInputElement | HTMLSelectElement): string => field.type === "checkbox" ? String((field as HTMLInputElement).checked) : field.value;
+
+  const sending = (id: string): (() => void) => {
+    const sent = correctionFields(corrections.get(id)!.form).map(fieldValue);
+    return () => correctionSent(id, sent);
+  };
+
   function paintCorrection(segment: Segment, host: HTMLElement): void {
     const correction = segment.adjustment;
     const form = node("div", "analytics-correction-form");
-    const category = categorySelect([...BUILTINS, ...(view?.custom_categories.filter((entry) => !entry.retired || entry.category.id === correction?.category?.id).map((entry) => entry.category) ?? [])],
+    // A retired activity stays on offer for a segment recorded under it, or
+    // saving any other correction would change it to the first one listed.
+    const kept = [correction?.category?.id, segment.category.id];
+    const category = categorySelect([...BUILTINS, ...(view?.custom_categories.filter((entry) => !entry.retired || kept.includes(entry.category.id)).map((entry) => entry.category) ?? [])],
       correction?.category?.id ?? segment.category.id, view?.custom_categories ?? []);
     const minutes = numeric(correction?.minutes ?? null, `analytics-minutes-${segment.id}`);
     minutes.max = "1000000";
@@ -241,13 +300,24 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         const adjustment: AdjustmentInput = { category: chosen.id === segment.category.id ? null : chosen,
           minutes: readNumber(minutes, 1_000_000), source_totals: any ? totals : null,
           excluded: excluded.checked, reason: reason.value.trim() || null };
-        void mutate("analytics_adjust", { segmentId: segment.id, adjustment }, `analytics-correction-${segment.id}`);
+        void mutate("analytics_adjust", { segmentId: segment.id, adjustment }, `analytics-correction-${segment.id}`, sending(segment.id));
       } catch (error) { say(String(error), true); }
     }));
     form.append(button("analytics.revert", `analytics-correction-revert-${segment.id}`, () =>
       void mutate("analytics_adjust", { segmentId: segment.id,
-        adjustment: { category: null, minutes: null, source_totals: null, excluded: false, reason: null } }, `analytics-correction-${segment.id}`)));
+        adjustment: { category: null, minutes: null, source_totals: null, excluded: false, reason: null } }, `analytics-correction-${segment.id}`, sending(segment.id))));
     host.append(form);
+    const fields = correctionFields(form);
+    const opened = fields.map(fieldValue);
+    const before = corrections.get(segment.id);
+    if (before !== undefined) for (const [at, field] of correctionFields(before.form).entries()) {
+      const typed = fieldValue(field);
+      const target = fields[at];
+      if (target === undefined || typed === before.opened[at]) continue;
+      if (field.type === "checkbox") (target as HTMLInputElement).checked = (field as HTMLInputElement).checked;
+      else if (!(target instanceof HTMLSelectElement) || [...target.options].some((option) => option.value === typed)) target.value = typed;
+    }
+    corrections.set(segment.id, { form, opened });
   }
 
   function paint(): void {
@@ -261,13 +331,22 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     if (report.recording_enabled && !view.tracking_on) recording.append(node("p", "analytics-muted", "analytics.recording.timeOff"));
     const availableCategories = [...BUILTINS, ...view.custom_categories.filter((entry) => !entry.retired).map((entry) => entry.category)];
     const selected = categorySelect(availableCategories, view.selected_category?.id ?? "drafting", view.custom_categories);
+    if (availableCategories.some((category) => category.id === activityChoice)) selected.value = activityChoice!;
     selected.id = "analytics-category-select";
     recording.append(label("analytics.category", selected));
     recording.append(button(report.recording_enabled ? (view.session_id === null ? "analytics.recording.resume" : "analytics.recording.disable") : "analytics.recording.enable", "analytics-record-toggle", () => {
       const chosen = availableCategories.find((entry) => entry.id === selected.value);
-      if (chosen) void mutate("analytics_set_recording", { enabled: !report.recording_enabled || view?.session_id === null, category: chosen }, "analytics-record-toggle");
+      if (chosen === undefined) return;
+      const enabled = !report.recording_enabled || view?.session_id === null;
+      void mutate("analytics_set_recording", { enabled, category: chosen }, "analytics-record-toggle", () => {
+        // Picked while the recording was starting: it moves to that one.
+        const later = availableCategories.find((entry) => entry.id === activityChoice);
+        activityChoice = null;
+        if (enabled && later !== undefined && later.id !== chosen.id) void mutate("analytics_set_category", { category: later }, "analytics-category-select");
+      });
     }));
-    if (report.recording_enabled && view.session_id !== null) selected.addEventListener("change", () => {
+    selected.addEventListener("change", () => {
+      if (!report.recording_enabled || view?.session_id === null) { activityChoice = selected.value; return; }
       const chosen = availableCategories.find((entry) => entry.id === selected.value);
       if (chosen) void mutate("analytics_set_category", { category: chosen }, "analytics-category-select");
     });
@@ -275,6 +354,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     custom.id = "analytics-custom-name";
     custom.type = "text";
     custom.maxLength = 80;
+    custom.value = activityName;
+    custom.addEventListener("input", () => { activityName = custom.value; });
     recording.append(label("analytics.category.custom", custom));
     recording.append(node("p", "analytics-muted", "analytics.category.namingRule"));
     recording.append(button("analytics.category.add", "analytics-custom-add", () => {
@@ -285,13 +366,20 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         custom.focus();
         return;
       }
-      void mutate("analytics_custom_add", { name }, "analytics-custom-name");
+      void mutate("analytics_custom_add", { name }, "analytics-custom-name", () => {
+        // Not the next one, typed while this one was being added.
+        if (activityName.trim() === name) activityName = "";
+      });
     }));
-    const retire = button("analytics.category.retire", "analytics-custom-retire", () =>
-      void mutate("analytics_custom_retire", { id: selected.value }, "analytics-category-select"));
-    retire.disabled = BUILTINS.some((entry) => entry.id === selected.value) || view.selected_category?.id === selected.value;
-    selected.addEventListener("change", () => { retire.disabled = BUILTINS.some((entry) => entry.id === selected.value) || view?.selected_category?.id === selected.value; });
-    recording.append(retire);
+    // Its own choice: the one above moves a running recording.
+    const current = view.selected_category?.id;
+    const retirable = view.custom_categories.filter((entry) => !entry.retired && entry.category.id !== current).map((entry) => entry.category);
+    if (retirable.length > 0) {
+      const retiring = categorySelect(retirable, null, view.custom_categories);
+      retiring.id = "analytics-retire-select";
+      recording.append(label("analytics.category.retireChoice", retiring), button("analytics.category.retire", "analytics-custom-retire", () =>
+        void mutate("analytics_custom_retire", { id: retiring.value }, "analytics-category-select")));
+    }
     content.append(recording);
 
     const filters = node("section", "analytics-controls");
@@ -322,23 +410,25 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     categoryFilterSelect.addEventListener("change", () => { categoryFilter = categoryFilterSelect.value || null; paint(); });
     filters.append(label("analytics.category.filter", categoryFilterSelect));
     if (scope === "library" && library !== null) {
-      const selector = (key: string, entries: readonly { id: string; name: string }[], current: string | null, change: (value: string | null) => void): void => {
+      const selector = (id: string, key: string, entries: readonly { id: string; name: string }[], current: string | null, change: (value: string | null) => void): void => {
         const select = node("select");
+        select.id = id;
         const allOption = node("option", "", "analytics.scope.all"); allOption.value = ""; select.append(allOption);
         for (const entry of entries) { const option = node("option"); option.value = entry.id; option.textContent = entry.name; select.append(option); }
         select.value = current ?? "";
         select.addEventListener("change", () => { change(select.value || null); void reload(); });
         filters.append(label(key, select));
       };
-      selector("analytics.identity", library.identities, scopeFilter.identity, (value) => { scopeFilter.identity = value; });
-      selector("analytics.series", groupsOf(library.books, "series").map((entry) => ({ id: entry.id, name: entry.labels.join(" / ") })), scopeFilter.series, (value) => { scopeFilter.series = value; });
-      selector("analytics.universe", groupsOf(library.books, "universe").map((entry) => ({ id: entry.id, name: entry.labels.join(" / ") })), scopeFilter.universe, (value) => { scopeFilter.universe = value; });
+      selector("analytics-scope-identity", "analytics.identity", library.identities, scopeFilter.identity, (value) => { scopeFilter.identity = value; });
+      selector("analytics-scope-series", "analytics.series", groupsOf(library.books, "series").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.series, (value) => { scopeFilter.series = value; });
+      selector("analytics-scope-universe", "analytics.universe", groupsOf(library.books, "universe").map((entry) => ({ id: entry.id, name: groupLabel(entry) })), scopeFilter.universe, (value) => { scopeFilter.universe = value; });
       const chosen = selectLibraryBooks(library.books, scopeFilter, representatives, library.more);
       for (const copies of duplicateCopies(library.books).values()) {
         const select = node("select");
+        select.id = `analytics-copy-${copies[0].book_id!}`;
         const prompt = node("option", "", "analytics.duplicate.skip"); prompt.value = ""; select.append(prompt);
-        for (const copy of copies) { const option = node("option"); option.value = copy.path; option.textContent = copy.name; select.append(option); }
-        select.value = representatives.get(copies[0].book_id!) ?? "";
+        for (const copy of copies) { const option = node("option"); option.value = copy.path; option.textContent = t("analytics.duplicate.copy", { name: copy.name, path: copy.path }); select.append(option); }
+        select.value = chosenCopy(copies, representatives) ?? "";
         select.addEventListener("change", () => { if (select.value) representatives.set(copies[0].book_id!, select.value); else representatives.delete(copies[0].book_id!); void reload(); });
         filters.append(label("analytics.duplicate.choose", select));
       }
@@ -361,12 +451,15 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     const reports = scope === "book" ? [report] : libraryReports;
     const moreSessions = reports.reduce((total, entry) => total + entry.more_sessions, 0);
     const summary = summarize(reports, { from, through }, categoryFilter, view.session_id);
+    // What was recorded, and the pace now, do not depend on what is filtered.
+    const recorded = summarize(reports, { from: "", through: "" }, null, view.session_id);
     const metrics = node("section", "analytics-metrics");
     metrics.append(heading("analytics.summary", "summary", t("analytics.summary.definition", { version: report.metric_version })));
     const coverage = node("p", "analytics-muted");
-    coverage.textContent = summary.coverageStart === null ? t("analytics.no-history")
-      : t("analytics.since", { date: dayLabel(summary.coverageStart) });
+    coverage.textContent = recorded.coverageStart === null ? t("analytics.no-history")
+      : t("analytics.since", { date: dayLabel(recorded.coverageStart) });
     metrics.append(coverage);
+    if (recorded.sessions > 0 && summary.sessions === 0) metrics.append(node("p", "analytics-muted", "analytics.no-match"));
     const figures = node("div", "analytics-figures");
     const figure = (key: string, value: number, definition?: string): void => {
       const el = node("div", "analytics-figure");
@@ -388,7 +481,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       metrics.append(unreadable);
     }
     for (const [key, count] of [["analytics.gaps.sessions", summary.gaps],
-      ["analytics.gaps.corrections", summary.undatedCorrections], ["analytics.gaps.more", moreSessions]] as const) {
+      ["analytics.gaps.corrections", summary.undatedCorrections], ["analytics.gaps.omitted", summary.omittedCorrections], [scope === "book" ? "analytics.gaps.more" : "analytics.gaps.more.library", moreSessions]] as const) {
       if (count === 0) continue;
       const gap = node("p", "analytics-muted");
       gap.textContent = plural(key, count, { count: formatNumber(count) });
@@ -402,7 +495,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     for (const source of SOURCES) {
       const row = node("tr");
       const adjusted = summary.adjusted[source], observed = summary.observed[source];
-      for (const value of [t(`analytics.source.${source}`), String(adjusted.added), String(adjusted.deleted), String(adjusted.added - adjusted.deleted), String(observed.added - observed.deleted)]) {
+      for (const value of [t(`analytics.source.${source}`), ...[adjusted.added, adjusted.deleted, adjusted.added - adjusted.deleted, observed.added - observed.deleted].map((count) => formatNumber(count))]) {
         const cell = node("td"); cell.textContent = value; row.append(cell);
       }
       table.append(row);
@@ -415,7 +508,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       const fill = node("span", "analytics-day-fill");
       fill.style.setProperty("--activity", String(Math.min(1, day.minutes / 8)));
       line.append(fill);
-      const words = node("span"); words.textContent = plural("analytics.day", day.minutes, { date: dayLabel(day.day), count: formatNumber(day.minutes), net: formatNumber(day.typingNet) });
+      const words = node("span"); words.textContent = plural("analytics.day", day.minutes, { date: dayLabel(day.day), count: formatNumber(day.minutes),
+        net: plural("analytics.day.words", day.typingNet, { count: formatNumber(day.typingNet) }) });
       line.append(words); daily.append(line);
     }
     metrics.append(daily);
@@ -440,24 +534,31 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     const marked = Object.values(view.structure.revision_states).reduce((total, count) => total + count, 0);
     states.textContent = plural("analytics.structure.states", marked, { count: formatNumber(marked) });
     structure.append(states);
-    structure.append(button("analytics.structure.statistics", "analytics-open-statistics", () => { close(); deps.openStatistics(); }));
+    structure.append(button("analytics.structure.statistics", "analytics-open-statistics", () => void leave(deps.openStatistics)));
     content.append(structure);
 
     const motivation = node("section", "analytics-controls");
     motivation.append(node("h3", "", "analytics.motivation"));
     const display = node("input"); display.type = "checkbox"; display.checked = report.motivation_visible;
     const goal = numeric(report.forecast_goal_words, "analytics-goal");
+    if (goalTyped !== null) goal.value = goalTyped;
+    goal.addEventListener("input", () => { goalTyped = goal.value; });
     motivation.append(check("analytics.motivation.show", display), label("analytics.goal", goal));
     const saveMotivation = (): void => {
-      try { void mutate("analytics_set_motivation", { visible: display.checked, goalWords: readNumber(goal) }, "analytics-goal"); }
+      try {
+        const sent = goal.value;
+        void mutate("analytics_set_motivation", { visible: display.checked, goalWords: readNumber(goal) }, "analytics-goal",
+          () => { if (goalTyped === sent) goalTyped = null; });
+      }
       catch (error) { say(String(error), true); }
     };
     display.addEventListener("change", saveMotivation);
     goal.addEventListener("change", saveMotivation);
     if (report.motivation_visible) {
       const today = localDate(new Date());
-      const baselineDay = report.motivation_since_ms === null ? null : localDate(new Date(report.motivation_since_ms));
-      const motivationDays = baselineDay === null ? summary.days : summary.days.filter((day) => day.day >= baselineDay);
+      const baselineDay = report.motivation_since_ms === null ? null
+        : report.motivation_since_day ?? localDate(new Date(report.motivation_since_ms));
+      const motivationDays = baselineDay === null ? recorded.days : recorded.days.filter((day) => day.day >= baselineDay);
       const value = streak(motivationDays, today);
       const streakLine = node("p"); streakLine.textContent = t("analytics.streak", {
         current: plural("analytics.days", value.current, { count: formatNumber(value.current) }),
@@ -467,7 +568,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         const baseline = node("p", "analytics-muted"); baseline.textContent = t("analytics.motivation.since", { date: dayLabel(baselineDay) }); motivation.append(baseline);
       }
       if (report.forecast_goal_words !== null && scope === "book") {
-        const days = forecast(motivationDays, Math.max(0, report.forecast_goal_words - bookWords), today);
+        const days = forecast(recorded.days, Math.max(0, report.forecast_goal_words - bookWords), today);
         const forecastLine = node("p");
         forecastLine.textContent = days === null ? t("analytics.forecast.unavailable") : plural("analytics.forecast", days, { count: formatNumber(days) });
         motivation.append(forecastLine);
@@ -486,7 +587,9 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     history.append(heading("analytics.history", "history", t("analytics.spanDefinition")));
     for (const session of report.sessions) {
       const card = node("article", "analytics-session");
-      const title = node("h4"); title.textContent = t("analytics.session", { date: dayLabel(session.start_day), id: session.id.slice(0, 8) });
+      const title = node("h4"); title.textContent = t("analytics.session", { date: dayLabel(session.start_day), time: formatClock(session.started_ms, session.start_offset_min),
+        // A session's id begins with its time, so only the end tells two apart.
+        id: session.id.slice(-8) });
       card.append(title);
       card.append(node("p", "analytics-muted", session.id === view.session_id ? "analytics.current" : session.ended_ms === null ? "analytics.unfinished" : "analytics.ended"));
       const excluded = session.segments.length > 0 && session.segments.every((segment) => segment.adjustment?.excluded);
@@ -500,17 +603,18 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         row.append(info);
         const edit = button("analytics.correct", `analytics-correction-${segment.id}`, () => {
           const open = row.querySelector<HTMLElement>(".analytics-correction-form");
-          if (open) { open.remove(); return; }
+          if (open) { open.remove(); corrections.delete(segment.id); return; }
           paintCorrection(segment, row);
         });
         row.append(edit);
+        if (corrections.has(segment.id)) paintCorrection(segment, row);
         card.append(row);
       }
       history.append(card);
     }
     content.append(history);
     const actions = node("section", "analytics-controls");
-    actions.append(button("analytics.export", "analytics-export", () => {
+    actions.append(button(scope === "book" ? "analytics.export" : "analytics.export.open-book", "analytics-export", () => {
       if (destroyed || root.hidden || view === null) return;
       const epoch = request;
       const boundary = currentArgs();
@@ -532,6 +636,16 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     if (focusId) document.getElementById(focusId)?.focus();
   }
 
+  /** A filter the library no longer holds has no control on screen that shows
+   *  it, and would go on leaving books out. */
+  function forgetMissingFilters({ books, identities }: LibraryOverview): void {
+    const has = (known: readonly { id: string }[], id: string | null) => known.some((entry) => entry.id === id);
+    if (!has(identities, scopeFilter.identity)) scopeFilter.identity = null;
+    for (const kind of ["series", "universe"] as const) {
+      if (!has(groupsOf(books, kind), scopeFilter[kind])) scopeFilter[kind] = null;
+    }
+  }
+
   async function reload(): Promise<void> {
     const token = ++request;
     say(t("analytics.loading"));
@@ -547,6 +661,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       let unreadable = 0;
       if (scope === "library") {
         overview = await deps.invoke("library_overview") as LibraryOverview;
+        if (token !== request || destroyed || root.hidden) return;
+        forgetMissingFilters(overview);
         const selection = selectLibraryBooks(overview.books, scopeFilter, representatives, overview.more);
         for (const book of selection.books) {
           let stats: BookStats;
@@ -579,18 +695,52 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   function close(): void {
     if (root.hidden) return;
     request++;
+    opening += 1;
     root.hidden = true;
     view = null;
+    corrections.clear();
+    goalTyped = null;
+    // Controls from the last time would answer to nothing until the next read.
+    content.replaceChildren();
     deps.onDismiss();
   }
+  const saving = (): boolean => waiting.size > 0;
+  async function settled(): Promise<void> { while (saving()) await changing; }
+  function hasUnsaved(): boolean {
+    if (root.hidden || view === null) return false;
+    return [...corrections.values()].some(({ form, opened }) => correctionFields(form).map(fieldValue).join("\n") !== opened.join("\n")) ||
+      (goalTyped !== null && goalTyped.trim() !== String(view.report.forecast_goal_words ?? "")) || activityName.trim() !== "";
+  }
+  /** The writer closes the page: what was sent is answered first, and what was
+   *  not sent is asked about. */
+  async function leave(then?: () => void): Promise<void> {
+    if (leaving || root.hidden) return;
+    const mine = opening, failed = failures;
+    leaving = true;
+    try {
+      if (saving()) await settled();
+      // A change that was refused is said here, beside what was typed.
+      if (destroyed || root.hidden || mine !== opening || failed !== failures) return;
+      if (hasUnsaved() && !await askUpgrade(t("leave.unsaved-text", { panels: t("analytics.title") }), t("review.keep"), t("review.discard"))) return;
+      if (destroyed || root.hidden || mine !== opening) return;
+    } finally { leaving = false; }
+    close();
+    then?.();
+  }
   const keydown = (event: KeyboardEvent): void => {
+    if (root.hidden) return;
+    // A press on an empty spot leaves the focus on the page itself.
+    if (!root.contains(event.target as Node) && event.target !== document.body && event.target !== document.documentElement) return;
+    if (staysOnSurface(event)) event.stopPropagation();
     if (event.isComposing || event.keyCode === 229) return;
-    if (!root.hidden && event.key === "Escape") { event.preventDefault(); close(); }
+    if (tabStaysIn(root, event)) return;
+    if (event.key === "Escape") { event.preventDefault(); void leave(); }
   };
-  root.addEventListener("keydown", keydown);
+  document.addEventListener("keydown", keydown, true);
   return {
     async open(): Promise<void> { if (destroyed) return; root.hidden = false; closeButton.focus(); await reload(); },
     close,
-    destroy(): void { destroyed = true; request++; root.remove(); },
+    hasUnsaved, saving, settled,
+    destroy(): void { destroyed = true; request++; document.removeEventListener("keydown", keydown, true); root.remove(); },
   };
 }

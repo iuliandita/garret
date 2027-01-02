@@ -125,7 +125,7 @@ pub fn document_markdown(body: &str) -> Option<String> {
 
 /// The same, plus the number of UNDERLINED RUNS the render dropped.
 ///
-/// Markdown has no underline, so `wrap_marks` drops the mark on the
+/// Markdown has no underline, so `carried_marks` drops the mark on the
 /// fall-through every unrecognised mark takes -- the text survives and the
 /// emphasis does not. That behaviour is unchanged and deliberate: emitting
 /// `<u>` would break the escaper, the importer and the readable mirror at
@@ -180,8 +180,9 @@ const BLOCK_SEPARATOR: &str = "\n\n";
 /// contributes NO line: a line of whitespace is something a reader takes for
 /// content, and a blank paragraph in the store is not content.
 fn block_markdown(node: &serde_json::Value, underlined: &mut u64) -> Option<String> {
-    let mut out = String::new();
-    append_inline(node, &mut out, underlined);
+    let mut line = InlineMarkdown::default();
+    line.node(node, underlined);
+    let out = line.finish();
     // Trailing whitespace on a Markdown line is significant (two spaces is a
     // hard break), so a trailing space the writer never sees must not become
     // markup they never asked for.
@@ -189,32 +190,241 @@ fn block_markdown(node: &serde_json::Value, underlined: &mut u64) -> Option<Stri
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-pub(crate) fn append_inline(node: &serde_json::Value, out: &mut String, underlined: &mut u64) {
-    if node.get("type").and_then(|t| t.as_str()) == Some("text") {
-        if let Some(text) = node.get("text").and_then(|t| t.as_str()) {
-            // The block markers bind at the start of a line: the start of the
-            // block, or after a newline an earlier node in this block emitted.
-            let line_start = out.is_empty() || out.ends_with('\n');
-            out.push_str(&wrap_marks(&escape(text, line_start), node, underlined));
-        }
-        return;
+/// One paragraph, collected whole before any of it is written: whether a
+/// delimiter reads back depends on what stands on both sides of it.
+#[derive(Default)]
+pub(crate) struct InlineMarkdown {
+    pieces: Vec<Piece>,
+}
+
+enum Piece {
+    Text { text: String, strong: bool, em: bool },
+    /// Markup already in its final form: an endnote reference.
+    Raw(String),
+}
+
+impl InlineMarkdown {
+    pub(crate) fn raw(&mut self, markup: String) {
+        self.pieces.push(Piece::Raw(markup));
     }
-    // A node this build does not recognise still emits its descendants, on the
-    // same principle as `document_text`: being strict deeper would let one
-    // unknown node take a whole scene out of the writer's manuscript. A nested
-    // block therefore flattens into its parent rather than vanishing.
-    if let Some(children) = node.get("content").and_then(|c| c.as_array()) {
-        for child in children {
-            append_inline(child, out, underlined);
+
+    pub(crate) fn node(&mut self, node: &serde_json::Value, underlined: &mut u64) {
+        if node.get("type").and_then(|t| t.as_str()) == Some("text") {
+            if let Some(text) = node.get("text").and_then(|t| t.as_str()) {
+                let (strong, em) = carried_marks(node, underlined);
+                self.text(text, strong, em);
+            }
+            return;
         }
+        // A node this build does not recognise still emits its descendants, on the
+        // same principle as `document_text`: being strict deeper would let one
+        // unknown node take a whole scene out of the writer's manuscript. A nested
+        // block therefore flattens into its parent rather than vanishing.
+        if let Some(children) = node.get("content").and_then(|c| c.as_array()) {
+            for child in children {
+                self.node(child, underlined);
+            }
+        }
+    }
+
+    /// Runs this format cannot tell apart are one run: text only partly
+    /// underlined would otherwise close and reopen its emphasis mid-word.
+    fn text(&mut self, add: &str, add_strong: bool, add_em: bool) {
+        if add.is_empty() {
+            return;
+        }
+        if let Some(Piece::Text { text, strong, em }) = self.pieces.last_mut() {
+            if *strong == add_strong && *em == add_em {
+                text.push_str(add);
+                return;
+            }
+        }
+        self.pieces.push(Piece::Text { text: add.to_string(), strong: add_strong, em: add_em });
+    }
+
+    /// A delimiter beside a space is literal text to a Markdown reader, so the
+    /// outer spaces go outside and a run of only spaces carries no marks.
+    fn spaces_outside(self) -> Self {
+        let mut out = Self::default();
+        for piece in self.pieces {
+            match piece {
+                Piece::Text { text, strong, em } if strong || em => {
+                    // An empty line ends the paragraph, and with it any mark.
+                    let mut rest = text.as_str();
+                    while !rest.is_empty() {
+                        let part = &rest[..empty_line(rest).unwrap_or(rest.len())];
+                        rest = &rest[part.len()..];
+                        let core = part.trim();
+                        let start = part.len() - part.trim_start().len();
+                        out.text(&part[..start], false, false);
+                        out.text(core, strong, em);
+                        out.text(&part[start + core.len()..], false, false);
+                    }
+                }
+                Piece::Text { text, strong, em } => out.text(&text, strong, em),
+                Piece::Raw(markup) => out.raw(markup),
+            }
+        }
+        out
+    }
+
+    /// Nor does a delimiter bind between a letter and a punctuation mark: a
+    /// reader shows the asterisks of `She*-or so-*was`. The mark goes outside,
+    /// where it looks much the same.
+    fn edges_outside(self) -> Self {
+        let plain = |piece: Option<&Piece>| match piece {
+            Some(Piece::Text { text, strong: false, em: false }) => Some(text.clone()),
+            _ => None,
+        };
+        let binds = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && !is_punctuation(c));
+        let mut out = Self::default();
+        for (at, piece) in self.pieces.iter().enumerate() {
+            let (text, strong, em) = match piece {
+                Piece::Raw(markup) => {
+                    out.raw(markup.clone());
+                    continue;
+                }
+                Piece::Text { text, strong, em } => (text.as_str(), *strong, *em),
+            };
+            if !strong && !em {
+                out.text(text, false, false);
+                continue;
+            }
+            let mut core = text;
+            let mut outside = at.checked_sub(1).and_then(|at| plain(self.pieces.get(at))).and_then(|text| text.chars().next_back());
+            while let Some(first) = core.chars().next().filter(|c| c.is_whitespace() || is_punctuation(*c) && binds(outside)) {
+                core = &core[first.len_utf8()..];
+                outside = Some(first);
+            }
+            let mut kept = core;
+            let mut outside = plain(self.pieces.get(at + 1)).and_then(|text| text.chars().next());
+            while let Some(last) = kept.chars().next_back().filter(|c| c.is_whitespace() || is_punctuation(*c) && binds(outside)) {
+                kept = &kept[..kept.len() - last.len_utf8()];
+                outside = Some(last);
+            }
+            out.text(&text[..text.len() - core.len()], false, false);
+            out.text(kept, strong, em);
+            out.text(&core[kept.len()..], false, false);
+        }
+        out
+    }
+
+    pub(crate) fn finish(self) -> String {
+        let pieces = self.spaces_outside().edges_outside().pieces;
+        let marked = |piece: Option<&Piece>| matches!(piece, Some(Piece::Text { strong, em, .. }) if *strong || *em);
+        let mut out = String::new();
+        let (mut joint, mut turn) = (None, 0);
+        for (at, piece) in pieces.iter().enumerate() {
+            let (text, strong, em) = match piece {
+                Piece::Raw(markup) => {
+                    out.push_str(markup);
+                    continue;
+                }
+                Piece::Text { text, strong, em } => (text, *strong, *em),
+            };
+            // The block markers bind at the start of a line: the start of the
+            // paragraph, or after a newline an earlier piece emitted.
+            let line_start = out.is_empty() || out.ends_with('\n');
+            let escaped = escape(text, line_start);
+            if !strong && !em {
+                // `[^1]:` at the start of a line DEFINES a note.
+                if text.starts_with(':')
+                    && at > 0
+                    && matches!(&pieces[at - 1], Piece::Raw(markup)
+                        if markup.as_str() == out.rsplit('\n').next().unwrap_or("").trim_start())
+                {
+                    out.push('\\');
+                }
+                out.push_str(&escaped);
+                continue;
+            }
+            // Two marked runs that touch take different delimiters, because
+            // `*a***b**` is one run of three that the importer does not pair.
+            if at == 0 || !marked(pieces.get(at - 1)) {
+                joint = plain_joint(&pieces[at..], &out, marked);
+                turn = 0;
+            }
+            let from_joint = match joint {
+                Some(Joint::Everywhere) => 0,
+                Some(Joint::After(last)) if turn > last => turn - last - 1,
+                _ => turn,
+            };
+            let delimiter = match (from_joint % 2, joint) {
+                (0, Some(Joint::Reversed)) | (1, None | Some(Joint::After(_))) => UNDERSCORE,
+                _ => ASTERISK,
+            };
+            turn += 1;
+            let wrap = delimiter.repeat(usize::from(em) + 2 * usize::from(strong));
+            out.push_str(&wrap);
+            out.push_str(&escaped);
+            out.push_str(&wrap);
+        }
+        out
     }
 }
 
-/// `text` wrapped in the delimiters for whichever of `em` and `strong` the node
-/// carries. Marks are a SET on a text node, so this is a membership test and not
-/// a fold over the array -- `["em","strong"]` and `["strong","em"]` are the same
-/// node and must produce the same bytes. Strong goes outside, em inside.
-/// An unrecognised mark is ignored; its text is still emitted.
+/// Punctuation as a Markdown reader counts it, as far as prose uses it.
+fn is_punctuation(c: char) -> bool {
+    c.is_ascii_punctuation()
+        || matches!(c, '\u{a1}'..='\u{a9}' | '\u{ab}' | '\u{ac}' | '\u{ae}'..='\u{b1}' | '\u{b4}' | '\u{b6}'..='\u{b8}'
+            | '\u{bb}' | '\u{bf}' | '\u{d7}' | '\u{f7}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205e}'
+            | '\u{20a0}'..='\u{20c0}' | '\u{2190}'..='\u{23ff}' | '\u{2500}'..='\u{2bff}'
+            | '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301f}'
+            | '\u{ff01}'..='\u{ff0f}' | '\u{ff1a}'..='\u{ff20}' | '\u{ff3b}'..='\u{ff40}' | '\u{ff5b}'..='\u{ff65}')
+}
+
+const ASTERISK: &str = "*";
+const UNDERSCORE: &str = "_";
+
+/// Where an empty line begins after the first text of `text`: the end of the
+/// part before it, its line breaks included.
+fn empty_line(text: &str) -> Option<usize> {
+    let core = text.len() - text.trim_start().len();
+    let mut line = None;
+    for (at, c) in text[core..].char_indices() {
+        match c {
+            '\n' if line.is_some() => return Some(core + at + 1),
+            '\n' => line = Some(at),
+            c if c.is_whitespace() => {}
+            _ => line = None,
+        }
+    }
+    None
+}
+
+/// How touching marked runs depart from `*`, `_`, `*`, ... in turn.
+#[derive(Clone, Copy)]
+enum Joint {
+    /// They start with `_` instead.
+    Reversed,
+    /// This run and the next both take `*`: see `import::Closers`.
+    After(usize),
+    /// All take `*`. What a CommonMark reader still understands.
+    Everywhere,
+}
+
+/// `_` cannot open or close against a letter, so an even number of runs has it
+/// on the end that meets none. With letters at both ends there is no such end,
+/// and two that differ have to meet on one run of `*`.
+fn plain_joint(pieces: &[Piece], before: &str, marked: impl Fn(Option<&Piece>) -> bool) -> Option<Joint> {
+    let run = pieces.iter().take_while(|piece| marked(Some(piece))).count();
+    let letter_before = before.chars().next_back().is_some_and(char::is_alphanumeric);
+    let letter_after = matches!(pieces.get(run), Some(Piece::Text { text, .. })
+        if text.chars().next().is_some_and(char::is_alphanumeric));
+    if run % 2 == 1 || !letter_after {
+        return None;
+    }
+    if !letter_before {
+        return Some(Joint::Reversed);
+    }
+    let marks = |piece: &Piece| match piece { Piece::Text { strong, em, .. } => (*strong, *em), Piece::Raw(_) => (false, false) };
+    (0..run).step_by(2).find(|&at| marks(&pieces[at]) != marks(&pieces[at + 1])).map(Joint::After).or(Some(Joint::Everywhere))
+}
+
+/// Which of `strong` and `em` the node carries. Marks are a SET on a text node,
+/// so this is a membership test and not a fold over the array --
+/// `["em","strong"]` and `["strong","em"]` are the same node and must produce
+/// the same bytes. An unrecognised mark is ignored; its text is still emitted.
 ///
 /// `underline` is the one dropped mark that is COUNTED rather than merely
 /// ignored, because it is a mark this application's own editor writes: the
@@ -232,7 +442,7 @@ pub(crate) fn append_inline(node: &serde_json::Value, out: &mut String, underlin
 #[cfg(test)]
 pub const MARKS_THE_FORMAT_CARRIES: [&str; 2] = ["strong", "em"];
 
-fn wrap_marks(text: &str, node: &serde_json::Value, underlined: &mut u64) -> String {
+fn carried_marks(node: &serde_json::Value, underlined: &mut u64) -> (bool, bool) {
     let mut em = false;
     let mut strong = false;
     if let Some(marks) = node.get("marks").and_then(|m| m.as_array()) {
@@ -245,19 +455,20 @@ fn wrap_marks(text: &str, node: &serde_json::Value, underlined: &mut u64) -> Str
             }
         }
     }
-    let delimiter = match (strong, em) {
-        (true, true) => "***",
-        (true, false) => "**",
-        (false, true) => "*",
-        (false, false) => return text.to_string(),
-    };
-    format!("{delimiter}{text}{delimiter}")
+    (strong, em)
 }
 
 /// The heading level the generated table of contents is given: the same level
 /// a top-level chapter gets, because it IS one of the book's top-level
 /// divisions and setting it deeper would file it under whatever preceded it.
 const CONTENTS_LEVEL: usize = 2;
+
+/// Stands over a collection's contents, which lists too little to be told from a
+/// writer's own list on the way back. Readers show nothing for a comment.
+pub(crate) const COLLECTION_CONTENTS_MARK: &str = "<!-- generated contents -->";
+
+/// The same for an author's line, which stands directly below it.
+pub(crate) const BYLINE_MARK: &str = "<!-- byline -->";
 
 /// One line of the generated table of contents.
 ///
@@ -273,6 +484,13 @@ pub struct TocEntry {
     /// Contents level, 2..6. Collections list stories as peers even when
     /// manuscript containers group them.
     pub level: usize,
+}
+
+impl TocEntry {
+    /// Whether a printed contents lists this. An untitled scene would leave an
+    /// empty line, and an EPUB reader refuses a link without words. Markdown
+    /// keeps every entry, because import compares the list with the headings.
+    pub fn is_printed(&self) -> bool { !self.title.trim().is_empty() }
 }
 
 #[derive(Default)]
@@ -329,12 +547,24 @@ impl<'a> Book<'a> {
         Some(author.as_str())
     }
 
+    pub fn is_collection(&self) -> bool {
+        self.publication.is_some_and(|p| p.contents.is_some())
+    }
+
     pub fn lists(&self, id: &str) -> bool {
         self.publication.and_then(|p| p.contents.as_ref()).is_none_or(|ids| ids.contains(id))
     }
 
     pub fn suppresses_heading(&self, run_index: usize, title: &str) -> bool {
         self.single_scene && run_index == 1 && title.trim().is_empty()
+    }
+
+    /// Whether a page comes before a body that starts without a heading. A file
+    /// that only flows needs an empty heading there, or the body reads as more
+    /// of that page.
+    pub fn marks_opening(&self, run_index: usize, id: &str) -> bool {
+        !self.front.is_empty() && self.chapters.first()
+            .is_some_and(|(first, title, _)| first == id && self.suppresses_heading(run_index, title))
     }
 
     /// The three runs in emission order. One place states it, so the contents
@@ -357,11 +587,11 @@ pub fn contents_of(book: &Book) -> Vec<TocEntry> {
             if run_index == 1 && !book.lists(id) { continue; }
             out.push(TocEntry {
                 id: id.clone(),
-                title: if book.publication.is_some() {
+                title: {
                     let title = title.replace(['\r', '\n'], " ");
                     book.byline(id).map(|author| format!("{title} ({author})")).unwrap_or(title)
-                } else { heading_title(title) },
-                level: if run_index == 1 && book.publication.is_some_and(|p| p.contents.is_some()) {
+                },
+                level: if run_index == 1 && book.is_collection() {
                     CONTENTS_LEVEL
                 } else { heading_level(*depth) },
             });
@@ -384,7 +614,7 @@ pub fn contents_of(book: &Book) -> Vec<TocEntry> {
 /// Two spaces per level, which is the column a parent's `- ` marker opens its
 /// content at, so a nested entry is a nested list item and not an indented code
 /// block.
-fn contents_block(entries: &[TocEntry], plain_titles: bool) -> String {
+fn contents_block(entries: &[TocEntry]) -> String {
     let mut out = String::new();
     for entry in entries {
         if !out.is_empty() {
@@ -396,9 +626,13 @@ fn contents_block(entries: &[TocEntry], plain_titles: bool) -> String {
         // `trim_end` for the reason a heading is trimmed: an item with an empty
         // title would otherwise leave a trailing space, which is a CommonMark
         // hard break and markup nobody asked for.
-        out.push_str(format!("- {}", if plain_titles { escape(&entry.title, false) } else { entry.title.clone() }).trim_end());
+        out.push_str(format!("- {}", heading_title(&entry.title)).trim_end());
     }
     out
+}
+
+fn byline_block(author: &str) -> String {
+    format!("{BYLINE_MARK}\n{}", escape(&author.replace(['\r', '\n'], " "), true))
 }
 
 /// The whole book. Each run of `Book` is the store's depth-first walk as
@@ -432,7 +666,7 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
         &mut out,
         format!("# {}", heading_title(book.name)).trim_end(),
     );
-    if let Some(author) = book.author() { push_block(&mut out, &escape(author, true)); }
+    if let Some(author) = book.author() { push_block(&mut out, &byline_block(author)); }
     let contents = contents_of(book);
     // A book with no items at all gets NO contents section rather than an empty
     // one: a heading over nothing is a section the writer did not ask for and
@@ -447,11 +681,12 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
             )
             .trim_end(),
         );
-        push_block(&mut out, &contents_block(&contents, book.publication.is_some()));
+        if book.is_collection() { push_block(&mut out, COLLECTION_CONTENTS_MARK); }
+        push_block(&mut out, &contents_block(&contents));
     }
     for (run_index, run) in book.runs().into_iter().enumerate() {
         for (id, title, depth) in run {
-            if !book.suppresses_heading(run_index, title) {
+            if !book.suppresses_heading(run_index, title) || book.marks_opening(run_index, id) {
                 push_block(
                     &mut out,
                     format!(
@@ -462,7 +697,7 @@ pub(crate) fn manuscript_planned(book: &Book, bodies: &HashMap<String, String>, 
                     .trim_end(),
                 );
             }
-            if let Some(author) = book.byline(id) { push_block(&mut out, &escape(author, true)); }
+            if let Some(author) = book.byline(id) { push_block(&mut out, &byline_block(author)); }
             let rendered = plan.and_then(|plan| plan.documents.get(id).map(|doc|
                 crate::markdown::document(id, doc, plan)));
             if let Some((prose, underlined)) = rendered.or_else(||
@@ -611,7 +846,15 @@ pub(crate) fn heading_title(title: &str) -> String {
         .chars()
         .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
         .collect();
-    escape(&one_line, false)
+    let mut out = escape(&one_line, false);
+    // A last run of `#` after a space would read back as the optional closing
+    // sequence and vanish from the title.
+    let closing = out.trim_end().trim_end_matches('#').len();
+    let before = &out[..closing];
+    if out[closing..].starts_with('#') && (before.is_empty() || before.ends_with(char::is_whitespace)) {
+        out.insert(closing, '\\');
+    }
+    out
 }
 
 /// The rendered bytes as text.
@@ -1072,6 +1315,20 @@ mod tests {
     }
 
     #[test]
+    fn spaces_at_the_edge_of_a_mark_stay_outside_it() {
+        let body = |nodes: Vec<serde_json::Value>| {
+            serde_json::json!({"type": "doc", "content": [{"type": "paragraph", "content": nodes}]}).to_string()
+        };
+        for (nodes, expected) in [
+            (vec![text_node("quite ", &["em"]), text_node("certain", &[])], "*quite* certain"),
+            (vec![text_node("so", &[]), text_node(" very", &["strong"])], "so **very**"),
+            (vec![text_node("a", &[]), text_node(" ", &["em"]), text_node("b", &[])], "a b"),
+        ] {
+            assert_eq!(document_markdown(&body(nodes)).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn both_marks_nest_strong_outside() {
         let doc = serde_json::json!({"type":"doc","content":[
             {"type":"paragraph","content":[text_node("shout", &["em","strong"])]}
@@ -1105,7 +1362,7 @@ mod tests {
     #[test]
     fn an_underlined_run_is_counted_as_it_is_dropped() {
         // THE WHOLE OF THIS SLICE'S EXPORT SIDE. `underline` is a real mark in
-        // the page's schema and Markdown has no underline, so `wrap_marks` drops
+        // the page's schema and Markdown has no underline, so `carried_marks` drops
         // it on the same fall-through every unknown mark takes. What is new is
         // that the drop is COUNTED, so the writer can be told. A build that
         // emitted the text and reported nothing would pass the test above and

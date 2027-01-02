@@ -25,6 +25,20 @@ pub enum Choice {
     Separate,
 }
 
+/// The file at an open book's path is still that book. Everything that reads it
+/// a second time asks first: another program can put a different one there, or
+/// an older copy of the same one.
+pub(crate) fn require_identity(path: &Path, book_id: &str, file: Option<(u64, u64)>) -> Result<(), String> {
+    let reader = Store::open_readonly(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if reader.book_id().map_err(|e| e.to_string())?.as_deref() == Some(book_id) {
+        if file == crate::private_fs::file_id(path) {
+            return Ok(());
+        }
+        return Err(format!("{}: another copy of this book is now at this location; nothing was read or written", path.display()));
+    }
+    Err(format!("{}: a different book is now at this location; nothing was read or written", path.display()))
+}
+
 pub fn require_canonical(
     settings: &projects::Settings,
     book_id: &str,
@@ -299,5 +313,27 @@ mod tests {
             resolve(&source, &original, &settings, Some(&same)).unwrap(),
             (id, false)
         );
+    }
+
+    #[test]
+    fn another_book_at_the_open_books_path_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.db");
+        let store = crate::test_support::seeded_project(&path);
+        let (id, file) = (store.book_id().unwrap().unwrap(), store.file());
+        store.checkpoint().unwrap();
+        drop(store);
+        require_identity(&path, &id, file).unwrap();
+        let moved = dir.path().join("moved.db");
+        std::fs::rename(&path, &moved).unwrap();
+        assert!(require_identity(&path, &id, file).is_err());
+        #[cfg(unix)]
+        {
+            std::fs::copy(&moved, &path).unwrap();
+            assert!(require_identity(&path, &id, file).unwrap_err().contains("another copy"));
+            std::fs::remove_file(&path).unwrap();
+        }
+        crate::test_support::seeded_project(&path);
+        assert!(require_identity(&path, &id, file).unwrap_err().contains("different book"));
     }
 }

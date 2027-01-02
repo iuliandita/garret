@@ -138,6 +138,8 @@ pub enum StoreError {
         found: i64,
         supported: i64,
     },
+    /// The file or its disk refuses writing, so no edit could ever be saved.
+    ReadOnly,
     Conflict {
         item_id: String,
     },
@@ -277,6 +279,11 @@ impl std::fmt::Display for StoreError {
                 "project schema v{found} is newer than supported v{supported}; \
                  refusing to open rather than risk data loss"
             ),
+            StoreError::ReadOnly => write!(
+                f,
+                "this book is write-protected, so nothing written in it could be saved; \
+                 allow writing to the file, then open it again"
+            ),
             StoreError::Conflict { item_id } => {
                 write!(f, "conflict: {item_id} changed underneath this flush")
             }
@@ -407,6 +414,20 @@ pub(crate) fn now_ms() -> i64 {
 #[derive(Debug)]
 pub struct Store {
     conn: Connection,
+    /// Which file this is, as long as it is open. A path can come to name
+    /// another one.
+    file: Option<crate::private_fs::Held>,
+}
+
+impl Store {
+    fn of(conn: Connection) -> Store {
+        let file = conn.path().and_then(|path| crate::private_fs::Held::of(Path::new(path)));
+        Store { conn, file }
+    }
+
+    pub(crate) fn file(&self) -> Option<(u64, u64)> {
+        self.file.as_ref().map(crate::private_fs::Held::id)
+    }
 }
 
 /// The collation the cast list sorts names with. Registered on EVERY connection
@@ -474,6 +495,10 @@ pub(crate) fn open_connection(
     Ok(conn)
 }
 
+fn refuse_read_only(conn: &Connection) -> Result<()> {
+    if conn.is_readonly(rusqlite::MAIN_DB)? { Err(StoreError::ReadOnly) } else { Ok(()) }
+}
+
 fn connection_version(conn: &Connection) -> Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < 0 {
@@ -510,7 +535,14 @@ impl Store {
         Self::prepare_writable_to(conn, 17)
     }
 
+    /// SQLite opens a file it may not write without saying so, and refuses the
+    /// first save instead.
+    pub(crate) fn require_writable(path: &Path) -> Result<()> {
+        refuse_read_only(&open_connection(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?)
+    }
+
     fn prepare_writable_to(conn: Connection, ceiling: i64) -> Result<Store> {
+        refuse_read_only(&conn)?;
         let version = connection_version(&conn)?;
         if version > READ_SCHEMA_VERSION {
             return Err(StoreError::NewerSchema { found: version, supported: READ_SCHEMA_VERSION });
@@ -528,7 +560,7 @@ impl Store {
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
-        let store = Store { conn };
+        let store = Store::of(conn);
         store.migrate_to(ceiling)?;
         store.book_id()?;
         Ok(store)
@@ -562,6 +594,12 @@ impl Store {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         Self::readonly_connection(conn)
+    }
+
+    /// Hold one view of the book for as long as the answer lives: every read
+    /// until then sees the same moment, whatever another connection commits.
+    pub fn read_view(&self) -> Result<rusqlite::Transaction<'_>> {
+        Ok(self.conn.unchecked_transaction()?)
     }
 
     pub(crate) fn open_mobile_probe(path: &Path) -> Result<Store> {
@@ -635,7 +673,7 @@ impl Store {
     fn readonly_connection(conn: Connection) -> Result<Store> {
         conn.pragma_update(None, "busy_timeout", 5000)?;
         register_collations(&conn)?;
-        let store = Store { conn };
+        let store = Store::of(conn);
         // Not a migration, just a refusal: a project written by a newer build
         // must not be listed as though this build understood it.
         let version = store.user_version()?;
@@ -1586,8 +1624,8 @@ impl Store {
         let rows = stmt.query_map([TIMELINE_TYPE], |r| r.get::<_, String>(0))?;
         let mut out = Units::default();
         for row in rows {
-            if let Some(text) = document_lines(&row?) {
-                out.add(count_lines(&text).units);
+            if let Some(counted) = count_document(&row?) {
+                out.add(counted.units);
             }
         }
         Ok(out)
@@ -1640,6 +1678,19 @@ impl Store {
         let rows = stmt.query_map([TIMELINE_TYPE], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
+        let mut index = WordIndex::default();
+        for row in rows {
+            let (item_id, body) = row?;
+            index.record(&item_id, &body);
+        }
+        Ok(index)
+    }
+
+    /// An index of the documents that hold notes, for a host that keeps no word
+    /// index and only needs `endnotes_in`.
+    pub fn note_index(&self) -> Result<WordIndex> {
+        let mut stmt = self.conn.prepare("SELECT item_id, body FROM doc WHERE instr(body, '\"endnote\"') > 0")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut index = WordIndex::default();
         for row in rows {
             let (item_id, body) = row?;
@@ -1758,6 +1809,18 @@ impl Store {
         session: Option<&analytics::Runtime>,
         tracking_on: bool,
     ) -> Result<Vec<FlushAck>> {
+        self.flush_edited(entries, attribution, session, tracking_on, &FlushEdits::new())
+    }
+
+    /// A save with the editor's own account of what changed, by document.
+    pub fn flush_edited(
+        &self,
+        entries: &[FlushEntry],
+        attribution: &[source_words::FlushAttribution],
+        session: Option<&analytics::Runtime>,
+        tracking_on: bool,
+        edits: &FlushEdits,
+    ) -> Result<Vec<FlushAck>> {
         let format = self.format_context()?;
         for entry in entries {
             self.validate_body_write_in(&entry.item_id, &entry.body, &format)?;
@@ -1820,7 +1883,7 @@ impl Store {
                     self.apply_comment_anchors(&e.item_id, anchors)?;
                 }
                 if let Some(old) = &old_body {
-                    self.review_map_flush(&e.item_id, old, &e.body, now)?;
+                    self.review_map_flush(&e.item_id, old, &e.body, edits.get(&e.item_id).map(Vec::as_slice), now)?;
                 }
                 if eligible {
                     let movement = source_words::directional(
@@ -1912,6 +1975,14 @@ pub(crate) fn document_lines(body: &str) -> Option<String> {
 }
 
 fn document_joined(body: &str, separator: char) -> Option<String> {
+    Some(root_joined(&document_root(body)?, separator))
+}
+
+pub fn reads_as_document(body: &str) -> bool {
+    document_root(body).is_some()
+}
+
+fn document_root(body: &str) -> Option<serde_json::Value> {
     let root: serde_json::Value = serde_json::from_str(body).ok()?;
     // A document, not merely an object. `is_object()` alone admitted `{"foo":1}`
     // as a readable zero-word document, so it never reached `skipped` -- the one
@@ -1921,9 +1992,21 @@ fn document_joined(body: &str, separator: char) -> Option<String> {
     if root.get("type").and_then(|t| t.as_str()) != Some(ROOT_TYPE) {
         return None;
     }
+    Some(root)
+}
+
+fn root_joined(root: &serde_json::Value, separator: char) -> String {
     let mut out = String::new();
-    append_node(&root, &mut out, separator);
-    Some(out)
+    append_node(root, &mut out, separator);
+    out
+}
+
+/// The endnotes a document holds, which is how far it moves the numbers after it.
+fn endnotes(root: &serde_json::Value) -> usize {
+    fn children(node: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
+        node["content"].as_array().into_iter().flatten()
+    }
+    children(root).flat_map(children).filter(|node| node["type"] == "endnote").count()
 }
 
 /// The root node type of a ProseMirror document, and the only one this build
@@ -1991,22 +2074,26 @@ impl Units {
     }
 }
 
-/// One readable document's three figures, counted from one projection of its
-/// body (`document_lines`) so the three cannot describe different texts.
+/// One readable document's figures, counted from one reading of its body (the
+/// prose ones from `document_lines`' projection) so they cannot describe different texts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Counted {
     words: u64,
     units: Units,
+    notes: usize,
 }
 
-fn count_lines(text: &str) -> Counted {
-    Counted {
+fn count_document(body: &str) -> Option<Counted> {
+    let root = document_root(body)?;
+    let text = &root_joined(&root, '\n');
+    Some(Counted {
+        notes: endnotes(&root),
         words: words::count_words(text),
         units: Units {
             sentences: words::count_sentences(text),
             paragraphs: words::count_paragraphs(text),
         },
-    }
+    })
 }
 
 /// Every stored document's word count, plus the running total over them.
@@ -2186,7 +2273,7 @@ impl WordIndex {
     /// second flush of a document, and flushing one document repeatedly is the
     /// normal case while someone types into it.
     pub fn record(&mut self, item_id: &str, body: &str) {
-        let counted = document_lines(body).map(|text| count_lines(&text));
+        let counted = count_document(body);
         match self.per_doc.insert(item_id.to_string(), counted) {
             Some(Some(previous)) => {
                 self.words -= previous.words;
@@ -2211,6 +2298,16 @@ impl WordIndex {
     pub fn apply_flush(&mut self, entries: &[FlushEntry]) {
         for e in entries {
             self.record(&e.item_id, &e.body);
+        }
+    }
+
+    /// The endnotes in one document: none for an item that has no prose, an
+    /// error for a body that cannot be counted.
+    pub fn endnotes_in(&self, item_id: &str) -> std::result::Result<usize, String> {
+        match self.per_doc.get(item_id) {
+            Some(Some(counted)) => Ok(counted.notes),
+            Some(None) => Err("unsupported document in note numbering".into()),
+            None => Ok(0),
         }
     }
 
@@ -2269,6 +2366,16 @@ pub struct FlushEntry {
     /// the last positions known to be right are the ones that stay.
     #[serde(default)]
     pub comments: Option<Vec<comments::CommentAnchor>>,
+}
+
+/// What the editor did to each saved document, in order. A document it has no
+/// full account of is absent.
+pub type FlushEdits = std::collections::HashMap<String, Vec<crate::review_document::Edit>>;
+
+/// The edits a page sent, or none: proposals then fall back to comparing the
+/// texts, and a save is never refused over them.
+pub fn flush_edits(sent: Option<serde_json::Value>) -> FlushEdits {
+    sent.and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default()
 }
 
 #[derive(Debug, Serialize)]
@@ -2459,6 +2566,21 @@ fn root_subtree_ids(items: &[Item], item_type: &str) -> std::collections::HashSe
     out
 }
 
+/// `root_subtree_ids` for every depth-0 root of the type.
+fn all_root_subtree_ids(items: &[Item], item_type: &str) -> std::collections::HashSet<String> {
+    let mut inside = false;
+    let mut out = std::collections::HashSet::new();
+    for item in items {
+        if item.depth == 0 {
+            inside = item.item_type == item_type;
+        }
+        if inside {
+            out.insert(item.id.clone());
+        }
+    }
+    out
+}
+
 /// The ids of everything in the bible, the bible root included.
 pub fn bible_ids(items: &[Item]) -> std::collections::HashSet<String> {
     root_subtree_ids(items, BIBLE_TYPE)
@@ -2517,8 +2639,7 @@ pub fn manuscript_items(items: Vec<Item>) -> Vec<Item> {
 /// introduces, for no reason a reader of the file could recover.
 ///
 /// A `front` or `back` row that is not a depth-0 root is an ordinary row of the
-/// book, exactly as a nested `bible` row is: `root_subtree_ids` states that rule
-/// once and this reuses it rather than keying on the type alone.
+/// book, exactly as a nested `bible` row is.
 pub struct BookWalk {
     pub front: Vec<Item>,
     pub chapters: Vec<Item>,
@@ -2527,8 +2648,10 @@ pub struct BookWalk {
 
 pub fn book_walk(items: Vec<Item>) -> BookWalk {
     let excluded = excluded_from_book(&items);
-    let front_ids = root_subtree_ids(&items, FRONT_MATTER_TYPE);
-    let back_ids = root_subtree_ids(&items, BACK_MATTER_TYPE);
+    // EVERY top-level section, not the first: a deleted one that comes back
+    // beside a newer one still holds pages of the front or back of the book.
+    let front_ids = all_root_subtree_ids(&items, FRONT_MATTER_TYPE);
+    let back_ids = all_root_subtree_ids(&items, BACK_MATTER_TYPE);
     let mut out = BookWalk {
         front: Vec::new(),
         chapters: Vec::new(),
@@ -2547,9 +2670,9 @@ pub fn book_walk(items: Vec<Item>) -> BookWalk {
         };
         match section {
             // THE ROOT ITSELF IS THE MARKER and never a heading, and DEPTH
-            // ALONE identifies it: `root_subtree_ids` collects a depth-0 root
-            // plus the contiguous run strictly beneath it, so the only depth-0
-            // row in either set is that root. The first draft also compared the
+            // ALONE identifies it: `all_root_subtree_ids` collects depth-0 roots
+            // plus the contiguous run strictly beneath each, so the only depth-0
+            // rows in either set are those roots. The first draft also compared the
             // TYPE, and the mutation pass found that nothing could reach the
             // refusal -- deleted on the `import_name_ok` precedent, because a
             // reader credits a guard for a refusal it never performs.
@@ -2562,6 +2685,16 @@ pub fn book_walk(items: Vec<Item>) -> BookWalk {
         }
     }
     out
+}
+
+/// The items in the order the book prints them, depths untouched: front matter,
+/// the chapters, back matter.
+pub fn reading_order(items: Vec<Item>) -> Vec<Item> {
+    let front = all_root_subtree_ids(&items, FRONT_MATTER_TYPE);
+    let back = all_root_subtree_ids(&items, BACK_MATTER_TYPE);
+    let mut items = items;
+    items.sort_by_key(|item| if front.contains(&item.id) { 0 } else if back.contains(&item.id) { 2 } else { 1 });
+    items
 }
 
 fn without(items: Vec<Item>, set: fn(&[Item]) -> std::collections::HashSet<String>) -> Vec<Item> {
@@ -2640,7 +2773,7 @@ pub(crate) fn historical_test_store(path: &Path, version: i64) -> Store {
     }
     conn.pragma_update(None, "user_version", version).unwrap();
     conn.execute_batch("COMMIT").unwrap();
-    Store { conn }
+    Store::of(conn)
 }
 
 #[cfg(test)]
@@ -2665,6 +2798,18 @@ mod tests {
         store.conn.pragma_update(None, "schema_version", before + 1).unwrap();
         let after: i64 = store.conn.pragma_query_value(None, "schema_version", |row| row.get(0)).unwrap();
         assert_eq!(after, before, "defensive mode must ignore schema-version writes");
+    }
+
+    #[test]
+    fn a_book_that_cannot_be_written_is_refused_instead_of_opened() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("book.db");
+        drop(Store::open(&path).unwrap());
+        Store::require_writable(&path).unwrap();
+        let conn = open_connection(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let error = Store::prepare_writable(conn).err().unwrap();
+        assert!(matches!(error, StoreError::ReadOnly), "{error}");
+        assert!(error.to_string().contains("write-protected"));
     }
 
     #[test]
@@ -2915,9 +3060,28 @@ mod tests {
         assert!(book.front.iter().all(|i| i.depth == 0));
     }
 
-    /// A `front` row a writer moved inside a scene is a row, not a section --
-    /// `root_subtree_ids`' rule, and the reason `book_walk` reuses it rather
-    /// than keying on the type alone.
+    /// A deleted section restored beside a newer one: both hold pages of the
+    /// front or back of the book, whichever comes first.
+    #[test]
+    fn book_walk_keeps_every_top_level_section_out_of_the_chapters() {
+        let walk = vec![
+            row("ch", "chapter", 0),
+            row("front", FRONT_MATTER_TYPE, 0),
+            row("dedication", MATTER_TYPE, 1),
+            row("back", BACK_MATTER_TYPE, 0),
+            row("front-2", FRONT_MATTER_TYPE, 0),
+            row("foreword", MATTER_TYPE, 1),
+            row("back-2", BACK_MATTER_TYPE, 0),
+            row("thanks", MATTER_TYPE, 1),
+        ];
+        let book = book_walk(walk);
+        let ids = |v: &Vec<Item>| v.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&book.front), ["dedication", "foreword"]);
+        assert_eq!(ids(&book.chapters), ["ch"]);
+        assert_eq!(ids(&book.back), ["thanks"]);
+    }
+
+    /// A `front` row a writer moved inside a scene is a row, not a section.
     #[test]
     fn a_matter_root_that_is_not_a_root_is_an_ordinary_row_of_the_book() {
         let walk = vec![
@@ -3435,9 +3599,7 @@ mod tests {
             .unwrap();
         }
         let seeded = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             store
                 .flush(&[FlushEntry {
@@ -3480,9 +3642,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3497,9 +3657,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3536,9 +3694,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3556,9 +3712,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3598,9 +3752,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3621,9 +3773,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3665,9 +3815,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3689,9 +3837,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3736,9 +3882,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3763,9 +3907,7 @@ mod tests {
             (created.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3826,9 +3968,7 @@ mod tests {
             .unwrap();
         }
         let (seeded, member, body) = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3874,9 +4014,7 @@ mod tests {
             (created.id, made.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -3937,7 +4075,7 @@ mod tests {
             // connection this crate opens carries: the cast list sorts with it.
             let conn = rusqlite::Connection::open(&path).unwrap();
             register_collations(&conn).unwrap();
-            let store = Store { conn };
+            let store = Store::of(conn);
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -3983,9 +4121,7 @@ mod tests {
             (created.id, made.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -4048,7 +4184,7 @@ mod tests {
         let (seeded, member, body) = {
             let conn = rusqlite::Connection::open(&path).unwrap();
             register_collations(&conn).unwrap();
-            let store = Store { conn };
+            let store = Store::of(conn);
             let created = store.item_create(None, "scene", "Chapter One").unwrap();
             let body = EMPTY_DOC_BODY.to_string();
             let entries = [FlushEntry {
@@ -4103,9 +4239,7 @@ mod tests {
             (created.id, made.id, body)
         };
         let versions_before = {
-            let store = Store {
-                conn: rusqlite::Connection::open(&path).unwrap(),
-            };
+            let store = Store::of(rusqlite::Connection::open(&path).unwrap());
             store.doc_versions(&seeded).unwrap().len()
         };
         assert!(
@@ -4167,7 +4301,7 @@ mod tests {
                 "BEGIN; {SCHEMA_V1} PRAGMA user_version = 1; COMMIT;"
             ))
             .unwrap();
-            let store = Store { conn };
+            let store = Store::of(conn);
             store.item_create(None, "scene", "Only").unwrap();
         }
 
@@ -4352,7 +4486,7 @@ mod tests {
                 std::thread::spawn(move || {
                     let conn = rusqlite::Connection::open(&path).unwrap();
                     conn.pragma_update(None, "busy_timeout", 5000).unwrap();
-                    let store = Store { conn };
+                    let store = Store::of(conn);
                     barrier.wait();
                     store.migrate()
                 })
@@ -6030,6 +6164,20 @@ mod tests {
         let store = Store::open(&dir.path().join("project.db")).unwrap();
         seed_for_the_index(&store);
         assert_eq!(store.word_index().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_index_answers_endnotes_as_each_body_lands() {
+        let note = r#"{"type":"endnote","attrs":{"id":"n","fmt":"text","body":"An \"endnote\""}}"#;
+        let body = |notes: &str| format!(r#"{{"type":"doc","content":[{{"type":"scene_break"}},{{"type":"paragraph","content":[{notes}]}}]}}"#);
+        let mut index = WordIndex::default();
+        index.record("i0", &body(&format!("{note},{{\"type\":\"text\",\"text\":\"endnote\"}},{note}")));
+        assert_eq!(index.endnotes_in("i0"), Ok(2));
+        index.record("i0", &body(note));
+        assert_eq!(index.endnotes_in("i0"), Ok(1));
+        assert_eq!(index.endnotes_in("a chapter"), Ok(0));
+        index.record("i0", "{not json");
+        assert!(index.endnotes_in("i0").is_err());
     }
 
     #[test]

@@ -30,6 +30,12 @@ export interface SessionDeps {
    *  no command-name string to be tested. */
   loadDoc(itemId: string): Promise<{ body: string; rev: number }>;
   docId: string;
+  /** An endnote or figure the writer has open but not finished. It commits into
+   *  whatever document the editor then holds, so no switch may pass it. */
+  draftOpen?(): boolean;
+  /** A comment on its way to the store, or null. Its passage is only known in
+   *  the document it was written in, so a switch waits for it. */
+  commentSaving?(): Promise<void> | null;
   /** True for an item this session must hand to `onTimelineDoc` rather than
    *  `editor.replaceDoc`. Absent (or answering false for every id)
    *  reproduces the earlier behaviour exactly: every switch is a prose
@@ -59,13 +65,22 @@ export interface Session {
    *  so a debounce timer armed by the very last keystroke would be dropped. */
   flushPending(): Promise<void>;
   /** Open another document. See the ordering comment at the top of this file. */
-  switchTo(itemId: string): Promise<SwitchOutcome>;
+  /** `wanted` is asked once more before the swap: a document somebody has since
+   *  stopped asking for is loaded and dropped, and answers "busy". */
+  switchTo(itemId: string, wanted?: () => boolean): Promise<SwitchOutcome>;
 }
 
 export function createSession(deps: SessionDeps): Session {
   const { editor, flusher, loadDoc } = deps;
   let docId = deps.docId;
   let switching = false;
+  const saveOutgoing = async (): Promise<void> => {
+    do {
+      const comment = deps.commentSaving?.() ?? null;
+      if (comment !== null) await comment;
+      await flusher.drain();
+    } while ((deps.commentSaving?.() ?? null) !== null);
+  };
 
   return {
     activeDocId: () => docId,
@@ -75,7 +90,7 @@ export function createSession(deps: SessionDeps): Session {
       flusher.markDirty(docId, editor.serialize(), change);
     },
     flushPending: () => flusher.drain(),
-    async switchTo(itemId: string): Promise<SwitchOutcome> {
+    async switchTo(itemId: string, wanted: () => boolean = () => true): Promise<SwitchOutcome> {
       if (itemId === docId) return "same";
       // Dropped, not queued. A queue of one is a queue whose head is stale by
       // the time it runs, and a queue of many turns a keyboard repeat into a
@@ -85,7 +100,7 @@ export function createSession(deps: SessionDeps): Session {
       try {
         // 1. The outgoing document reaches the store before anything else
         //    happens, so the load below reads an authoritative copy.
-        await flusher.drain();
+        await saveOutgoing();
         // 2. Autosave is broken and the failure banner is already up.
         if (flusher.failed()) {
           return { kind: "failed", reason: t("session.save-refused") };
@@ -108,9 +123,13 @@ export function createSession(deps: SessionDeps): Session {
         const json = timeline ? null : (JSON.parse(doc.body) as PmNodeJson);
         // Loading yields while the outgoing editor remains writable. Its last
         // body and live comment positions must land before that editor goes.
-        await flusher.drain();
+        await saveOutgoing();
         if (flusher.failed()) {
           return { kind: "failed", reason: t("session.late-save-refused") };
+        }
+        if (!wanted()) return "busy";
+        if (deps.draftOpen?.() === true) {
+          return { kind: "failed", reason: t("session.draft-open") };
         }
         if (deps.isTimelineDoc?.(docId) !== true) deps.beforeSwap?.(docId, editor.serialize());
         flusher.register(itemId, doc.rev);

@@ -114,7 +114,7 @@ fn document_with_original(caption: &str, original: Option<Vec<u8>>) -> String {
         stored_name: format!("fig-{asset_id}.{}", format.extension()),
         mime: format.mime().into(),
         bytes: bytes.len() as u64,
-        sha256: format!("{:x}", Sha256::digest(&bytes)),
+        sha256: crate::hex::encode(Sha256::digest(&bytes)),
         width_px,
         height_px,
         orientation,
@@ -134,7 +134,7 @@ fn document_with_original(caption: &str, original: Option<Vec<u8>>) -> String {
         let entries = crate::epub::read_zip(&docx.bytes).unwrap();
         assert!(entries.iter().any(|(name, data)| name.starts_with("word/media/") && data == clean));
         let xml = &entries.iter().find(|(name, _)| name == "word/document.xml").unwrap().1;
-        assert!(String::from_utf8_lossy(xml).contains("<wp:extent cx=\"5943600\" cy=\"3962400\"/>"));
+        assert!(String::from_utf8_lossy(xml).contains("<wp:extent cx=\"4876800\" cy=\"7315200\"/>"));
         let epub = crate::epub::render(&crate::epub::Epub { book: &book, plan: Some(&publication),
             notes_title: "Notes", bodies: &bodies, book_id: None, story_id: None,
             language: "en", font: "serif", style: Default::default(),
@@ -202,4 +202,22 @@ fn pdf_new_content_cannot_bypass_the_plan_validation() {
         };
         assert!(proof_document_planned(&proof, None, "Notes").is_err());
     }
+}
+
+#[test]
+fn a_blank_paragraph_takes_no_place_and_no_running_head_in_the_proof() {
+    let rows = vec![("one".into(), "One".into(), 0)];
+    let book = Book { publication: None, single_scene: false, name: "Book",
+        contents_title: "Contents", front: &[], chapters: &rows, back: &[] };
+    let bodies = HashMap::from([("one".into(), json!({"type":"doc","content":[
+        {"type":"paragraph"},
+        {"type":"paragraph","content":[{"type":"text","text":"Prose"}]},
+        {"type":"scene_break"},
+        {"type":"paragraph","content":[]}
+    ]}).to_string())]);
+    let plan = Plan::build(&book, &bodies, Scopes::book(&book), |_| unreachable!("no figures")).unwrap();
+    let mut flow = String::new();
+    super::publication::blocks(&plan, "one", &mut flow, &mut true, Some("Book")).unwrap();
+    assert_eq!(flow, "<p class=\"opening\" data-proof-running=\"Book\">Prose</p>\n\
+        <div class=\"proof-scene-break\" role=\"separator\"></div>\n");
 }

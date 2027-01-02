@@ -6,7 +6,7 @@
 // gate would notice.
 import { createNavigatorHints } from "../navigator-hints";
 import { isCompositionKey } from "../composition-key";
-import { t } from "../i18n";
+import { plural, t } from "../i18n";
 import { DEFAULT_SIDEBAR_WORD_COUNTS, type SidebarWordCounts } from "../sidebar-word-counts";
 import { formatCount } from "../outline-counts";
 import {
@@ -58,6 +58,9 @@ export function nextIndex(key: NavKey, current: number, count: number, page: num
     default: return current;
   }
 }
+
+/** How long a letter typed in the outline waits for the next one. */
+const TYPE_AHEAD_MS = 700;
 
 // Searches forward from the row AFTER the current one and wraps, so repeating a
 // prefix walks through matches instead of sticking on the first.
@@ -406,6 +409,8 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
    *  over, which is after the first flush ack - so a manuscript opens with
    *  titles and gains its figures a moment later rather than waiting on them. */
   let counts: ReadonlyMap<string, number> = new Map();
+  const wordsDescribed = (id: string): string =>
+    plural("nav.words.described", counts.get(id) ?? 0, { count: formatCount(counts.get(id)) });
   let sidebarWordCounts = opts.sidebarWordCounts ?? DEFAULT_SIDEBAR_WORD_COUNTS;
   let synopses: ReadonlySet<string> = new Set();
   let appearances: ReadonlySet<string> = new Set();
@@ -566,7 +571,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     if (index === active) {
       const words = document.getElementById(WORD_DESCRIPTION_ID);
       if (words !== null) words.textContent = showCount
-        ? t("nav.words.described", { count: formatCount(counts.get(row.id)) }) : "";
+        ? wordsDescribed(row.id) : "";
       if (showCount) described.push(WORD_DESCRIPTION_ID);
     }
     if (described.length > 0) el.setAttribute("aria-describedby", described.join(" "));
@@ -603,7 +608,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       [parts.synopsis, hasSynopsis ? t("nav.synopsis.described") : ""],
       [parts.appearances, hasAppearances ? t("nav.appearances.described") : ""],
       [parts.state, isRevisionState(row.state) ? t("nav.state.described", { state: STATE_LABELS[row.state] }) : ""],
-      [parts.count, showCount ? t("nav.words.described", { count: parts.count.textContent }) : ""],
+      [parts.count, showCount ? wordsDescribed(row.id) : ""],
     ] as const;
     for (const [part, description] of descriptions) {
       if (description) part.dataset.navHint = description;
@@ -684,6 +689,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     if (list !== null) {
       const range = list.mountedRange();
       for (let i = range.start; i < range.end; i++) list.repaint(i);
+      if (active < range.start || active >= range.end) list.repaint(active);
       return;
     }
     for (let i = 0; i < container.children.length; i++) {
@@ -697,6 +703,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     active = Math.max(0, Math.min(visible.length - 1, index));
     const row = visible[active];
     list?.scrollToIndex(active); // mounts the row before we point at it
+    list?.pin(active);
     if (row) container.setAttribute("aria-activedescendant", domIdOf(row.id));
     else container.removeAttribute("aria-activedescendant");
     if (previous !== active) repaintRow(previous);
@@ -762,7 +769,24 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     return index;
   }
 
+  let typed = "";
+  let typedAt = 0;
+  /** Letters in quick succession are one prefix. The same letter again walks
+   *  through the titles that start with it. */
+  function typeAhead(key: string): number {
+    const now = performance.now();
+    typed = now - typedAt < TYPE_AHEAD_MS ? typed + key : key;
+    typedAt = now;
+    const repeated = typed === key.repeat(typed.length / key.length);
+    const titleAt = (i: number): string => visible[i]?.title ?? "";
+    // A longer prefix may still be the row the first letters found.
+    if (!repeated && titleAt(active).toLowerCase().startsWith(typed.toLowerCase())) return active;
+    return typeAheadIndex(repeated ? key : typed, active, visible.length, titleAt);
+  }
+
   function handleKeyInternal(key: string): void {
+    const letter = [...key].length === 1 && key !== " ";
+    if (!letter) typed = "";
     const row = visible[active];
     if (key === "ArrowRight" && row) {
       if (row.hasChildren && !row.expanded) {
@@ -785,8 +809,8 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       return;
     }
     const target =
-      key.length === 1 && key !== " "
-        ? typeAheadIndex(key, active, visible.length, (i) => visible[i]?.title ?? "")
+      letter
+        ? typeAhead(key)
         : nextIndex(key, active, visible.length, pageSize());
     if (target !== active) setActive(target);
   }
@@ -879,6 +903,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       const row = visible[active];
       if (direction !== undefined && row) {
         event.preventDefault();
+        list?.scrollToIndex(active);
         // No setActive: the store decides where the row lands, and reload
         // restores the selection by item id afterwards.
         onMove?.(row.id, direction);
@@ -928,6 +953,8 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
     if (event.key === "Delete") {
       event.preventDefault();
       const row = visible[active];
+      // The writer may have scrolled away from it: show what is going.
+      list?.scrollToIndex(active);
       if (row) onRemove?.(row.id);
       return;
     }
@@ -943,6 +970,7 @@ export function createNavigator(opts: NavigatorOptions): ManuscriptNavigator {
       event.preventDefault();
       const row = visible[active];
       if (row) {
+        list?.scrollToIndex(active);
         const at = anchorOf(row.id);
         openContextMenu(row.id, at.x, at.y);
       }

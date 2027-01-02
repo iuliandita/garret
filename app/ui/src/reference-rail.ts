@@ -72,12 +72,16 @@ export function createReferenceRail(deps: {
   };
   async function reload(): Promise<void> {
     const request = ++generation;
+    const refused = (): void => {
+      if (pin?.rev === null) revision.textContent = t("reference.save-refused");
+      deps.onNotice(t("reference.save-refused"));
+    };
     try { await deps.drain(); } catch {
-      if (request === generation && !destroyed) deps.onNotice(t("reference.save-refused"));
+      if (request === generation && !destroyed) refused();
       return;
     }
     if (request !== generation || destroyed) return;
-    if (deps.failed()) { deps.onNotice(t("reference.save-refused")); return; }
+    if (deps.failed()) { refused(); return; }
     await read();
   }
   async function read(): Promise<void> {
@@ -111,21 +115,18 @@ export function createReferenceRail(deps: {
         deps.onNotice(t(item.type === "timeline" ? "reference.timeline" : "reference.not-prose"));
         return;
       }
-      const request = ++generation;
-      try { await deps.drain(); } catch {
-        if (request === generation && !destroyed) deps.onNotice(t("reference.save-refused"));
-        return;
-      }
-      if (request !== generation || destroyed) return;
-      if (deps.failed()) { deps.onNotice(t("reference.save-refused")); return; }
       pin = { id: item.id, rev: null };
       sourceVersion = 0;
       title.textContent = item.title;
       body.replaceChildren();
       rail.hidden = false;
       doc.body.dataset.referenceOpen = "true";
-      await read();
-      if (pin?.id === item.id && !rail.hidden) title.focus();
+      revision.textContent = t("reference.loading");
+      refresh.disabled = openSource.disabled = false;
+      // Now, not once the scene is saved and the text read: the writer may be
+      // typing again by then.
+      title.focus();
+      await reload();
     },
     close() {
       const wasOpen = !rail.hidden;
@@ -140,7 +141,7 @@ export function createReferenceRail(deps: {
     sourceChanged(id) {
       if (pin?.id !== id || rail.hidden) return;
       sourceVersion += 1;
-      if (pin.rev !== null) revision.textContent = t("reference.stale", { revision: formatNumber(pin.rev) });
+      if (pin.rev !== null && live()) revision.textContent = t("reference.stale", { revision: formatNumber(pin.rev) });
     },
     invalidateAll() {
       if (pin !== null) api.sourceChanged(pin.id);
@@ -154,7 +155,8 @@ export function createReferenceRail(deps: {
       if (refresh.disabled) {
         refresh.disabled = false;
         openSource.disabled = false;
-        revision.textContent = pin.rev === null ? t("reference.loading") : t("reference.stale", { revision: formatNumber(pin.rev) });
+        if (pin.rev === null) { revision.textContent = t("reference.loading"); void reload(); }
+        else revision.textContent = t("reference.stale", { revision: formatNumber(pin.rev) });
       }
     },
     destroy() {

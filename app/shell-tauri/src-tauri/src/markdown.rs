@@ -26,9 +26,24 @@ struct Figure {
     width: String,
     caption: String,
     alt: String,
+    /// Left out when centered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    caption_align: Option<String>,
+}
+
+fn line_of(caption: &str) -> String {
+    caption.replace(['\n', '\r'], " ")
 }
 
 fn figure_text(figure: &Figure) -> String {
+    // Emphasis beside a space is two literal asterisks. The exact caption is in
+    // the metadata.
+    figure_with(figure, crate::export::escape(&line_of(&figure.caption), false).trim())
+}
+
+fn figure_with(figure: &Figure, caption: &str) -> String {
     let metadata = serde_json::to_string(figure)
         .expect("figure strings")
         .replace('<', "\\u003c")
@@ -38,7 +53,8 @@ fn figure_text(figure: &Figure) -> String {
         crate::export::escape(&figure.alt.replace(['\n', '\r'], " "), false),
         figure.path
     );
-    let caption = crate::export::escape(&figure.caption.replace(['\n', '\r'], " "), false);
+    // And so is emphasis around nothing.
+    if caption.trim().is_empty() { return format!("{FIGURE}{metadata} -->\n{image}"); }
     format!("{FIGURE}{metadata} -->\n{image}\n*{caption}*")
 }
 
@@ -48,7 +64,7 @@ pub(crate) fn document(id: &str, doc: &Value, plan: &Plan) -> (String, u64) {
     for block in doc["content"].as_array().expect("planned document") {
         match block["type"].as_str().unwrap() {
             "paragraph" => {
-                let mut text = String::new();
+                let mut line = crate::export::InlineMarkdown::default();
                 for node in block
                     .get("content")
                     .and_then(Value::as_array)
@@ -57,11 +73,12 @@ pub(crate) fn document(id: &str, doc: &Value, plan: &Plan) -> (String, u64) {
                 {
                     if node["type"] == "endnote" {
                         let index = plan.references[id][node["attrs"]["id"].as_str().unwrap()];
-                        text.push_str(&format!("[^{}]", label(&plan.notes[index])));
+                        line.raw(format!("[^{}]", label(&plan.notes[index])));
                     } else {
-                        crate::export::append_inline(node, &mut text, &mut underlined);
+                        line.node(node, &mut underlined);
                     }
                 }
+                let text = line.finish();
                 if !text.trim_end().is_empty() {
                     blocks.push(text.trim_end().to_string());
                 }
@@ -75,6 +92,8 @@ pub(crate) fn document(id: &str, doc: &Value, plan: &Plan) -> (String, u64) {
                     width: attrs["width"].as_str().unwrap().into(),
                     caption: attrs["caption"].as_str().unwrap().into(),
                     alt: attrs["alt"].as_str().unwrap().into(),
+                    align: attrs["align"].as_str().map(Into::into),
+                    caption_align: attrs["caption_align"].as_str().map(Into::into),
                 }));
             }
             "scene_break" => blocks.push("---".into()),
@@ -123,7 +142,11 @@ pub(crate) fn parse(
     let mut lines = source.lines().peekable();
     let mut remaining = Vec::new();
     while let Some(line) = lines.next() {
-        if let Some((key, first)) = line.strip_prefix("[^").and_then(|s| s.split_once("]: ")) {
+        if let Some((key, first)) = line
+            .strip_prefix("[^")
+            .and_then(|s| s.split_once(']'))
+            .and_then(|(key, rest)| rest.strip_prefix(": ").map(|first| (key, first)))
+        {
             if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
                 return Err("invalid footnote label".into());
             }
@@ -160,17 +183,24 @@ pub(crate) fn parse(
             )
             .map_err(|e| e.to_string())?;
             if !matches!(figure.width.as_str(), "full" | "half" | "page")
+                || [&figure.align, &figure.caption_align].into_iter().flatten().any(|side| !matches!(side.as_str(), "left" | "right"))
                 || figure.caption.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES
                 || figure.alt.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES
             {
                 return Err("invalid figure placement or text".into());
             }
-            let visible = format!(
-                "{line}\n{}\n{}",
-                lines.next().ok_or("missing figure image")?,
-                lines.next().ok_or("missing figure caption")?
-            );
-            if visible != figure_text(&figure) {
+            let mut visible = format!("{line}\n{}", lines.next().ok_or("missing figure image")?);
+            if figure.caption.trim().is_empty() {
+                // Packages from before the empty line was left out still have it.
+                let old = format!("*{}*", line_of(&figure.caption));
+                lines.next_if(|next| **next == old);
+            } else {
+                visible = format!("{visible}\n{}", lines.next().ok_or("missing figure caption")?);
+            }
+            // Packages from before the outer spaces were left out still have them.
+            if visible != figure_text(&figure)
+                && visible != figure_with(&figure, &crate::export::escape(&line_of(&figure.caption), false))
+            {
                 return Err("figure metadata and readable caption or image disagree".into());
             }
             let id = if let Some(asset) = inspected_assets.get(&figure.path) {
@@ -185,9 +215,10 @@ pub(crate) fn parse(
                 assets.insert(figure.path, bytes);
                 id
             };
-            Some(
-                json!({"type":"figure","attrs":{"id":uuid(),"asset_id":id,"width":figure.width,"caption":figure.caption,"alt":figure.alt}}),
-            )
+            let mut node = json!({"type":"figure","attrs":{"id":uuid(),"asset_id":id,"width":figure.width,"caption":figure.caption,"alt":figure.alt}});
+            if let Some(side) = figure.align { node["attrs"]["align"] = side.into(); }
+            if let Some(side) = figure.caption_align { node["attrs"]["caption_align"] = side.into(); }
+            Some(node)
         } else if line == "---" {
             Some(json!({"type":"scene_break"}))
         } else if line.starts_with("<!-- garret-") {
@@ -290,7 +321,7 @@ mod tests {
             title: item.title.clone(),
             body: (item.item_type == "scene").then(|| store.load_doc(&item.id).unwrap().body),
         }).collect();
-        crate::import::Imported { name: outcome.summary.name, items: imported, derived_contents: outcome.derived_contents }
+        crate::import::Imported { name: outcome.summary.name, items: imported, derived_contents: outcome.derived_contents, bylines: outcome.losses.bylines }
     }
 
     #[test]
@@ -301,6 +332,31 @@ mod tests {
             assert_eq!(import_source(&source), crate::import::parse(&source, "book"));
         }
         assert!(is_dialect("<!-- garret-document-format: 19 -->\n# Book"));
+    }
+
+    #[test]
+    fn a_line_opening_with_a_note_and_a_colon_reads_back() {
+        let chapters = [("a".to_string(), "One".to_string(), 0)];
+        let book = crate::export::Book { publication: None, single_scene: false, name: "Book", contents_title: "Contents", front: &[], chapters: &chapters, back: &[] };
+        let note = |id: u8| json!({"type":"endnote","attrs":{"id":format!("0199ed16-8c00-7000-8000-00000000000{id}"),"fmt":"text","body":"kept"}});
+        let text = |text: &str| json!({"type":"text","text":text});
+        let content = json!([
+            {"type":"paragraph","content":[note(1), text(": a list follows")]},
+            {"type":"paragraph","content":[text("line "), note(2), text(": again")]},
+            {"type":"paragraph","content":[note(3), text(" [x]: y")]},
+        ]);
+        let bodies = std::collections::HashMap::from([("a".to_string(), json!({"type":"doc","content":content}).to_string())]);
+        let scopes = crate::publication_plan::Scopes {
+            by_item: std::collections::HashMap::from([("a".into(), 0)]),
+            rows: vec![crate::publication_plan::Scope { label: "One".into(), end: "a".into(), owner: None }],
+        };
+        let plan = Plan::build(&book, &bodies, scopes, |_| unreachable!()).unwrap();
+        let written = crate::export::manuscript_planned(&book, &bodies, Some(&plan));
+        let parsed = parse(written.text(), "book", |_| unreachable!()).unwrap_or_else(|error| panic!("{error}:\n{}", written.text()));
+        let doc: Value = serde_json::from_str(parsed.imported.items[0].body.as_ref().unwrap()).unwrap();
+        let texts = |blocks: &Value| blocks.as_array().unwrap().iter().map(|block| block["content"].as_array().unwrap().iter()
+            .map(|node| node["text"].as_str().unwrap_or("^").to_string()).collect::<String>()).collect::<Vec<_>>();
+        assert_eq!(texts(&doc["content"]), texts(&content), "{}", written.text());
     }
 
     #[test]
@@ -364,11 +420,34 @@ mod tests {
             width: "half".into(),
             caption: "caption\n<!-- strange -->".into(),
             alt: "view [^1] \"quoted\"".into(),
+            align: None,
+            caption_align: None,
         };
         let text = format!("{MARKER}# Book\n\n## Scene\n\n{}\n", figure_text(&figure));
         assert!(read(&text).is_ok());
+        let plain = Figure { path: "assets/image.png".into(), width: "half".into(), caption: String::new(), alt: "View".into(), align: None, caption_align: None };
+        let bare = format!("{MARKER}# Book\n\n## Scene\n\n{}\n\nAfter\n", figure_text(&plain));
+        assert!(!bare.contains("**"), "{bare}");
+        // Packages written before the empty caption line went still have it.
+        for source in [bare.clone(), bare.replace("(assets/image.png)\n", "(assets/image.png)\n**\n")] {
+            let parsed = read(&source).unwrap();
+            let doc: Value = serde_json::from_str(parsed.imported.items[0].body.as_ref().unwrap()).unwrap();
+            assert_eq!(doc["content"][0]["attrs"]["caption"], "");
+            assert_eq!(doc["content"][1]["content"][0]["text"], "After");
+            assert_eq!(doc["content"].as_array().unwrap().len(), 2);
+        }
+        // The visible caption leaves its outer spaces out; the metadata keeps them,
+        // and a package from before still has them on the line.
+        let spaced = Figure { path: "assets/image.png".into(), width: "half".into(), caption: " a cove ".into(), alt: "View".into(), align: None, caption_align: None };
+        let shown = format!("{MARKER}# Book\n\n## Scene\n\n{}\n", figure_text(&spaced));
+        assert!(shown.contains("\n*a cove*\n"), "{shown}");
+        for source in [shown.clone(), shown.replace("*a cove*", "* a cove *")] {
+            let parsed = read(&source).unwrap();
+            let doc: Value = serde_json::from_str(parsed.imported.items[0].body.as_ref().unwrap()).unwrap();
+            assert_eq!(doc["content"][0]["attrs"]["caption"], " a cove ");
+        }
         let oversized = format!("{MARKER}# Book\n\n## Scene\n\n{}", (0..=MAX_PACKAGE_ASSETS)
-            .map(|i| figure_text(&Figure { path: format!("assets/{i}.png"), width: "half".into(), caption: "".into(), alt: "View".into() }))
+            .map(|i| figure_text(&Figure { path: format!("assets/{i}.png"), width: "half".into(), caption: "".into(), alt: "View".into(), align: None, caption_align: None }))
             .collect::<Vec<_>>().join("\n\n"));
         let mut resolved = 0;
         assert!(parse(&oversized, "book", |_| {
@@ -394,6 +473,8 @@ mod tests {
             width: "full".into(),
             caption: String::new(),
             alt: "view".into(),
+            align: None,
+            caption_align: None,
         };
         assert!(read(&format!("{MARKER}# Book\n\n{}\n", figure_text(&long_path))).is_err());
         let large = Figure {

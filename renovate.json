@@ -9,6 +9,7 @@
     "dependencies"
   ],
   "osvVulnerabilityAlerts": true,
+  "minimumReleaseAge": "7 days",
   "vulnerabilityAlerts": {
     "labels": [
       "security"
@@ -26,6 +27,20 @@
         "lab/**"
       ],
       "enabled": false
+    },
+    {
+      "description": "Checked by build-release and tied to the generated Android project; update by hand.",
+      "matchFileNames": [
+        "scripts/android/tauri-cli/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "2.13 adds an unused GStreamer plugin to every deb and rpm and has no option to leave it out (#547).",
+      "matchPackageNames": [
+        "@tauri-apps/cli"
+      ],
+      "allowedVersions": "<2.13.0"
     }
   ]
 }

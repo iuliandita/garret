@@ -1,11 +1,13 @@
 import { closeHistory } from "prosemirror-history";
 import { NodeSelection, TextSelection, type Transaction, type EditorState } from "prosemirror-state";
+import type { Node as PmNode } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 import { MAX_ATTRIBUTE_BYTES, validDocumentShape } from "./document-format";
 import { createPanelShell } from "./panel-shell";
 import { noteNumberAt } from "./document-reader";
 import { formatNumber, t } from "./i18n";
 import { appendTrailingTextblock } from "./trailing-block";
+import { askUpgrade } from "./upgrade-prompt";
 
 export interface FigureAsset { id: string; width_px: number; height_px: number; orientation: number }
 export interface FigureDetails { asset: FigureAsset; column_inches: number; height_inches: number; original_warning?: string | null }
@@ -68,8 +70,19 @@ export function createDocumentAuthoring(view: EditorView, options: {
     const option = document.createElement("option"); option.value = value; option.textContent = t(key); width.append(option);
   }
   property("figure-width", "figure.width", width);
+  const sides = (): HTMLSelectElement => {
+    const select = document.createElement("select");
+    for (const [value, key] of [["left", "figure.align-left"], ["", "figure.align-center"], ["right", "figure.align-right"]]) {
+      const option = document.createElement("option"); option.value = value; option.textContent = t(key); select.append(option);
+    }
+    select.value = "";
+    return select;
+  };
+  const align = sides(), captionAlign = sides();
+  property("figure-align", "figure.align", align);
   const caption = document.createElement("textarea"); caption.rows = 2;
   property("figure-caption", "figure.caption", caption);
+  property("figure-caption-align", "figure.caption-align", captionAlign);
   const alt = document.createElement("textarea"); alt.rows = 3;
   property("figure-alt", "figure.alt", alt);
   const resolution = document.createElement("p"); resolution.setAttribute("role", "status");
@@ -107,6 +120,15 @@ export function createDocumentAuthoring(view: EditorView, options: {
   function focusTarget(): void {
     if (target?.kind === "figure") alt.focus(); else if (target) field.focus(); else view.focus();
   }
+  /** Where the editor opens, never so low that its buttons end up outside the
+   *  window: what does not fit scrolls. */
+  function place(left: number, top: number): void {
+    panel.style.left = Math.max(8, left) + "px";
+    panel.style.top = Math.max(8, top) + "px";
+    panel.style.setProperty("--editor-top", panel.style.top);
+  }
+  /** A figure that never came up: there is nothing in it to save or keep. */
+  const failedFigure = (): boolean => target?.kind === "figure" && details === null && !busy;
   function showSaveError(): void {
     error.textContent = t(target?.kind === "figure" ? "figure.failed" : "authoring.failed");
   }
@@ -137,6 +159,25 @@ export function createDocumentAuthoring(view: EditorView, options: {
     view.dispatch(closeHistory(view.state.tr).setMeta("addToHistory", false));
     return true;
   }
+  /** Put a block where the selection ended: an insertion never replaces what it
+   *  was made beside. Between blocks it goes in as it is, inside a paragraph it
+   *  splits the text. Answers where the block ends. */
+  function insertBlock(tr: Transaction, pos: number, block: PmNode): number {
+    if (!tr.doc.resolve(pos).parent.isTextblock) {
+      tr.insert(pos, block);
+      return pos + block.nodeSize;
+    }
+    tr.setSelection(TextSelection.create(tr.doc, pos)).replaceSelectionWith(block, false);
+    let end = -1;
+    tr.doc.descendants((node, pos) => { if (node === block) end = pos + node.nodeSize; });
+    return end;
+  }
+  /** The caret goes on past the block, into a paragraph made for it when the
+   *  block is the last one. */
+  function caretAfter(tr: Transaction, end: number): void {
+    appendTrailingTextblock(tr);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(end), 1));
+  }
   async function commit(): Promise<void> {
     const captured = target;
     if (!captured || busy || !options.canEdit() || (captured.kind === "figure" && !details)) return;
@@ -147,6 +188,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
     }
     const attrs = captured.kind === "endnote" ? { id: captured.id, fmt: "text", body: field.value } : {
       id: captured.id, asset_id: captured.assetId, width: width.value, caption: caption.value, alt: alt.value,
+      align: align.value || undefined, caption_align: captionAlign.value || undefined,
     };
     const tr = view.state.tr;
     if (captured.inserted) {
@@ -156,16 +198,11 @@ export function createDocumentAuthoring(view: EditorView, options: {
     } else {
       if (captured.kind === "endnote") tr.insert(captured.pos, view.state.schema.nodes.endnote.create(attrs));
       else {
-        tr.setSelection(TextSelection.near(tr.doc.resolve(captured.pos)));
-        tr.replaceSelectionWith(view.state.schema.nodes.figure.create(attrs));
-        let inserted = -1;
-        tr.doc.descendants((node, pos) => { if (node.type.name === "figure" && node.attrs.id === captured.id) inserted = pos; });
-        if (inserted < 0) { error.textContent = t("figure.failed"); return; }
-        captured.pos = inserted;
-        // The caret goes on past the figure, into a paragraph made for it when
-        // the figure is the last block.
-        appendTrailingTextblock(tr);
-        tr.setSelection(TextSelection.near(tr.doc.resolve(inserted + tr.doc.nodeAt(inserted)!.nodeSize), 1));
+        const figure = view.state.schema.nodes.figure.create(attrs);
+        const end = insertBlock(tr, captured.pos, figure);
+        if (end < 0) { error.textContent = t("figure.failed"); return; }
+        captured.pos = end - figure.nodeSize;
+        caretAfter(tr, end);
       }
     }
     if (tr.docChanged && !isolated(tr)) { showSaveError(); return; }
@@ -173,7 +210,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
     captured.doc = view.state.doc;
     busy = true;
     save.disabled = cancel.disabled = discard.disabled = field.disabled = true;
-    width.disabled = caption.disabled = alt.disabled = true;
+    width.disabled = align.disabled = captionAlign.disabled = caption.disabled = alt.disabled = true;
     try {
       if (!await options.committed()) throw new Error("endnote save failed");
       if (alive && target === captured) finish(true, false);
@@ -182,19 +219,20 @@ export function createDocumentAuthoring(view: EditorView, options: {
     } finally {
       busy = false;
       save.disabled = cancel.disabled = discard.disabled = field.disabled = false;
-      width.disabled = caption.disabled = alt.disabled = false;
+      width.disabled = align.disabled = captionAlign.disabled = caption.disabled = alt.disabled = false;
     }
   }
   return {
     async figure(pos) {
+      if (failedFigure()) finish(true);
       if (!options.canEdit() || target || !options.pickFigure || !options.figureDetails) return;
       const at = pos ?? view.state.selection.from;
       const node = pos !== undefined || view.state.selection instanceof NodeSelection ? view.state.doc.nodeAt(at) : null;
       const editing = node?.type.name === "figure";
-      const captured = { kind: "figure" as const, pos: at, id: editing ? node.attrs.id as string : crypto.randomUUID(),
+      const captured = { kind: "figure" as const, pos: editing ? at : view.state.selection.to, id: editing ? node.attrs.id as string : crypto.randomUUID(),
         assetId: editing ? node.attrs.asset_id as string : undefined, inserted: editing, doc: view.state.doc, before: view.state };
       target = captured;
-      properties.hidden = false; label.hidden = field.hidden = hint.hidden = true;
+      properties.hidden = save.hidden = false; label.hidden = field.hidden = hint.hidden = true;
       error.textContent = ""; details = null; resolution.textContent = ""; originalWarning.textContent = "";
       question.textContent = t("figure.leave");
       shell.setTitle(t(editing ? "figure.properties" : "figure.insert-title"));
@@ -210,20 +248,28 @@ export function createDocumentAuthoring(view: EditorView, options: {
         details = await options.figureDetails(captured.assetId!);
         if (!alive || target !== captured) return;
         width.value = editing ? node.attrs.width as string : "full";
+        align.value = (editing ? node.attrs.align as string | undefined : undefined) ?? "";
+        captionAlign.value = (editing ? node.attrs.caption_align as string | undefined : undefined) ?? "";
         caption.value = editing ? node.attrs.caption as string : "";
         alt.value = editing ? node.attrs.alt as string : "";
         originalWarning.textContent = details.original_warning ? t("figure.original-warning") : "";
         updateResolution();
-        panel.style.left = Math.max(8, (window.innerWidth - 360) / 2) + "px";
-        panel.style.top = "80px"; panel.hidden = false; alt.focus();
+        place((window.innerWidth - 360) / 2, Math.min(80, window.innerHeight / 10)); panel.hidden = false; alt.focus();
       } catch (errorValue) { if (alive && target === captured) {
-        const key = String(errorValue).includes("figure_symlink") ? "figure.symlink" : String(errorValue).includes("figure_retention_limit") ? "figure.retention-limit" : "figure.failed";
+        const key = String(errorValue).includes("figure_symlink") ? "figure.symlink" : String(errorValue).includes("figure_retention_limit") ? "figure.retention-limit" : "figure.open-failed";
+        // What the fields hold is from the figure before this one.
+        details = null; properties.hidden = save.hidden = true;
+        place((window.innerWidth - 360) / 2, Math.min(80, window.innerHeight / 10));
         error.textContent = t(key); panel.hidden = false;
       } }
-      finally { busy = false; save.disabled = !details; cancel.disabled = false; }
+      finally {
+        busy = false; save.disabled = !details; cancel.disabled = false;
+        if (alive && target === captured && !details) cancel.focus();
+      }
     },
     note(pos) {
       if (!options.canEdit()) return;
+      if (failedFigure()) finish(true);
       if (target) { focusTarget(); return; }
       const selected = view.state.selection;
       const at = pos ?? selected.from;
@@ -238,7 +284,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
       label.textContent = t("authoring.body", { number: formatNumber(number) });
       field.value = editing ? node.attrs.body as string : "";
       target = { kind: "endnote", pos: at, id: editing ? node.attrs.id as string : crypto.randomUUID(), inserted: editing, doc: view.state.doc, before: view.state };
-      label.hidden = field.hidden = false; properties.hidden = true;
+      label.hidden = field.hidden = save.hidden = false; properties.hidden = true;
       save.disabled = false;
       question.textContent = t("authoring.leave");
       error.textContent = "";
@@ -247,17 +293,18 @@ export function createDocumentAuthoring(view: EditorView, options: {
       panel.hidden = false;
       let box;
       try { box = view.coordsAtPos(at); } catch { box = view.dom.getBoundingClientRect(); }
-      panel.style.left = String(Math.max(8, Math.min(box.left, window.innerWidth - 376))) + "px";
-      panel.style.top = String(Math.max(8, Math.min(box.bottom + 8, window.innerHeight - 360))) + "px";
+      place(Math.min(box.left, window.innerWidth - 376), Math.min(box.bottom + 8, window.innerHeight - 360));
       options.draftChanged();
       field.focus();
     },
     sceneBreak() {
       if (target || !options.canEdit()) return;
-      const tr = view.state.tr.replaceSelectionWith(view.state.schema.nodes.scene_break.create());
-      const end = tr.selection.to;
-      if (end >= tr.doc.content.size) tr.insert(end, view.state.schema.nodes.paragraph.create());
-      tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(end + 1, tr.doc.content.size))));
+      // AFTER the selection, never instead of it: the command says "insert", and
+      // a selected passage can hold endnotes nothing else would delete.
+      const tr = view.state.tr;
+      const end = insertBlock(tr, tr.selection.to, view.state.schema.nodes.scene_break.create());
+      if (end < 0) return;
+      caretAfter(tr, end);
       isolated(tr);
       view.focus();
     },
@@ -268,7 +315,18 @@ export function createDocumentAuthoring(view: EditorView, options: {
     },
     pending: () => target !== null,
     confirmLeave() {
+      if (failedFigure()) finish(true);
       if (!target) return Promise.resolve(true);
+      // Behind the Library nothing in this panel can be pressed.
+      if (!busy && panel.closest("[inert]") !== null) {
+        const captured = target;
+        return askUpgrade(t("leave.unsaved", { panels: panel.getAttribute("aria-label") ?? "" }), t("review.keep"), t("review.discard"))
+          .then((discarded) => {
+            if (discarded && target === captured && !busy) finish(true);
+            else if (leaving) answer(false);
+            return target === null;
+          });
+      }
       if (leavePromise) return leavePromise;
       if (busy) return Promise.resolve(false);
       question.hidden = false;

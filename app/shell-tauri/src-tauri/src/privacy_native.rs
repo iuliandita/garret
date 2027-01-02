@@ -148,9 +148,10 @@ pub fn install(app: &tauri::AppHandle) -> Result<(), tauri::Error> {
                         );
                         s.entry.set_sensitive(status.state == LockState::Locked);
                         if status.retry_after_ms > 0 {
-                            s.message.set_text(&host::strings(&app).f(
+                            s.message.set_text(&host::strings(&app).count(
                                 "privacy.retry",
-                                &[("seconds", &status.retry_after_ms.div_ceil(1000).to_string())],
+                                "seconds",
+                                status.retry_after_ms.div_ceil(1000),
                             ));
                         }
                     }
@@ -436,7 +437,7 @@ pub fn settings(app: &tauri::AppHandle) {
     for n in [1, 5, 15, 30, 60] {
         idle.append(
             Some(&n.to_string()),
-            &strings.f("privacy.minutes", &[("minutes", &n.to_string())]),
+            &strings.count("privacy.minutes", "minutes", n),
         );
     }
     idle.set_active_id(Some(

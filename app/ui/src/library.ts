@@ -35,6 +35,7 @@ import { createPresetChoice, projectPreset, type ProjectPreset } from "./project
 // panel restates its own `formatWhen`), so `library.when.*` is a THIRD
 // restatement in the same shape rather than a refactor of the other two --
 // reported as a follow-up rather than done here.
+import { askUpgrade } from "./upgrade-prompt";
 import type { LibraryCreateResult } from "./library-book-actions";
 import { isCompositionKey } from "./composition-key";
 import { closeOnOutsideClick } from "./dismiss-outside";
@@ -42,14 +43,13 @@ import { COVERED_BY_SIDE, onSideLayout, sideCoversWorkspace } from "./side-layou
 import { createMenuPanel } from "./menu-panel";
 import { createIcon } from "./icons";
 import { privacyShortcutLabel, type PrivacyShortcut } from "./privacy";
-import { zoomActionFor } from "./zoom";
-import { isQuitChord } from "./quit";
+import { staysOnSurface, tabStaysIn } from "./modal-keys";
 import { createHelpTip } from "./help-tip";
 import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n";
 import type { PictureView } from "./cast-panel";
 import { createPenNameForm, type PenNameFields } from "./pen-name-form";
 import {
-  duplicateCopies, groupsOf, inScope, selectSummary,
+  chosenCopy, duplicateCopies, groupLabel, groupsOf, inScope, selectSummary,
   type BookStats, type GroupEdit, type LibraryGroup, type LibraryMembership,
   type MembershipEdit, type MembershipView, type SourceTotals,
 } from "./library-summary";
@@ -83,6 +83,8 @@ export interface LibraryOverview {
   identities: LibraryIdentity[];
   selected_identity: string | null;
   vault_error: string | null;
+  /** Books kept outside the library folder are named only in the settings. */
+  settings_error: string | null;
   books: LibraryBook[];
   more: number;
   /** How long the host's own read took, wall-clock, around the whole
@@ -94,6 +96,8 @@ export interface LibraryOverview {
  *  read-only open plus scan took. */
 export interface LibraryWordsAnswer {
   words: number;
+  /** Documents that could not be read and are missing from `words`. */
+  unreadable_documents: number;
   took_ms: number;
 }
 
@@ -138,6 +142,11 @@ export interface Library {
   open(): void;
   close(): void;
   isOpen(): boolean;
+  /** Series or universe choices the book does not have yet, or a pen name
+   *  being written, or either on its way. */
+  hasUnsaved(): boolean;
+  /** Asks before those are dropped. */
+  confirmLeave(): Promise<boolean>;
   refresh(): Promise<void>;
   setSummaryVisible(show: boolean): void;
   destroy(): void;
@@ -197,6 +206,7 @@ const DAY = 24 * HOUR;
  *  module header). `atMs` and `nowMs` are both unix MILLISECONDS. */
 function formatWhen(atMs: number, nowMs: number): string {
   const diff = nowMs - atMs;
+  if (diff < -MINUTE) return formatShortDateTime(atMs);
   if (diff < 45 * 1000) return t("library.when.now");
   if (diff < 90 * MINUTE) return plural("library.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("library.when.hours", Math.round(diff / HOUR));
@@ -209,7 +219,7 @@ function formatWhen(atMs: number, nowMs: number): string {
  *  unit -- this is the one place that reconciles them. */
 function lastOpenedText(book: LibraryBook, nowMs: number): string {
   if (book.opened_at !== null) return t("library.opened", { when: formatWhen(book.opened_at, nowMs) });
-  if (book.modified_at > 0) return t("library.opened", { when: formatWhen(book.modified_at * 1000, nowMs) });
+  if (book.modified_at > 0) return t("library.modified", { when: formatWhen(book.modified_at * 1000, nowMs) });
   return t("library.never-opened");
 }
 
@@ -272,7 +282,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   menuButton.setAttribute("aria-haspopup", "menu");
   menuButton.setAttribute("aria-expanded", "false");
   menuButton.setAttribute("aria-controls", "library-menu-panel");
-  const menu = createMenuPanel({ id: "library-menu-panel", onClose: () => menuButton.setAttribute("aria-expanded", "false") });
+  const menu = createMenuPanel({ id: "library-menu-panel", onClose: () => menuButton.setAttribute("aria-expanded", "false"), returnFocus: () => menuButton.focus() });
   // A refused close (a dirty membership draft, a busy room) opens nothing.
   const leaveFor = (focus: "list" | "import" | "restore" | "backups") => (): void => { close(); if (!isOpen) deps.openBooks(focus); };
   const menuAnchor = document.createElement("div");
@@ -425,10 +435,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       return created.id;
     },
     onNotice: (message) => deps.onNotice(message),
-    onCreated: (id) => {
-      penNameForm.close();
-      void selectIdentity(id);
-    },
+    onCreated: (id) => void selectIdentity(id),
     onCancel: () => penNameForm.close(),
   });
 
@@ -438,6 +445,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     identities: [],
     selected_identity: null,
     vault_error: null,
+    settings_error: null,
     books: [],
     more: 0,
     took_ms: 0,
@@ -498,6 +506,8 @@ export function createLibrary(deps: LibraryDeps): Library {
   let summaryOpen = deps.showSummary !== false;
   let editorOpen = false;
   let editorDirty = false;
+  let savingMembership = false;
+  let membershipSave: Promise<unknown> = Promise.resolve();
   let editingPath = "";
   let membershipGeneration = 0;
   let summaryGeneration = 0;
@@ -505,9 +515,7 @@ export function createLibrary(deps: LibraryDeps): Library {
 
   function onKeydown(event: KeyboardEvent): void {
     // Keep workspace shortcuts from acting behind the room. Privacy remains global.
-    const privacyChord = event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey &&
-      ["l", "p"].includes(event.key.toLowerCase());
-    if (!privacyChord && zoomActionFor(event) === null && !isQuitChord(event)) event.stopPropagation();
+    if (staysOnSurface(event)) event.stopPropagation();
     if (isCompositionKey(event)) return;
     if (menu.isOpen()) {
       if (event.key === "Escape") {
@@ -522,22 +530,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         menuButton.focus();
       }
     }
-    // WebKitGTK can report reverse Tab by its physical code alone.
-    if (event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab")) {
-      const controls = [...root.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]")]
-        .filter((element) => !element.closest("[hidden], [inert]") && !element.matches(":disabled") && element.tabIndex >= 0);
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (!first || !last) {
-        event.preventDefault();
-        root.focus();
-      } else if ((!event.shiftKey && document.activeElement === last) ||
-          (event.shiftKey && document.activeElement === first)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      }
-      return;
-    }
+    if (tabStaysIn(root, event)) return;
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     if (editorOpen) {
@@ -563,7 +556,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   function close(toEditor = false): void {
-    if (!isOpen || creatingBook || openingBook) return;
+    if (!isOpen || creatingBook || openingBook || savingMembership) return;
     if (editorOpen && editorDirty) { showDiscard(); return; }
     const restoreFocus = !toEditor || document.activeElement === root;
     finishEditorClose(false);
@@ -585,6 +578,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     // A prompt or the newly mounted project may already own focus.
     if (restoreFocus) target?.focus();
     previousFocus = null;
+    if (newBookArea.querySelector("#library-new-book-name") !== null) resetNewBook();
     // Cancels any word-count fetch still in flight: a later answer arriving
     // after close must not paint into a screen that is not there.
     generation += 1;
@@ -620,16 +614,28 @@ export function createLibrary(deps: LibraryDeps): Library {
     discard.focus();
   }
 
-  function requestEditorClose(): void {
-    if (editorDirty) showDiscard();
-    else finishEditorClose();
+  const membershipDirty = (): boolean => editorOpen && editorDirty;
+  const hasUnsaved = (): boolean => isOpen && (membershipDirty() || savingMembership || penNameForm.hasUnsaved() || penNameForm.saving());
+
+  async function confirmLeave(): Promise<boolean> {
+    // What was sent is saved whatever the answer, so it is not asked about.
+    if (savingMembership) await membershipSave;
+    if (penNameForm.saving()) await penNameForm.settled();
+    if (!hasUnsaved()) return true;
+    const penName = penNameForm.hasUnsaved();
+    const question = !penName ? t("library.membership.discard-question")
+      : t("leave.unsaved-text", { panels: [...membershipDirty() ? [t("library.membership.title")] : [], t("identity.heading")].join(", ") });
+    if (!await askUpgrade(question, t("library.membership.keep"), t("library.membership.discard"))) return false;
+    if (savingMembership || penNameForm.saving()) return false;
+    if (membershipDirty()) finishEditorClose();
+    penNameForm.close();
+    return true;
   }
 
-  function groupLabel(group: { id: string; labels: string[]; sameNameId: boolean }): string {
-    const labels = group.labels.join(t("library.group-conflict-separator"));
-    return group.sameNameId || group.labels.length > 1
-      ? t("library.group-disambiguated", { name: labels, id: group.id.slice(0, 8) })
-      : labels;
+  function requestEditorClose(): void {
+    if (savingMembership) return;
+    if (editorDirty) showDiscard();
+    else finishEditorClose();
   }
 
   function paintGroupFilters(): void {
@@ -738,17 +744,29 @@ export function createLibrary(deps: LibraryDeps): Library {
       save.textContent = t("library.membership.save");
       save.addEventListener("click", async () => {
         if (deps.currentPath() !== editingPath) { deps.onNotice(t("library.membership.changed")); return; }
-        save.disabled = true;
+        // Only what is on screen now is saved, so nothing may change until it is.
+        const controls = [...membershipPanel.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input,select,button")];
+        const edit = { series: series.read(), universe: universe.read() };
+        savingMembership = true;
+        for (const control of controls) control.disabled = true;
+        const settle = (): void => {
+          savingMembership = false;
+          for (const control of controls) control.disabled = false;
+        };
         try {
-          await deps.saveMembership(view.generation, { series: series.read(), universe: universe.read() });
+          const answer = deps.saveMembership(view.generation, edit);
+          membershipSave = answer.catch(() => undefined);
+          await answer;
+          settle();
           if (!current()) return;
           editorDirty = false;
           finishEditorClose();
           deps.onDone(t("library.membership.saved"));
           await refresh();
         } catch (error: unknown) {
+          if (savingMembership) { settle(); save.focus(); }
           if (current()) deps.onNotice(messageOf(error));
-        } finally { save.disabled = false; }
+        }
       });
       const cancel = document.createElement("button");
       cancel.type = "button";
@@ -795,7 +813,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         });
         picker.append(option);
       }
-      picker.value = representatives.get(copies[0].book_id ?? "") ?? "";
+      picker.value = chosenCopy(copies, representatives) ?? "";
       picker.addEventListener("change", () => {
         const id = copies[0].book_id;
         if (id === null) return;
@@ -848,7 +866,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         ? t("library.summary.activity-unavailable")
         : activity.length === 0 && availableActivity === checked && checked === selection.candidates.length
           ? t("library.summary.activity-none-all")
-          : t("library.summary.activity", { counted: formatNumber(availableActivity), total: formatNumber(checked),
+          : plural("library.summary.activity", checked, { counted: formatNumber(availableActivity), total: formatNumber(checked),
             values: activity.length === 0 ? t("library.summary.activity-none") : activity.join(", ") });
       // WHAT WAS LEFT OUT, one sentence per non-zero reason. The log
       // line this replaces printed nine counters, most of them zero.
@@ -1018,13 +1036,11 @@ export function createLibrary(deps: LibraryDeps): Library {
     newPenName.addEventListener("click", () => (penNameForm.isOpen() ? penNameForm.close() : penNameForm.open()));
     pillRow.append(newPenName);
 
-    if (latest.vault_error !== null) {
-      vaultError.hidden = false;
-      vaultError.textContent = t("library.vault-error", { error: latest.vault_error });
-    } else {
-      vaultError.hidden = true;
-      vaultError.textContent = "";
-    }
+    vaultError.textContent = [
+      latest.settings_error === null ? "" : t("library.settings-error", { error: latest.settings_error }),
+      latest.vault_error === null ? "" : t("library.vault-error", { error: latest.vault_error }),
+    ].join(" ").trim();
+    vaultError.hidden = vaultError.textContent === "";
 
     const selected = latest.identities.find((i) => i.id === latest.selected_identity) ?? null;
     heading.textContent = selected?.name ?? t("library.yours");
@@ -1125,6 +1141,11 @@ export function createLibrary(deps: LibraryDeps): Library {
       shelf.append(tile);
     });
 
+    // A name being typed outlasts every repaint around it.
+    if (newBookArea.querySelector("#library-new-book-name") === null) resetNewBook();
+  }
+
+  function resetNewBook(): void {
     const newBookTile = document.createElement("button");
     newBookTile.type = "button";
     newBookTile.id = "library-new-book-tile";
@@ -1240,7 +1261,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     paintShelf(shelfBooks, nowMs);
     paintTiming();
 
-    empty.hidden = filtered.length > 0;
+    // "No books yet" is not known when the list could not be read.
+    empty.hidden = filtered.length > 0 || latest.settings_error !== null;
     if (latest.more > 0) {
       more.hidden = false;
       moreText.textContent = plural("library.more", latest.more, { count: formatNumber(latest.more) });
@@ -1262,7 +1284,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       try {
         const answer = await deps.bookWords(book.path);
         if (myGeneration !== generation) return;
-        paintWords(book.path, answer.words);
+        paintWords(book.path, answer);
         slowestWordsMs = slowestWordsMs === null ? answer.took_ms : Math.max(slowestWordsMs, answer.took_ms);
         paintTiming();
       } catch {
@@ -1272,8 +1294,10 @@ export function createLibrary(deps: LibraryDeps): Library {
     if (failed && myGeneration === generation) deps.onNotice(t("library.error.words"));
   }
 
-  function paintWords(path: string, words: number): void {
-    const text = plural("library.words", words, { count: formatNumber(words) });
+  function paintWords(path: string, { words, unreadable_documents: unreadable }: LibraryWordsAnswer): void {
+    const counted = plural("library.words", words, { count: formatNumber(words) });
+    const text = unreadable === 0 ? counted
+      : plural("library.words.incomplete", unreadable, { words: counted, count: formatNumber(unreadable) });
     for (const el of root.querySelectorAll<HTMLElement>("[data-path]")) {
       if (el.dataset.path !== path) continue;
       if (el.classList.contains("desk-meta") || el.classList.contains("shelf-meta")) {
@@ -1326,7 +1350,9 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   async function openBook(path: string, control: HTMLElement, name: string): Promise<void> {
-    if (openingBook || creatingBook) return;
+    if (openingBook || creatingBook || savingMembership) return;
+    // The draft belongs to the book being left.
+    if (editorOpen && editorDirty) { showDiscard(); return; }
     openingBook = true;
     paintBusy();
     const operationGeneration = generation;
@@ -1345,12 +1371,11 @@ export function createLibrary(deps: LibraryDeps): Library {
   }
 
   async function createBook(name: string, preset: ProjectPreset): Promise<void> {
-    if (creatingBook || openingBook || name === "") return;
+    if (creatingBook || openingBook || savingMembership || name === "") return;
+    if (editorOpen && editorDirty) { showDiscard(); return; }
     creatingBook = true;
     paintBusy();
     const operationGeneration = generation;
-    const draft = root.querySelector<HTMLInputElement>("#library-new-book-name");
-    const draftName = draft?.value ?? name;
     const restoreFocus = pendingFocus();
     let failed = false;
     let result: LibraryCreateResult = "unopened";
@@ -1369,15 +1394,10 @@ export function createLibrary(deps: LibraryDeps): Library {
       restoreFocus(operationGeneration, () => null);
     } else {
       const canRefreshFocus = generation === operationGeneration;
+      if (!failed) resetNewBook();
       await refresh();
-      restoreFocus(canRefreshFocus ? operationGeneration + 1 : operationGeneration, () => {
-        const tile = root.querySelector<HTMLElement>("#library-new-book-tile");
-        if (!failed || tile === null) return tile;
-        if (!draft?.isConnected) paintNewBookTile(tile, true);
-        const input = root.querySelector<HTMLInputElement>("#library-new-book-name");
-        if (input) input.value = draftName;
-        return input;
-      });
+      restoreFocus(canRefreshFocus ? operationGeneration + 1 : operationGeneration, () =>
+        root.querySelector<HTMLElement>(failed ? "#library-new-book-name" : "#library-new-book-tile"));
     }
   }
 
@@ -1416,6 +1436,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     open,
     close,
     isOpen: () => isOpen,
+    hasUnsaved,
+    confirmLeave,
     refresh,
     setSummaryVisible,
     destroy(): void {

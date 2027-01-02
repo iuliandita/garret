@@ -43,6 +43,137 @@
   font-display: swap;
 }
 
+/* THE OTHER BOOK FONTS a design can name. The publishing preview shows lines
+   already cut to these faces, so it has to draw them with the same files. The
+   browser fetches one only when a page asks for it. */
+@font-face {
+  font-family: "Crimson Text";
+  src: url("CrimsonText-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Crimson Text";
+  src: url("CrimsonText-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Crimson Text";
+  src: url("CrimsonText-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Crimson Text";
+  src: url("CrimsonText-BoldItalic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "EB Garamond";
+  src: url("EBGaramond-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "EB Garamond";
+  src: url("EBGaramond-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "EB Garamond";
+  src: url("EBGaramond-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "EB Garamond";
+  src: url("EBGaramond-BoldItalic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Libre Baskerville";
+  src: url("LibreBaskerville-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Libre Baskerville";
+  src: url("LibreBaskerville-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Libre Baskerville";
+  src: url("LibreBaskerville-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Libre Baskerville";
+  src: url("LibreBaskerville-BoldItalic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("SourceSerif4-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("SourceSerif4-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("SourceSerif4-Bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("SourceSerif4-BoldItalic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 700;
+  font-display: swap;
+}
+
 /* THREE STATES, TWO SELECTORS. data-theme is written onto the root element by
    the head script in index.html, from the preference the host injects, before
    this file is applied to anything.
@@ -2785,6 +2916,9 @@ body.nav-narrow #prefs-panel {
   color: var(--muted);
 }
 
+#prefs-spelling-missing { grid-column: 1 / -1; }
+
+#prefs-spelling-missing,
 #prefs-dict-note {
   margin: 0 0 6px;
   font-size: var(--text-sm);
@@ -3203,8 +3337,13 @@ body.nav-narrow #prefs-panel {
   resize: vertical;
 }
 
-#identity-save {
+#identity-save,
+#identity-cancel {
   margin-top: 10px;
+}
+
+#identity-cancel {
+  margin-left: 8px;
 }
 
 #identity-pin-preview {
@@ -4890,6 +5029,11 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   box-shadow: var(--shadow-panel);
 }
 
+.timeline-card-error {
+  margin: 4px 0 0;
+  color: var(--danger);
+}
+
 #timeline-card h2 {
   margin: 0 0 6px;
   font-size: var(--text-md);
@@ -6080,6 +6224,11 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   padding: 48px;
   color: var(--fg);
   background: var(--bg);
+}
+
+/* The one question this screen can still be asked. */
+#startup-failure ~ #close-prompt-panel {
+  z-index: 1001;
 }
 
 #startup-failure h1 {
@@ -7763,6 +7912,12 @@ body.chrome-hidden #editor .ProseMirror .cast-mark {
    Markdown, and painting it red would make an ordinary accept look like one the
    writer should not make. Weighted rather than tinted, so it is not colour
    alone -- the rule this stylesheet keeps everywhere. */
+.mirror-change-blocked {
+  margin-top: 6px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 .mirror-change-loss {
   margin-top: 6px;
   font-size: var(--text-sm);
@@ -9557,12 +9712,19 @@ body.nav-narrow:not(.nav-hidden) #nav-column {
 .document-endnote-body { position: absolute; z-index: 20; inset-inline-start: 0; top: 1.5em; width: min(20rem, 70vw); padding: 1rem; background: var(--bg); color: var(--fg); border: 1px solid var(--muted); font: 1rem/1.5 system-ui, sans-serif; white-space: pre-wrap; }
 .document-endnote-body[hidden] { display: none; }
 .document-figure img { display: block; max-width: 100%; max-height: 24rem; margin: auto; object-fit: contain; }
-.document-figure[data-width="half"] { width: 50%; }
+.document-figure[data-width="half"] { width: 50%; margin-inline: auto; }
+.document-figure figcaption { text-align: center; }
+.document-figure[data-caption-align="left"] figcaption { text-align: left; }
+.document-figure[data-caption-align="right"] figcaption { text-align: right; }
+.document-figure[data-align="left"] { margin-left: 0; }
+.document-figure[data-align="right"] { margin-right: 0; }
+.document-figure[data-align="left"] img { margin-left: 0; }
+.document-figure[data-align="right"] img { margin-right: 0; }
 
 .upgrade-prompt { max-width: min(34rem, calc(100vw - 3rem)); padding: 1.25rem; color: inherit; background: Canvas; border: 1px solid GrayText; border-radius: .5rem; line-height: 1.5; }
 .upgrade-prompt::backdrop { background: #0008; }
 .upgrade-prompt > div { display: flex; gap: .75rem; justify-content: flex-end; }
-#endnote-editor { position: fixed; z-index: 90; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px); }
+#endnote-editor { position: fixed; z-index: 90; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - var(--editor-top, 8px) - 8px); }
 #endnote-editor .panel-body { display: grid; gap: var(--space-2); }
 #endnote-body { width: 100%; min-height: 8rem; resize: vertical; }
 #endnote-editor p { margin: 0; }

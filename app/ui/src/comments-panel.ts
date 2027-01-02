@@ -13,10 +13,11 @@
 // pair would show a note a second's worth of typing out of date, and clicking it
 // would take the writer to the wrong words - which is the whole failure this
 // feature exists not to have.
-import { formatNumber, plural, t } from "./i18n";
+import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n";
 import { createIcon } from "./icons";
 import { createPanelShell } from "./panel-shell";
 import { type CommentAnchor, type CommentRow, isOrphaned } from "./comments";
+import type { TrackedRange } from "./editor";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -32,11 +33,12 @@ const DAY = 24 * HOUR;
  */
 export function formatWhen(createdAt: number, now: number): string {
   const diff = now - createdAt;
+  if (diff < -MINUTE) return formatShortDateTime(createdAt);
   if (diff < 45 * 1000) return t("comments.when.now");
   if (diff < 90 * MINUTE) return plural("comments.when.minutes", Math.round(diff / MINUTE));
   if (diff < 22 * HOUR) return plural("comments.when.hours", Math.round(diff / HOUR));
   if (diff < 6 * DAY) return plural("comments.when.days", Math.round(diff / DAY));
-  return new Date(createdAt).toLocaleDateString();
+  return formatDate(createdAt);
 }
 
 /** What the panel says when the passage a note was on is gone.
@@ -104,6 +106,8 @@ export interface CommentsDeps {
    *  against an unflushed keystroke would be anchored to positions the store has
    *  not seen. */
   drain(): Promise<void>;
+  /** After `drain`: why a note cannot be added now, or null. */
+  blocked(): string | null;
   activeDocId(): string;
   list(itemId: string): Promise<CommentRow[]>;
   create(
@@ -122,6 +126,11 @@ export interface CommentsDeps {
   quoteAt(from: number, to: number): string;
   /** What the writer has selected in the editor right now. */
   selectionRange(): { from: number; to: number };
+  /** Follow a passage through later edits; see `Editor.trackRange`. */
+  track(from: number, to: number): TrackedRange;
+  /** Give a note the store has just numbered to the editor, at the place its
+   *  passage has reached while the store was answering. */
+  adopt(id: number, sent: PassageRange, now: PassageRange): void;
   /** Select a passage in the editor and scroll it into view. */
   reveal(from: number, to: number): boolean;
   /** Whether the editor has stopped following this document's notes. */
@@ -135,11 +144,19 @@ export interface CommentsDeps {
   now?(): number;
 }
 
+interface PassageRange { readonly from: number; readonly to: number }
+
 export interface CommentsPanel {
   /** `list` shows what is there; `compose` puts the caret in the note field with
    *  the selected passage quoted above it. */
   open(mode?: "list" | "compose"): Promise<void>;
   isOpen(): boolean;
+  /** Another scene is open. Nothing to do while the panel is closed. */
+  documentChanged(): void;
+  /** Whether the note field holds typing the store has not taken. */
+  hasUnsaved(): boolean;
+  /** The comment on its way to the store, or null. */
+  saving(): Promise<void> | null;
   destroy(): void;
 }
 
@@ -238,12 +255,28 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
    *  refresh, and a field inside a row would be destroyed mid-edit with whatever
    *  was typed in it - the recorded reason rename is a bar field and not an
    *  inline one. */
-  let editing: number | null = null;
+  let editing: { id: number; itemId: string; body: string; createdAt: number } | null = null;
   /** The range a new note will land on, captured when compose opened. Captured
    *  rather than read at press time because focus moves into the textarea and
    *  the writer may click a row in between; the quote above the field is the
-   *  visible half of the same decision. */
-  let composeRange: { from: number; to: number } | null = null;
+   *  visible half of the same decision.
+   *
+   *  THE SCENE IS PART OF IT, and the range follows the prose: positions alone
+   *  mean other words after an edit and another passage in another scene. */
+  interface Target { itemId: string; range: TrackedRange } let composeTarget: Target | null = null;
+  let submitting: Promise<void> | null = null;
+  /** The passage of the note on its way to the store. It is followed until the
+   *  note has landed, also when the writer starts another one. */
+  let sending: Target | null = null;
+
+  function setTarget(next: Target | null): void {
+    if (composeTarget !== sending) composeTarget?.range.release();
+    composeTarget = next;
+  }
+
+  function targetRange(target = composeTarget): PassageRange | null {
+    return target?.itemId === deps.activeDocId() ? target.range.current() : null;
+  }
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
@@ -261,7 +294,21 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     return { from: row.anchor_from, to: row.anchor_to };
   }
 
+  /** Repaint without losing the keyboard: the same control of the same note,
+   *  the note that took its place, or the panel. */
   function renderRows(): void {
+    const focused = document.activeElement;
+    const control = focused instanceof HTMLElement && list.contains(focused) ? focused : null;
+    const index = control === null ? -1 : [...list.children].indexOf(control.closest(".comment-row")!);
+    paintRows();
+    if (control === null) return;
+    const rowOf = [...list.querySelectorAll<HTMLElement>(".comment-row")];
+    const row = rowOf.find((el) => el.dataset.commentId === control.dataset.commentId) ?? rowOf[Math.min(index, rowOf.length - 1)];
+    const buttons = [...(row?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    (buttons.find((button) => button.className === control.className) ?? buttons[0] ?? panel).focus();
+  }
+
+  function paintRows(): void {
     const at = now();
     const shown = rows.filter((row) => resolvedVisible || !row.resolved);
     if (shown.length === 0) {
@@ -300,10 +347,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       // quotation and not as a link into prose that no longer holds it.
       quote.textContent = passage === "" ? t("comments.quote.empty") : passage;
       quote.disabled = orphaned;
-      // aria-hidden: the row's own name already carries the passage, and a
-      // screen reader reading the button would say it twice.
-      quote.setAttribute("aria-hidden", "true");
-      quote.tabIndex = -1;
+      quote.setAttribute("aria-label", t("comments.row.quote.label", { passage: quote.textContent }));
 
       const body = document.createElement("div");
       body.className = "comment-body";
@@ -353,22 +397,25 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
 
   function paintCompose(): void {
     if (editing !== null) {
-      const row = rows.find((r) => r.id === editing);
-      composeQuote.textContent =
-        row === undefined
-          ? ""
-          : t("comments.compose.editing", { when: formatWhen(row.created_at, now()) });
+      composeQuote.textContent = editing.itemId === deps.activeDocId()
+        ? t("comments.compose.editing", { when: formatWhen(editing.createdAt, now()) })
+        : t("comments.compose.other-scene");
       composeAdd.textContent = t("comments.compose.save");
       composeCancel.hidden = false;
       return;
     }
     composeAdd.textContent = t("comments.compose.add");
     composeCancel.hidden = true;
-    if (composeRange === null) {
+    if (composeTarget === null) {
       composeQuote.textContent = NO_SELECTION;
       return;
     }
-    const text = deps.quoteAt(composeRange.from, composeRange.to);
+    const range = targetRange();
+    if (range === null) {
+      composeQuote.textContent = t("comments.target-gone");
+      return;
+    }
+    const text = deps.quoteAt(range.from, range.to);
     composeQuote.textContent = text === "" ? NO_SELECTION : t("comments.compose.on", { text });
   }
 
@@ -380,12 +427,13 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     try {
       listed = await deps.list(itemId);
     } catch (err) {
-      if (destroyed || mine !== generation) return;
+      if (destroyed || mine !== generation || itemId !== deps.activeDocId()) return;
       status.textContent = "";
       deps.onNotice(t("comments.error.read", { error: String(err) }));
       return;
     }
-    if (destroyed || mine !== generation) return;
+    // Another scene may be open before this panel has heard of it.
+    if (destroyed || mine !== generation || itemId !== deps.activeDocId()) return;
     rows = listed;
     // The editor's marks come from the same read as the panel's rows, so the
     // two cannot describe different sets of notes.
@@ -395,8 +443,18 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     paintCompose();
   }
 
-  async function submit(): Promise<void> {
-    const body = composeField.value.trim();
+  function submit(): void {
+    if (submitting !== null) return;
+    composeAdd.disabled = true;
+    submitting = send().finally(() => {
+      submitting = null;
+      composeAdd.disabled = false;
+    });
+  }
+
+  async function send(): Promise<void> {
+    const typed = composeField.value;
+    const body = typed.trim();
     if (body === "") {
       // The recorded states-and-messages finding: a bare `return` in a panel
       // whose first user has just been given a focused field.
@@ -405,12 +463,29 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       return;
     }
     if (editing !== null) {
-      const id = editing;
+      const edited = editing;
+      // The list beside it shows other notes now, and nothing on screen says
+      // which one this would replace.
+      if (edited.itemId !== deps.activeDocId()) {
+        deps.onNotice(t("comments.compose.other-scene"));
+        return;
+      }
       try {
-        await deps.setBody(id, body);
+        await deps.setBody(edited.id, body);
         if (destroyed) return;
-        editing = null;
-        composeField.value = "";
+        // ONLY WHAT WAS SAVED. The writer may be on the next note by now, or
+        // further into this one.
+        if (editing === edited) {
+          if (composeField.value === typed) {
+            editing = null;
+            composeField.value = "";
+          } else {
+            editing = { ...edited, body };
+          }
+        }
+        // Until the list is read again, Edit starts from what was saved.
+        rows = rows.map((row) => row.id === edited.id ? { ...row, body } : row);
+        renderRows();
         await refresh();
         deps.onDone(t("comments.done.rewritten"));
       } catch (err) {
@@ -419,22 +494,45 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       }
       return;
     }
-    const range = composeRange;
-    if (range === null || range.from >= range.to) {
+    const target = composeTarget;
+    if (target === null) {
       deps.onNotice(NO_SELECTION);
       return;
     }
-    const quote = deps.quoteAt(range.from, range.to);
+    sending = target;
+    try {
+      await sendNew(target, typed, body);
+    } finally {
+      sending = null;
+      if (composeTarget !== target) target.range.release();
+    }
+  }
+
+  async function sendNew(target: Target, typed: string, body: string): Promise<void> {
     // DRAIN FIRST. The anchor is a pair of positions in the document the store
     // holds, and until the pending keystrokes are in it the two are different
     // documents.
     await deps.drain();
     if (destroyed) return;
+    const blocked = deps.blocked();
+    if (blocked !== null) {
+      deps.onNotice(blocked);
+      return;
+    }
+    // This note was sent, also when the writer has started another one since.
+    const sent = targetRange(target);
+    if (sent === null) {
+      deps.onNotice(t("comments.target-gone"));
+      paintCompose();
+      return;
+    }
     try {
-      await deps.create(deps.activeDocId(), body, range.from, range.to, quote);
+      const made = await deps.create(target.itemId, body, sent.from, sent.to, deps.quoteAt(sent.from, sent.to));
       if (destroyed) return;
-      composeField.value = "";
-      composeRange = null;
+      const reached = target.itemId === deps.activeDocId() ? target.range.reached() : null;
+      if (reached !== null) deps.adopt(made.id, sent, reached);
+      if (composeTarget === target) setTarget(null);
+      if (editing === null && composeField.value === typed) composeField.value = "";
       await refresh();
       deps.onDone(t("comments.done.added"));
     } catch (err) {
@@ -463,10 +561,21 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
     }
   }
 
+  const hasUnsaved = (): boolean => composeField.value.trim() !== "" && editing?.body !== composeField.value;
+
+  /** There is one field, so what is typed in it stays until it is dealt with. */
+  function holdsDraft(): boolean {
+    if (!hasUnsaved()) return false;
+    deps.onNotice(t("comments.compose.unsaved-first"));
+    composeField.focus();
+    return true;
+  }
+
   function beginEdit(id: number): void {
     const row = rows.find((r) => r.id === id);
     if (row === undefined) return;
-    editing = id;
+    if (holdsDraft()) return;
+    editing = { id, itemId: row.item_id, body: row.body, createdAt: row.created_at };
     composeField.value = row.body;
     paintCompose();
     composeField.focus();
@@ -532,7 +641,7 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
 
   list.addEventListener("click", onListClick);
   showResolved.addEventListener("click", onToggleResolvedVisible);
-  composeAdd.addEventListener("click", () => void submit());
+  composeAdd.addEventListener("click", submit);
   composeCancel.addEventListener("click", cancelEdit);
 
   // Close, Escape and a click elsewhere (the shell's).
@@ -550,29 +659,45 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
       // BEFORE the panel is shown, and before focus moves: opening the panel is
       // what takes focus out of the editor, and a selection read afterwards is a
       // selection nobody made.
-      if (mode === "compose") {
-        editing = null;
+      const rewriting = mode === "compose" && editing !== null && hasUnsaved();
+      if (mode === "compose" && !rewriting) {
+        if (editing !== null) cancelEdit();
         const range = deps.selectionRange();
-        composeRange = range.from < range.to ? range : null;
+        setTarget(range.from < range.to
+          ? { itemId: deps.activeDocId(), range: deps.track(range.from, range.to) }
+          : null);
       }
       setOpen(true);
       paintCompose();
-      if (mode === "compose") composeField.focus();
+      if (rewriting) holdsDraft();
+      else if (mode === "compose") composeField.focus();
       else panel.focus();
       await refresh();
       if (destroyed) return;
-      if (mode === "compose" && composeRange === null) {
+      if (mode === "compose" && !rewriting && composeTarget === null) {
         // SAID, not a field that silently does nothing. The recorded defect is
         // exactly this shape: Edit > Replace… landed the caret in a field whose
         // handler returned on an empty query.
         deps.onNotice(NO_SELECTION);
       }
     },
+    documentChanged(): void {
+      if (destroyed) return;
+      // Also while closed: a list still on its way is for the scene left.
+      generation += 1;
+      rows = [];
+      renderRows();
+      if (editing !== null && editing.itemId !== deps.activeDocId() && composeField.value === editing.body) cancelEdit();
+      if (!panel.hidden) void refresh();
+    },
     isOpen(): boolean {
       return !panel.hidden;
     },
+    hasUnsaved,
+    saving: () => submitting,
     destroy(): void {
       destroyed = true;
+      setTarget(null);
       shell.destroy();
       list.removeEventListener("click", onListClick);
       showResolved.removeEventListener("click", onToggleResolvedVisible);

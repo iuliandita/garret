@@ -14,10 +14,9 @@
 // and MIGRATES an older one, so a CLI that inspected a project through it would
 // silently upgrade a v1 file and close it to the build the writer is running --
 // the recorded `projects::list` defect with a bigger blast radius. Every path
-// into this module goes through `Store::open_readonly`, which does not migrate,
-// or through `readonly_conn` below, which carries the same flag. A project too
-// old or too new to read is REPORTED, never upgraded. An explicit `--migrate`
-// is a separate writing subcommand if it is ever wanted; it is not here.
+// into this module goes through `Store::open_readonly`, which does not migrate.
+// A project too old or too new to read is REPORTED, never upgraded. An explicit
+// `--migrate` is a separate writing subcommand if it is ever wanted; it is not here.
 //
 // THIS MODULE'S OUTPUT IS ENGLISH AND STAYS ENGLISH. The host has a
 // catalog now and the words it writes into a WRITER'S FILE come from it; what
@@ -54,7 +53,6 @@ use crate::find;
 use crate::projects;
 use crate::salvage;
 use crate::store;
-use crate::validation::readonly_conn;
 pub use crate::validation::{validate, Finding, Validation};
 #[cfg(test)]
 use crate::validation::{
@@ -278,8 +276,10 @@ pub struct Inspection {
 
 pub fn inspect(path: &Path) -> Result<Inspection, String> {
     let store = store::Store::open_readonly(path).map_err(|e| e.to_string())?;
+    // One view for the whole answer, so its figures agree with each other while
+    // the book is being written.
+    let conn = store.read_view().map_err(|e| e.to_string())?;
     let schema_version = store.user_version().map_err(|e| e.to_string())?;
-    let conn = readonly_conn(path)?;
 
     let mut items_by_type = BTreeMap::new();
     let mut stmt = conn
@@ -371,9 +371,12 @@ pub fn inspect(path: &Path) -> Result<Inspection, String> {
     // NO GUARD, deliberately -- see the field. `meta` is v1.
     let covers = crate::covers::covers_named(&store)?;
     let (revision_passes, revision_tasks_open, revision_tasks_done) = if schema_version >= 13 {
-        (count_of(&conn, "SELECT count(*) FROM revision_pass")?,
-         count_of(&conn, "SELECT count(*) FROM revision_task WHERE done_at IS NULL")?,
-         count_of(&conn, "SELECT count(*) FROM revision_task WHERE done_at IS NOT NULL")?)
+        // One statement: a task finished between two would be counted in both.
+        let (open, done) = conn.query_row(
+            "SELECT count(*) - count(done_at), count(done_at) FROM revision_task", [],
+            |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, i64>(1)? as u64)),
+        ).map_err(|e| e.to_string())?;
+        (count_of(&conn, "SELECT count(*) FROM revision_pass")?, open, done)
     } else { (0, 0, 0) };
 
     let membership = store.membership().map_err(|error| error.to_string())?;
@@ -519,6 +522,12 @@ pub fn export(
 }
 
 pub fn export_scope(data_home: &Path, path: &Path, dest: &Path, format: export::Format, story_id: Option<&str>) -> Result<crate::commands::export::ExportResult, String> {
+    crate::commands::export::check_renderer(format, std::env::consts::OS)?;
+    // The command line prints proofs on Linux alone: Windows needs the window's
+    // own web view.
+    if cfg!(windows) && format == export::Format::Pdf {
+        return Err("PDF proofs cannot be made from the command line on Windows. Use File > Export as.".into());
+    }
     let store = store::Store::open_readonly(path).map_err(|e| e.to_string())?;
     let name = project_name(&store, path);
     drop(store);
@@ -767,6 +776,10 @@ pub struct ImportResult {
     pub name: String,
     pub items: u64,
     pub losses: crate::docx_import::Losses,
+    /// The heading of a generated contents page that was not imported.
+    pub derived_contents: Option<String>,
+    /// Why the saved book is missing from the application's library.
+    pub registration_warning: Option<String>,
 }
 
 /// Import `source` into `library`, headlessly. Markdown or DOCX, decided by
@@ -787,15 +800,26 @@ pub fn import(
     library: &Path,
     strings: &crate::strings::Strings,
 ) -> Result<ImportResult, String> {
-    let outcome = crate::import_path(data_home, library, source, strings)?;
+    // The application ignores a recorded path that is not absolute.
+    let library = std::path::absolute(library)
+        .map_err(|e| format!("cannot resolve {}: {e}", library.display()))?;
+    let outcome = crate::import_path(data_home, &library, source, strings)?;
     let store =
         store::Store::open_readonly(Path::new(&outcome.summary.path)).map_err(|e| e.to_string())?;
     let items = store.items().map_err(|e| e.to_string())?.len() as u64;
+    // A book in the library's own folder is found there, registered or not.
+    let made = Path::new(&outcome.summary.path).canonicalize().unwrap_or_default();
+    let listed = projects::in_library(&projects::library_dir(data_home), &made);
+    let registration_warning = outcome.summary.registration_warning
+        .filter(|_| !listed)
+        .map(|w| w.error);
     Ok(ImportResult {
         path: outcome.summary.path,
         name: outcome.summary.name,
         items,
         losses: outcome.losses,
+        derived_contents: outcome.derived_contents,
+        registration_warning,
     })
 }
 
@@ -811,15 +835,26 @@ fn print_import(r: &ImportResult) {
         ("notes with flattened formatting", r.losses.note_formatting),
         ("missing note bodies", r.losses.missing_note_bodies),
         ("notes with dropped drawings", r.losses.note_drawings),
+        ("phonetic guides", r.losses.phonetic_guides),
+        ("symbols replaced by a placeholder", r.losses.symbols),
+        ("equations written as text", r.losses.equations),
+        ("embedded files left out", r.losses.embedded),
         ("comments", r.losses.comments),
         ("links", r.losses.links),
         ("fields", r.losses.fields),
         ("lists", r.losses.lists),
         ("revisions", r.losses.revisions),
+        ("author lines left out", r.losses.bylines),
     ] {
         if n > 0 {
             println!("  {label:<10} {n}");
         }
+    }
+    if let Some(title) = &r.derived_contents {
+        println!("  left out the generated contents page {title:?}");
+    }
+    if let Some(why) = &r.registration_warning {
+        println!("  the book is saved, but the application's library does not list it: {why}");
     }
 }
 
@@ -859,7 +894,7 @@ pub fn history(path: &Path, item: Option<&str>) -> Result<History, String> {
         });
     }
 
-    let conn = readonly_conn(path)?;
+    let conn = store.read_view().map_err(|e| e.to_string())?;
     let versions = match item {
         Some(id) => store.doc_versions(id).map_err(|e| e.to_string())?,
         None => Vec::new(),
@@ -1131,6 +1166,28 @@ struct Options {
     /// what this parses into.
     format: export::Format,
     positional: Vec<String>,
+    /// Every option given, to refuse the ones a command would ignore.
+    given: Vec<String>,
+}
+
+/// How many arguments a subcommand takes, and which options mean something to
+/// it. Anything else is refused: an ignored `--item` exports a whole book.
+fn accepts(command: &str) -> Option<(usize, &'static [&'static str])> {
+    Some(match command {
+        "inspect" | "analytics" | "validate" | "knowledge" | "mirror-preview" => (1, &["--json"]),
+        "search" => (2, &["--json", "--limit"]),
+        "export" => (2, &["--format", "--story"]),
+        "history" => (1, &["--json", "--item"]),
+        "salvage" | "import" | "design-preview" => (2, &["--json"]),
+        "restore" => (2, &["--allow-picture-gaps"]),
+        "preflight" => (1, &["--json", "--format"]),
+        "keygen" | "archive-stage-list" => (1, &[]),
+        "archive-encrypt" | "archive-restore" => (2, &["--key"]),
+        "archive-verify" => (1, &["--key"]),
+        "archive-stage-clean" | "design-export" => (2, &[]),
+        "design-apply" => (3, &["--json"]),
+        _ => return None,
+    })
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -1143,14 +1200,22 @@ fn parse(args: &[String]) -> Result<Options, String> {
         story: None,
         format: export::Format::Markdown,
         positional: Vec::new(),
+        given: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
+        if args[i].starts_with("--") {
+            if out.given.contains(&args[i]) {
+                return Err(format!("{} is given twice", args[i]));
+            }
+            out.given.push(args[i].clone());
+        }
+        let value = args.get(i + 1).filter(|next| !next.starts_with("--"));
         match args[i].as_str() {
             "--json" => out.json = true,
             "--allow-picture-gaps" => out.allow_picture_gaps = true,
             "--limit" => {
-                let raw = args.get(i + 1).ok_or("--limit needs a number")?;
+                let raw = value.ok_or("--limit needs a number")?;
                 // A limit of 0 is refused rather than honoured: it would return
                 // nothing from a search that matched, which reads as "no
                 // matches" and is the one answer a search must not fake.
@@ -1164,21 +1229,21 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 i += 1;
             }
             "--format" => {
-                let raw = args.get(i + 1).ok_or("--format needs a format")?;
+                let raw = value.ok_or("--format needs a format")?;
                 out.format = export::Format::from_id(raw)
                     .ok_or_else(|| format!("--format {raw:?} is not a format this build writes"))?;
                 i += 1;
             }
             "--story" => {
-                out.story = Some(args.get(i + 1).ok_or("--story needs a story id")?.clone());
+                out.story = Some(value.ok_or("--story needs a story id")?.clone());
                 i += 1;
             }
             "--item" => {
-                out.item = Some(args.get(i + 1).ok_or("--item needs an item id")?.clone());
+                out.item = Some(value.ok_or("--item needs an item id")?.clone());
                 i += 1;
             }
             "--key" => {
-                out.key = Some(args.get(i + 1).ok_or("--key needs a file or -")?.clone());
+                out.key = Some(value.ok_or("--key needs a file or -")?.clone());
                 i += 1;
             }
             other if other.starts_with("--") => {
@@ -1260,32 +1325,40 @@ pub fn run(argv: &[String]) -> i32 {
 }
 
 fn run_with(argv: &[String], data_home: &Path) -> i32 {
-    match dispatch(argv, data_home) {
-        Ok(code) => code,
-        Err(e) => {
-            eprintln!("{e}");
-            if matches!(e, Refusal::Usage(_)) {
-                eprintln!("\n{USAGE}");
-            }
-            e.code()
-        }
-    }
+    dispatch(argv, data_home).unwrap_or_else(|e| report(&e))
 }
 
-fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
+fn report(e: &Refusal) -> i32 {
+    eprintln!("{e}");
+    if matches!(e, Refusal::Usage(_)) {
+        eprintln!("\n{USAGE}");
+    }
+    e.code()
+}
+
+/// The exit code for a command line no profile or book needs to be opened for.
+pub(crate) fn refuse_usage(argv: &[String]) -> Option<i32> {
+    command_line(argv).err().map(|e| report(&e))
+}
+
+fn command_line(argv: &[String]) -> Result<(&String, Options), Refusal> {
     let Some(command) = argv.first() else {
         return Err(Refusal::Usage("no subcommand given".into()));
     };
     let opts = parse(&argv[1..]).map_err(Refusal::Usage)?;
-    if opts.story.is_some() && command != "export" {
-        return Err(Refusal::Usage("--story applies only to export".into()));
+    let (arguments, options) = accepts(command)
+        .ok_or_else(|| Refusal::Usage(format!("{command:?} is not a subcommand")))?;
+    if let Some(option) = opts.given.iter().find(|o| !options.contains(&o.as_str())) {
+        return Err(Refusal::Usage(format!("{option} does not apply to {command}")));
     }
-    if opts.allow_picture_gaps && command != "restore" {
-        return Err(Refusal::Usage("--allow-picture-gaps applies only to restore".into()));
+    if let Some(extra) = opts.positional.get(arguments) {
+        return Err(Refusal::Usage(format!("{command} does not take the extra argument {extra:?}")));
     }
-    if opts.key.is_some() && !matches!(command.as_str(), "archive-encrypt" | "archive-verify" | "archive-restore") {
-        return Err(Refusal::Usage("--key applies only to encrypted archive commands".into()));
-    }
+    Ok((command, opts))
+}
+
+fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
+    let (command, opts) = command_line(argv)?;
     let arg = |n: usize| -> Result<&String, Refusal> {
         opts.positional
             .get(n)
@@ -1299,7 +1372,6 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
 
     match command.as_str() {
         "design-export" => {
-            if opts.positional.len() != 2 { return Err(Refusal::Usage("design-export needs a project and destination".into())); }
             let project = PathBuf::from(arg(0)?);
             let dest = PathBuf::from(arg(1)?);
             read(&|| {
@@ -1310,7 +1382,6 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             })
         }
         "design-preview" => {
-            if opts.positional.len() != 2 { return Err(Refusal::Usage("design-preview needs a project and source".into())); }
             let project = PathBuf::from(arg(0)?);
             let source = PathBuf::from(arg(1)?);
             read(&|| {
@@ -1328,7 +1399,6 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             })
         }
         "design-apply" => {
-            if opts.positional.len() != 3 { return Err(Refusal::Usage("design-apply needs a project, source and preview token".into())); }
             let project = PathBuf::from(arg(0)?);
             let source = PathBuf::from(arg(1)?);
             let token = arg(2)?;
@@ -1338,7 +1408,11 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                     return Err("design-apply requires a current project schema; open it in the application first".into());
                 }
                 drop(preflight);
-                let store = store::Store::open(&project).map_err(|e| e.to_string())?;
+                // Opening a recovery point for writing breaks its checksum.
+                if crate::backup_bundle::marker_present_typed(&project).map_err(|e| e.to_string())? {
+                    return Err("this is a backup snapshot; restore its whole point folder into a new project".into());
+                }
+                let store = store::Store::open_existing(&project).map_err(|e| e.to_string())?;
                 let applied = crate::design_transfer::apply(&store, &project, &source, 0, token)?;
                 if opts.json {
                     println!("{}", serde_json::to_string_pretty(&serde_json::json!({
@@ -1433,6 +1507,7 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             let path = PathBuf::from(arg(0)?);
             read(&|| {
                 let store = store::Store::open_readonly(&path).map_err(|error| error.to_string())?;
+                let _view = store.read_view().map_err(|error| error.to_string())?;
                 let report = store.analytics_report(None).map_err(|error| error.to_string())?;
                 if opts.json {
                     println!("{}", serde_json::to_string_pretty(&report).map_err(|error| error.to_string())?);
@@ -1490,7 +1565,13 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 if r.xml_characters_removed > 0 {
                     println!("Replaced or removed {} invisible control character{} that EPUB and Word files cannot hold; your manuscript is unchanged.", r.xml_characters_removed, if r.xml_characters_removed == 1 { "" } else { "s" });
                 }
-                Ok(EXIT_OK)
+                for title in &r.unreadable {
+                    eprintln!("The text of \"{title}\" could not be read and is not in the file.");
+                }
+                for side in &r.missing_covers {
+                    eprintln!("The {side} cover could not be read and is not in the file.");
+                }
+                Ok(if r.unreadable.is_empty() && r.missing_covers.is_empty() { EXIT_OK } else { EXIT_ANSWER_IS_FAILURE })
             })
         }
         "history" => {
@@ -1569,9 +1650,9 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 // the one line saying where it landed is the same either way.
                 println!("restored {} as {:?}", summary.path, summary.name);
                 if !point.is_dir() {
-                    eprintln!("This older database-only point did not include original pictures or covers.");
-                } else if opts.allow_picture_gaps {
-                    eprintln!("Restored with picture gaps: {}. Missing references remain in the project.", gaps.join(", "));
+                    eprintln!("This older database-only point did not include original pictures, covers or research files.");
+                } else if !gaps.is_empty() {
+                    eprintln!("Restored, but the point had problems: {}. A file named here was left out if it could not be verified; the book may still refer to it.", gaps.join(", "));
                 }
                 Ok(EXIT_OK)
             })
@@ -1583,7 +1664,11 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
                 let strings = crate::projects::read_settings(data_home).locale.strings();
                 let r = import(data_home, &source, &library, &strings)?;
                 emit(&r, opts.json, print_import);
-                Ok(EXIT_OK)
+                Ok(if r.registration_warning.is_some() {
+                    EXIT_ANSWER_IS_FAILURE
+                } else {
+                    EXIT_OK
+                })
             })
         }
         // PREFLIGHT. The vault the CLI reads is the same one the application
@@ -1636,6 +1721,73 @@ mod tests {
     }
 
     #[test]
+    fn design_apply_leaves_a_recovery_point_as_it_was() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("point.db");
+        let (store, _, _) = crate::store::test_support::reader_fixture(&db);
+        let design = dir.path().join("design.json");
+        crate::design_transfer::export(&store, &design).unwrap();
+        store.set_meta(crate::backup_bundle::MARKER_KEY, "{}").unwrap();
+        drop(store);
+        damage(&db, "PRAGMA journal_mode = DELETE;");
+        let before = std::fs::read(&db).unwrap();
+        let refused = dispatch(&argv(&["design-apply", db.to_str().unwrap(), design.to_str().unwrap(), "stale"]), dir.path());
+        assert!(matches!(refused, Err(Refusal::Unreadable(ref why)) if why.contains("backup snapshot")));
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+    }
+
+    #[test]
+    fn an_option_or_argument_a_command_would_ignore_is_refused_before_anything_opens() {
+        for command in SUBCOMMANDS {
+            let (arguments, _) = accepts(command).expect(command);
+            let mut line = vec![command];
+            line.resize(arguments + 2, "absent.db");
+            let Err(Refusal::Usage(why)) = dispatch(&argv(&line), Path::new("/nowhere")) else {
+                panic!("{command} took an extra argument");
+            };
+            assert!(why.contains("extra argument"), "{command}: {why}");
+        }
+        for (line, option) in [
+            (vec!["export", "book.db", "out.md", "--item", "i"], "--item"),
+            (vec!["export", "book.db", "out.md", "--json"], "--json"),
+            (vec!["inspect", "book.db", "--limit", "3"], "--limit"),
+            (vec!["search", "book.db", "sea", "--format", "epub"], "--format"),
+        ] {
+            let Err(Refusal::Usage(why)) = dispatch(&argv(&line), Path::new("/nowhere")) else {
+                panic!("{line:?} was accepted");
+            };
+            assert_eq!(why, format!("{option} does not apply to {}", line[0]));
+        }
+        // An option is never another one's value, and the last of two never wins silently.
+        for line in [
+            vec!["history", "book.db", "--item", "--json"],
+            vec!["export", "book.db", "out.md", "--story", "a", "--story", "b"],
+        ] {
+            assert!(matches!(dispatch(&argv(&line), Path::new("/nowhere")), Err(Refusal::Usage(_))), "{line:?}");
+            assert_eq!(refuse_usage(&argv(&line)), Some(EXIT_USAGE), "{line:?}");
+        }
+        assert_eq!(refuse_usage(&argv(&["history", "book.db", "--item", "a", "--json"])), None);
+    }
+
+    #[test]
+    fn an_import_the_library_cannot_list_says_so_and_does_not_exit_clean() {
+        let dir = tempdir().unwrap();
+        let source = write_manuscript(dir.path(), "book.md", "# Book\n\n## One\n\ntext\n");
+        std::fs::create_dir_all(projects::settings_path(dir.path()).with_extension("json.tmp")).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        let made = import(dir.path(), &source, &elsewhere).unwrap();
+        assert!(Path::new(&made.path).is_file());
+        assert!(made.registration_warning.is_some());
+        let code = |library: &Path| run_with(&argv(&["import", source.to_str().unwrap(), library.to_str().unwrap()]), dir.path());
+        assert_eq!(code(&dir.path().join("another")), EXIT_ANSWER_IS_FAILURE);
+        // The library's own folder is scanned, so that book is listed anyway.
+        let own = projects::library_dir(dir.path());
+        assert_eq!(code(&own), EXIT_OK);
+        std::fs::write(&source, "# Other\n\n## One\n\ntext\n").unwrap();
+        assert_eq!(code(&own.join("..").join(own.file_name().unwrap())), EXIT_OK);
+    }
+
+    #[test]
     fn only_profile_commands_require_application_data_preparation() {
         for command in ["export", "salvage", "import", "preflight", "mirror-preview",
             "archive-encrypt", "archive-verify", "archive-restore"] {
@@ -1662,6 +1814,27 @@ mod tests {
     /// A small project: one part holding two scenes, both with prose, plus the
     /// name the meta table carries.
     ///
+    #[test]
+    fn a_book_written_meanwhile_is_read_as_it_was_at_one_moment() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("live.db");
+        let writer = store::Store::open(&db).unwrap();
+        std::thread::scope(|scope| {
+            let writing = scope.spawn(move || {
+                for n in 0..400 {
+                    let kind = if n % 2 == 0 { "scene" } else { store::TIMELINE_TYPE };
+                    writer.item_create(None, kind, &format!("Item {n}")).unwrap();
+                }
+            });
+            while !writing.is_finished() {
+                let seen = inspect(&db).unwrap();
+                assert_eq!(seen.items, seen.documents);
+                let checked = validate(&db).unwrap();
+                assert!(checked.ok, "{:?}", checked.findings);
+            }
+        });
+    }
+
     /// Built through `Store::open`, deliberately -- the fixture is the one place
     /// in this module that is ALLOWED to write, and it is what gives every test
     /// below a real file rather than a mock the CLI cannot be wrong about.
@@ -1772,6 +1945,8 @@ mod tests {
         let seen = inspect(&db).unwrap();
         assert_eq!(seen.schema_version, 1);
         assert_eq!(seen.name, "Old Book");
+        let sessions = store::Store::open_readonly(&db).unwrap().analytics_report(None).unwrap();
+        assert_eq!((sessions.recording_enabled, sessions.sessions.len(), sessions.more_sessions), (false, 0, 0));
         assert_eq!(version(&db), 1, "inspect migrated the project");
 
         validate(&db).unwrap();
@@ -2240,6 +2415,23 @@ mod tests {
     }
 
     #[test]
+    fn an_export_without_a_damaged_scenes_text_is_not_a_success() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("book.db");
+        let store = store::Store::open(&path).unwrap();
+        let scene = store.item_create(None, "scene", "Opening").unwrap();
+        for (format, damaged) in [("markdown", false), ("markdown", true), ("epub", true), ("docx", true)] {
+            if damaged {
+                rusqlite::Connection::open(&path).unwrap().execute("UPDATE doc SET body = '{torn' WHERE item_id = ?1", [&scene.id]).unwrap();
+            }
+            let dest = dir.path().join(format!("{format}-{damaged}"));
+            let code = run_isolated(&argv(&["export", path.to_str().unwrap(), dest.to_str().unwrap(), "--format", format]));
+            assert_eq!(code, if damaged { EXIT_ANSWER_IS_FAILURE } else { EXIT_OK }, "{format}");
+            assert!(dest.exists());
+        }
+    }
+
+    #[test]
     fn collection_cli_lists_stories_and_scopes_only_valid_exports() {
         let dir = tempdir().unwrap();
         let made = projects::create_in_preset(dir.path(), "Collected", &crate::strings::Strings::english(), Some("collection")).unwrap();
@@ -2258,11 +2450,11 @@ mod tests {
         let dest = dir.path().join("story.md");
         assert_eq!(run_isolated(&argv(&["export", path.to_str().unwrap(), dest.to_str().unwrap(), "--story", &first.id])), EXIT_OK);
         let text = std::fs::read_to_string(&dest).unwrap();
-        assert!(text.starts_with("# The Harbour\n\nAda Lane\n"), "{text}");
+        assert!(text.starts_with("# The Harbour\n\n<!-- byline -->\nAda Lane\n"), "{text}");
         let refused = dir.path().join("refused.md");
         for (command, id, code, message) in [
             ("export", scene.id.as_str(), EXIT_UNREADABLE, "not a story"),
-            ("inspect", first.id.as_str(), EXIT_USAGE, "--story applies only to export"),
+            ("inspect", first.id.as_str(), EXIT_USAGE, "--story does not apply to inspect"),
         ] {
             let error = dispatch(&argv(&[command, path.to_str().unwrap(), refused.to_str().unwrap(), "--story", id]), dir.path()).err().expect("scope must refuse");
             assert_eq!(error.code(), code);
@@ -3909,10 +4101,10 @@ mod tests {
         let source = write_manuscript(dir.path(), "book.md", "# The Harbour\n\n## One\n\ntext\n");
         let library = dir.path().join("library");
         let r = import(dir.path(), &source, &library).unwrap();
-        assert_eq!(keys_of(&r), vec!["items", "losses", "name", "path"]);
+        assert_eq!(keys_of(&r), vec!["derived_contents", "items", "losses", "name", "path", "registration_warning"]);
         assert_eq!(
             keys_of(&r.losses),
-            vec!["comments", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "pictures", "revisions", "tables"]
+            vec!["bylines", "comments", "embedded", "equations", "fields", "links", "lists", "missing_note_bodies", "note_drawings", "note_formatting", "notes", "phonetic_guides", "pictures", "revisions", "symbols", "tables"]
         );
     }
 
@@ -3962,6 +4154,21 @@ mod tests {
         assert_eq!(code, EXIT_OK);
     }
 
+
+    #[cfg(unix)]
+    #[test]
+    fn a_book_imported_into_a_relative_folder_is_known_to_the_application() {
+        let dir = tempdir().unwrap();
+        let source = write_manuscript(dir.path(), "book.md", "# Book\n\n## Contents\n\n- One\n\n## One\n\ntext\n");
+        let up: PathBuf = std::env::current_dir().unwrap().components().skip(1).map(|_| "..").collect();
+        let library = up.join(dir.path().canonicalize().unwrap().strip_prefix("/").unwrap()).join("books");
+        assert!(library.is_relative());
+
+        let made = import(dir.path(), &source, &library).unwrap();
+        assert!(Path::new(&made.path).is_absolute(), "{}", made.path);
+        assert_eq!(projects::known(dir.path()), [PathBuf::from(&made.path)]);
+        assert_eq!(made.derived_contents.as_deref(), Some("Contents"));
+    }
 
     /// A DOCX BUILT BY THIS CRATE'S OWN EXPORT ROUND-TRIPS THROUGH THIS
     /// SUBCOMMAND: items land and the loss report is all zero, the same

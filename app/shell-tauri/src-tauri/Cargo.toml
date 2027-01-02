@@ -1,6 +1,6 @@
 [package]
 name = "garret"
-version = "0.0.12"
+version = "0.0.13"
 edition = "2021"
 
 [workspace]
@@ -23,20 +23,23 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 argon2 = { version = "0.6.0", features = ["zeroize"] }
 zeroize = "1.9.0"
-age = { version = "0.12.1", default-features = false }
+# `legacy` keeps the X25519 keys every existing archive and recovery key uses.
+age = { version = "0.13.0", default-features = false, features = ["legacy"] }
 tar = { version = "0.4.46", default-features = false }
-rusqlite = { version = "0.40.1", features = ["bundled", "collation"] }
+rusqlite = { version = "0.44.0", features = ["bundled", "collation"] }
 # Runtime creation only. Seeded ids stay the fixture's ids verbatim, which is
 # what keeps a seeded project reproducible and diffable.
 uuid = { version = "1", features = ["v7"] }
-sha2 = "=0.10.9"
-quick-xml = "=0.41.0"
-tauri-plugin-dialog = "2.7.2"
+sha2 = "=0.11.3"
+quick-xml = "=0.43.0"
+tauri-plugin-dialog = "2.9.0"
 # Salvage's working copy. Already in this crate's build graph as a
 # dev-dependency; promoted rather than added, because salvage must never let
 # SQLite touch the writer's file and a temp directory with RAII cleanup is the
 # whole mechanism for that.
 tempfile = "3.27.0"
+# Pen-name checks compare accented names however the accent was typed.
+unicode-normalization = "0.1.25"
 png = "0.18"
 zune-jpeg = "0.5"
 # `read_zip`'s DEFLATE arm: every DOCX a writer receives from Word, pandoc
@@ -45,7 +48,7 @@ zune-jpeg = "0.5"
 # inflate is on the shipped path -- this application still writes STORED
 # entries; the deflate half is used by one test, to build a deflated fixture
 # `read_zip` has no other way to construct.
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 # Canonical registry alias checks. Already present in the locked graph; named
 # directly so this host code does not depend on a transitive package by accident.
 same-file = "1.0.6"
@@ -54,19 +57,19 @@ fs2 = "=0.4.3"
 # Already present in the locked graph under tauri's own dependencies; named
 # directly rather than relied on transitively, since this host code now calls
 # it on its own account.
-dirs = "6.0"
+dirs = "7.0"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # The native refusal is shown before Tauri or a manuscript is opened.
 # This version is already locked through tauri-plugin-dialog.
-rfd = { version = "0.16.0", default-features = false }
+rfd = { version = "0.18.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Safe MoveFileExW wrapper; exclusive moves never copy or replace.
 renamore = { version = "=0.3.2", default-features = false, features = ["always-supported"] }
-webview2-com = "=0.38.2"
+webview2-com = "=0.39.1"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
-windows = { version = "0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 
 [target.'cfg(unix)'.dependencies]
 # Unix socket peer credentials; already present in the locked dependency graph.
@@ -86,19 +89,19 @@ rustix = { version = "1.1.4", default-features = false, features = ["process", "
 # is one blocking read on its own thread and owns no async runtime.
 inotify = { version = "0.11.5", default-features = false }
 # Spell checking, and nothing else. Tauri already depends on this exact crate
-# and feature (tauri-runtime-wry pins `=2.0` with `v2_40`), so naming it here
+# and feature (through tauri-runtime-wry, with `v2_40`), so naming it here
 # unifies to the same compilation unit rather than adding one - and it is the
 # only way to reach WebKitWebContext, which owns the setting.
-webkit2gtk = { version = "2", features = ["v2_40"] }
-# 044's proof render, and nothing else. NEITHER IS A NEW PACKAGE: `gtk` 0.18 is
+webkit2gtk = { version = "3", features = ["v2_40"] }
+# 044's proof render, and nothing else. NEITHER IS A NEW PACKAGE: `gtk` 0.19 is
 # already in this crate's lock under `webkit2gtk` (whose print API takes
 # `gtk::PageSetup` and `gtk::PrintSettings`) and `javascriptcore-rs` under
 # `tauri`, so naming them here unifies to the same compilation unit rather than
 # adding one -- the argument this crate already made for `webkit2gtk` itself.
 # `gtk` is what states a sheet size and asks for the file print backend;
 # `javascriptcore-rs` is the type `evaluate_javascript` answers with.
-gtk = "0.18"
-javascriptcore-rs = "1.1"
+gtk = "0.19"
+javascriptcore-rs = "2"
 
 [[bin]]
 name = "garret"
@@ -107,3 +110,7 @@ path = "src/main.rs"
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
 tempfile = "3.27.0"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Response headers for the page-policy display test; already locked through wry.
+soup = { package = "soup3", version = "0.9" }

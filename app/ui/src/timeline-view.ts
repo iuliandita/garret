@@ -37,16 +37,21 @@ import { percentiles } from "./measure/stats";
 import {
   applyStep,
   bandLevel,
+  branchAt,
   branchTracks,
   calendarDate,
   collapse,
+  MAX_PX_PER_UNIT,
+  MIN_PX_PER_UNIT,
   commitTrackName,
   cull,
   EVENT_MAX_WIDTH_PX,
   fitView,
+  forkTrackOf,
   inverseOf,
   laneAssignment,
   mintId,
+  planTrackRemoval,
   parseTimeline,
   pxToUnit,
   serialize,
@@ -65,8 +70,9 @@ import { createTimelineScalePanel } from "./timeline-scale-panel";
 import { placeBubble } from "./bubble-placement";
 import { createTooltip, type Tooltip } from "./tooltip";
 import { clampToViewport, createMenuPanel, type MenuItemSpec } from "./menu-panel";
-import { closeOnOutsideClick } from "./dismiss-outside";
+import { closeOnOutsideClick, escapeIsFor } from "./dismiss-outside";
 import { isContextMenuChord } from "./nav-context-menu";
+import { wholeNumber } from "./whole-number";
 import type { CastMemberRow } from "./cast-panel";
 import type { QuickOpenItem } from "./quick-open";
 
@@ -74,6 +80,7 @@ const CULL_MARGIN_SCREENS = 1;
 const ZOOM_FACTOR = 1.15;
 const MAX_ZOOM_SAMPLES = 200;
 const MIN_TICK_GAP_PX = 80;
+const MIN_YEAR_BAND_PX = 60;
 /** A calendar tick reads "Kellstide 36", about twice a bare number's width;
  *  at 80px the sample's labels overlapped at every zoom (captures showed). */
 const CALENDAR_TICK_GAP_PX = 130;
@@ -124,6 +131,10 @@ export interface TimelineMountDeps {
 
 export interface TimelineMount {
   destroy(): void;
+  /** Saves an event or a scale that is being edited. False when it cannot be saved as it
+   *  stands; the form is still open then. */
+  commit(): boolean;
+  hasUnsaved(): boolean;
   setEditable(editable: boolean): void;
   focus(): void;
   setBody(body: string): void;
@@ -319,6 +330,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   const cardDeps: TimelineCardDeps = {
     container: document.body,
     cast: deps.cast,
+    trackName: (track) => trackDisplayName(track).text,
     items: deps.items,
     sceneTitle: (sceneId) => deps.items().find((i) => i.id === sceneId)?.title,
     calendar: () => timeline?.scale.calendar ?? null,
@@ -332,8 +344,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         field,
         value,
       }));
-      doEntry(steps);
+      applyEntry(steps);
     },
+    canSave: () => timeline !== null && editable && deps.canEdit?.() !== false,
     onDelete(eventId) {
       doEntry([{ kind: "remove", entity: "event", id: eventId }]);
     },
@@ -343,13 +356,17 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     onDismiss() {
       lanes.focus();
     },
+    onSaved(eventId) {
+      const control = eventControl(eventId);
+      if (control === undefined) lanes.focus(); else focusRovingItem(control);
+    },
   };
   const card = createTimelineCard(cardDeps);
 
   const scalePanel = createTimelineScalePanel({
     container: document.body,
     onSave(scale) {
-      if (timeline === null || !editable || deps.canEdit?.() === false) return;
+      if (timeline === null || !editable || deps.canEdit?.() === false) return false;
       // Eras minted here, at APPLY time, rather than by the panel: the panel
       // is pure UI and never reads the document's id space
       // (`mintId`'s own convention -- ids are minted from the WHOLE document,
@@ -368,6 +385,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       // undoable act; the scale is edited as a whole document instead.
       timeline = { ...timeline, scale: { ...scale, eras } };
       flushAndRender();
+      return true;
     },
     onDismiss() {
       lanes.focus();
@@ -398,7 +416,20 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     return w > 0 ? w : 800;
   }
 
+  /** An open form was filled in against the timeline as it stands, so it is
+   *  saved before anything else changes the tracks, branches or events it
+   *  names. One that cannot be saved has said why, and nothing else moves. */
+  function formSettled(): boolean {
+    if (card.commit()) return true;
+    render();
+    return false;
+  }
+
   function doEntry(steps: TimelineStep[]): void {
+    if (formSettled()) applyEntry(steps);
+  }
+
+  function applyEntry(steps: TimelineStep[]): void {
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     let t2 = timeline;
     const inverses: TimelineStep[] = [];
@@ -415,6 +446,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function undo(): void {
+    if (!formSettled()) return;
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     const steps = undoStack.pop();
     if (steps === undefined) return;
@@ -428,10 +460,12 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     timeline = t2;
     redoStack.push(redoSteps);
     if (redoStack.length > 200) redoStack.shift();
+    dropCard();
     flushAndRender();
   }
 
   function redo(): void {
+    if (!formSettled()) return;
     if (timeline === null || !editable || deps.canEdit?.() === false) return;
     const steps = redoStack.pop();
     if (steps === undefined) return;
@@ -445,11 +479,24 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     timeline = t2;
     undoStack.push(undoSteps);
     if (undoStack.length > 200) undoStack.shift();
+    dropCard();
     flushAndRender();
+  }
+
+  /** The card showed the timeline as it was. */
+  function dropCard(): void {
+    const held = document.activeElement?.closest("#timeline-card") != null;
+    card.close();
+    if (held) lanes.focus();
   }
 
   function flushAndRender(): void {
     if (timeline === null) return;
+    // Agreed to for what was there before, and ids are given out again.
+    armedDeleteId = null;
+    armedBranchDeleteId = null;
+    const shown = card.eventId();
+    if (shown !== null && !timeline.events.some((e) => e.id === shown)) dropCard();
     deps.onDirty(serialize(timeline));
     render();
   }
@@ -565,8 +612,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     setTimeout(() => {
       dragMoved = false;
     }, 0);
+    // The open form may hold a newer start or end for this very event.
+    if (!formSettled()) return;
+    const ev = timeline?.events.find((e) => e.id === session.event.id);
+    if (ev === undefined) { render(); return; }
+    const by = session.snappedAt - session.startAt;
     const steps: TimelineStep[] = [
-      { kind: "set", entity: "event", id: session.event.id, field: "at", value: session.snappedAt },
+      { kind: "set", entity: "event", id: ev.id, field: "at", value: ev.at + by },
     ];
     // TRACKS ONLY WHEN THE LANE ACTUALLY CHANGED -- a drag confined to its
     // own lane must never touch `tracks`, or a meeting dragged along its own
@@ -583,8 +635,18 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     // track-changed check above -- a drag confined to one track but crossing
     // from a branch's own lane back onto that SAME track's main lane must
     // still clear `branch`, with no `tracks` step at all.
-    if (session.targetBranchId !== session.originBranchId) {
-      steps.push({ kind: "set", entity: "event", id: session.event.id, field: "branch", value: session.targetBranchId });
+    // An event of the writing branch is on the main lanes already, and stays
+    // its branch's while it only moves between them.
+    const onMain = session.targetBranchId === null && session.originBranchId === null;
+    if ((session.targetBranchId !== session.originBranchId || session.targetTrack !== session.originTrack)
+      && !(onMain && ev.branch !== null)) {
+      const branch = branchAt(timeline!, session.targetTrack, session.targetBranchId, ev.at + by);
+      if (branch !== ev.branch) steps.push({ kind: "set", entity: "event", id: ev.id, field: "branch", value: branch });
+    }
+    // The whole event moves: an end left behind would change its length, or
+    // land before its start.
+    if (ev.until !== null) {
+      steps.push({ kind: "set", entity: "event", id: ev.id, field: "until", value: ev.until + by });
     }
     doEntry(steps);
   }
@@ -668,7 +730,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     const calendar = timeline.scale.calendar;
     const step = niceTickStep(view.pxPerUnit, calendar === null ? MIN_TICK_GAP_PX : CALENDAR_TICK_GAP_PX);
     const first = Math.floor(view.originUnit / step) * step;
-    for (let u = first; u <= view.originUnit + view.widthPx / view.pxPerUnit + step; u += step) {
+    for (let u = first, last = NaN; u !== last && u <= view.originUnit + view.widthPx / view.pxPerUnit + step; last = u, u += step) {
       const px = unitToPx(u, view);
       if (px < -MIN_TICK_GAP_PX || px > view.widthPx + MIN_TICK_GAP_PX) continue;
       const tick = document.createElement("div");
@@ -750,11 +812,16 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     const firstCycle = Math.floor(visibleFrom / totalDays) - 1;
     const lastCycle = Math.floor(visibleTo / totalDays) + 1;
 
-    for (let c = firstCycle; c <= lastCycle; c++) {
+    // Far out, one band stands for a round number of years and is named after
+    // the first: a band for each would be thousands of slivers.
+    const stride = level === "year" ? niceTickStep(totalDays * view.pxPerUnit, MIN_YEAR_BAND_PX) : 1;
+    const first = Math.floor((calendar.epochYear + firstCycle) / stride) * stride - calendar.epochYear;
+    // `last` ends the walk where one more cycle no longer changes the number.
+    for (let c = first, last = NaN; c !== last && c <= lastCycle; last = c, c += stride) {
       const cycleStart = c * totalDays;
       if (level === "year") {
         const year = calendar.epochYear + c;
-        paintBand(cycleStart, cycleStart + totalDays, calendar.yearLabel.replace("{n}", String(year)));
+        paintBand(cycleStart, cycleStart + totalDays * stride, calendar.yearLabel.replace("{n}", String(year)));
         continue;
       }
       if (level === "month") {
@@ -828,9 +895,16 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
   function openCard(ev: TimelineEvent, mode: "read" | "edit", anchorEl: HTMLElement): void {
     if (timeline === null) return;
-    const anchor = anchorEl.getBoundingClientRect();
+    // The click that opens this card can have saved the one before it, which
+    // replaces the lanes: the event and the button are looked up again.
+    const now = timeline.events.find((event) => event.id === ev.id);
+    if (now === undefined) return;
+    const button = anchorEl.isConnected ? anchorEl
+      : [...lanes.querySelectorAll<HTMLElement>(".tl-event")].find((el) =>
+        el.dataset.eventId === ev.id && el.dataset.trackId === anchorEl.dataset.trackId && el.dataset.branchId === anchorEl.dataset.branchId);
+    const anchor = (button ?? lanes).getBoundingClientRect();
     const pane = container.getBoundingClientRect();
-    card.open(ev, timeline.tracks, anchor, pane, mode);
+    card.open(now, timeline.tracks, anchor, pane, mode);
   }
 
   /** `deps.cast()`, resolved live -- a cast track's lane header (design
@@ -947,6 +1021,12 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function zoomOnDot(dot: HTMLButtonElement, events: readonly TimelineEvent[]): void {
+    // Events at the same moment stay together at every zoom, so the dot offers
+    // them instead.
+    if (collapse(events, { ...view, pxPerUnit: MAX_PX_PER_UNIT }, MIN_GAP_PX).length === 1) {
+      openDotMenu(dot, events);
+      return;
+    }
     const layer = dot.closest<HTMLElement>(".timeline-lane-events");
     const rect = layer?.getBoundingClientRect();
     const anchor = dot.closest<HTMLElement>(".tl-dot-anchor");
@@ -956,7 +1036,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     scheduleRepaint(true);
   }
 
-  function render(): void {
+  function render(withEvents = true): void {
     if (timeline === null) return;
     view.widthPx = widthPx();
     empty.hidden = timeline.tracks.length > 0;
@@ -975,11 +1055,15 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     const focused = focusedRoving();
     const tabStops = [...lanes.querySelectorAll<HTMLButtonElement>(".tl-event[tabindex='0'], .tl-dot[tabindex='0']")]
       .map(rovingAddress);
+    const typing = renameField !== null && document.activeElement === renameField.input ? renameField.input : null;
+    const caret = typing === null ? null : [typing.selectionStart, typing.selectionEnd] as const;
+    repainting = true;
     lanes.replaceChildren();
+    repainting = false;
     for (const tip of dotTooltips) tip.destroy();
     dotTooltips = [];
 
-    const la = laneAssignment(timeline);
+    const la = laneAssignment(withEvents ? timeline : { ...timeline, events: [] });
 
     timeline.tracks.forEach((tr, laneIndex) => {
       const display = trackDisplayName(tr);
@@ -1007,6 +1091,11 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       else lanes.focus();
     }
 
+    if (typing !== null && caret !== null && typing.isConnected) {
+      typing.focus();
+      typing.setSelectionRange(caret[0], caret[1]);
+    }
+
     paintStatus();
   }
 
@@ -1021,12 +1110,12 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
       const header = document.createElement("div");
       header.className = "timeline-branch-header";
-      const forkTrack = timeline.tracks.find((tr) => tr.id === b.forkTrack);
+      const forkTrack = forkTrackOf(timeline, b);
       const label = document.createElement("span");
       label.textContent = t("timeline.branch.header", {
         name: b.name,
         at: formatNumber(b.forkAt),
-        track: forkTrack?.name ?? "",
+        track: forkTrack === undefined ? "" : trackDisplayName(forkTrack).text,
       });
       header.append(label);
 
@@ -1040,6 +1129,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
 
       const deleteBtn = document.createElement("button");
       deleteBtn.type = "button";
+      deleteBtn.className = "timeline-branch-delete";
+      deleteBtn.dataset.branchId = b.id;
       deleteBtn.textContent = armedBranchDeleteId === b.id ? t("timeline.branch.delete.confirm") : t("timeline.branch.delete");
       if (armedBranchDeleteId === b.id) deleteBtn.setAttribute("data-armed", "true");
       deleteBtn.addEventListener("click", () => deleteBranch(b.id));
@@ -1072,10 +1163,11 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       value: b.id === branchId,
     }));
     doEntry(steps);
+    lanes.focus();
   }
 
   function deleteBranch(branchId: string): void {
-    if (timeline === null) return;
+    if (!formSettled() || timeline === null) return;
     const orphans = timeline.events.filter((e) => e.branch === branchId);
     if (armedBranchDeleteId !== branchId) {
       armedBranchDeleteId = branchId;
@@ -1087,6 +1179,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         deps.onDone(plural("timeline.branch.delete.count", orphans.length));
       }
       render();
+      // The button was made again; the second press needs it under the keyboard.
+      [...lanes.querySelectorAll<HTMLElement>(".timeline-branch-delete")].find((el) => el.dataset.branchId === branchId)?.focus();
       return;
     }
     armedBranchDeleteId = null;
@@ -1095,6 +1189,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       ...orphans.map((e): TimelineStep => ({ kind: "remove", entity: "event", id: e.id })),
     ];
     doEntry(steps);
+    lanes.focus();
     if (orphans.length > 0) {
       deps.onDone(plural("timeline.branch.delete.count", orphans.length));
     }
@@ -1127,14 +1222,19 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       at,
       until: null,
       tracks: [trackId],
-      branch: branchId,
+      branch: branchAt(timeline, trackId, branchId, at),
       scene: null,
       cast: [],
       note: "",
     };
     doEntry([{ kind: "add", entity: "event", value }]);
-    const btn = lanes.querySelector<HTMLButtonElement>(`[data-event-id="${id}"]`);
-    if (btn !== null) openCard(value, "edit", btn);
+    openCard(value, "edit", eventControl(id) ?? lanes);
+  }
+
+  /** What stands for an event: its own button, or the dot it shares. */
+  function eventControl(id: string): HTMLButtonElement | undefined {
+    return [...lanes.querySelectorAll<HTMLButtonElement>(".tl-event, .tl-dot")]
+      .find((el) => rovingAddress(el).eventIds.includes(id));
   }
 
   // ----------------------------------------------------- track kind & rename
@@ -1143,6 +1243,10 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
    *  a THREAD track only (plan item 3: a cast track's header "is not
    *  renamable; rename the member"). Cleared by Enter, Escape or a blur. */
   let renamingTrackId: string | null = null;
+  /** That input. Every repaint makes the lanes again and puts it back, with
+   *  what was typed. */
+  let renameField: { trackId: string; input: HTMLInputElement } | null = null;
+  let repainting = false;
 
   function addThreadTrack(): void {
     if (timeline === null) return;
@@ -1230,6 +1334,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (tr === undefined) return;
     const next = commitTrackName(input.value, tr.name);
     renamingTrackId = null;
+    renameField = null;
     if (next !== tr.name) doEntry([{ kind: "set", entity: "track", id: trackId, field: "name", value: next }]);
     else render();
   }
@@ -1250,13 +1355,32 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     trackContextMenu.close,
   );
 
+  let dotMenuOpener: HTMLButtonElement | null = null;
+  const dotMenu = createMenuPanel({ id: "timeline-dot-menu" });
+  document.body.append(dotMenu.element);
+  dotMenu.element.style.position = "fixed";
+  const unsubscribeDotMenuOutside = closeOnOutsideClick(dotMenu.element, dotMenu.isOpen, dotMenu.close);
+
+  function openDotMenu(dot: HTMLButtonElement, events: readonly TimelineEvent[]): void {
+    dotMenuOpener = dot;
+    dotMenu.paint(events.map((ev) => ({
+      id: `timeline-dot-event-${ev.id}`,
+      label: () => ev.title,
+      opensDialog: true,
+      run: () => openCard(ev, "read", dot),
+    })), plural("timeline.dot.count", events.length));
+    const at = dot.getBoundingClientRect();
+    placeMenuAt(dotMenu.element, at.left, at.bottom);
+    dotMenu.focusItem(0);
+  }
+
   const onMenuKeyDown = (event: KeyboardEvent): void => {
     if (isCompositionKey(event)) return;
-    const menu = [trackKindMenu, castMemberMenu, trackContextMenu].find((candidate) => candidate.isOpen());
+    const menu = [trackKindMenu, castMemberMenu, trackContextMenu, dotMenu].find((candidate) => candidate.isOpen());
     if (menu === undefined) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      const opener = menu === trackContextMenu ? trackContextOpener : null;
+      const opener = menu === trackContextMenu ? trackContextOpener : menu === dotMenu ? dotMenuOpener : null;
       menu.close();
       (opener?.isConnected ? opener : lanes.hidden ? emptyAddTrack : lanes).focus();
       return;
@@ -1266,8 +1390,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   document.addEventListener("keydown", onMenuKeyDown);
 
   function deleteTrack(trackId: string): void {
-    if (timeline === null) return;
-    doEntry([{ kind: "remove", entity: "track", id: trackId }]);
+    if (!formSettled() || timeline === null) return;
+    const { stranded, steps } = planTrackRemoval(timeline, trackId);
+    if (stranded > 0) {
+      deps.onNotice(plural("timeline.track.delete.occupied", stranded));
+      return;
+    }
+    doEntry(steps);
   }
 
   function openLaneHeaderContextMenu(header: HTMLElement, tr: TimelineTrack, x: number, y: number): void {
@@ -1315,8 +1444,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (header === null) return;
 
     if (tr.kind === "thread" && renamingTrackId === tr.id) {
+      if (renameField?.trackId === tr.id) {
+        header.replaceChildren(renameField.input);
+        return;
+      }
       header.textContent = "";
       const input = document.createElement("input");
+      renameField = { trackId: tr.id, input };
       input.type = "text";
       input.value = tr.name;
       input.className = "timeline-lane-rename";
@@ -1334,12 +1468,13 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
           e.preventDefault();
           finished = true;
           renamingTrackId = null;
+          renameField = null;
           render();
           focusTrackAction(tr.id);
         }
       });
       input.addEventListener("blur", (event) => {
-        if (finished) return;
+        if (finished || repainting) return;
         finished = true;
         const destination = event.relatedTarget;
         const laneButton = destination instanceof HTMLButtonElement && lanes.contains(destination) ? destination : null;
@@ -1408,7 +1543,10 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   }
 
   function zoom(factor: number, pointerPx: number): void {
-    view = zoomAround(view, factor, pointerPx);
+    if (timeline === null) return;
+    const fitted = fitView(timeline.events, widthPx(), EVENT_MAX_WIDTH_PX).pxPerUnit;
+    // Deleting a far event can leave the view below what now fits.
+    view = zoomAround(view, factor, pointerPx, Math.min(MIN_PX_PER_UNIT, fitted, view.pxPerUnit));
     scheduleRepaint(true);
   }
 
@@ -1424,7 +1562,8 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   addTrackBtn.addEventListener("click", () => openTrackKindMenu(addTrackBtn.getBoundingClientRect()));
   emptyAddTrack.addEventListener("click", () => openTrackKindMenu(emptyAddTrack.getBoundingClientRect()));
   editScaleBtn.addEventListener("click", () => {
-    if (timeline === null) return;
+    // A form that cannot be saved stays as the writer left it.
+    if (timeline === null || !scalePanel.commit()) return;
     const anchorEl = document.getElementById("project-bar") ?? editScaleBtn;
     const anchor = anchorEl.getBoundingClientRect();
     const pane = container.getBoundingClientRect();
@@ -1450,7 +1589,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   );
   const onBranchFormKeyDown = (event: Event): void => {
     if (!(event instanceof KeyboardEvent) || isCompositionKey(event) || event.key !== "Escape") return;
-    if (branchForm.hidden) return;
+    if (branchForm.hidden || !escapeIsFor(branchForm, event)) return;
     event.preventDefault();
     closeBranchForm();
   };
@@ -1501,7 +1640,11 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     atInput.step = "1";
     atInput.value = String(defaultAt);
     atLabel.append(atInput);
-    form.append(atLabel);
+    const atError = document.createElement("p");
+    atError.className = "timeline-card-error";
+    atError.setAttribute("role", "alert");
+    atError.hidden = true;
+    form.append(atLabel, atError);
 
     const trackLabel = document.createElement("label");
     trackLabel.textContent = t("timeline.branch.field.fork-track");
@@ -1522,8 +1665,14 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     createBtn.type = "button";
     createBtn.textContent = t("timeline.branch.create");
     createBtn.addEventListener("click", () => {
-      const at = Number.parseInt(atInput.value, 10);
-      createBranch(nameInput.value, Number.isFinite(at) ? at : defaultAt, trackSelect.value);
+      const at = wholeNumber(atInput);
+      atError.hidden = at !== null;
+      if (at === null) {
+        atError.textContent = t("timeline.day.whole");
+        atInput.focus();
+        return;
+      }
+      createBranch(nameInput.value, at, trackSelect.value);
       closeBranchForm();
     });
     const cancelBtn = document.createElement("button");
@@ -1570,7 +1719,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   let dragStartX = 0;
   let dragStartOrigin = 0;
   const onPointerDown = (event: PointerEvent): void => {
-    if (event.target instanceof HTMLElement && event.target.closest(".tl-event, .tl-dot, button")) return;
+    if (event.target instanceof HTMLElement && event.target.closest(".tl-event, .tl-dot, button, input")) return;
     armed = true;
     dragging = false;
     dragStartX = event.clientX;
@@ -1730,6 +1879,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (event.key === "Delete") {
       if (current === null) return;
       event.preventDefault();
+      // A held key is one press. Focus moves on after a removal, so its repeats
+      // would arm and remove the next event too.
+      if (event.repeat) return;
       if (armedDeleteId === current.event.id) {
         doEntry([{ kind: "remove", entity: "event", id: current.event.id }]);
         armedDeleteId = null;
@@ -1768,13 +1920,15 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
-      const nextLane = roving.laneIndex + step;
       const branch = timeline.branches.find((b) => b.id === roving.branchId);
       const tracks = branch === undefined ? timeline.tracks.map((tr) => tr.id) : branchTracks(timeline, branch);
-      const trackId = tracks[nextLane];
-      if (trackId === undefined) return;
-      const items = rovingItemsOnLane(roving.branchId, trackId);
-      if (items.length === 0) return;
+      // Past any track with nothing on it.
+      let items: RovingItem[] = [];
+      for (let lane = roving.laneIndex + step; items.length === 0; lane += step) {
+        const trackId = tracks[lane];
+        if (trackId === undefined) return;
+        items = rovingItemsOnLane(roving.branchId, trackId);
+      }
       let nearest = items[0]!;
       let best = Math.abs(nearest.leftPx - roving.leftPx);
       for (const it of items) {
@@ -1791,8 +1945,9 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
   root.addEventListener("keydown", onKeyDown);
 
   if (timeline !== null) {
-    // Mount the lanes before measuring their available event width.
-    render();
+    // Mount the lanes before measuring their available event width. Empty: the
+    // events would all be thrown away once the width is known.
+    render(false);
     view = fitView(timeline.events, widthPx(), EVENT_MAX_WIDTH_PX);
     render();
   }
@@ -1822,12 +1977,16 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       trackKindMenu.destroy();
       castMemberMenu.destroy();
       trackContextMenu.destroy();
+      dotMenu.destroy();
+      unsubscribeDotMenuOutside();
       unsubscribeTrackKindOutside();
       unsubscribeCastMemberOutside();
       unsubscribeTrackContextOutside();
       container.classList.remove("timeline-open");
       root.remove();
     },
+    commit: () => card.commit() && scalePanel.commit(),
+    hasUnsaved: () => card.hasUnsaved() || scalePanel.hasUnsaved(),
     setEditable(value) {
       editable = value;
       for (const button of toolbar.querySelectorAll<HTMLButtonElement>("button")) button.disabled = !value;
@@ -1841,6 +2000,7 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
         trackKindMenu.close();
         castMemberMenu.close();
         trackContextMenu.close();
+        dotMenu.close();
       }
     },
     focus() {
@@ -1863,8 +2023,14 @@ export function mountTimeline(deps: TimelineMountDeps): TimelineMount {
       scalePanel.close();
       closeBranchForm();
       timeline = next;
+      // It may stand in for one this version could not show.
+      notice.hidden = true;
+      toolbar.hidden = false;
       undoStack = [];
       redoStack = [];
+      // Agreed to for what was there before.
+      armedDeleteId = null;
+      armedBranchDeleteId = null;
       render();
       view = fitView(timeline.events, widthPx(), EVENT_MAX_WIDTH_PX);
       render();

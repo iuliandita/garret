@@ -1,3 +1,4 @@
+import { chromeToggleChord } from "./chrome-toggles";
 import { isCompositionKey } from "./composition-key";
 // app/ui/src/chrome-fade.ts
 // Focus mode hides the chrome as soon as it turns on.
@@ -136,7 +137,10 @@ export function createChromeFade(deps: ChromeFadeDeps): ChromeFade {
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (isCompositionKey(event)) return;
-    if (event.key === "Escape") wake();
+    // What these open would stay unseen: the outline leaves the keyboard in the
+    // pane, and Find and Go to cannot take it while the header is hidden.
+    const opensPanel = (event.ctrlKey || event.metaKey) && !event.altKey && ["f", "p"].includes(event.key.toLowerCase());
+    if (event.key === "Escape" || opensPanel || chromeToggleChord(event) === "outline") wake();
   };
   const onFocusIn = (event: FocusEvent): void => {
     if (event.target instanceof Node && deps.pane.contains(event.target)) return;

@@ -114,6 +114,11 @@ impl Store {
             if recovered {
                 let words = source_words::recovered_word_count(&self.conn)?;
                 source_words::reset_with_restored(&self.conn, now_ms(), words)?;
+                // A copy sent back to the device it came from is recognized by this.
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)",
+                    [TRANSFER_LINEAGE_KEY, expected],
+                )?;
             } else {
                 source_words::reset(&self.conn, now_ms())?;
             }
@@ -185,6 +190,18 @@ mod tests {
             store.get_meta(TRANSFER_SNAPSHOT_KEY).unwrap().as_deref(),
             Some(snapshot.as_str())
         );
+    }
+
+    #[test]
+    fn a_restored_copy_remembers_the_first_book_it_came_from() {
+        let dir = tempdir().unwrap();
+        let store = Store::open(&dir.path().join("book.db")).unwrap();
+        let original = store.book_id().unwrap().unwrap();
+        let once = store.fork_recovered_book_identity(&original).unwrap();
+        store.fork_recovered_book_identity(&once).unwrap();
+        assert_eq!(crate::transfer_copy::lineage(&store).unwrap(), original);
+        // Not a book a phone brought in.
+        assert_eq!(store.get_meta(TRANSFER_SOURCE_KEY).unwrap(), None);
     }
 
     fn v10(path: &std::path::Path) {
@@ -308,9 +325,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let path = dir.path().join("old.db");
         v10(&path);
-        let raw = Store {
-            conn: Connection::open(&path).unwrap(),
-        };
+        let raw = Store::of(Connection::open(&path).unwrap());
         let item = raw.item_create(None, "scene", "One").unwrap();
         let entry = FlushEntry {
             item_id: item.id.clone(),

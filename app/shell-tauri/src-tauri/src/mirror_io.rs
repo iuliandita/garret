@@ -1,5 +1,5 @@
 use std::fs::{self, File, Metadata};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 
 fn unsafe_path() -> io::Error {
@@ -7,14 +7,7 @@ fn unsafe_path() -> io::Error {
 }
 
 fn regular(meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & 0x0000_0400 != 0 {
-            return false;
-        }
-    }
-    meta.is_file() && !meta.file_type().is_symlink()
+    meta.is_file() && !meta.file_type().is_symlink() && !crate::private_fs::is_reparse_point(meta)
 }
 
 struct Directory {
@@ -37,15 +30,8 @@ impl Directory {
         #[cfg(not(unix))]
         {
             let meta = fs::symlink_metadata(path)?;
-            if !meta.is_dir() || meta.file_type().is_symlink() {
+            if !meta.is_dir() || meta.file_type().is_symlink() || crate::private_fs::is_reparse_point(&meta) {
                 return Err(unsafe_path());
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                if meta.file_attributes() & 0x0000_0400 != 0 {
-                    return Err(unsafe_path());
-                }
             }
             Ok(Self {
                 path: path.to_path_buf(),
@@ -120,7 +106,7 @@ impl Directory {
             #[cfg(windows)]
             {
                 use std::os::windows::fs::OpenOptionsExt;
-                options.custom_flags(0x0020_0000);
+                options.custom_flags(crate::private_fs::OPEN_REPARSE_POINT);
             }
             options.open(path)?
         };
@@ -153,6 +139,13 @@ impl Directory {
             } else {
                 fs::remove_file(self.path.join(name))
             }
+        }
+    }
+
+    fn discard(&self, name: &str) -> io::Result<()> {
+        match self.remove(name, false) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
         }
     }
 
@@ -249,16 +242,72 @@ pub(crate) fn read_text(root: &Path, relative: &str) -> io::Result<String> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
+/// A file on its way to its place. One a crash left behind goes with the next.
+pub(crate) const WRITE_TEMP: &str = ".readable-mirror-write.tmp";
+
+/// Replace a file whole: whoever reads it finds the old text or the new one.
 pub(crate) fn write(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    write_if(root, relative, bytes, || Ok(true)).map(|_| ())
+}
+
+/// The same, unless `still` says otherwise once the new text is ready. It is
+/// asked last because writing a file takes long enough for somebody to save.
+pub(crate) fn write_if(
+    root: &Path,
+    relative: &str,
+    bytes: &[u8],
+    still: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
     let (directory, name) = parent(root, relative, true)?;
+    // A rename would take the place of a link or a device without a word.
+    match directory.open_file(name, false, false) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let root = Directory::open(root)?;
+    root.discard(WRITE_TEMP)?;
+    let mut file = root.open_file(WRITE_TEMP, true, true)?;
+    let placed = file.write_all(bytes).and_then(|()| file.sync_all()).and_then(|()| {
+        drop(file);
+        if !still()? { return Ok(false); }
+        #[cfg(unix)]
+        rustix::fs::renameat(&root.handle, WRITE_TEMP, &directory.handle, name)?;
+        #[cfg(not(unix))]
+        fs::rename(root.path.join(WRITE_TEMP), directory.path.join(name))?;
+        Ok(true)
+    });
+    if !matches!(placed, Ok(true)) { let _ = root.remove(WRITE_TEMP, false); }
+    placed
+}
+
+pub(crate) fn append(root: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    let (directory, name) = parent(root, relative, false)?;
     let mut file = directory.open_file(name, true, false)?;
-    file.set_len(0)?;
+    file.seek(io::SeekFrom::End(0))?;
     file.write_all(bytes)
+}
+
+/// Remove a file of this application's own that may not be there.
+pub(crate) fn discard(root: &Path, relative: &str) -> io::Result<()> {
+    let (directory, name) = parent(root, relative, false)?;
+    directory.discard(name)
 }
 
 pub(crate) fn remove(root: &Path, relative: &str, directory: bool) -> io::Result<()> {
     let (parent, name) = parent(root, relative, false)?;
     parent.remove(name, directory)
+}
+
+/// The caller has checked that `to` is free, or another spelling of `from`.
+pub(crate) fn rename(root: &Path, from: &str, to: &str) -> io::Result<()> {
+    let (directory, name) = parent(root, from, false)?;
+    let (new_directory, new_name) = parent(root, to, true)?;
+    #[cfg(unix)]
+    rustix::fs::renameat(&directory.handle, name, &new_directory.handle, new_name)?;
+    #[cfg(not(unix))]
+    fs::rename(directory.path.join(name), new_directory.path.join(new_name))?;
+    Ok(())
 }
 
 pub(crate) fn atomic(root: &Path, relative: &str, temp: &str, bytes: &[u8]) -> io::Result<()> {
@@ -342,7 +391,12 @@ pub(crate) fn retain(root: &Path, relative: &str, bytes: &[u8], limit: u64) -> i
             Ok(())
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if read(root, relative, limit)? != bytes {
+            let found = read(root, relative, limit)?;
+            // A write that was cut short, by a full disk or a crash.
+            if found.len() < bytes.len() && bytes.starts_with(&found) {
+                return write(root, relative, bytes);
+            }
+            if found != bytes {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "mirror figure original differs; retained without replacement",

@@ -10,7 +10,8 @@ use std::path::Path;
 /// A SEPARATE CONNECTION rather than a `conn()` accessor on `Store`, because the
 /// store keeps its connection private deliberately and widening it for a
 /// reporting command would put every future caller one field access away from a
-/// write. The no-migration rule belongs here, at the shared validator's open.
+/// write. A report that also asks the store uses `Store::read_view` instead, so
+/// that both see the same moment. The no-migration rule belongs here, at the shared validator's open.
 pub(crate) fn readonly_conn(path: &Path) -> Result<rusqlite::Connection, String> {
     let conn = crate::store::open_connection(
         path,
@@ -42,6 +43,14 @@ pub struct Validation {
     pub ok: bool,
 }
 
+impl Validation {
+    /// The error a copy is refused with, naming the first thing wrong in it.
+    pub(crate) fn refusal(&self) -> Option<String> {
+        let first = self.findings.first()?;
+        Some(format!("snapshot database failed validation: {}", first.detail))
+    }
+}
+
 /// The token for a walk that did not reach every row: an orphan, a cycle, or
 /// nesting past the depth bound. The store already detects all three and returns
 /// `Corrupt`; nothing surfaced it before this command.
@@ -50,6 +59,10 @@ pub(crate) const KIND_STRUCTURE: &str = "structure";
 pub(crate) const KIND_UNREADABLE_BODY: &str = "unreadable_body";
 /// A `doc` row whose `item` is gone.
 pub(crate) const KIND_ORPHAN_DOC: &str = "orphan_doc";
+
+/// A scene, note, matter page or timeline with no `doc` row: a title that cannot
+/// be opened.
+pub(crate) const KIND_MISSING_DOC: &str = "missing_doc";
 
 /// The token for a synopsis whose item is gone. Its own kind rather than
 /// `orphan_doc`, because a script acting on the two would act differently: an
@@ -83,8 +96,10 @@ pub(crate) const KIND_INVALID_REVISION_PASS: &str = "invalid_revision_pass";
 
 pub fn validate(path: &Path) -> Result<Validation, String> {
     let store = store::Store::open_readonly(path).map_err(|e| e.to_string())?;
+    // One view for the whole report: a book being written meanwhile would
+    // otherwise look damaged where two reads disagree.
+    let conn = store.read_view().map_err(|e| e.to_string())?;
     let schema_version = store.user_version().map_err(|e| e.to_string())?;
-    let conn = readonly_conn(path)?;
     let mut findings = Vec::new();
 
     // 1. The walk. Only `Corrupt` is a FINDING: every other error means the
@@ -142,6 +157,18 @@ pub fn validate(path: &Path) -> Result<Validation, String> {
             detail: format!("a document is stored for {id}, which is not an item in this project"),
             item_id: Some(id),
         });
+    }
+
+    // 3a. The other way round. Every row that carries a document is created with
+    //    one, so a row without is text that was lost.
+    for item in &walked {
+        if store::carries_document(&item.item_type) && !bodies.contains_key(&item.id) {
+            findings.push(Finding {
+                kind: KIND_MISSING_DOC.into(),
+                detail: format!("no text is stored for {:?} ({})", item.title, item.id),
+                item_id: Some(item.id.clone()),
+            });
+        }
     }
 
     // 3b. `synopsis` rows with no `item`, on the same argument as the check

@@ -33,6 +33,7 @@ function row(over: Partial<MirrorChangeRow> = {}): MirrorChangeRow {
     error: null,
     can_accept: true,
     store_underlined: 0,
+    blocked: null, seen: "h1",
     ...over,
   };
 }
@@ -42,6 +43,7 @@ interface Rig {
   unit: MirrorChanges;
   notices: string[];
   order: string[];
+  seen: Readonly<Record<string, string>>[];
   /** Every `accept` call's id list, in order. */
   accepted: string[][];
   /** Every outcome handed to `onAccepted`. */
@@ -63,6 +65,7 @@ function mount(
   const notices: string[] = [];
   const order: string[] = [];
   const accepted: string[][] = [];
+  const seen: Readonly<Record<string, string>>[] = [];
   const landed: MirrorAcceptOutcome[] = [];
   const undone: { itemId: string; versionId: number; snapshotId: number; acceptedRev: number; title: string }[] = [];
   const dismissed: number[] = [];
@@ -75,7 +78,8 @@ function mount(
     drain: async () => {
       order.push("drain");
     },
-    accept: async (ids) => {
+    accept: async (ids, hashes) => {
+      seen.push(hashes);
       order.push("accept");
       accepted.push([...ids]);
       if (pendingAccept !== null) return await pendingAccept;
@@ -103,7 +107,7 @@ function mount(
     onDismiss: () => dismissed.push(1),
   });
   const panel = container.querySelector("#mirror-changes") as HTMLElement;
-  return { panel, unit, notices, order, accepted, landed, undone, dismissed };
+  return { panel, unit, notices, order, accepted, seen, landed, undone, dismissed };
 }
 
 /** Set by the one test that needs the host to refuse. */
@@ -472,7 +476,7 @@ describe("the change set panel", () => {
   });
 
   test("a row with nothing to lose says nothing", async () => {
-    const rig = mount([row({ store_underlined: 0 })]);
+    const rig = mount([row({ store_underlined: 0, blocked: null, seen: "h1" })]);
     await rig.unit.setOpen(true);
     expect(items(rig)[0]?.querySelector(".mirror-change-loss")).toBeNull();
     rig.unit.destroy();
@@ -647,7 +651,28 @@ describe("the change set panel", () => {
     rig.unit.destroy();
   });
 
-  test("a refused accept says so and leaves the rows where they are", async () => {
+  test("an accept carries the hash of the file each row was read from", async () => {
+    const rig = mount([row({ blocked: null, seen: "shown" }), row({ id: "it-2", path: "b.md", state: "title", can_accept: false })]);
+    await rig.unit.setOpen(true);
+    items(rig)[0]?.querySelector<HTMLButtonElement>("button.mirror-change-accept")?.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(rig.seen).toEqual([{ "it-1": "shown" }]);
+    rig.unit.destroy();
+  });
+
+  test("words that cannot be taken say why", async () => {
+    const rig = mount([row({ can_accept: false, blocked: "no-document" }), row({ id: "it-2", path: "b.md" }),
+      row({ id: "it-3", path: "c.md", state: "conflict", can_accept: false, blocked: "copy-pending" })]);
+    await rig.unit.setOpen(true);
+    expect(items(rig)[2]?.querySelector(".mirror-change-blocked")?.textContent).toContain("Wait for the folder to update");
+    expect(items(rig)[0]?.querySelector(".mirror-change-blocked")?.textContent).toContain("Parts and chapters");
+    expect(items(rig)[0]?.querySelector(".mirror-change-accept")).toBeNull();
+    expect(items(rig)[1]?.querySelector(".mirror-change-blocked")).toBeNull();
+    rig.unit.destroy();
+  });
+
+  test("a refused accept says so and reads the rows again", async () => {
     failAccept = true;
     try {
       const rig = mount([row()]);
@@ -658,6 +683,8 @@ describe("the change set panel", () => {
       await Promise.resolve();
       expect(rig.notices.join(" ")).toContain("the store said no");
       expect(rig.landed.length).toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(rig.order.slice(-2)).toEqual(["drain", "changes"]);
       expect(items(rig).length).toBe(1);
       rig.unit.destroy();
     } finally {
@@ -720,4 +747,16 @@ describe("summaryLabel", () => {
     // be: added TO WHAT is the whole question a reviewer is asking.
     expect(summaryLabel(3, 2)).toBe("3 words only in the file, 2 words only in your book.");
   });
+});
+
+test("changes that could not be read again cannot be taken any more", async () => {
+  let fail = false;
+  const rig = mount(async () => { if (fail) throw new Error("the folder is gone"); return [row()]; });
+  await rig.unit.setOpen(true);
+  const all = rig.panel.querySelector<HTMLButtonElement>("#mirror-changes-accept-all")!;
+  expect(all.hidden).toBe(false);
+  fail = true;
+  await rig.unit.setOpen(true);
+  expect([all.hidden, items(rig).length]).toEqual([true, 0]);
+  rig.unit.destroy();
 });

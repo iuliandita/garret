@@ -72,6 +72,11 @@ export interface IdentityPanel {
   open(): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Whether the form holds typing the library has not taken. */
+  hasUnsaved(): boolean;
+  /** Whether a change is on its way to the library. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -158,6 +163,26 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
    *  repaint: the writer would be shown a library they are no longer looking
    *  at. */
   let generation = 0;
+  /** One change to the library at a time: a second press would repeat it, and
+   *  its answer would close a form opened since. */
+  let busy = false;
+  /** That change, for a panel opened again before it is answered. */
+  let acting: Promise<void> = Promise.resolve();
+  /** The form as it was opened, so typing in it can be told apart. */
+  let opened = "";
+  /** The form holds one pen name. What was typed in it stays until it is saved
+   *  or cancelled, whatever else is pressed. */
+  const hasUnsaved = (): boolean => editing !== null && JSON.stringify(readForm()) !== opened;
+  const holdsDraft = (): boolean => {
+    if (!hasUnsaved()) return false;
+    deps.onNotice(t("identity.unsaved-first"));
+    form.querySelector<HTMLElement>("[data-identity-field]")?.focus();
+    return true;
+  };
+  const setBusy = (now: boolean): void => {
+    busy = now;
+    for (const field of form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-identity-field]")) field.readOnly = now;
+  };
 
   function paint(): void {
     const view = current;
@@ -176,7 +201,6 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       }
     }
     paintPreview();
-    paintForm();
   }
 
   function buildRow(identity: Identity, view: IdentitiesView): HTMLElement {
@@ -370,7 +394,13 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     save.id = "identity-save";
     save.dataset.identityAction = "save";
     save.textContent = t("identity.save");
-    form.append(save);
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.id = "identity-cancel";
+    cancel.dataset.identityAction = "cancel";
+    cancel.textContent = t("identity.cancel");
+    form.append(save, cancel);
+    opened = JSON.stringify(readForm());
   }
 
   /** Everything the form holds, as an identity. Read at the moment Save is
@@ -406,12 +436,20 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     return next;
   }
 
-  async function act(
+  function act(
+    run: () => Promise<IdentitiesView>,
+    done: (view: IdentitiesView) => string | null,
+  ): void {
+    acting = actNow(run, done);
+  }
+
+  async function actNow(
     run: () => Promise<IdentitiesView>,
     done: (view: IdentitiesView) => string | null,
   ): Promise<void> {
     generation += 1;
     const mine = generation;
+    setBusy(true);
     try {
       const answer = await run();
       if (destroyed || mine !== generation) return;
@@ -421,14 +459,18 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       const message = done(answer);
       if (message !== null) deps.onDone(message);
     } catch (error: unknown) {
-      if (destroyed || mine !== generation) return;
+      if (destroyed) return;
+      // Said even once the panel is closed: nothing else would show it.
       // NOT A REPAINT FROM WHAT WE HOPED WE WROTE. A refused save changed
       // nothing, so the panel goes on showing what the file still holds.
       deps.onNotice(t("identity.error.save", { error: messageOf(error) }));
+    } finally {
+      setBusy(false);
     }
   }
 
   const onPanelClick = (event: MouseEvent): void => {
+    if (busy) return;
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     const control = target.closest<HTMLElement>("[data-identity-action]");
@@ -436,6 +478,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     const action = control.dataset.identityAction;
     const id = control.dataset.identityId ?? "";
     if (action === "new") {
+      if (holdsDraft()) return;
       editing = blankIdentity();
       paintForm();
       return;
@@ -444,7 +487,14 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       deps.showChecks();
       return;
     }
+    if (action === "cancel") {
+      editing = null;
+      paintForm();
+      newButton.focus();
+      return;
+    }
     if (action === "edit") {
+      if (holdsDraft()) return;
       // THE ROW ITSELF AND NOT A COPY OF IT, and the copy was DELETED rather
       // than kept. `readForm` builds a fresh identity by spreading every tier
       // out of this one and nothing anywhere assigns THROUGH it, so a defensive
@@ -461,7 +511,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     if (action === "save") {
       const next = readForm();
       if (next === null) return;
-      void act(
+      act(
         () => deps.save(next),
         () => {
           editing = null;
@@ -472,11 +522,13 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       return;
     }
     if (action === "remove") {
-      void act(
+      act(
         () => deps.remove(id),
         () => {
-          editing = null;
-          paintForm();
+          if (editing?.id === id) {
+            editing = null;
+            paintForm();
+          }
           return t("identity.done.removed");
         },
       );
@@ -502,7 +554,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     if (action === "confirm-pin") {
       const pending = pendingPin;
       if (pending === null) return;
-      void act(
+      act(
         () => deps.pin(pending.id, pending.preview.token),
         (view) => view.pinned === null ? null : t("identity.done.pinned", {
           name: view.pinned.public.name.trim() || t("identity.field.name"),
@@ -511,7 +563,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       return;
     }
     if (action === "unpin") {
-      void act(
+      act(
         () => deps.unpin(),
         () => t("identity.done.unpinned"),
       );
@@ -551,11 +603,16 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       const mine = generation;
       panel.hidden = false;
       panel.focus();
+      // A name begun now would be lost if the library cannot be read.
+      newButton.disabled = current === null;
       try {
+        await acting;
         const answer = await deps.read();
         if (destroyed || mine !== generation) return;
         current = answer;
+        newButton.disabled = false;
         paint();
+        if (editing === null) paintForm();
       } catch (error: unknown) {
         if (destroyed || mine !== generation) return;
         // NOT AN EMPTY PANEL. A catch that painted the no-identities state
@@ -569,6 +626,11 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    hasUnsaved,
+    saving: () => busy,
+    async settled(): Promise<void> {
+      while (busy) await acting;
     },
     destroy(): void {
       if (destroyed) return;

@@ -54,6 +54,10 @@ export interface Messages {
   /** A short date and time for a summary line ("Sep 25, 10:15 PM"): no
    *  seconds, and the year only when it is not this year. */
   shortDateTime(atMs: number): string;
+  /** The time of day where it was `offsetMin` ahead of UTC. */
+  clock(atMs: number, offsetMin: number): string;
+  /** Names in this language's own order, for `sort`. */
+  compare(a: string, b: string): number;
   /** A short date for a list row ("Sep 25"), the year only when it differs. */
   shortDate(atMs: number): string;
 }
@@ -94,6 +98,7 @@ export function createMessages(catalog: Catalog, locale = "en"): Messages {
   // Constructed once. `Intl.PluralRules` is not free and `plural` runs on the
   // typing path (the word count relabels per keystroke).
   const rules = new Intl.PluralRules(locale);
+  const collator = new Intl.Collator(locale);
 
   function t(key: string, vars?: Vars): string {
     const template = catalog[key];
@@ -113,12 +118,15 @@ export function createMessages(catalog: Catalog, locale = "en"): Messages {
   }
 
   return {
-    t, plural, has: (key) => catalog[key] !== undefined, locale,
+    t, plural, has: (key) => catalog[key] !== undefined, locale, compare: collator.compare,
     number: (n) => n.toLocaleString(locale),
     date: (atMs) => new Date(atMs).toLocaleDateString(locale),
     dateTime: (atMs) => new Date(atMs).toLocaleString(locale),
     shortDateTime: (atMs) => new Date(atMs).toLocaleString(locale, {
       ...shortDay(atMs), hour: "numeric", minute: "2-digit",
+    }),
+    clock: (atMs, offsetMin) => new Date(atMs + offsetMin * 60_000).toLocaleTimeString(locale, {
+      hour: "numeric", minute: "2-digit", timeZone: "UTC",
     }),
     shortDate: (atMs) => new Date(atMs).toLocaleDateString(locale, shortDay(atMs)),
   };

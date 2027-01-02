@@ -7,6 +7,7 @@
 // `dispatchTransaction`, where nothing could reach it.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { Mapping, StepMap } from "prosemirror-transform";
 import {
   COMMENT_CLASS,
   type CommentAnchor,
@@ -131,6 +132,13 @@ describe("mapping an anchor through one transaction", () => {
     const out = mapAnchors([anchor(10, 20)], deletion(4, 30));
 
     expect(isOrphaned(out.anchors[0] as CommentAnchor)).toBe(true);
+  });
+
+  test("a passage taken in parts is lost with the last of them, wherever the earlier steps moved it", () => {
+    const first = [new StepMap([1, 0, 5]), new StepMap([16, 1, 1]), new StepMap([15, 1, 1])];
+    const last = new StepMap([17, 1, 1]);
+    expect(isOrphaned(mapAnchors([anchor(10, 13)], new Mapping(first)).anchors[0]!)).toBe(false);
+    expect(isOrphaned(mapAnchors([anchor(10, 13)], new Mapping([...first, last])).anchors[0]!)).toBe(true);
   });
 
   test("an orphan stays orphaned however much is typed at it", () => {
