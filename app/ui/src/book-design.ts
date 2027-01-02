@@ -18,7 +18,7 @@
 // legal", because `design::check` in the host owns that and two statements of
 // it would drift.
 
-import { messages, t } from "./i18n";
+import { formatNumber, messages, t } from "./i18n";
 
 /** Micrometres. One inch is exactly 25 400 of them, so every trim size and
  *  margin quoted in inch fractions is an exact integer, and so is every
@@ -108,7 +108,13 @@ export function editableInches(um: number): string {
 }
 
 function trim(fixed: string): string {
-  return fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed;
+  return localDecimal(fixed.includes(".") ? fixed.replace(/\.?0+$/, "") : fixed);
+}
+
+/** A plain number with the decimal mark of the interface language, and no
+ *  grouping: a margin field holds the same text and reads it back. */
+export function localDecimal(plain: string): string {
+  return plain.replace(".", formatNumber(1.5).charAt(1));
 }
 
 /** The line under the page-size buttons. ALWAYS PAINTED, for every design,

@@ -35,6 +35,8 @@ export interface ReviewPanel {
   /** Saved text was rewritten elsewhere, in one document or anywhere: what is
    *  shown was worked out against the old one. */
   sourceChanged(itemId?: string): void;
+  /** The outline was read again: the scene may have another name. */
+  itemsChanged(titleOf: (id: string) => string): void;
   destroy(): void;
 }
 
@@ -438,7 +440,17 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
       panel.hidden = false; showDraft(false); panel.focus(); await reload(); return !destroyed && target === itemId;
     },
     requestClose, confirmLeave, hasUnsaved, busy: () => mutating || (transport?.busy() ?? false),
-    setLeaving(value) { leaving = value; update(); },
+    setLeaving(value) {
+      leaving = value; update();
+      // Given up for leaving, and then the writer stayed: a new proposal begins.
+      if (!value && !panel.hidden && !draft.hidden && !editor) showDraft(true);
+    },
+    itemsChanged(titleOf) {
+      if (destroyed || panel.hidden || target === null) return;
+      const title = titleOf(target);
+      if (title === "") return;
+      shell.setSubtitle(title); transport?.retitle(title);
+    },
     invalidateTransport() { void transport?.discard(); },
     sourceChanged(itemId) {
       // A decision made here reads everything again itself.

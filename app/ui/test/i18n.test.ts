@@ -284,3 +284,10 @@ test("save failure wording names automatic saving and warns that changes remain 
 test("German shortcut labels use Strg", () => {
   expect(Object.values(DE).filter((value) => value.includes("Ctrl+"))).toEqual([]);
 });
+
+test("German names one word and one book as one", () => {
+  const de = createMessages(DE, "de");
+  expect(de.plural("library.summary.words", 1)).toBe("1 gespeichertem Wort");
+  expect(de.plural("library.summary.activity", 1, { counted: "1", total: "1", values: "x" })).toContain("1 von 1 Buch:");
+  expect(de.plural("goals.spoken.today.target", 1, { count: "0", target: "1" })).toContain("1 Wort");
+});

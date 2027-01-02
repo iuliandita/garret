@@ -33,6 +33,11 @@ export interface PenNameForm {
   open(): void;
   close(): void;
   isOpen(): boolean;
+  /** Whether anything is typed in the open form. */
+  hasUnsaved(): boolean;
+  saving(): boolean;
+  /** Ends when no save is on its way. */
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -43,6 +48,7 @@ export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
   /** The save being answered. The next one waits for it: the library tells the
    *  new pen name from the ones it knew before. */
   let pending: Promise<unknown> | null = null;
+  let running = 0;
   let root: HTMLElement | null = null;
 
   /** One labelled field: a `<label>` holding a small text caption and the
@@ -130,6 +136,7 @@ export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
       try {
         const answer = pending === null ? deps.save(fields) : pending.then(() => deps.save(fields));
         pending = answer.catch(() => undefined);
+        running += 1;
         const id = await answer;
         // Cancelled meanwhile, the form that is open now is another one.
         if (root === form) close();
@@ -137,6 +144,7 @@ export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
       } catch (error: unknown) {
         deps.onNotice(messageOf(error));
       } finally {
+        running -= 1;
         setSaving(false);
       }
     }
@@ -162,6 +170,11 @@ export function createPenNameForm(deps: PenNameFormDeps): PenNameForm {
     },
     close,
     isOpen: () => open,
+    hasUnsaved: () => [...root?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(":is(input,textarea)") ?? []].some((input) => input.value.trim() !== ""),
+    saving: () => running > 0,
+    async settled(): Promise<void> {
+      while (running > 0) { await pending; await Promise.resolve(); }
+    },
     destroy: close,
   };
 }

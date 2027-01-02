@@ -3298,3 +3298,19 @@ describe("answers that arrive in another order", () => {
     teardown(rig);
   });
 });
+
+test("a title typed in the header counts as unsaved until the book has it", async () => {
+  let land!: (value: ProjectSummary) => void;
+  const rig = mount({ currentName: () => "One", renameProject: () => new Promise((resolve) => { land = resolve; }) });
+  const draft = rig.switcher.titleDraft;
+  rig.switcher.beginRename();
+  const field = document.getElementById("project-name-field") as HTMLInputElement;
+  expect(draft.hasUnsaved()).toBe(false);
+  field.value = "Two";
+  expect([draft.hasUnsaved(), draft.saving()]).toEqual([true, false]);
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(draft.saving()).toBe(true);
+  land({ path: "/p/one.mss", name: "Two", modified_at: 0 }); await draft.settled();
+  expect([draft.hasUnsaved(), draft.saving()]).toEqual([false, false]);
+  teardown(rig);
+});

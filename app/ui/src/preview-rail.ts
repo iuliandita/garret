@@ -65,7 +65,7 @@ import {
   type StyleFlag,
 } from "./preview";
 import { createProofPageSetup, type ProofPageSetup } from "./proof-page-setup";
-import type { BookDesign, BookDesignView } from "./book-design";
+import { localDecimal, type BookDesign, type BookDesignView } from "./book-design";
 import type { SaveState } from "./store/flush";
 import {
   canSnapHalf,
@@ -939,7 +939,7 @@ export function createPreviewRail(deps: PreviewRailDeps): PreviewRail {
    *  and the threshold here arrived from the host. The design panel converts the
    *  same way and neither stores what it displayed. */
   function millimetres(um: number): string {
-    return String(Math.round(um / 10) / 100);
+    return localDecimal(String(Math.round(um / 10) / 100));
   }
 
   function line(text: string): HTMLElement {

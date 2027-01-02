@@ -6,6 +6,7 @@ import { join } from "node:path";
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 
 import { localDate } from "../src/goals";
+import { t } from "../src/i18n";
 import { reportSide } from "../src/side-layout";
 import { IDLE_REFRESH_MS, RAIL_AUTO_KEY } from "../src/preview-rail";
 import { mountProject, type MountDeps, type MountedProject } from "../src/project";
@@ -1028,6 +1029,102 @@ describe("captured review integration", () => {
       } finally { mounted.destroy(); clearBanners(); }
     });
   }
+
+  /** Pen names and statistics, whose changes are answered when told to. */
+  function departing(over: Partial<MountDeps> = {}) {
+    const h = host({ cast: [], appearances: {} }); const sent: string[] = []; const answers: (() => void)[] = [];
+    const held = new Set(["identity_save", "analytics_set_motivation", "cast_create"]);
+    const view = { generation: 1, session_id: null, selected_category: null, custom_categories: [], tracking_on: true,
+      structure: { parts: 0, chapters: 1, scenes: 1, revision_states: {}, revision_passes: 0, tasks_open: 0, tasks_done: 0, comments_open: 0, comments_resolved: 0 },
+      report: { recording_enabled: false, metric_version: 1, motivation_since_ms: null, motivation_since_day: null, motivation_visible: false,
+        forecast_goal_words: null, sessions: [], more_sessions: 0, source_definition: "", coverage_definition: "" } };
+    const invoke: Host["invoke"] = async (cmd, args) => {
+      if (held.has(cmd)) { sent.push(cmd); await new Promise<void>((resolve) => { answers.push(resolve); }); }
+      if (cmd.startsWith("identit")) return { identities: [], pinned: null, stale: false };
+      if (cmd === "analytics_get") return structuredClone(view);
+      if (cmd === "project_word_count") return 1;
+      if (cmd === "analytics_set_motivation") return null;
+      if (cmd === "cast_create") return { id: "m1", kind: "character", name: "Ilse", summary: "", fields: [], aliases: [] };
+      if (cmd === "cast_deleted") return [];
+      return h.invoke(cmd, args);
+    };
+    return { h, sent, answers, mount: () => mountProject(deps({ invoke, ...over })) };
+  }
+  const question = (): string => document.querySelector("dialog.upgrade-prompt p")?.textContent ?? "";
+  const reply = (index: number): void => document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[index]!.click();
+
+  test("leaving asks about a pen name being written and keeps it beside other text", async () => {
+    shell(); const mounted = await departing().mount();
+    try {
+      mounted.menuActions.openSynopsis(); await settle(); type("#synopsis-field", "what happens");
+      mounted.menuActions.openIdentities(); await settle();
+      one("#identity-new").click(); type("#identity-field-bio", "Born by the sea");
+      expect(mounted.reviewPending()).toBe(true);
+      const staying = mounted.prepareToLeave(); await settle();
+      expect(question()).toContain("Pen names");
+      reply(0);
+      expect(await staying).toBe(false);
+      expect(one<HTMLTextAreaElement>("#identity-field-bio").value).toBe("Born by the sea");
+      const leaving = mounted.prepareToLeave(); await settle(); reply(1);
+      expect(await leaving).toBe(true);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("leaving asks about a title typed in the header and waits for one being saved", async () => {
+    shell(); let unsaved = true; let saving = false; let focused = 0; const ended = gate();
+    const mounted = await departing({ titleDraft: () => ({ hasUnsaved: () => unsaved, saving: () => saving,
+      settled: async () => { await ended.wait; saving = false; unsaved = false; }, focus: () => { focused += 1; } }) }).mount();
+    try {
+      expect(mounted.reviewPending()).toBe(true);
+      const staying = mounted.prepareToLeave(); await settle(); reply(0);
+      expect([await staying, focused]).toEqual([false, 1]);
+      saving = true;
+      let left: boolean | null = null; const leaving = mounted.prepareToLeave().then((answer) => { left = answer; }); await settle();
+      expect([left, question()]).toEqual([null, ""]);
+      ended.open(); await leaving;
+      expect(left!).toBe(true);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
+
+  test("leaving waits for a pen name, a cast entry and a goal on their way", async () => {
+    for (const start of [
+      async (mounted: MountedProject) => { mounted.menuActions.openIdentities(); await settle(); one("#identity-new").click(); type("#identity-field-name", "Ada"); one("#identity-save").click(); },
+      async (mounted: MountedProject) => { mounted.menuActions.openCast(); await settle(); document.getElementById("cast-new-toggle")?.click(); type("#cast-new-name", "Ilse"); one("#cast-new").click(); },
+      async (mounted: MountedProject) => { mounted.menuActions.openAnalytics(); await settle(); type("#analytics-goal", "500"); one("#analytics-goal").dispatchEvent(new Event("change")); },
+    ]) {
+      shell(); const r = departing(); const mounted = await r.mount();
+      try {
+        await start(mounted); await settle();
+        expect([r.sent.length, mounted.reviewPending()]).toEqual([1, true]);
+        let left: boolean | null = null; const leaving = mounted.prepareToLeave().then((answer) => { left = answer; }); await settle();
+        expect([left, question()]).toEqual([null, ""]);
+        r.answers[0]!(); await leaving;
+        expect(left!).toBe(true);
+      } finally { mounted.destroy(); clearBanners(); tearDownShell(); }
+    }
+  });
+
+  test("the comments panel drops a passage that a restore took out", async () => {
+    shell(); const r = noted(); r.ctl.fail = false; const flush = gate(); let hold = true;
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "doc_flush" && hold) { hold = false; await flush.wait; }
+      if (cmd === "doc_restore") {
+        r.docs["scene-0"] = { body: body("restored"), rev: r.docs["scene-0"]!.rev + 1 };
+        Object.assign(r.notes["scene-0"]![0]!, { anchor_from: 1, anchor_to: 1, orphaned: true }); return { ...r.docs["scene-0"] };
+      }
+      if (cmd === "doc_version_body") return body("restored");
+      return r.invoke(cmd, args);
+    } }));
+    try {
+      await settle(); typeAt(mounted, 1, "Z"); mounted.menuActions.openHistory(); await settle(); await settle();
+      one(".history-restore").click(); await settle();
+      mounted.menuActions.openComments(); await settle();
+      const shown = (): string => one("#comments-list").innerHTML; const before = shown();
+      flush.open(); await settle(); await settle(); await settle();
+      expect(mounted.editor.serialize()).toBe(body("restored"));
+      expect(shown() === before).toBe(false);
+    } finally { mounted.destroy(); clearBanners(); }
+  });
 
   test("the comments panel does not put back places from before a restore", async () => {
     shell(); const r = noted(); r.ctl.fail = false; const older = gate(); const newer = gate();

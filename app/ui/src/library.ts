@@ -43,8 +43,7 @@ import { COVERED_BY_SIDE, onSideLayout, sideCoversWorkspace } from "./side-layou
 import { createMenuPanel } from "./menu-panel";
 import { createIcon } from "./icons";
 import { privacyShortcutLabel, type PrivacyShortcut } from "./privacy";
-import { zoomActionFor } from "./zoom";
-import { isQuitChord } from "./quit";
+import { staysOnSurface, tabStaysIn } from "./modal-keys";
 import { createHelpTip } from "./help-tip";
 import { formatDate, formatNumber, formatShortDateTime, plural, t } from "./i18n";
 import type { PictureView } from "./cast-panel";
@@ -143,7 +142,8 @@ export interface Library {
   open(): void;
   close(): void;
   isOpen(): boolean;
-  /** Series or universe choices the book does not have yet. */
+  /** Series or universe choices the book does not have yet, or a pen name
+   *  being written, or either on its way. */
   hasUnsaved(): boolean;
   /** Asks before those are dropped. */
   confirmLeave(): Promise<boolean>;
@@ -507,6 +507,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   let editorOpen = false;
   let editorDirty = false;
   let savingMembership = false;
+  let membershipSave: Promise<unknown> = Promise.resolve();
   let editingPath = "";
   let membershipGeneration = 0;
   let summaryGeneration = 0;
@@ -514,9 +515,7 @@ export function createLibrary(deps: LibraryDeps): Library {
 
   function onKeydown(event: KeyboardEvent): void {
     // Keep workspace shortcuts from acting behind the room. Privacy remains global.
-    const privacyChord = event.ctrlKey && event.altKey && !event.shiftKey && !event.metaKey &&
-      ["l", "p"].includes(event.key.toLowerCase());
-    if (!privacyChord && zoomActionFor(event) === null && !isQuitChord(event)) event.stopPropagation();
+    if (staysOnSurface(event)) event.stopPropagation();
     if (isCompositionKey(event)) return;
     if (menu.isOpen()) {
       if (event.key === "Escape") {
@@ -531,22 +530,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         menuButton.focus();
       }
     }
-    // WebKitGTK can report reverse Tab by its physical code alone.
-    if (event.key === "Tab" || (event.key === "Unidentified" && event.code === "Tab")) {
-      const controls = [...root.querySelectorAll<HTMLElement>("button, input, select, textarea, [tabindex]")]
-        .filter((element) => !element.closest("[hidden], [inert]") && !element.matches(":disabled") && element.tabIndex >= 0);
-      const first = controls[0];
-      const last = controls[controls.length - 1];
-      if (!first || !last) {
-        event.preventDefault();
-        root.focus();
-      } else if ((!event.shiftKey && document.activeElement === last) ||
-          (event.shiftKey && document.activeElement === first)) {
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      }
-      return;
-    }
+    if (tabStaysIn(root, event)) return;
     if (event.key !== "Escape" || event.defaultPrevented) return;
     event.preventDefault();
     if (editorOpen) {
@@ -630,12 +614,21 @@ export function createLibrary(deps: LibraryDeps): Library {
     discard.focus();
   }
 
-  const hasUnsaved = (): boolean => isOpen && editorOpen && editorDirty;
+  const membershipDirty = (): boolean => editorOpen && editorDirty;
+  const hasUnsaved = (): boolean => isOpen && (membershipDirty() || savingMembership || penNameForm.hasUnsaved() || penNameForm.saving());
 
   async function confirmLeave(): Promise<boolean> {
+    // What was sent is saved whatever the answer, so it is not asked about.
+    if (savingMembership) await membershipSave;
+    if (penNameForm.saving()) await penNameForm.settled();
     if (!hasUnsaved()) return true;
-    if (!await askUpgrade(t("library.membership.discard-question"), t("library.membership.keep"), t("library.membership.discard"))) return false;
-    if (hasUnsaved() && !savingMembership) finishEditorClose();
+    const penName = penNameForm.hasUnsaved();
+    const question = !penName ? t("library.membership.discard-question")
+      : t("leave.unsaved-text", { panels: [...membershipDirty() ? [t("library.membership.title")] : [], t("identity.heading")].join(", ") });
+    if (!await askUpgrade(question, t("library.membership.keep"), t("library.membership.discard"))) return false;
+    if (savingMembership || penNameForm.saving()) return false;
+    if (membershipDirty()) finishEditorClose();
+    penNameForm.close();
     return true;
   }
 
@@ -761,7 +754,9 @@ export function createLibrary(deps: LibraryDeps): Library {
           for (const control of controls) control.disabled = false;
         };
         try {
-          await deps.saveMembership(view.generation, edit);
+          const answer = deps.saveMembership(view.generation, edit);
+          membershipSave = answer.catch(() => undefined);
+          await answer;
           settle();
           if (!current()) return;
           editorDirty = false;
@@ -871,7 +866,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         ? t("library.summary.activity-unavailable")
         : activity.length === 0 && availableActivity === checked && checked === selection.candidates.length
           ? t("library.summary.activity-none-all")
-          : t("library.summary.activity", { counted: formatNumber(availableActivity), total: formatNumber(checked),
+          : plural("library.summary.activity", checked, { counted: formatNumber(availableActivity), total: formatNumber(checked),
             values: activity.length === 0 ? t("library.summary.activity-none") : activity.join(", ") });
       // WHAT WAS LEFT OUT, one sentence per non-zero reason. The log
       // line this replaces printed nine counters, most of them zero.

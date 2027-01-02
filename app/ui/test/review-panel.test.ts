@@ -359,3 +359,20 @@ test("ticks stay when the same proposal is read again and nothing has changed", 
   r.get<HTMLButtonElement>('[data-decision="accept"]').click(); await tick();
   expect(r.calls.decisions).toEqual([["scene", 7, 2, 4, [10], "accept", 3]]);
 });
+
+test("another name for the scene shows in the open panel", async () => {
+  const r = rig(); await r.panel.open("scene", "Arrival");
+  r.panel.itemsChanged((id) => id === "scene" ? "Landfall" : "");
+  expect(r.el.textContent).toContain("Landfall");
+  expect(r.el.textContent).not.toContain("Arrival");
+});
+
+test("a proposal given up for leaving can be begun again when the writer stays", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.writeMessage("unsent"); r.click("review.new");
+  const drafts = (): number => r.el.querySelectorAll(".ProseMirror").length;
+  expect(drafts()).toBe(1);
+  const leaving = r.panel.confirmLeave(); r.click("review.discard");
+  expect([await leaving, drafts()]).toEqual([true, 0]);
+  r.panel.setLeaving(true); r.panel.setLeaving(false);
+  expect(drafts()).toBe(1);
+});
