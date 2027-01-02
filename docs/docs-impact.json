@@ -15,11 +15,11 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "c2226a60f5acdc22da6d55a8954410a61556560306fd16c85f5c7a8e4ca28863"
+        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "A book opens again where the writer left it; the guide describes the new file beside the settings, what it holds and what happens without it.",
+      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
       "source_sha256": "3d2edfc38523852938628b2c47e7a8c75b485142a80f325573975a045ed9659a"
     },
     "editor": {
@@ -33,50 +33,51 @@
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "c2226a60f5acdc22da6d55a8954410a61556560306fd16c85f5c7a8e4ca28863"
+        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "A book opens again where the writer left it; the guide describes the new file beside the settings, what it holds and what happens without it.",
-      "source_sha256": "7bf3c2cb4afbb9e7f81fc8fcb07b7a03b5e3698f4ad97179b1052a55423b814a"
+      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
+      "source_sha256": "3a36beb4486922687c42c54999e9b3f67f140f9c295d82f585ea6f9a7a415d1b"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
+      },
       "migration": "",
-      "no_impact": "Only a test helper writes its log file before stderr; the application is unchanged.",
-      "note": "Only a test helper writes its log file before stderr; the application is unchanged.",
-      "source_sha256": "c3254f84ba6c76b67385eb2a0f4966a11a803fc1cd8020e16597ef8b5bdadb43"
+      "no_impact": "",
+      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
+      "source_sha256": "c5dd7d0b6eaec69ffa35440bfe6da837906fc8ef010281cc25f3e1d3b5353b0f"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "README.md": "2f2d27a8fbe5d53fbd7f631b5a13f0bea3e085310a5929691123ecca8ca4a7e7",
-        "docs/RELEASES.md": "8f2823b4d72dc70726b47704369b26c7b1878635cdbc2e7413209b63233b26e4"
+        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
       },
       "migration": "",
       "no_impact": "",
-      "note": "The package version moves to 0.0.13; the README names the new Android asset and the release notes describe what is in it. Packaging and supported platforms stay unchanged.",
-      "source_sha256": "603d9cd1f75593ed9e59eb6aaae2a30942255693239efa0fca9e9274a88e1fc4"
+      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
+      "source_sha256": "8ef568da7434d5af903914f58fd5edacf07b23cd23cd92e146923b4f5f3ab92e"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "c2226a60f5acdc22da6d55a8954410a61556560306fd16c85f5c7a8e4ca28863"
+        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "A book opens again where the writer left it; the guide describes the new file beside the settings, what it holds and what happens without it.",
+      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
       "source_sha256": "d4ca30732b243a459b763e234b9e10d742a3782ec53aed46e2fcb344020433df"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "c2226a60f5acdc22da6d55a8954410a61556560306fd16c85f5c7a8e4ca28863"
+        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "A book opens again where the writer left it; the guide describes the new file beside the settings, what it holds and what happens without it.",
+      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
       "source_sha256": "30dd9282cfd6929b3105cc33f4980d772440d91e4571ce92c22ec570b37c0bac"
     }
   },
