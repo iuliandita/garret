@@ -1613,6 +1613,7 @@ describe("the items that open a page dialog say so", () => {
     "menu-craft-reports": "menu-outline",
     "menu-appears": "menu-outline",
     "menu-appears-map": "menu-outline",
+    "menu-plan": "menu-outline",
     "menu-review-proposals": "menu-outline",
   };
   // Items that reach an OS dialog, write a file, or act on the manuscript in

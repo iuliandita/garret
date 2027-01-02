@@ -484,6 +484,10 @@ export interface Outline {
    *  rather than the item type: all four are `matter` rows, and where they print
    *  is which section they are in. */
   createMatter(kind: MatterKind): Promise<OutlineOutcome>;
+  /** A row with a title and a place the writer gave it, for the plan. Answers
+   *  its id, or null when it is not in the store. Unlike `create` it does not
+   *  move the selection or open anything: the writer is typing the next row. */
+  addRow(row: { title: string; itemType: string; parentId: string | null; afterId: string | null }): Promise<string | null>;
   rename(id: string, title: string): Promise<OutlineOutcome>;
   /** Save a row's title and state together with fields the outline does not
    *  hold, through `write`. One undo step, or an older one would put back a
@@ -1161,6 +1165,27 @@ export function createOutline(deps: OutlineDeps): Outline {
         }
         return outcome;
       });
+    },
+
+    async addRow({ title, itemType, parentId, afterId }): Promise<string | null> {
+      let id: string | null = null;
+      await serialized(async () => {
+        const outcome = await run(
+          "item_create",
+          // No neighbour at the root still means the end of the book, not
+          // below the sections that stand after it.
+          { parentId, afterId: parentId === null ? afterId ?? lastManuscriptRootId(walk) : afterId, itemType, title },
+          (value) => {
+            const got = (value as { id?: unknown } | null)?.id;
+            if (typeof got === "string") id = got;
+          },
+        );
+        if (landed && id !== null) {
+          undoStack.push({ label: t("outline.undo.label.create", { title }), steps: [{ kind: "bin", id, title }] });
+        }
+        return outcome;
+      });
+      return id;
     },
 
     rename(id: string, title: string): Promise<OutlineOutcome> {

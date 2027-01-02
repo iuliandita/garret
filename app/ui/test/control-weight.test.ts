@@ -292,7 +292,7 @@ describe("a bar anchor costs the strip nothing", () => {
   // their box, and the stylesheet says why beside them. This names the ones
   // that must not.
   const CONTENTS = ["#find-controls", "#prefs-controls", "#quick-open-controls",
-                    "#rename-controls", "#stats-controls", "#synopsis-controls",
+                    "#rename-controls", "#stats-controls", "#synopsis-controls", "#plan-controls",
                     "#cast-controls", "#appears-controls",
                     "#appears-map-controls", "#design-controls",
                     "#covers-controls", "#identity-controls",
@@ -380,6 +380,7 @@ describe("the units set the weight the design assigns", () => {
     ["state-panel", "revision-panel.ts", "panel"],
     ["mirror-changes", "mirror-changes.ts", "panel"],
     ["synopsis-panel", "synopsis-panel.ts", "panel"],
+    ["plan-panel", "plan-panel.ts", "panel"],
     ["cast-panel", "cast-panel.ts", "panel"],
     ["appears-panel", "appearances-panel.ts", "panel"],
     ["appears-map-panel", "appearances-map.ts", "panel"],

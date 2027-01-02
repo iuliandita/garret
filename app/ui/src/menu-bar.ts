@@ -189,6 +189,7 @@ export interface MenuBarDeps {
    *  panel re-reads on every paint. The difference is that a synopsis is typed
    *  rather than pressed, and the selection moves while it is being typed. */
   openSynopsis: () => void;
+  openPlan?: () => void;
   /** The characters, places and points of interest of the open book. */
   openCast: () => void;
   openKnowledge?: () => void;
@@ -514,7 +515,8 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
               opensDialog: true,
               label: () => t("menu.appears-map"),
               run: deps.openAppearancesMap,
-            }
+            },
+            { id: "menu-plan", opensDialog: true, label: () => t("menu.plan"), run: () => deps.openPlan?.() }
           ], run: () => {}
         },
         {

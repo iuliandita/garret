@@ -990,6 +990,7 @@ async function main(): Promise<void> {
         openRevisionState: () => current.menuActions.openRevisionState(),
         openReviewProposals: () => current.menuActions.openReviewProposals(),
         openSynopsis: () => current.menuActions.openSynopsis(),
+        openPlan: () => current.menuActions.openPlan(),
         openCast: () => current.menuActions.openCast(),
         openKnowledge: () => current.menuActions.openKnowledge(),
         openCraftReports: () => current.menuActions.openCraftReports(),

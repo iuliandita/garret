@@ -216,6 +216,7 @@ export function mountEmpty(deps: EmptyProjectDeps): MountedProject {
     openRevisionState: refuse,
     openReviewProposals: refuse,
     openSynopsis: refuse,
+    openPlan: refuse,
     openCast: refuse,
     openKnowledge: refuse,
     openCraftReports: refuse,
