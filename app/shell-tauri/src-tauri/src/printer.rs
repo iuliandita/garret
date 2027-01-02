@@ -95,8 +95,8 @@ fn proof_test_phase(phase: &str) {
         timestamp.as_secs_f64(),
         std::process::id()
     );
-    // Direct writes bypass libtest capture and leave no userspace buffer at abort.
-    let _ = std::io::stderr().write_all(marker.as_bytes());
+    // The file first: the watchdog can abort between the two writes, and the test
+    // expects every marker it reads from stderr to be in the file.
     if let Some(path) = std::env::var_os("GARRET_PROOF_PHASE_LOG") {
         let result = std::fs::OpenOptions::new()
             .create(true)
@@ -107,6 +107,8 @@ fn proof_test_phase(phase: &str) {
             let _ = writeln!(std::io::stderr(), "proof-phase log error: {error}");
         }
     }
+    // Direct writes bypass libtest capture and leave no userspace buffer at abort.
+    let _ = std::io::stderr().write_all(marker.as_bytes());
 }
 
 /// Load `html`, let it paginate itself, and optionally print it.
