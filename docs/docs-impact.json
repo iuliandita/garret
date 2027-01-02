@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
-      "source_sha256": "3e0cfdda992c950ee7d26febf60ebe21548084a0de72220664d2c1ed3ba602bb"
+      "no_impact": "The cast panel lists passages already in the saved scenes; no stored data, export or documented step changes.",
+      "note": "The cast panel lists passages already in the saved scenes; no stored data, export or documented step changes.",
+      "source_sha256": "1f20d6c8017e0b53662c5b44cdd61d698f0a8c9572b4479c26afc5410d355c1f"
     },
     "encryption": {
       "breaking": "none",
@@ -44,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
-      "source_sha256": "114d9d49765fdc1e37912bd55105e26fd2d45eda1d7d2a3e07c84a960dd74ea2"
+      "no_impact": "The cast panel lists passages already in the saved scenes; no stored data, export or documented step changes.",
+      "note": "The cast panel lists passages already in the saved scenes; no stored data, export or documented step changes.",
+      "source_sha256": "073c52ed715bf4ac30ae53aff44ce394835c0c65a3349efa19264fec3ff458cf"
     },
     "native-packaging": {
       "breaking": "none",
