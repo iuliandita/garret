@@ -24,6 +24,7 @@ import { mountProject, type MountedProject } from "./project";
 import { mountEmpty } from "./empty-project";
 import { createBookCopyPrompt, type BookCopyConflict } from "./book-copy-prompt";
 import { createLibraryBookActions } from "./library-book-actions";
+import { removeSample } from "./sample-removal";
 import { createProjectSwitcher, performProjectMove } from "./project-switch";
 import { createSwitcher, importResultNotice, type Switcher, type ProjectSummary } from "./switcher";
 import {
@@ -451,13 +452,7 @@ async function main(): Promise<void> {
         onFailure: (message, closed) => {
           // A destroyed mount cannot prepare another switch or close. Keep
           // the old book only when the failure preceded teardown.
-          if (closed) {
-            currentPath = "";
-            currentName = "";
-            current = mountEmpty({ openLibrary: () => libraryHandle?.open() });
-            switcher.setBookOpen(false);
-            preferences?.setDictionary(null);
-          }
+          if (closed) nothingOpen();
           current.raiseNotice(message);
         },
       });
@@ -473,6 +468,14 @@ async function main(): Promise<void> {
           refreshDictionary();
         }
         return outcome;
+      };
+
+      const nothingOpen = (): void => {
+        currentPath = "";
+        currentName = "";
+        current = mountEmpty({ openLibrary: () => libraryHandle?.open() });
+        switcher.setBookOpen(false);
+        preferences?.setDictionary(null);
       };
 
       const switcher = createSwitcher({
@@ -631,6 +634,13 @@ async function main(): Promise<void> {
         ...libraryBookActions,
         forget: async (path) => {
           await invoke("project_forget", { path });
+        },
+        removeSample: async (path) => {
+          const removed = await removeSample(path, {
+            invoke, mounted: path === currentPath ? current : null, ask: askUpgrade, onClosed: nothingOpen,
+          });
+          if (removed) switcher.refresh(currentName);
+          return removed;
         },
         // The whole fresh identity list, never just an id: `identity_save`
         // now tolerates nothing being open (the library screen's own case),

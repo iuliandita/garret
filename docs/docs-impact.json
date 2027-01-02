@@ -15,66 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
+        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
+      "note": "The library can make, open and remove a sample book, marked in its own database.",
       "source_sha256": "3d2edfc38523852938628b2c47e7a8c75b485142a80f325573975a045ed9659a"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+      },
       "migration": "",
-      "no_impact": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
-      "note": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
-      "source_sha256": "b57c2862cc8e4950461c2bcf49898ed671a80e62de9fe29ba01b9b3885bce9ba"
+      "no_impact": "",
+      "note": "The library can make, open and remove a sample book, marked in its own database.",
+      "source_sha256": "e0431074d847481bf66ec254eecad730702903562e5cdead0e08535d57501d42"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
+        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
+      "note": "The library can make, open and remove a sample book, marked in its own database.",
       "source_sha256": "3a36beb4486922687c42c54999e9b3f67f140f9c295d82f585ea6f9a7a415d1b"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+      },
       "migration": "",
-      "no_impact": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
-      "note": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
-      "source_sha256": "769b09a841fc7cd6c2b8862dcb64906ac339989422f37efbbae5027dbf6e5ac9"
+      "no_impact": "",
+      "note": "The library can make, open and remove a sample book, marked in its own database.",
+      "source_sha256": "b19b1bb988d4cb87d24a4471b9fedb1f2a6dc82144ad7d5260ff26eb3afa0994"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
+        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
       },
       "migration": "",
       "no_impact": "",
-      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
+      "note": "The library can make, open and remove a sample book, marked in its own database.",
       "source_sha256": "8ef568da7434d5af903914f58fd5edacf07b23cd23cd92e146923b4f5f3ab92e"
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+      },
       "migration": "",
-      "no_impact": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "note": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "source_sha256": "369bd040f1aa6fb72d57884e9f7adba8ac80439a6017753046b42136f95d1c6b"
+      "no_impact": "",
+      "note": "The library can make, open and remove a sample book, marked in its own database.",
+      "source_sha256": "cbf80f926c73e905135da54162ddd06a1460b16dd366fb413c525e4ec186575a"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
+        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
-      "source_sha256": "30dd9282cfd6929b3105cc33f4980d772440d91e4571ce92c22ec570b37c0bac"
+      "note": "The library can make, open and remove a sample book, marked in its own database.",
+      "source_sha256": "d8c60684397c38fecbc089902580d602a29dad2562c5b6479172470fadb96122"
     }
   },
   "version": 1

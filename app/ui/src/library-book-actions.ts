@@ -16,10 +16,17 @@ export function createLibraryBookActions(deps: {
   canReportCreated?(): Promise<boolean>;
 }): {
   openBook(path: string, name?: string): Promise<boolean>;
+  openSample(): Promise<boolean>;
   createBook(name: string, identityId: string | null, preset?: ProjectPreset): Promise<LibraryCreateResult>;
 } {
   const opened = (outcome: ProjectSwitchOutcome): boolean => outcome === "switched" || outcome === "same";
   return {
+    async openSample() {
+      const sample = await deps.invoke("sample_get") as ProjectSummary;
+      const result = await deps.switchProject(sample.path, sample.name);
+      deps.refresh();
+      return opened(result);
+    },
     async openBook(path, name) {
       const result = await deps.switchProject(path, name);
       deps.refresh();

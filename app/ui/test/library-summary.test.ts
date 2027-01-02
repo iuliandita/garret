@@ -59,3 +59,9 @@ test("groups of one name made at the same moment get different labels", () => {
   expect(groupLabel(made("aaaa1111"))).not.toBe(groupLabel(made("aaaa2222")));
   expect(groupLabel({ id: "x", labels: ["Tides"], sameNameId: false })).toBe("Tides");
 });
+
+test("the sample book is in no total and no count of what is missing from one", () => {
+  const selected = selectSummary([book("mine"), book("sample", { sample: true }), book("lost", { sample: true, error: "unreadable" })], all, new Map());
+  expect(selected.candidates.map((item) => item.path)).toEqual(["mine"]);
+  expect(selected.failedUnknown + selected.outsideScope).toBe(0);
+});

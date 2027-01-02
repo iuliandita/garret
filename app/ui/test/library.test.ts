@@ -54,6 +54,9 @@ interface Rig {
   browsed: Array<"list" | "import" | "restore" | "backups">;
   created: Array<{ name: string; identityId: string | null }>;
   forgotten: string[];
+  sampleOpened: number;
+  sampleRemoved: string[];
+  sampleKept: boolean;
   forgetFails: boolean;
   persisted: Array<string | null>;
   saved: Array<{ name: string; sort_name: string; bio: string }>;
@@ -84,6 +87,9 @@ function rig(overrides: Partial<LibraryDeps> = {}): Rig {
     browsed: [],
     created: [],
     forgotten: [],
+    sampleOpened: 0,
+    sampleRemoved: [],
+    sampleKept: false,
     forgetFails: false,
     persisted: [],
     saved: [],
@@ -126,6 +132,12 @@ function rig(overrides: Partial<LibraryDeps> = {}): Rig {
     forget: async (path) => {
       if (state.forgetFails) throw new Error("Library preference could not be saved");
       state.forgotten.push(path);
+    },
+    openSample: async () => { state.sampleOpened++; return state.openResult; },
+    removeSample: async (path) => {
+      if (state.sampleKept) return false;
+      state.sampleRemoved.push(path);
+      return true;
     },
     saveIdentity: async (fields) => {
       state.saved.push(fields);
@@ -1591,4 +1603,43 @@ test("a pen name just saved shows its name, as the vault answers it", async () =
   document.getElementById("library-pen-name-save")!.click();
   await flush(); await flush();
   expect([...document.querySelectorAll(".library-pen-names .pill")].map((pill) => pill.textContent)).toEqual(["All", "Ada Vane"]);
+});
+
+test("the sample book is offered to an empty library, and then kept to the menu", async () => {
+  const r = rig(); r.openResult = false;
+  r.library.open(); await flush();
+  const button = document.getElementById("library-sample")!;
+  expect(button.hidden).toBe(false);
+  button.click(); await flush();
+  expect(r.sampleOpened).toBe(1);
+
+  r.library.close();
+  r.answer = overview([book()]);
+  r.library.open(); await flush();
+  expect(button.hidden).toBe(true);
+  document.getElementById("library-menu")!.click();
+  expect(document.getElementById("library-sample-remove")).toBeNull();
+  r.openResult = true;
+  document.getElementById("library-sample-open")!.click(); await flush();
+  expect([r.sampleOpened, r.library.isOpen()]).toEqual([2, false]);
+});
+
+test("the sample says what it is, counts for nothing and can be removed from two places", async () => {
+  const r = rig();
+  r.answer = overview([book({ path: "/lib/sample.db", name: "Alice", sample: true, preset: "novel" })]);
+  r.library.open(); await flush();
+  const desk = document.getElementById("library-desk")!;
+  expect(desk.querySelector(".desk-kind")!.textContent).toBe("Sample");
+  expect(desk.textContent).toContain("Left out of your totals");
+  expect(document.getElementById("library-summary")!.hidden).toBe(true);
+
+  r.sampleKept = true;
+  document.getElementById("library-sample-desk-remove")!.click(); await flush(); await flush();
+  expect([r.sampleRemoved, r.dones]).toEqual([[], []]);
+  r.sampleKept = false;
+  document.getElementById("library-menu")!.click();
+  r.answer = overview([]);
+  document.getElementById("library-sample-remove")!.click(); await flush(); await flush();
+  expect([r.sampleRemoved, r.dones]).toEqual([["/lib/sample.db"], [t("library.sample.removed")]]);
+  expect(document.activeElement?.id).toBe("library-new-book-tile");
 });
