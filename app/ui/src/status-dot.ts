@@ -7,6 +7,7 @@ import { t } from "./i18n";
 import type { ArchiveState } from "./archive-indicator";
 import type { MirrorState } from "./mirror-indicator";
 import type { RecoveryState } from "./recovery-indicator";
+import type { SaveState } from "./store/flush";
 import { createTooltip, type Tooltip } from "./tooltip";
 
 // ONE DOT, THREE SENTENCES. The bar carried four status sentences at one
@@ -49,6 +50,7 @@ const QUIET_MIRROR: ReadonlySet<MirrorState> = new Set(["current", "updating", "
  *  before: the folder is written but its identity check could not run, and
  *  its sentence asks the writer to inspect it before sharing. */
 const AMBER_RECOVERY: ReadonlySet<RecoveryState> = new Set(["attempt-failed", "stale"]);
+const AMBER_ARCHIVE: ReadonlySet<ArchiveState> = new Set(["failed"]);
 const AMBER_MIRROR: ReadonlySet<MirrorState> = new Set(["paused", "failing", "stale", "unavailable"]);
 
 /** Amber when any copy failed, went stale or is paused; quiet only when all
@@ -57,6 +59,7 @@ const AMBER_MIRROR: ReadonlySet<MirrorState> = new Set(["paused", "failing", "st
 export function dotState(states: CopyStates): DotState {
   if (
     (states.recovery !== null && AMBER_RECOVERY.has(states.recovery)) ||
+    (states.archive !== null && AMBER_ARCHIVE.has(states.archive)) ||
     (states.mirror !== null && AMBER_MIRROR.has(states.mirror))
   ) return "amber";
   const quiet =
@@ -85,6 +88,9 @@ export interface StatusDotDeps {
    *  while the folder is off. */
   openMirrorSetup?: () => void;
   openEncryptedBackups?: () => void;
+  /** The open book's file, asked at every opening: a book can move. */
+  bookPath?: () => Promise<string | null>;
+  showInFiles?: () => void;
   /** Called before the popover shows, so its sentences can say their ages as
    *  of now. */
   onOpen?: () => void;
@@ -92,6 +98,8 @@ export interface StatusDotDeps {
 
 export interface StatusDot {
   report<K extends keyof CopyStates>(which: K, state: NonNullable<CopyStates[K]>): void;
+  /** Whether the words are in the book's file, which no copy's state says. */
+  saved(state: SaveState): void;
   /** The dot as painted now. The project panel reads it on open. */
   state(): DotState;
   destroy(): void;
@@ -162,7 +170,7 @@ export function createStatusDot(deps: StatusDotDeps): StatusDot {
   addAction("status-backup-now", t("menu.backup-now"), "recovery-controls", deps.backupNow,
     () => states.recovery !== null && states.recovery !== "protected");
   addAction("status-make-archive", t("switcher.archive.action"), "archive-controls", deps.makeArchive,
-    () => states.archive === "none");
+    () => states.archive === "none" || states.archive === "failed");
   addAction("status-mirror-setup", t("status.action.mirror-setup"), "mirror-controls", deps.openMirrorSetup,
     () => states.mirror === "off");
   // The folder's one action once it exists. Shown before the first report, as
@@ -172,6 +180,39 @@ export function createStatusDot(deps: StatusDotDeps): StatusDot {
 
   // No archive date is recorded, so this is a route to the section, never a claim that a backup exists.
   addAction("status-encrypted-backups", t("status.encrypted.action"), "", deps.openEncryptedBackups, () => true);
+
+  // THE BOOK ITSELF COMES FIRST AND APART FROM ITS COPIES, under headings: a
+  // failed save beside good copies, and the other way round, are both true.
+  const heading = (id: string, text: string): HTMLElement => {
+    const el = document.createElement("h3");
+    el.id = id;
+    el.className = "status-heading";
+    el.textContent = text;
+    return el;
+  };
+  const book = document.createElement("section");
+  book.id = "status-book";
+  const savedLine = document.createElement("p");
+  savedLine.id = "status-saved";
+  savedLine.hidden = true;
+  const folderLine = document.createElement("p");
+  folderLine.id = "status-folder";
+  folderLine.hidden = true;
+  book.append(heading("status-book-heading", t("status.book")), savedLine, folderLine);
+  if (deps.bookPath !== undefined) popover.prepend(book, heading("status-copies-heading", t("status.copies")));
+  if (deps.showInFiles !== undefined) {
+    addAction("status-show-in-files", t("status.show-in-files"), "status-folder", deps.showInFiles, () => !folderLine.hidden);
+  }
+
+  let asked = 0;
+  const readFolder = async (): Promise<void> => {
+    const mine = ++asked;
+    const path = await deps.bookPath?.().catch(() => null) ?? null;
+    if (mine !== asked) return;
+    folderLine.hidden = path === null;
+    folderLine.textContent = path === null ? "" : t("status.where", { path });
+    paint();
+  };
 
   const paint = (): void => {
     const state = dotState(states);
@@ -187,7 +228,10 @@ export function createStatusDot(deps: StatusDotDeps): StatusDot {
 
   const onClick = (): void => {
     const opening = Boolean(popover.hidden);
-    if (opening) deps.onOpen?.();
+    if (opening) {
+      deps.onOpen?.();
+      void readFolder();
+    }
     setOpen(opening);
     if (opening) popover.focus();
   };
@@ -227,12 +271,20 @@ export function createStatusDot(deps: StatusDotDeps): StatusDot {
       states[which] = state;
       paint();
     },
+    saved(state) {
+      savedLine.hidden = false;
+      savedLine.dataset.state = state;
+      savedLine.textContent = t(`status.saved.${state}`);
+    },
     state: () => dotState(states),
     destroy(): void {
       setOpen(false);
       button.removeEventListener("click", onClick);
       button.removeEventListener("keydown", onButtonKeyDown);
       popover.removeEventListener("keydown", onPopoverKeyDown);
+      asked += 1;
+      book.remove();
+      popover.querySelector("#status-copies-heading")?.remove();
       for (const action of actions) {
         action.el.removeEventListener("click", onAction);
         action.el.remove();

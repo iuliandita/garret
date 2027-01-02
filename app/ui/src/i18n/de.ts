@@ -2153,6 +2153,11 @@ export const DE = {
   // ---- archive-indicator.ts + switcher.ts: the copy that can leave --------
   "archive.text.none": "Kein unverschlüsseltes Archiv erstellt",
   "archive.text.taken": "Unverschlüsseltes Archiv erstellt {when}",
+  "archive.text.failed": "Der letzte Versuch, ein Archiv zu erstellen, ist {when} fehlgeschlagen. Das vorige wurde {earlier} erstellt",
+  "archive.text.failed-none": "Der letzte Versuch, ein Archiv zu erstellen, ist {when} fehlgeschlagen. Ein früheres gibt es nicht",
+  "archive.text.unchecked": "Es gibt Archive dieses Buchs, aber keines davon ließ sich zurücklesen",
+  "archive.name.unchecked":
+    "Es gibt Archive dieses Buchs, aber keines davon ließ sich zurücklesen. Verlassen Sie sich nicht darauf. Erstellen Sie ein neues.",
   "archive.name.none":
     "Geräteverlust: Es wurde noch kein unverschlüsseltes Archiv erstellt. Verschlüsselte Archivdateien sind davon getrennt. Bringen Sie einen vollständigen Archivordner selbst von diesem Rechner weg.",
   "archive.name.taken":
@@ -2342,7 +2347,15 @@ export const DE = {
   "status.name.amber": "Kopien: etwas braucht Aufmerksamkeit",
   "status.label.amber": "Kopien brauchen Aufmerksamkeit",
   "status.action.mirror-setup": "Lesbaren Ordner einrichten\u2026",
-  "status.popover.label": "Kopien",
+  "status.popover.label": "Dieses Buch und seine Kopien",
+  "status.book": "Dieses Buch",
+  "status.copies": "Kopien",
+  "status.saved.saved": "Alles, was Sie geschrieben haben, ist in der Datei des Buchs gesichert.",
+  "status.saved.pending": "Ihre letzten Änderungen werden gesichert…",
+  "status.saved.failed": "Ihre letzten Änderungen sind nicht gesichert. Sie sind nur in diesem Fenster, lassen Sie es also offen.",
+  "status.where": "Liegt unter {path}",
+  "status.show-in-files": "In Dateien anzeigen",
+  "status.show-in-files.error": "Der Ordner des Buchs konnte nicht angezeigt werden: {error}",
 
   // ---- navigator/index.ts, loading.ts, project.ts, project-switch.ts ------
   "nav.label": "Manuskriptübersicht",

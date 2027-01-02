@@ -2484,6 +2484,11 @@ export const EN = {
   // writer believing they are protected when they are not.
   "archive.text.none": "No unencrypted archive made",
   "archive.text.taken": "Unencrypted archive made {when}",
+  "archive.text.failed": "The last attempt to make an archive failed {when}. The one before it was made {earlier}",
+  "archive.text.failed-none": "The last attempt to make an archive failed {when}. There is no earlier one",
+  "archive.text.unchecked": "There are archives of this book, but none of them could be read back",
+  "archive.name.unchecked":
+    "There are archives of this book, but none of them could be read back. Do not rely on them. Make a new one.",
   "archive.name.none":
     "Device loss: no unencrypted archive has been made yet. Encrypted archive files are separate. Move a complete archive folder off this computer yourself.",
   "archive.name.taken":
@@ -2750,7 +2755,15 @@ export const EN = {
   "status.name.amber": "Copies: something needs attention",
   "status.label.amber": "Copies need attention",
   "status.action.mirror-setup": "Set up a readable folder\u2026",
-  "status.popover.label": "Copies",
+  "status.popover.label": "This book and its copies",
+  "status.book": "This book",
+  "status.copies": "Copies",
+  "status.saved.saved": "Everything you wrote is saved in the book\u2019s file.",
+  "status.saved.pending": "Saving your latest changes\u2026",
+  "status.saved.failed": "Your latest changes are not saved. They are only in this window, so keep it open.",
+  "status.where": "Kept at {path}",
+  "status.show-in-files": "Show in files",
+  "status.show-in-files.error": "Could not show the book\u2019s folder: {error}",
 
   // ---- navigator/index.ts, loading.ts, project.ts, project-switch.ts ------
   "nav.label": "manuscript navigator",

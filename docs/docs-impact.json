@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "The library can make, open and remove a sample book, marked in its own database.",
-      "source_sha256": "e0431074d847481bf66ec254eecad730702903562e5cdead0e08535d57501d42"
+      "no_impact": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
+      "note": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
+      "source_sha256": "335ef636a0c93a073b059b99a8276883cfe7cf464a1a0ec7b8015304fe53da47"
     },
     "encryption": {
       "breaking": "none",
@@ -46,9 +44,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The document model now wraps attribute validation exceptions; editor operations and the documented book format, recovery and maintenance steps remain the same.",
-      "note": "Reviewed the model release notes and the editor validation and recovery guidance.",
-      "source_sha256": "d90848d63f7894d1c2c15afba12016024515ddc7a347ba660e48ff8b8ff6501f"
+      "no_impact": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
+      "note": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
+      "source_sha256": "e402f3a2d9e1742a32b5d90896ea21e4445ad6a8d3a1a23209305ec2bd876cef"
     },
     "native-packaging": {
       "breaking": "none",
