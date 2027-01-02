@@ -238,13 +238,13 @@ function parseTiming(text: string): { overviewMs: number; wordsMs: number } {
   };
 }
 
-/** Whether `#library`'s own marker -- the "New pen name…" pill, present
+/** Whether `#library`'s own marker -- its menu button, present
  *  whatever the vault or the filter holds -- was found in the AT-SPI tree.
  *  ONE WALK, `nodes.ts`'s own rule, and never a click by itself: this asks
  *  whether the screen is up, not whether its buttons work. */
 function libraryPresent(rootPid: number): boolean {
   try {
-    return locateNodes(rootPid).some((n) => n.id === "library-new-pen-name");
+    return locateNodes(rootPid).some((n) => n.id === "library-menu");
   } catch {
     return false;
   }
@@ -293,8 +293,8 @@ function pressContinueWriting(
     // The debounced settings write plus the mirror scan and the switch's own
     // mount: not measured, only waited past.
     Bun.sleepSync(1500);
-    const after = readNodeTexts(rootPid, ["library-new-pen-name", "project-name-label"]);
-    const stillShowsLibrary = after["library-new-pen-name"] !== undefined;
+    const after = readNodeTexts(rootPid, ["library-menu", "project-name-label"]);
+    const stillShowsLibrary = after["library-menu"] !== undefined;
     const headerName = after["project-name-label"];
     const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as { recent?: { path: string }[] };
     // The host writes this path `~/`-relative when the data home sits under
@@ -346,8 +346,8 @@ async function boot(
     env: { APP_RUN: "interactive", APP_LIBRARY_DIAGNOSTICS: "1", XDG_DATA_HOME: dataHome, GDK_BACKEND: "x11" },
     probeA11y: false,
     onReady: async ({ displayNum, rootPid }) => {
-      const before = readNodeTexts(rootPid, ["library-new-pen-name", "library-desk-title"]);
-      present = before["library-new-pen-name"] !== undefined;
+      const before = readNodeTexts(rootPid, ["library-menu", "library-desk-title"]);
+      present = before["library-menu"] !== undefined;
       if (!press) return;
       if (!present || displayNum === null) {
         diagnostic = `#library was not present at boot (found: ${Object.keys(before).join(", ") || "nothing"})`;

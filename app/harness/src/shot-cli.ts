@@ -3805,18 +3805,16 @@ try {
 
       if (options.libraryForm) {
         // `--library` already booted straight into the screen (`start=home`,
-        // no APP_PROJECT); this presses "New pen name…" by name through the
-        // same located-node route `--synopsis-edit` uses, so the inline form
-        // is what the picture holds.
-        const node = nodeToPress(
-          locateNodes(rootPid),
-          parsePressSelector("id:library-new-pen-name"),
-          "--library-form",
-        );
-        const at = pressPoint(node, geometry);
-        xdo(display, ["mousemove", "--window", wid, String(at.x), String(at.y)]);
-        xdo(display, ["click", "1"]);
-        await Bun.sleep(PRESS_SETTLE_MS);
+        // no APP_PROJECT); this opens the room's menu and presses "New pen
+        // name..." by name through the same located-node route
+        // `--synopsis-edit` uses, so the inline form is what the picture holds.
+        for (const id of ["library-menu", "library-new-pen-name"]) {
+          const node = nodeToPress(locateNodes(rootPid), parsePressSelector(`id:${id}`), "--library-form");
+          const at = pressPoint(node, geometry);
+          xdo(display, ["mousemove", "--window", wid, String(at.x), String(at.y)]);
+          xdo(display, ["click", "1"]);
+          await Bun.sleep(PRESS_SETTLE_MS);
+        }
       }
 
       if (options.previewFormat !== null) {

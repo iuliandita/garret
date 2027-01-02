@@ -29,7 +29,8 @@ import { createSwitcher, importResultNotice, type Switcher, type ProjectSummary 
 import {
   createLibrary,
   type Library,
-  type LibraryIdentity,
+  libraryIdentity,
+  type SavedIdentity,
   type LibraryOverview,
   type LibraryWordsAnswer,
 } from "./library";
@@ -645,8 +646,8 @@ async function main(): Promise<void> {
               publishing: { imprint: "", rights: "" },
               private: { legal_name: "", contact: "", admin: "" },
             },
-          })) as { identities: LibraryIdentity[] };
-          return view.identities;
+          })) as { identities: SavedIdentity[] };
+          return view.identities.map(libraryIdentity);
         },
         persistHomeIdentity: async (id) => {
           await invoke("settings_set_home_identity", { id });

@@ -89,6 +89,9 @@ pub struct LibraryOverview {
     pub books: Vec<LibraryBook>,
     /// How many known books are not in `books`, past `SHOWN_BOUND`.
     pub more: usize,
+    /// The folder a new book goes to, so a first launch can name it. None when
+    /// there is no such folder; creating a book then says why.
+    pub new_book_dir: Option<String>,
     /// How long this whole read took, wall-clock, around the function body
     /// below. THE RIG'S OWN NUMBER, painted into `#library-timing` by the
     /// page rather than measured from outside the process: a wall-clock
@@ -344,6 +347,9 @@ pub(crate) fn overview(data_home: &Path) -> LibraryOverview {
         settings_error,
         books,
         more,
+        new_book_dir: crate::new_book_dir(data_home)
+            .ok()
+            .map(|dir| dir.to_string_lossy().into_owned()),
         took_ms: started.elapsed().as_millis() as u64,
     }
 }

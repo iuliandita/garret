@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "note": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "source_sha256": "c0a43d4fd33acdce009795846b8625122f0c30f48a186ec329d31325c982a169"
+      "no_impact": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
+      "note": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
+      "source_sha256": "b57c2862cc8e4950461c2bcf49898ed671a80e62de9fe29ba01b9b3885bce9ba"
     },
     "encryption": {
       "breaking": "none",
@@ -46,7 +46,7 @@
       "migration": "",
       "no_impact": "The document model now wraps attribute validation exceptions; editor operations and the documented book format, recovery and maintenance steps remain the same.",
       "note": "Reviewed the model release notes and the editor validation and recovery guidance.",
-      "source_sha256": "6ca5eb3e68952d11d87f06c073f258d7ef236353a4dc61db42d976911e1d9419"
+      "source_sha256": "f39766a0e575bf7955f5d898ea5fee8f020b276379f44f7136479602a4199b44"
     },
     "native-packaging": {
       "breaking": "none",
