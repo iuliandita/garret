@@ -2041,3 +2041,49 @@ describe("aliases (105, \"including aliases\")", () => {
     expect(r.notices[0]).toContain("Could not save");
   });
 });
+
+describe("answers that arrive late", () => {
+  test("a save that fails on an entry the writer has left is reported with its name", async () => {
+    const r = rig([member({ id: "a", name: "Ilse" }), member({ id: "b", name: "Zoya" })]);
+    let land = (): void => undefined;
+    r.holdSave = { wait: new Promise((resolve) => { land = resolve; }), release: undefined };
+    await r.panel.open();
+    entryNamed("Ilse").click();
+    el("cast-edit").click();
+    type(el<HTMLTextAreaElement>("cast-summary"), "typed");
+    el("cast-save").click();
+    r.panel.close();
+    r.fail.save = true; land();
+    await settle();
+    expect(r.notices).toHaveLength(1);
+    expect(r.notices[0]).toStartWith("Ilse: ");
+  });
+
+  test("a picture shows though a save read the list after it", async () => {
+    const r = rig([member()]);
+    await r.panel.open();
+    entryNamed("Ilse").click(); await settle();
+    el("cast-edit").click();
+    r.picked = member({ picture_path: "new.jpg" });
+    const held: (() => void)[] = [];
+    r.holdList = { get wait() { return new Promise<void>((resolve) => { held.push(resolve); }); }, release: undefined };
+    el("cast-picture-choose").click(); await settle();
+    type(el<HTMLTextAreaElement>("cast-summary"), "typed");
+    el("cast-save").click(); await settle();
+    expect(held.length).toBe(2);
+    held[1]!(); await settle();
+    held[0]!(); await settle();
+    expect(r.viewed.length).toBeGreaterThan(1);
+    expect(present("cast-picture-full")).toBe(true);
+  });
+
+  test("two presses on a picture open it once", async () => {
+    const r = rig([member({ picture_path: "a.jpg" })]);
+    r.views.set("m1", { state: "present", data_uri: "data:image/png;base64,QUJD" });
+    await r.panel.open();
+    entryNamed("Ilse").click(); await settle();
+    el("cast-picture-full").click(); el("cast-picture-full").click();
+    await settle();
+    expect([r.fulls.length, r.shown.length]).toEqual([2, 1]);
+  });
+});

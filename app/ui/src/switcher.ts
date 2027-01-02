@@ -788,6 +788,9 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
   // was issued) must not repaint: the reader would see rows appear under a
   // closed panel, or an older listing overwrite a newer one.
   let generation = 0;
+  /** The list of books is read again after every change to it, and that must
+   *  not end what is being read about the open book. */
+  let listing = 0;
   let destroyed = false;
   // Keyed by path rather than read back off the row: the row's text is a
   // display string and reconstructing an error from it would garble any
@@ -895,21 +898,21 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
    *  the library, and painting the library would tell the writer a place their
    *  book is not going to. */
   async function renderNewDir(): Promise<void> {
-    const mine = generation;
+    const mine = generation, read = listing;
     try {
       const dir = await deps.newDir();
-      if (mine !== generation) return;
+      if (mine !== generation || read !== listing) return;
       newWhere.textContent = t("switcher.where", { dir: folderName(dir, false) });
       newWhere.title = dir;
     } catch {
-      if (mine !== generation) return;
+      if (mine !== generation || read !== listing) return;
       newWhere.textContent = t("switcher.where.unknown");
       newWhere.removeAttribute("title");
     }
   }
 
   async function reload(): Promise<void> {
-    const mine = ++generation;
+    const mine = generation, read = ++listing;
     renderMessage(t("switcher.loading"));
     // The folder's name, the whole path on hover: the absolute path
     // was the first thing the panel said, and it is the least of what a
@@ -922,10 +925,10 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     void reloadPending();
     try {
       const projects = await deps.listProjects();
-      if (mine !== generation) return;
+      if (mine !== generation || read !== listing) return;
       renderProjects(projects);
     } catch (error) {
-      if (mine !== generation) return;
+      if (mine !== generation || read !== listing) return;
       renderMessage(t("switcher.error.list"));
       deps.onNotice(messageOf(error));
     } finally {
@@ -934,13 +937,13 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
   }
 
   async function reloadPending(): Promise<void> {
-    const mine = generation;
+    const mine = generation, read = listing;
     const path = deps.currentPath();
     const opened = deps.currentGeneration?.();
     try {
       const entries = await deps.listPendingRegistrations?.() ?? [];
       if (entries.length > 0 && !await outcomeCurrent(path, opened)) return;
-      if (destroyed || mine !== generation) return;
+      if (destroyed || mine !== generation || read !== listing) return;
       pendingList.hidden = entries.length === 0;
       pendingList.replaceChildren();
       for (const entry of entries) {
@@ -985,9 +988,9 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
           if (!panel.hidden && mine === generation) {
             const returnFocus = document.activeElement === button;
             const loading = reload();
-            const refreshed = generation;
+            const refreshed = listing;
             await loading;
-            const canFocus = (): boolean => returnFocus && !panel.hidden && refreshed === generation &&
+            const canFocus = (): boolean => returnFocus && !panel.hidden && mine === generation && refreshed === listing &&
               (document.activeElement === button || document.activeElement === document.body);
             if (canFocus() && await outcomeCurrent(path, opened) && canFocus()) {
               const row = Array.from(listbox.querySelectorAll<HTMLElement>("[data-project-path]"))
@@ -1402,17 +1405,20 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     });
   }
 
+  /** An answer from before the folder was turned on or off must not undo it. */
+  let mirrorReads = 0;
   async function reloadMirror(): Promise<void> {
     if (!hasBook()) return;
     // Reads `generation` WITHOUT bumping it, exactly as the three listings
     // above do, so every part of this panel is cancelled together.
     const mine = generation;
+    const read = ++mirrorReads;
     try {
       const report = await deps.mirrorStatus();
-      if (mine !== generation || !hasBook()) return;
+      if (mine !== generation || read !== mirrorReads || !hasBook()) return;
       renderMirror(report);
     } catch (error) {
-      if (mine !== generation || !hasBook()) return;
+      if (mine !== generation || read !== mirrorReads || !hasBook()) return;
       // NOT renderMirror({enabled:false,...}), which paints "the mirror is off
       // for this project" over a directory that merely could not be read -- and
       // a writer told the mirror is off may go and turn it on, which rewrites
@@ -1577,7 +1583,10 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
         if (await archiveActionCurrent(mine, path, opened)) deps.onNotice(t("archive.notice.failed", { error: messageOf(error) }));
       } finally {
         archiving = false;
-        if (!destroyed) archiveNow.textContent = t("switcher.archive.action");
+        if (!destroyed) {
+          archiveNow.textContent = t("switcher.archive.action");
+          paintBookAvailability();
+        }
       }
       if (await archiveActionCurrent(mine, path, opened)) await reloadArchives();
     })();
@@ -1829,9 +1838,15 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     }
     if (renaming) return;
     renaming = true;
+    // A title typed on now would be in neither the book nor the field.
+    nameField.readOnly = true;
+    const path = deps.currentPath();
+    const opened = deps.currentGeneration?.();
     void (async (): Promise<void> => {
       try {
         const renamed = await deps.renameProject(wanted);
+        // The header names another book by now.
+        if (destroyed || deps.currentPath() !== path || deps.currentGeneration?.() !== opened) return;
         // THE STORED NAME, not `wanted`. They differ by the trim, and painting
         // the field's value would be the page answering a question the host has
         // just answered.
@@ -1845,6 +1860,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
         return;
       } finally {
         renaming = false;
+        nameField.readOnly = false;
       }
       // The project list carries the name too, and the panel may be open over
       // it. Swallowed: a list that could not be re-read is not a failed rename.
@@ -2052,6 +2068,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       nameField.hidden = true;
       if (!open) invalidateLegacyProtection();
       if (open && forgetOtherBook() && !panel.hidden) {
+        generation += 1;
         void reload();
         void reloadRecovery();
         void reloadArchives();
@@ -2071,12 +2088,10 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       expand(importToggle, importBody, focus === "import");
       forgetOtherBook();
       expand(copiesToggle, copies, focus === "copies" || focus === "backups" || focus === "restore" || (deps.copiesNeedAttention?.() ?? false));
-      // ORDER IS LOAD-BEARING. `reloadImports` reads `generation` WITHOUT
-      // bumping it - it rides the bump `reload()` makes synchronously before its
-      // first await, so the two are cancelled together by the next open or by
-      // destroy. Swap these two lines and the import listing carries the
-      // PREVIOUS generation, so an open that arrives while an older listing is
-      // in flight no longer cancels it. Pinned by a test.
+      // ORDER IS LOAD-BEARING. Every read below carries `generation` without
+      // bumping it, so all of them end together with the next open or with
+      // destroy. Pinned by a test.
+      generation += 1;
       const projectsLoaded = reload();
       const loaded = Promise.all([
         projectsLoaded,

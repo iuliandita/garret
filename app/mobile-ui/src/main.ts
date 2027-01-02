@@ -106,8 +106,10 @@ async function open(command: "mobile_open" | "mobile_create", args: Record<strin
 }
 
 async function openFromLibrary(command: "mobile_open" | "mobile_create", args: Record<string, unknown>) {
+  // A new book's name belongs to the book it made.
+  const typed = command === "mobile_open" ? mount.querySelector<HTMLInputElement>("input[name=title]")?.value : undefined;
   const failure = await open(command, args);
-  if (failure !== undefined) await library(failure, false);
+  if (failure !== undefined) await library(failure, false, undefined, typed);
 }
 
 /** A book id carries the moment it was made, which for a copy is its import. */

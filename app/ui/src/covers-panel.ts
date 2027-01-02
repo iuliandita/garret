@@ -121,6 +121,21 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
   let asked = 0;
   let waiting = 0;
   let reads = 0;
+  let shown = 0;
+
+  /** Read both covers and paint them, unless a later read was faster. */
+  async function readCovers(): Promise<boolean> {
+    const mine = generation;
+    const read = ++reads;
+    const answer = await deps.read();
+    if (destroyed || mine !== generation) return false;
+    if (read > shown) {
+      shown = read;
+      current = answer;
+      paint();
+    }
+    return true;
+  }
   /** The newest press. A full-size picture opens only for that one. */
   let pressed = 0;
 
@@ -295,7 +310,12 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
     const alone = waiting++ === 0;
     try {
       const landed = await run();
-      if (destroyed || mine !== generation) return;
+      if (destroyed) return;
+      if (mine !== generation) {
+        // Closed and opened again: what it shows may be from before this.
+        if (landed !== null && !panel.hidden) await readCovers();
+        return;
+      }
       // CANCELLED IS AN ANSWER. No notice, no announcement, no repaint --
       // `project_export_as`'s rule, and the writer did exactly what they
       // intended.
@@ -303,20 +323,17 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
       // Each answer holds both covers as they were when it was made. With
       // another change on its way that may be out of date by now, and the order
       // they were asked for is not the order they were made in.
-      if (alone && order === asked) current = landed;
-      else {
-        const read = ++reads;
-        const now = await deps.read();
-        if (destroyed || mine !== generation) return;
-        if (read === reads) current = now;
-      }
-      paint();
+      if (alone && order === asked) {
+        current = landed;
+        paint();
+      } else if (!await readCovers()) return;
       deps.onDone(t(done, { side: sideName(side) }));
     } catch (error: unknown) {
-      if (destroyed || mine !== generation) return;
+      if (destroyed) return;
       // Back to what the book holds: a list still showing the refused choice
       // would claim it was taken.
-      paint();
+      if (mine === generation) paint();
+      // Said even once the panel is closed: nothing else would show it.
       deps.onNotice(t("covers.error.change", { error: messageOf(error) }));
     } finally {
       waiting -= 1;
@@ -406,10 +423,7 @@ export function createCoversPanel(deps: CoversPanelDeps): CoversPanel {
       // the application had reached for the writer's file dialog.
       panel.focus();
       try {
-        const answer = await deps.read();
-        if (destroyed || mine !== generation) return;
-        current = answer;
-        paint();
+        await readCovers();
       } catch (error: unknown) {
         if (destroyed || mine !== generation) return;
         // NOT AN EMPTY PANEL. A catch that painted the no-cover state would

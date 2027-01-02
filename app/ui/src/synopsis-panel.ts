@@ -379,7 +379,8 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
         // Typed back to what is still stored, which an earlier save may have
         // changed since this one was asked for.
         if (over() && drafts.get(row.id)?.trim() === (acked.get(row.id) ?? before)) drafts.delete(row.id);
-        if (destroyed || mine !== generation) return;
+        // Also for a row the writer has left: nothing else would tell them.
+        if (destroyed) return;
         // LEFT OPEN, with the text still in the field. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are
         // told the save did not land.
@@ -476,6 +477,9 @@ export function createSynopsisPanel(deps: SynopsisPanelDeps): SynopsisPanel {
       field.focus();
       let held: string | null;
       try {
+        // A save of this row still on its way is older than what was asked for.
+        while (saving.has(itemId)) await Promise.allSettled([saving.get(itemId)]);
+        if (destroyed || mine !== generation) return;
         held = await deps.read(itemId);
       } catch (err) {
         if (destroyed || mine !== generation) return;

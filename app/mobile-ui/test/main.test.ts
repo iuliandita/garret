@@ -47,10 +47,12 @@ test("a long Library exposes New book before its list and loads the device's rem
     await import("../src/main");
     await waitFor(() => app.querySelectorAll("nav button").length === 100);
     // A refused book was opened and closed again, which moves the session on.
+    app.querySelector<HTMLInputElement>("form input")!.value = "Half";
     app.querySelectorAll<HTMLButtonElement>("nav button")[0].click();
     await waitFor(() => catalogs === 2 && app.querySelectorAll("nav button").length === 100);
     const alert = app.querySelector<HTMLElement>("[role=alert]")!;
     expect(alert.hidden).toBe(false); expect(alert.textContent).not.toBe("");
+    expect(app.querySelector<HTMLInputElement>("form input")!.value).toBe("Half");
     refuse = false;
     const appearance = app.querySelector<HTMLButtonElement>(".mobile-appearance")!;
     const firstTheme = app.querySelector<HTMLElement>(".mobile-library")!.dataset.theme;

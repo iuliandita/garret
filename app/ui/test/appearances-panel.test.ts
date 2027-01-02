@@ -541,3 +541,18 @@ describe("teardown", () => {
     expect(document.getElementById("appears-panel")).toBe(null);
   });
 });
+
+test("a row opened again during its save shows what was saved", async () => {
+  const r = rig();
+  await r.panel.open("ch1", "Chapter One");
+  boxFor("m-ada").checked = true;
+  r.holdWrite = { release: () => undefined };
+  save().click();
+  await Promise.resolve();
+  r.panel.close();
+  const opened = r.panel.open("ch1", "Chapter One");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  r.holdWrite.release();
+  await opened;
+  expect([boxFor("m-ada").checked, r.panel.hasUnsaved()]).toEqual([true, false]);
+});

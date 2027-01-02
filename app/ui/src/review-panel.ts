@@ -196,6 +196,9 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
   // The earliest place the draft was edited. Nothing before it has moved.
   let firstEdit = Infinity;
   const messageDrafts = new Map<number, string>(); const checked = new Set<number>();
+  /** The changes on screen, each with its state, so a fresh copy of the same
+   *  proposal keeps what was ticked while the scene is the same too. */
+  let painted: { group: number; rev: number | undefined; states: Map<number, string> } | null = null;
   let leaveResolve: ((answer: boolean) => void) | null = null;
   let leavePromise: Promise<boolean> | null = null;
   let transport: ReviewTransportPanel | null = null;
@@ -301,8 +304,10 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
     return ["pending", "conflicted", "accepted", "rejected"].includes(value) ? t(`review.state.${value}`) : t("review.state.unknown");
   }
   function paintDetail(messages: ReviewMessage[]): void {
-    detail.replaceChildren(); discussion.replaceChildren(); checked.clear();
+    const before = painted?.group === selected?.id && painted?.rev === state?.document.rev ? painted : null, ticked = new Set(checked);
+    detail.replaceChildren(); discussion.replaceChildren(); checked.clear(); painted = null;
     if (!selected) { update(); return; }
+    painted = { group: selected.id, rev: state?.document.rev, states: new Map(selected.hunks.map((hunk) => [hunk.id, hunk.state])) };
     let scene: ReturnType<typeof parseReviewBody> | null = null;
     try { if (state) scene = parseReviewBody(state.document.body, schema); } catch { /* The changes still show without their passage. */ }
     detail.append(node("h3", t("review.by", { author: selected.author_name })));
@@ -310,6 +315,7 @@ export function createReviewPanel(deps: ReviewPanelDeps): ReviewPanel {
       const article = node("article"); article.className = "review-hunk";
       const input = node("input"); input.type = "checkbox"; input.dataset.hunk = String(hunk.id);
       const caption = node("label", t("review.hunk", { number: formatNumber(index + 1), state: stateText(hunk.state) })); caption.prepend(input);
+      if (ticked.has(hunk.id) && before?.states.get(hunk.id) === hunk.state) { input.checked = true; checked.add(hunk.id); }
       input.addEventListener("change", () => { if (input.checked) checked.add(hunk.id); else checked.delete(hunk.id); update(); });
       article.append(caption);
       if (hunk.decision_author_name) article.append(node("p", t("review.decided-by", { author: hunk.decision_author_name })));

@@ -121,6 +121,8 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
   let generation = 0;
   /** One save at a time: two on their way at once could land in the other order. */
   let writing: Promise<void> | null = null;
+  /** The last save of each row that has one on its way. */
+  const saves = new Map<string, Promise<void>>();
   /** What the book holds for this row, in the order the boxes are painted. */
   let kept = "";
   /** What the save on its way will make of its row. */
@@ -269,8 +271,11 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
         // save did not land.
         deps.onNotice(t("appears.error.write", { error: String(err) }));
       })
-      .finally(() => { if (writing === run) { writing = null; sent = null; } });
+      .finally(() => { if (writing === run) { writing = null; sent = null; }
+        if (saves.get(row.id) === run) saves.delete(row.id);
+      });
     writing = run;
+    saves.set(row.id, run);
   }
 
   const onSaveClick = (): void => commit();
@@ -319,6 +324,9 @@ export function createAppearancesPanel(deps: AppearancesPanelDeps): AppearancesP
       let members: CastMemberRow[];
       let held: readonly string[];
       try {
+        // A read beside a save of this same row would be too early.
+        while (saves.has(itemId)) await saves.get(itemId);
+        if (destroyed || mine !== generation) return;
         // TOGETHER, not one after the other: they are independent reads and the
         // panel cannot paint until it has both, so serialising them would cost
         // the writer two round trips to see one list.

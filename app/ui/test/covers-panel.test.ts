@@ -589,3 +589,27 @@ describe("the covers panel", () => {
     }
   });
 });
+
+test("a cover picked before the panel was closed shows after it is opened again", async () => {
+  const r = rig();
+  let go = (): void => undefined;
+  r.holdPick = new Promise<void>((resolve) => { go = resolve; });
+  r.picked = view({ view: { state: "present", data_uri: THUMB }, check: ok() });
+  await r.panel.open();
+  control("front", "pick")!.click();
+  r.panel.close();
+  await r.panel.open();
+  go();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(block("front").querySelector("img")).not.toBeNull();
+});
+
+test("a cover that fails after the panel was closed is still reported", async () => {
+  const r = rig();
+  r.picked = "fail";
+  await r.panel.open();
+  control("front", "pick")!.click();
+  r.panel.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(r.notices).toHaveLength(1);
+});

@@ -172,6 +172,12 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   // What the writer has typed or chosen and not sent yet, for the same reason.
   let activityName = "";
   let activityChoice: string | null = null;
+  let goalTyped: string | null = null;
+
+  /** One change at a time, each on what the one before it left. */
+  let changing: Promise<void> = Promise.resolve();
+  const waiting = new Set<string>();
+  let opening = 0;
 
   const currentArgs = (): Record<string, unknown> => {
     if (view === null) throw new Error(t("analytics.error.closed"));
@@ -183,13 +189,22 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   };
   async function mutate(command: string, args: Record<string, unknown>, focusId?: string, onDone?: () => void): Promise<void> {
     if (destroyed || root.hidden || view === null) return;
-    const epoch = request;
-    const boundary = currentArgs();
-    const active = (): boolean => !destroyed && !root.hidden && request === epoch;
+    const mine = opening;
+    const active = (): boolean => !destroyed && !root.hidden && mine === opening;
+    // A second press for the change that is on its way.
+    const change = JSON.stringify([mine, command, args]);
+    if (waiting.has(change)) return;
+    waiting.add(change);
+    const run = changing.then(() => mutateNow(command, args, active, focusId, onDone)).finally(() => waiting.delete(change));
+    changing = run;
+    await run;
+  }
+  async function mutateNow(command: string, args: Record<string, unknown>, active: () => boolean, focusId?: string, onDone?: () => void): Promise<void> {
     try {
+      if (!active()) return;
       await deps.drain();
       if (!active()) return;
-      await deps.invoke(command, { ...boundary, ...args });
+      await deps.invoke(command, { ...currentArgs(), ...args });
       if (!active()) return;
       onDone?.();
       const reloadEpoch = request + 1;
@@ -205,7 +220,20 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   }
 
   const correctionFields = (form: HTMLElement): (HTMLInputElement | HTMLSelectElement)[] => [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement>(":is(input,select)")];
+  /** Close a correction that was sent, or keep what was typed since. */
+  function correctionSent(id: string, sent: string[]): void {
+    const held = corrections.get(id);
+    if (held === undefined) return;
+    const now = correctionFields(held.form).map(fieldValue);
+    if (now.join("\n") === sent.join("\n")) corrections.delete(id);
+    else held.opened = sent;
+  }
   const fieldValue = (field: HTMLInputElement | HTMLSelectElement): string => field.type === "checkbox" ? String((field as HTMLInputElement).checked) : field.value;
+
+  const sending = (id: string): (() => void) => {
+    const sent = correctionFields(corrections.get(id)!.form).map(fieldValue);
+    return () => correctionSent(id, sent);
+  };
 
   function paintCorrection(segment: Segment, host: HTMLElement): void {
     const correction = segment.adjustment;
@@ -256,12 +284,12 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
         const adjustment: AdjustmentInput = { category: chosen.id === segment.category.id ? null : chosen,
           minutes: readNumber(minutes, 1_000_000), source_totals: any ? totals : null,
           excluded: excluded.checked, reason: reason.value.trim() || null };
-        void mutate("analytics_adjust", { segmentId: segment.id, adjustment }, `analytics-correction-${segment.id}`, () => corrections.delete(segment.id));
+        void mutate("analytics_adjust", { segmentId: segment.id, adjustment }, `analytics-correction-${segment.id}`, sending(segment.id));
       } catch (error) { say(String(error), true); }
     }));
     form.append(button("analytics.revert", `analytics-correction-revert-${segment.id}`, () =>
       void mutate("analytics_adjust", { segmentId: segment.id,
-        adjustment: { category: null, minutes: null, source_totals: null, excluded: false, reason: null } }, `analytics-correction-${segment.id}`, () => corrections.delete(segment.id))));
+        adjustment: { category: null, minutes: null, source_totals: null, excluded: false, reason: null } }, `analytics-correction-${segment.id}`, sending(segment.id))));
     host.append(form);
     const fields = correctionFields(form);
     const opened = fields.map(fieldValue);
@@ -292,7 +320,14 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     recording.append(label("analytics.category", selected));
     recording.append(button(report.recording_enabled ? (view.session_id === null ? "analytics.recording.resume" : "analytics.recording.disable") : "analytics.recording.enable", "analytics-record-toggle", () => {
       const chosen = availableCategories.find((entry) => entry.id === selected.value);
-      if (chosen) void mutate("analytics_set_recording", { enabled: !report.recording_enabled || view?.session_id === null, category: chosen }, "analytics-record-toggle", () => { activityChoice = null; });
+      if (chosen === undefined) return;
+      const enabled = !report.recording_enabled || view?.session_id === null;
+      void mutate("analytics_set_recording", { enabled, category: chosen }, "analytics-record-toggle", () => {
+        // Picked while the recording was starting: it moves to that one.
+        const later = availableCategories.find((entry) => entry.id === activityChoice);
+        activityChoice = null;
+        if (enabled && later !== undefined && later.id !== chosen.id) void mutate("analytics_set_category", { category: later }, "analytics-category-select");
+      });
     }));
     selected.addEventListener("change", () => {
       if (!report.recording_enabled || view?.session_id === null) { activityChoice = selected.value; return; }
@@ -490,9 +525,15 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     motivation.append(node("h3", "", "analytics.motivation"));
     const display = node("input"); display.type = "checkbox"; display.checked = report.motivation_visible;
     const goal = numeric(report.forecast_goal_words, "analytics-goal");
+    if (goalTyped !== null) goal.value = goalTyped;
+    goal.addEventListener("input", () => { goalTyped = goal.value; });
     motivation.append(check("analytics.motivation.show", display), label("analytics.goal", goal));
     const saveMotivation = (): void => {
-      try { void mutate("analytics_set_motivation", { visible: display.checked, goalWords: readNumber(goal) }, "analytics-goal"); }
+      try {
+        const sent = goal.value;
+        void mutate("analytics_set_motivation", { visible: display.checked, goalWords: readNumber(goal) }, "analytics-goal",
+          () => { if (goalTyped === sent) goalTyped = null; });
+      }
       catch (error) { say(String(error), true); }
     };
     display.addEventListener("change", saveMotivation);
@@ -638,9 +679,13 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   function close(): void {
     if (root.hidden) return;
     request++;
+    opening += 1;
     root.hidden = true;
     view = null;
     corrections.clear();
+    goalTyped = null;
+    // Controls from the last time would answer to nothing until the next read.
+    content.replaceChildren();
     deps.onDismiss();
   }
   const keydown = (event: KeyboardEvent): void => {

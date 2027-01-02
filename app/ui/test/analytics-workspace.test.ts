@@ -495,3 +495,88 @@ test("starting streaks over leaves the forecast alone", async () => {
   expect(document.querySelector(".analytics-table")?.textContent).toContain("12,345");
   workspace.destroy();
 });
+
+/** A workspace whose host answers each change only when told to. */
+function heldWorkspace(current: AnalyticsView) {
+  const sent: [string, Record<string, unknown>][] = [];
+  const answers: (() => void)[] = [];
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command, args) => {
+      if (command !== "analytics_get") { sent.push([command, args!]); await new Promise<void>((resolve) => { answers.push(resolve); }); }
+      return structuredClone(current);
+    },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  const field = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  return { workspace, sent, field, settle, answer: async () => { answers.shift()!(); await settle(); } };
+}
+
+test("a goal typed while the last one is saved is kept and sent after it", async () => {
+  const current = view();
+  const { workspace, sent, field, settle, answer } = heldWorkspace(current);
+  await workspace.open();
+  const goal = (value: string, events: string[]): void => {
+    const input = field<HTMLInputElement>("analytics-goal"); input.value = value;
+    for (const event of events) input.dispatchEvent(new Event(event));
+  };
+  goal("100", ["input", "change"]); await settle();
+  goal("200", ["input", "change"]); await settle();
+  // One at a time, so the last one typed is the last one stored.
+  expect(sent.map(([, args]) => args.goalWords)).toEqual([100]);
+  current.report.forecast_goal_words = 100;
+  await answer();
+  expect(field<HTMLInputElement>("analytics-goal").value).toBe("200");
+  await answer();
+  expect(sent.map(([, args]) => args.goalWords)).toEqual([100, 200]);
+  workspace.destroy();
+});
+
+test("a second press for the same change is sent once", async () => {
+  const { workspace, sent, field, settle, answer } = heldWorkspace(view());
+  await workspace.open();
+  field("analytics-record-toggle").click(); field("analytics-record-toggle").click();
+  await settle(); await answer();
+  expect(sent).toHaveLength(1);
+  workspace.destroy();
+});
+
+test("an activity picked while recording starts is applied to it", async () => {
+  const current = view();
+  const { workspace, sent, field, settle, answer } = heldWorkspace(current);
+  await workspace.open();
+  field("analytics-record-toggle").click(); await settle();
+  const select = field<HTMLSelectElement>("analytics-category-select");
+  select.value = "revision"; select.dispatchEvent(new Event("change"));
+  current.session_id = "s"; current.report.recording_enabled = true;
+  await answer(); await settle();
+  expect(sent.map(([command, args]) => [command, (args.category as { id: string }).id])).toEqual([
+    ["analytics_set_recording", "drafting"], ["analytics_set_category", "revision"]]);
+  workspace.destroy();
+});
+
+test("a correction typed on while it is saved stays open with the later text", async () => {
+  const current = view();
+  current.report.sessions = [session("a", "2026-09-24", 1)];
+  const { workspace, field, settle, answer } = heldWorkspace(current);
+  await workspace.open();
+  field("analytics-correction-seg-a").click();
+  const minutes = () => field<HTMLInputElement>("analytics-minutes-seg-a");
+  minutes().value = "4";
+  field("analytics-correction-save-seg-a").click(); await settle();
+  minutes().value = "45";
+  await answer();
+  expect(minutes()?.value).toBe("45");
+  workspace.destroy();
+});
+
+test("nothing from the last time is offered while the workspace opens again", async () => {
+  const { workspace, field } = heldWorkspace(view());
+  await workspace.open();
+  workspace.close();
+  const opening = workspace.open();
+  expect(field("analytics-record-toggle")).toBeNull();
+  await opening;
+  expect(field("analytics-record-toggle")).not.toBeNull();
+  workspace.destroy();
+});

@@ -770,3 +770,21 @@ describe("teardown", () => {
     expect(r.notices.length).toBe(0);
   });
 });
+
+test("a row opened again during its save shows what was saved", async () => {
+  const r = rig(); r.stored.set("i1", "old"); holdWrite(r);
+  await r.panel.open("i1", "One"); edit().click(); field().value = "new"; save().click();
+  r.panel.close();
+  const opened = r.panel.open("i1", "One");
+  await new Promise((done) => setTimeout(done, 0));
+  r.releaseWrite!(); await opened;
+  expect([mode(), text().textContent]).toEqual(["read", "new"]);
+});
+
+test("a save that fails after the panel was closed is still reported", async () => {
+  const r = rig(); r.fail.write = true; holdWrite(r);
+  await r.panel.open("i1", "One"); field().value = "typed"; save().click();
+  r.panel.close(); r.releaseWrite!();
+  await new Promise((done) => setTimeout(done, 0));
+  expect([r.notices.length, r.panel.unsavedItem()]).toEqual([1, "i1"]);
+});
