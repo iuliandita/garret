@@ -382,8 +382,13 @@ pub(crate) fn settings_set_typography(
     family: String,
     size: String,
     measure: String,
+    leading: String,
+    paragraph: String,
 ) -> std::result::Result<(), String> {
-    set_typography(&data_home.0, &family, &size, &measure)
+    set_typography(
+        &data_home.0,
+        [&family, &size, &measure, &leading, &paragraph],
+    )
 }
 
 /// The whole of `settings_set_typography` except unwrapping Tauri's `State`.
@@ -394,9 +399,7 @@ pub(crate) fn settings_set_typography(
 /// the theme live in it and must survive a typography change.
 fn set_typography(
     data_home: &Path,
-    family: &str,
-    size: &str,
-    measure: &str,
+    [family, size, measure, leading, paragraph]: [&str; 5],
 ) -> std::result::Result<(), String> {
     let family = projects::ProseFamily::parse(family)
         .ok_or_else(|| format!("{family:?} is not a font this application has"))?;
@@ -404,11 +407,17 @@ fn set_typography(
         .ok_or_else(|| format!("{size:?} is not a size this application has"))?;
     let measure = projects::ProseMeasure::parse(measure)
         .ok_or_else(|| format!("{measure:?} is not a width this application has"))?;
+    let leading = projects::ProseLeading::parse(leading)
+        .ok_or_else(|| format!("{leading:?} is not a line spacing this application has"))?;
+    let paragraph = projects::ProseParagraph::parse(paragraph)
+        .ok_or_else(|| format!("{paragraph:?} is not a paragraph style this application has"))?;
     projects::update_settings(data_home, |settings| {
         settings.typography = projects::Typography {
             family,
             size,
             measure,
+            leading,
+            paragraph,
         };
     })
 }
@@ -574,7 +583,7 @@ mod tests {
         settings.theme = crate::projects::Theme::Dark;
         crate::projects::write_settings(dir.path(), &settings).unwrap();
 
-        set_typography(dir.path(), "mono", "larger", "narrow").unwrap();
+        set_typography(dir.path(), ["mono", "larger", "narrow", "loose", "spaced"]).unwrap();
 
         let read = crate::projects::read_settings(dir.path());
         assert_eq!(read.typography.family, crate::projects::ProseFamily::Mono);
@@ -583,6 +592,8 @@ mod tests {
             read.typography.measure,
             crate::projects::ProseMeasure::Narrow
         );
+        assert_eq!(read.typography.leading, crate::projects::ProseLeading::Loose);
+        assert_eq!(read.typography.paragraph, crate::projects::ProseParagraph::Spaced);
         assert_eq!(read.theme, crate::projects::Theme::Dark);
         assert_eq!(read.last_project.as_deref(), Some("/x/y.db"));
     }
@@ -594,17 +605,18 @@ mod tests {
         // values, the file would hold two of them, and the next launch would
         // disagree with the panel the writer is looking at.
         let dir = tempdir().unwrap();
-        set_typography(dir.path(), "sans", "large", "wide").unwrap();
+        set_typography(dir.path(), ["sans", "large", "wide", "tight", "spaced"]).unwrap();
 
         // The good family and the good measure sit either side of the bad size,
         // so a per-field write would leave at least one of them changed.
-        let err = set_typography(dir.path(), "mono", "gigantic", "narrow").unwrap_err();
+        let err = set_typography(dir.path(), ["mono", "gigantic", "narrow", "loose", "indented"]).unwrap_err();
 
         assert!(err.contains("gigantic"), "{err}");
         let read = crate::projects::read_settings(dir.path());
         assert_eq!(read.typography.family, crate::projects::ProseFamily::Sans);
         assert_eq!(read.typography.size, crate::projects::ProseSize::Large);
         assert_eq!(read.typography.measure, crate::projects::ProseMeasure::Wide);
+        assert_eq!(read.typography.leading, crate::projects::ProseLeading::Tight);
     }
 
     #[test]
@@ -673,16 +685,18 @@ mod tests {
 
     #[test]
     fn each_axis_refuses_a_word_that_is_legal_on_another_axis() {
-        // A boundary that consulted one shared table would accept all three of
+        // A boundary that consulted one shared table would accept all of
         // these, write them, and produce a settings file whose next launch
         // silently reads every axis as its default.
         let dir = tempdir().unwrap();
-        for (family, size, measure, bad) in [
-            ("large", "medium", "wide", "large"),
-            ("sans", "mono", "wide", "mono"),
-            ("sans", "medium", "larger", "larger"),
+        for (axes, bad) in [
+            (["large", "medium", "wide", "tight", "spaced"], "large"),
+            (["sans", "mono", "wide", "tight", "spaced"], "mono"),
+            (["sans", "medium", "larger", "tight", "spaced"], "larger"),
+            (["sans", "medium", "wide", "narrow", "spaced"], "narrow"),
+            (["sans", "medium", "wide", "tight", "loose"], "loose"),
         ] {
-            let err = set_typography(dir.path(), family, size, measure).unwrap_err();
+            let err = set_typography(dir.path(), axes).unwrap_err();
             assert!(err.contains(bad), "{err}");
         }
     }

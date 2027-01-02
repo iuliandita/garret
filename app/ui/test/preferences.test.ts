@@ -274,7 +274,7 @@ describe("the preferences panel", () => {
       expect(tab.getAttribute("aria-controls")).toBe(pages[index].id);
       expect(pages[index].getAttribute("aria-labelledby")).toBe(tab.id);
     }
-    expect([...pages[0].children].map((child) => child.id)).toEqual(["prefs-family", "prefs-size", "prefs-measure", "prefs-goal", "prefs-writing-aids"]);
+    expect([...pages[0].children].map((child) => child.id)).toEqual(["prefs-family", "prefs-size", "prefs-measure", "prefs-leading", "prefs-paragraph", "prefs-goal", "prefs-writing-aids"]);
     expect([...pages[1].children].map((child) => child.id)).toEqual(["prefs-palette", "prefs-theme", "prefs-zoom", "prefs-sidebar-word-counts"]);
     expect([...pages[2].children].map((child) => child.id)).toEqual(["prefs-language-group", "prefs-start-group", "prefs-library-summary"]);
     expect(r.panel().querySelector<HTMLDetailsElement>("#prefs-writing-aids")?.open).toBe(false);
@@ -334,7 +334,7 @@ describe("the preferences panel", () => {
     // head script does not run in a test or in any future embedding - and a
     // panel that disagreed with the page it is describing is worse than one
     // that does the work twice.
-    const r = rig("dark", { family: "mono", size: "larger", measure: "narrow" });
+    const r = rig("dark", { family: "mono", size: "larger", measure: "narrow", leading: "medium", paragraph: "indented" });
     expect(r.root.getAttribute("data-theme")).toBe("dark");
     expect(r.root.getAttribute("data-prose-family")).toBe("mono");
     expect(r.root.getAttribute("data-prose-size")).toBe("larger");
@@ -375,7 +375,7 @@ describe("the preferences panel", () => {
     // aria-pressed is the only channel this state has to a screen reader, and
     // the stylesheet keys its tint on the same attribute - so a group with two
     // pressed buttons is both a lie and a visible defect.
-    const r = rig("light", { family: "sans", size: "small", measure: "wide" });
+    const r = rig("light", { family: "sans", size: "small", measure: "wide", leading: "medium", paragraph: "indented" });
     const pressedIn = (group: string): string[] =>
       [...r.panel().querySelectorAll(`#${group} [aria-pressed="true"]`)].map((el) => el.id);
     expect(pressedIn("prefs-theme")).toEqual(["prefs-theme-light"]);
@@ -388,12 +388,12 @@ describe("the preferences panel", () => {
     // All three, because the host command takes all three and writes them
     // together. Sending only the changed axis would default the other two on
     // every click.
-    const r = rig("system", { family: "mono", size: "medium", measure: "narrow" });
+    const r = rig("system", { family: "mono", size: "medium", measure: "narrow", leading: "medium", paragraph: "indented" });
     await r.click("prefs-size-large");
     expect(r.root.getAttribute("data-prose-size")).toBe("large");
     expect(r.byId("prefs-size-large").getAttribute("aria-pressed")).toBe("true");
     expect(r.byId("prefs-size-medium").getAttribute("aria-pressed")).toBe("false");
-    expect(r.typographies).toEqual([{ family: "mono", size: "large", measure: "narrow" }]);
+    expect(r.typographies).toEqual([{ family: "mono", size: "large", measure: "narrow", leading: "medium", paragraph: "indented" }]);
   });
 
   test("each group changes only its own axis", async () => {
@@ -403,6 +403,10 @@ describe("the preferences panel", () => {
     const r = rig();
     await r.click("prefs-family-mono");
     await r.click("prefs-measure-wide");
+    await r.click("prefs-leading-loose");
+    await r.click("prefs-paragraph-spaced");
+    expect(r.root.getAttribute("data-prose-leading")).toBe("loose");
+    expect(r.root.getAttribute("data-prose-paragraph")).toBe("spaced");
     expect(r.root.getAttribute("data-prose-family")).toBe("mono");
     expect(r.root.getAttribute("data-prose-size")).toBe(DEFAULT_TYPOGRAPHY.size);
     expect(r.root.getAttribute("data-prose-measure")).toBe("wide");
@@ -410,6 +414,8 @@ describe("the preferences panel", () => {
       family: "mono",
       size: DEFAULT_TYPOGRAPHY.size,
       measure: "wide",
+      leading: "loose",
+      paragraph: "spaced",
     });
   });
 
@@ -484,7 +490,7 @@ describe("the preferences panel", () => {
   test("destroy leaves every applied preference on the root", () => {
     // A project switch destroys and remounts the page's units. Clearing these
     // would flash the desktop's palette and the default type on every switch.
-    const r = rig("dark", { family: "mono", size: "large", measure: "wide" });
+    const r = rig("dark", { family: "mono", size: "large", measure: "wide", leading: "medium", paragraph: "indented" });
     r.control.destroy();
     expect(r.root.getAttribute("data-theme")).toBe("dark");
     expect(r.root.getAttribute("data-prose-family")).toBe("mono");

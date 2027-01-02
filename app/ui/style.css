@@ -4511,11 +4511,10 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
 .continuous-prose {
   font-family: var(--prose-family, "Crimson Pro", Georgia, "Times New Roman", serif);
   font-size: var(--prose-size, 19px);
-  line-height: 1.7;
+  line-height: var(--prose-leading, 1.7);
   overflow-wrap: anywhere;
   unicode-bidi: plaintext;
 }
-.continuous-prose p { margin: 0 0 1em; }
 
 #outline-view {
   grid-column: 2;
@@ -5334,8 +5333,8 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
    exactly the pane's content box minus the heading above it, which is on
    screen by construction the same way the percentage was. */
 /* THE WRITER'S TYPOGRAPHY, AND THE ONLY PLACE ANY OF IT IS STATED.
-   src/typography.ts writes the three attributes and knows nothing about what
-   they mean; the settings file holds one of ten words per axis and never a
+   src/typography.ts writes the attributes and knows nothing about what
+   they mean; the settings file holds one known word per axis and never a
    stack or a pixel figure. So a family here is a design decision that stays in
    the stylesheet, and nothing has to be escaped on the way in.
 
@@ -5351,16 +5350,49 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
    The calm-panels record reverses "no bundled fonts" for the PROSE serif only:
    the sans and mono stacks still ask for what the platform has, and every
    stack names a generic last. Offline is untouched; the files are local. */
-:root[data-prose-family="serif"] {
+:root[data-prose-family="serif"],
+#prefs-family-serif {
   --prose-family: "Crimson Pro", Georgia, "Times New Roman", serif;
 }
 
-:root[data-prose-family="sans"] {
+:root[data-prose-family="sans"],
+#prefs-family-sans {
   --prose-family: system-ui, "DejaVu Sans", "Helvetica Neue", Arial, sans-serif;
 }
 
-:root[data-prose-family="mono"] {
+:root[data-prose-family="mono"],
+#prefs-family-mono {
   --prose-family: ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+/* Each font's button is its own sample. */
+#prefs-panel #prefs-family button {
+  font-family: var(--prose-family);
+  font-size: var(--text-lg);
+}
+
+/* Line spacing and the break between paragraphs. An indent or a gap, never
+   both: the two together say one thing twice. */
+:root[data-prose-leading="tight"] {
+  --prose-leading: 1.5;
+}
+
+:root[data-prose-leading="medium"] {
+  --prose-leading: 1.7;
+}
+
+:root[data-prose-leading="loose"] {
+  --prose-leading: 2;
+}
+
+:root[data-prose-paragraph="indented"] {
+  --prose-indent: 1.5em;
+  --prose-gap: 0;
+}
+
+:root[data-prose-paragraph="spaced"] {
+  --prose-indent: 0;
+  --prose-gap: 1em;
 }
 
 /* Four steps from 17px to 26px. 15-23 was the earlier range and read small on
@@ -5423,7 +5455,7 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   outline: none;
   font-family: var(--prose-family, "Crimson Pro", Georgia, "Times New Roman", serif);
   font-size: var(--prose-size, 19px);
-  line-height: 1.7;
+  line-height: var(--prose-leading, 1.7);
 }
 
 /* When a heading precedes it, the page's own top padding would double the
@@ -5508,7 +5540,8 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   color: var(--muted);
 }
 
-/* A novel's paragraphs, not a web page's. A blank line between paragraphs is a
+/* A novel's paragraphs, not a web page's, unless the writer asks for spaced
+   ones. A blank line between paragraphs is a
    SCENE signal in print, so spacing every paragraph spends the only boundary
    marker prose has on the boundary that matters least.
 
@@ -5531,14 +5564,17 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
    Chromium is not WebKitGTK, so the screenshot pair beside the slice is the
    other half of this. */
 #editor .ProseMirror p,
-.reading-document .saved-prose p {
+.reading-document .saved-prose p,
+.continuous-prose p {
   margin: 0;
   unicode-bidi: plaintext;
 }
 
 #editor .ProseMirror p + p,
-.reading-document .saved-prose p + p {
-  text-indent: 1.5em;
+.reading-document .saved-prose p + p,
+.continuous-prose p + p {
+  margin-top: var(--prose-gap, 0);
+  text-indent: var(--prose-indent, 1.5em);
 }
 
 #editor.references-open .ProseMirror p {
@@ -8313,7 +8349,7 @@ body.chrome-hidden #editor .ProseMirror .cast-mark {
   line-height: 1.65;
 }
 #reference-rail .saved-prose p { margin: 0; unicode-bidi: plaintext; }
-#reference-rail .saved-prose p + p { text-indent: 1.5em; }
+#reference-rail .saved-prose p + p { margin-top: var(--prose-gap, 0); text-indent: var(--prose-indent, 1.5em); }
 /* Docked in the inspector, which sets its place and width. */
 #craft-panel {
   color: var(--fg);
@@ -8367,7 +8403,7 @@ body.chrome-hidden #editor .ProseMirror .cast-mark {
   padding: 0 32px 40px;
   font-family: var(--prose-family, "Crimson Pro", Georgia, "Times New Roman", serif);
   font-size: var(--prose-size, 19px);
-  line-height: 1.7;
+  line-height: var(--prose-leading, 1.7);
 }
 .reading-document h2,
 .reading-document h3 {

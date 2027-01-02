@@ -3,7 +3,7 @@
 // it is set on, and the four margins around it. Per book.
 //
 // NOT `typography.ts`, AND THE DISTINCTION IS THE WHOLE POINT. That module
-// selects one of ten known words and writes it as an attribute on the LIVE
+// selects one of fifteen known words and writes it as an attribute on the LIVE
 // EDITOR ROOT; every actual value lives in style.css and nothing crosses but
 // the word. This module carries physical measurements, has no enum to select
 // from, describes a printed page nobody is looking at, and must never touch the

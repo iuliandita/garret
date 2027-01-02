@@ -2038,11 +2038,12 @@ impl Theme {
 }
 
 // How the manuscript is set: which of three stacks, at which of four sizes,
-// over which of three measures.
+// over which of three measures, with which of three line spacings, and whether
+// its paragraphs are indented or spaced apart.
 //
 // Each axis is a CLOSED SET, and the design rests on that. The page never
 // receives a font stack or a pixel figure from this file - it receives one of
-// ten known words, and `style.css` maps each word to the actual typography. A
+// fifteen known words, and `style.css` maps each word to the actual typography. A
 // free numeric size or an arbitrary family name would put a *value* in a
 // preferences file where a *name* belongs, and would mean a string out of JSON
 // reaching a CSS property.
@@ -2152,6 +2153,61 @@ impl ProseMeasure {
     }
 }
 
+/// How far apart the lines stand.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProseLeading {
+    #[default]
+    Medium,
+    Tight,
+    Loose,
+}
+
+impl ProseLeading {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProseLeading::Medium => "medium",
+            ProseLeading::Tight => "tight",
+            ProseLeading::Loose => "loose",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ProseLeading> {
+        match s {
+            "medium" => Some(ProseLeading::Medium),
+            "tight" => Some(ProseLeading::Tight),
+            "loose" => Some(ProseLeading::Loose),
+            _ => None,
+        }
+    }
+}
+
+/// What tells one paragraph from the next on screen. An export has its own.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProseParagraph {
+    #[default]
+    Indented,
+    Spaced,
+}
+
+impl ProseParagraph {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProseParagraph::Indented => "indented",
+            ProseParagraph::Spaced => "spaced",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<ProseParagraph> {
+        match s {
+            "indented" => Some(ProseParagraph::Indented),
+            "spaced" => Some(ProseParagraph::Spaced),
+            _ => None,
+        }
+    }
+}
+
 /// LENIENT AT BOTH LEVELS, and that is the whole subtlety of this type.
 ///
 /// `read_settings` maps a failed parse of the FILE to the default, so a strict
@@ -2168,6 +2224,10 @@ pub struct Typography {
     pub size: ProseSize,
     #[serde(default, deserialize_with = "lenient_measure")]
     pub measure: ProseMeasure,
+    #[serde(default, deserialize_with = "lenient_leading")]
+    pub leading: ProseLeading,
+    #[serde(default, deserialize_with = "lenient_paragraph")]
+    pub paragraph: ProseParagraph,
 }
 
 /// The window's size in LOGICAL pixels, as the writer last left it.
@@ -3148,6 +3208,28 @@ where
     Ok(raw
         .as_str()
         .and_then(ProseMeasure::parse)
+        .unwrap_or_default())
+}
+
+fn lenient_leading<'de, D>(d: D) -> std::result::Result<ProseLeading, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw
+        .as_str()
+        .and_then(ProseLeading::parse)
+        .unwrap_or_default())
+}
+
+fn lenient_paragraph<'de, D>(d: D) -> std::result::Result<ProseParagraph, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(raw
+        .as_str()
+        .and_then(ProseParagraph::parse)
         .unwrap_or_default())
 }
 
@@ -4969,6 +5051,8 @@ mod tests {
                     family: ProseFamily::Mono,
                     size: ProseSize::Larger,
                     measure: ProseMeasure::Narrow,
+                    leading: ProseLeading::Loose,
+                    paragraph: ProseParagraph::Spaced,
                 },
                 window: WindowSize {
                     width: 1150,
@@ -5004,6 +5088,8 @@ mod tests {
         assert_eq!(read.typography.family, ProseFamily::Mono);
         assert_eq!(read.typography.size, ProseSize::Larger);
         assert_eq!(read.typography.measure, ProseMeasure::Narrow);
+        assert_eq!(read.typography.leading, ProseLeading::Loose);
+        assert_eq!(read.typography.paragraph, ProseParagraph::Spaced);
         assert_eq!(read.daily_target, DailyTarget::W1000);
         assert_eq!(read.bible_rows, 9);
         // The window was written by this test and never read back until now: a
@@ -5608,13 +5694,15 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            br#"{"last_project":"/x/y.db","typography":{"family":"mono","size":7,"measure":"wide"}}"#,
+            br#"{"last_project":"/x/y.db","typography":{"family":"mono","size":7,"measure":"wide","leading":"wide","paragraph":"spaced"}}"#,
         )
         .unwrap();
         let read = read_settings(dir.path());
         assert_eq!(read.typography.size, ProseSize::Medium);
         assert_eq!(read.typography.family, ProseFamily::Mono);
         assert_eq!(read.typography.measure, ProseMeasure::Wide);
+        assert_eq!(read.typography.leading, ProseLeading::Medium);
+        assert_eq!(read.typography.paragraph, ProseParagraph::Spaced);
         assert_eq!(read.last_project.as_deref(), Some("/x/y.db"));
     }
 
@@ -5770,6 +5858,16 @@ mod tests {
         ] {
             assert_eq!(ProseMeasure::parse(measure.as_str()), Some(measure));
         }
+        for leading in [
+            ProseLeading::Tight,
+            ProseLeading::Medium,
+            ProseLeading::Loose,
+        ] {
+            assert_eq!(ProseLeading::parse(leading.as_str()), Some(leading));
+        }
+        for paragraph in [ProseParagraph::Indented, ProseParagraph::Spaced] {
+            assert_eq!(ProseParagraph::parse(paragraph.as_str()), Some(paragraph));
+        }
     }
 
     #[test]
@@ -5783,6 +5881,8 @@ mod tests {
         assert_eq!(ProseSize::parse("wide"), None);
         assert_eq!(ProseMeasure::parse("larger"), None);
         assert_eq!(ProseMeasure::parse(""), None);
+        assert_eq!(ProseLeading::parse("narrow"), None);
+        assert_eq!(ProseParagraph::parse("medium"), None);
     }
 
     #[test]

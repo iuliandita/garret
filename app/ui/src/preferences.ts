@@ -45,10 +45,14 @@ import {
 import {
   applyTypography,
   FAMILIES,
+  LEADINGS,
   MEASURES,
+  PARAGRAPHS,
   SIZES,
   type ProseFamily,
+  type ProseLeading,
   type ProseMeasure,
+  type ProseParagraph,
   type ProseSize,
   type Typography,
 } from "./typography";
@@ -313,6 +317,17 @@ const MEASURE_LABELS: Record<ProseMeasure, string> = {
   wide: t("prefs.measure.wide"),
 };
 
+const LEADING_LABELS: Record<ProseLeading, string> = {
+  tight: t("prefs.leading.tight"),
+  medium: t("prefs.leading.medium"),
+  loose: t("prefs.leading.loose"),
+};
+
+const PARAGRAPH_LABELS: Record<ProseParagraph, string> = {
+  indented: t("prefs.paragraph.indented"),
+  spaced: t("prefs.paragraph.spaced"),
+};
+
 // The five numbers label themselves, like the goal numbers: the legend
 // "Zoom" already says what they are, and the "%" was dropped because the
 // five percentages wrapped the row onto two lines in the first capture
@@ -535,6 +550,18 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     legend: t("prefs.legend.width"),
     values: MEASURES,
     labels: MEASURE_LABELS,
+  });
+  const leadingGroup = buildGroup<ProseLeading>({
+    id: "prefs-leading",
+    legend: t("prefs.legend.leading"),
+    values: LEADINGS,
+    labels: LEADING_LABELS,
+  });
+  const paragraphGroup = buildGroup<ProseParagraph>({
+    id: "prefs-paragraph",
+    legend: t("prefs.legend.paragraph"),
+    values: PARAGRAPHS,
+    labels: PARAGRAPH_LABELS,
   });
 
   // HOW BIG THE WHOLE APPLICATION IS DRAWN, and the one group here whose
@@ -927,7 +954,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
   aidGroups.className = "prefs-aid-groups";
   aidGroups.append(focusGroup, typewriterGroup, spellingGroup, spellingNote, markCastNamesGroup, dictGroup);
   aids.append(summary, aidGroups);
-  pages[0].append(familyGroup, sizeGroup, measureGroup, goalGroup, aids);
+  pages[0].append(familyGroup, sizeGroup, measureGroup, leadingGroup, paragraphGroup, goalGroup, aids);
   const sidebarGroup = document.createElement("fieldset");
   sidebarGroup.id = "prefs-sidebar-word-counts";
   const sidebarLegend = document.createElement("legend");
@@ -1005,6 +1032,8 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
         (group === "prefs-family" && value === typography.family) ||
         (group === "prefs-size" && value === typography.size) ||
         (group === "prefs-measure" && value === typography.measure) ||
+        (group === "prefs-leading" && value === typography.leading) ||
+        (group === "prefs-paragraph" && value === typography.paragraph) ||
         (group === "prefs-zoom" && value === zoom) ||
         (group === "prefs-spelling" && value === spelling) ||
         (group === "prefs-mark-cast-names" && value === markCastNames) ||
@@ -1242,15 +1271,19 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       next = { ...typography, size: value as ProseSize };
     } else if (group === "prefs-measure" && (MEASURES as readonly string[]).includes(value)) {
       next = { ...typography, measure: value as ProseMeasure };
+    } else if (group === "prefs-leading" && (LEADINGS as readonly string[]).includes(value)) {
+      next = { ...typography, leading: value as ProseLeading };
+    } else if (group === "prefs-paragraph" && (PARAGRAPHS as readonly string[]).includes(value)) {
+      next = { ...typography, paragraph: value as ProseParagraph };
     }
     if (next === null) return;
 
     typography = next;
     applyTypography(root, typography);
     paint();
-    // The whole object every time, because the host command takes all three and
-    // writes them together. A per-axis command would be three commands and three
-    // read-modify-writes of a file that already holds the other two.
+    // The whole object every time, because the host command takes all of them
+    // and writes them together. A per-axis command would be a command and a
+    // read-modify-write each, of a file that already holds the others.
     void record(() => deps.persistTypography(typography), t("prefs.what.typography"));
   };
 

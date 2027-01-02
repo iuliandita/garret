@@ -10,9 +10,13 @@ import {
   DEFAULT_TYPOGRAPHY,
   FAMILIES,
   isFamily,
+  isLeading,
   isMeasure,
+  isParagraph,
   isSize,
+  LEADINGS,
   MEASURES,
+  PARAGRAPHS,
   SIZES,
   typographyFrom,
 } from "../src/typography";
@@ -29,6 +33,9 @@ describe("typography values", () => {
     for (const s of SIZES) expect(isSize(s)).toBe(true);
     for (const m of MEASURES) expect(isMeasure(m)).toBe(true);
 
+    for (const l of LEADINGS) expect(isLeading(l)).toBe(true);
+    for (const p of PARAGRAPHS) expect(isParagraph(p)).toBe(true);
+
     for (const not of ["Serif", "", "large", "narrow", null, 7, undefined]) {
       expect(isFamily(not)).toBe(false);
     }
@@ -37,6 +44,12 @@ describe("typography values", () => {
     }
     for (const not of ["Wide", "", "sans", "larger", null, 7, undefined]) {
       expect(isMeasure(not)).toBe(false);
+    }
+    for (const not of ["Loose", "", "wide", "indented", null, 2, undefined]) {
+      expect(isLeading(not)).toBe(false);
+    }
+    for (const not of ["Spaced", "", "medium", "tight", null, 7, undefined]) {
+      expect(isParagraph(not)).toBe(false);
     }
   });
 
@@ -70,11 +83,13 @@ describe("typography values", () => {
 
   test("applying twice replaces rather than accumulating", () => {
     const root = document.createElement("html");
-    applyTypography(root, { family: "mono", size: "larger", measure: "narrow" });
-    applyTypography(root, { family: "sans", size: "small", measure: "wide" });
+    applyTypography(root, { family: "mono", size: "larger", measure: "narrow", leading: "tight", paragraph: "spaced" });
+    applyTypography(root, { family: "sans", size: "small", measure: "wide", leading: "loose", paragraph: "indented" });
     expect(root.getAttribute("data-prose-family")).toBe("sans");
     expect(root.getAttribute("data-prose-size")).toBe("small");
     expect(root.getAttribute("data-prose-measure")).toBe("wide");
+    expect(root.getAttribute("data-prose-leading")).toBe("loose");
+    expect(root.getAttribute("data-prose-paragraph")).toBe("indented");
   });
 });
 
@@ -109,6 +124,8 @@ describe("the three statements of the value lists", () => {
     ["family", FAMILIES],
     ["size", SIZES],
     ["measure", MEASURES],
+    ["leading", LEADINGS],
+    ["paragraph", PARAGRAPHS],
   ];
 
   for (const [axis, values] of axes) {
@@ -136,6 +153,7 @@ describe("the three statements of the value lists", () => {
     const block = css.slice(at, css.indexOf("}", at));
     expect(block).toContain("var(--prose-measure, 39em)");
     expect(block).toContain("var(--prose-size, 19px)");
+    expect(block).toContain("var(--prose-leading, 1.7)");
     expect(block).toMatch(/font-family:\s*var\(--prose-family,\s*"Crimson Pro",\s*Georgia/);
   });
 
@@ -150,6 +168,8 @@ describe("the three statements of the value lists", () => {
     };
     expect(rule("size", DEFAULT_TYPOGRAPHY.size)).toContain("19px");
     expect(rule("measure", DEFAULT_TYPOGRAPHY.measure)).toContain("39em");
+    expect(rule("leading", DEFAULT_TYPOGRAPHY.leading)).toContain("1.7");
+    expect(rule("paragraph", DEFAULT_TYPOGRAPHY.paragraph)).toContain("1.5em");
     expect(rule("family", DEFAULT_TYPOGRAPHY.family)).toContain("Georgia");
   });
 });
@@ -157,7 +177,7 @@ describe("the three statements of the value lists", () => {
 describe("editor typography and book design are two things", () => {
   // THE INVARIANT THIS EXISTS NOT TO BREAK, and the one a later reader is
   // most likely to "simplify" away, because both surfaces have a control called
-  // Font. Editor typography is per WRITER, selects one of ten known words, and
+  // Font. Editor typography is per WRITER, selects one of fifteen known words, and
   // is applied by `applyTypography` TO THE LIVE EDITOR ROOT. Book design is per
   // BOOK, holds physical measurements with no enum at all, and describes a page
   // nobody is looking at. Conflating them would put a page size on the element
