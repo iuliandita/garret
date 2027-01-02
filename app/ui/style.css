@@ -6179,6 +6179,26 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   overflow-wrap: anywhere;
 }
 
+.app-banner-action {
+  flex: 0 0 auto;
+  font: inherit;
+  padding: 4px 12px;
+  color: inherit;
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-control);
+  cursor: default;
+}
+
+.app-banner-action:hover {
+  background: color-mix(in oklab, currentColor 15%, transparent);
+}
+
+.app-banner-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .app-banner-dismiss {
   flex: 0 0 auto;
   font-family: inherit;

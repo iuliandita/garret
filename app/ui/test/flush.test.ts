@@ -692,4 +692,66 @@ describe("source attribution and serialized writes", () => {
     await f.drain();
     expect(calls).toHaveLength(1);
   });
+
+  test("trying again saves the newest text with its words, and autosave resumes", async () => {
+    const t = manualTimers();
+    const sent: { bodies: string[]; revs: number[]; words: unknown }[] = [];
+    const states: string[] = [];
+    let busy = true;
+    const f = createFlushScheduler({
+      invoke: async (entries, attribution) => {
+        if (busy) throw new Error("database is locked");
+        sent.push({
+          bodies: entries.map((entry) => entry.body),
+          revs: entries.map((entry) => entry.base_rev),
+          words: attribution?.flatMap((entry) => entry.changes),
+        });
+        return entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }));
+      },
+      wordCountOf: (body) => (body ? body.split(" ").length : 0),
+      localDay: () => "2026-09-20",
+      onStateChange: (state) => states.push(state),
+      ...t,
+    });
+    f.register("a", 4);
+    f.markDirty("a", "two words", { source: "typing", beforeWords: 0 });
+    await f.drain();
+    await f.retry();
+    expect(f.failed()).toBe(true);
+    expect(f.stats().errors).toBe(2);
+    expect(f.dirtyCount()).toBe(1);
+
+    busy = false;
+    await f.retry();
+    expect(f.saveState()).toBe("saved");
+    // Nothing was typed after the failure, and its words still count.
+    expect(sent).toEqual([{ bodies: ["two words"], revs: [4], words: [{ source: "typing", added: 2, deleted: 0 }] }]);
+    expect(states).toEqual(["pending", "failed", "pending", "failed", "pending", "saved"]);
+
+    f.markDirty("a", "two words more", { source: "typing", beforeWords: 2 });
+    t.advance(1000);
+    await f.settled();
+    expect(sent[1]).toEqual({ bodies: ["two words more"], revs: [5], words: [{ source: "typing", added: 1, deleted: 0 }] });
+  });
+
+  test("text typed while trying again is saved too", async () => {
+    const bodies: string[] = [];
+    let busy = true;
+    const f = createFlushScheduler({
+      invoke: async (entries) => {
+        if (busy) throw new Error("database is locked");
+        bodies.push(entries[0]!.body);
+        return entries.map((entry) => ({ item_id: entry.item_id, rev: entry.base_rev + 1 }));
+      },
+      ...manualTimers(),
+    });
+    f.markDirty("a", "before");
+    await f.drain();
+    busy = false;
+    const retried = f.retry();
+    f.markDirty("a", "during");
+    await retried;
+    expect(bodies).toEqual(["before", "during"]);
+    expect(f.dirtyCount()).toBe(0);
+  });
 });

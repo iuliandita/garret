@@ -29,11 +29,17 @@ export type Tone = "info" | "success" | "problem" | "failure";
  *  to make it go away. */
 const INFO_BANNER_MS = 6000;
 
+/** The one thing to do about a message. Running it does not close the banner. */
+export interface BannerAction {
+  label: string;
+  run(): void;
+}
+
 export interface Banner {
   /** `detail` is what goes behind the Details disclosure. Absent, a host
    *  diagnostic `command-error.ts` wrote into `text` is lifted out of it, so
    *  the headline stays one plain sentence. */
-  raise(id: string, text: string, tone: Tone, detail?: string): void;
+  raise(id: string, text: string, tone: Tone, detail?: string, action?: BannerAction): void;
   /** Tear down every banner this instance raised: its timers, then its
    *  elements, in that order (a timer left running holds a live callback into
    *  a torn-down mount and its element is prepended to `<body>` rather than to
@@ -73,7 +79,7 @@ export function createBanner(): Banner {
     publishHeight();
   }
 
-  function raise(id: string, message: string, tone: Tone, explicitDetail?: string): void {
+  function raise(id: string, message: string, tone: Tone, explicitDetail?: string, action?: BannerAction): void {
     const split = explicitDetail === undefined ? splitHostDetail(message) : { headline: message, detail: explicitDetail };
     const text = split.headline;
     const detail = split.detail === null || split.detail.trim() === "" ? null : split.detail;
@@ -114,6 +120,14 @@ export function createBanner(): Banner {
     label.className = "app-banner-text";
     label.textContent = text;
     el.append(label);
+    if (action !== undefined) {
+      const act = document.createElement("button");
+      act.type = "button";
+      act.className = "app-banner-action";
+      act.textContent = action.label;
+      act.addEventListener("click", () => action.run());
+      el.append(act);
+    }
     // THE RAW DIAGNOSTIC, BEHIND A DISCLOSURE. It is what a writer passes on
     // when asking for help, so it is kept, but it is SQLite's or the OS's
     // English and never the headline. A native <details>: its summary is a
