@@ -2314,6 +2314,8 @@ fn preferences_js(settings: &projects::Settings) -> String {
          window.__appProseFamily={};\
          window.__appProseSize={};\
          window.__appProseMeasure={};\
+         window.__appProseLeading={};\
+         window.__appProseParagraph={};\
          window.__appDailyTarget={};\
          window.__appBibleRows={};\
          window.__appFocusMode={};\
@@ -2331,6 +2333,8 @@ fn preferences_js(settings: &projects::Settings) -> String {
         js_string(settings.typography.family.as_str()),
         js_string(settings.typography.size.as_str()),
         js_string(settings.typography.measure.as_str()),
+        js_string(settings.typography.leading.as_str()),
+        js_string(settings.typography.paragraph.as_str()),
         js_string(settings.daily_target.as_str().as_ref()),
         settings.bible_rows,
         js_string(settings.writing_modes.focus.as_str()),
@@ -8294,6 +8298,8 @@ mod tests {
                 family: crate::projects::ProseFamily::Mono,
                 size: crate::projects::ProseSize::Larger,
                 measure: crate::projects::ProseMeasure::Narrow,
+                leading: crate::projects::ProseLeading::Loose,
+                paragraph: crate::projects::ProseParagraph::Spaced,
             },
             window: crate::projects::WindowSize::default(),
             daily_target: crate::projects::DailyTarget::default(),
@@ -8324,6 +8330,8 @@ mod tests {
         assert!(js.contains("window.__appProseFamily='mono'"), "{js}");
         assert!(js.contains("window.__appProseSize='larger'"), "{js}");
         assert!(js.contains("window.__appProseMeasure='narrow'"), "{js}");
+        assert!(js.contains("window.__appProseLeading='loose'"), "{js}");
+        assert!(js.contains("window.__appProseParagraph='spaced'"), "{js}");
         // Both writing modes ride the same channel and for the same reason: a
         // focus mode applied after mount is one the writer sees flash off and on
         // at every launch, and typewriter's bottom padding reflows the page.
@@ -8365,6 +8373,8 @@ mod tests {
         assert!(js.contains("window.__appProseFamily='serif'"), "{js}");
         assert!(js.contains("window.__appProseSize='medium'"), "{js}");
         assert!(js.contains("window.__appProseMeasure='medium'"), "{js}");
+        assert!(js.contains("window.__appProseLeading='medium'"), "{js}");
+        assert!(js.contains("window.__appProseParagraph='indented'"), "{js}");
         // A writer who has never opened Preferences sees the feature on.
         assert!(js.contains("window.__appMarkCastNames=true"), "{js}");
         assert!(js.contains("window.__appLibrarySummary=true"), "{js}");

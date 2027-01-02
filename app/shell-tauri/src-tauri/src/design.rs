@@ -10,7 +10,7 @@
 //
 // THIS IS NOT `typography.ts` AND MUST NEVER BECOME IT. That module's rule is
 // load-bearing and stated three times over -- every actual value lives in
-// style.css, only ten known words ever cross from settings into the page, and
+// style.css, only fifteen known words ever cross from settings into the page, and
 // `applyTypography` writes its attributes ON THE LIVE EDITOR ROOT. Editor
 // typography is per WRITER and is about reading on this screen; book design is
 // per BOOK and is about a printed page nobody is looking at. They have no
