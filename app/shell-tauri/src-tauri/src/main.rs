@@ -46,6 +46,8 @@ mod markdown_package;
 mod instance;
 #[cfg(any(windows, test))]
 mod instance_file;
+#[cfg(target_os = "macos")]
+mod macos_quit;
 mod mirror;
 mod mirror_wordlist;
 mod mirror_identity;
@@ -3349,7 +3351,9 @@ fn confirm_close(
             }, || {});
         },
         || {
-            let _ = window.close();
+            if !answer_waiting_quit(window.app_handle()) {
+                let _ = window.close();
+            }
         },
     )
 }
@@ -3725,6 +3729,51 @@ const GUARDED_QUIT: &str = "guarded-quit";
 #[command_boundary::command]
 fn release_close(window: tauri::Window, attempt: u64) {
     window.state::<close_state::CloseState>().release(attempt);
+    answer_waiting_quit(window.app_handle());
+}
+
+/// Whether the book is locked, and whether its text was ever shown.
+fn close_conditions(window: &tauri::Window) -> (bool, bool) {
+    (
+        privacy_host::locked(window.app_handle()),
+        window.state::<privacy_host::ContentShown>().0.load(Ordering::SeqCst),
+    )
+}
+
+/// Starts a close attempt: the page flushes and asks, then confirms.
+fn begin_close(window: &tauri::Window, attempt: u64) {
+    // Recorded HERE and not on `Resized`, which fires continuously
+    // while a window is dragged: write_settings is
+    // write-temp + fsync + rename, so that would be dozens of
+    // durable writes a second to record a number nobody has
+    // finished choosing.
+    //
+    // The cost, stated rather than hidden: a SIGKILL loses the last
+    // resize. Acceptable for a preference and not for a manuscript,
+    // which is why the manuscript has a debounced flush and this
+    // does not.
+    commands::settings::record_window_size(window);
+    let _ = window.emit(CLOSE_EVENT, attempt);
+    // Silence is not permission to discard the editor's dirty
+    // buffer. Allow another close attempt, but keep the window.
+    let w = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        w.state::<close_state::CloseState>().timeout_release(attempt);
+        answer_waiting_quit(w.app_handle());
+    });
+}
+
+/// True when the system was waiting to quit and has its answer now. Only macOS
+/// waits; elsewhere a close is only ever about the window.
+fn answer_waiting_quit(app: &tauri::AppHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    return macos_quit::answer(app);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 fn mime_for(path: &Path) -> &'static str {
@@ -4942,11 +4991,7 @@ fn main() {
                 // The document body lives in the webview; the host cannot
                 // serialize it. So closing is a round trip: prevent, ask the
                 // page to flush, and let its confirm_close through.
-                let locked = privacy_host::locked(window.app_handle());
-                let shown = window
-                    .state::<privacy_host::ContentShown>()
-                    .0
-                    .load(Ordering::SeqCst);
+                let (locked, shown) = close_conditions(window);
                 let attempt = match window.state::<close_state::CloseState>().request(locked, shown) {
                     close_state::Request::Allow => return,
                     close_state::Request::Prevent => {
@@ -4955,26 +5000,8 @@ fn main() {
                     }
                     close_state::Request::Begin(attempt) => attempt,
                 };
-                // Recorded HERE and not on `Resized`, which fires continuously
-                // while a window is dragged: write_settings is
-                // write-temp + fsync + rename, so that would be dozens of
-                // durable writes a second to record a number nobody has
-                // finished choosing.
-                //
-                // The cost, stated rather than hidden: a SIGKILL loses the last
-                // resize. Acceptable for a preference and not for a manuscript,
-                // which is why the manuscript has a debounced flush and this
-                // does not.
-                commands::settings::record_window_size(window);
                 api.prevent_close();
-                let _ = window.emit(CLOSE_EVENT, attempt);
-                // Silence is not permission to discard the editor's dirty
-                // buffer. Allow another close attempt, but keep the window.
-                let w = window.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                    w.state::<close_state::CloseState>().timeout_release(attempt);
-                });
+                begin_close(window, attempt);
             }
         })
         .setup(move |app| {
@@ -4998,6 +5025,8 @@ fn main() {
             app.manage(privacy_host::PageReady(AtomicBool::new(false)));
             app.manage(privacy_host::ContentShown(AtomicBool::new(!privacy_locked)));
             app.manage(close_state::CloseState::default());
+            #[cfg(target_os = "macos")]
+            macos_quit::install(app.handle())?;
             app.manage(StoreState(Mutex::new(opened)));
             app.manage(Library(library));
             app.manage(DataHome(data_home));

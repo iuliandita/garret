@@ -484,9 +484,11 @@ reported as a conflict; an older version ignores it.
 A new or restored book does not use a name that already has a pictures or research
 folder. It gets the next free number instead.
 
-On macOS, Quit in the application menu closes the window first, so unsaved work
-is written or asked about. Quit from the Dock, logging out and shutting down
-still end the application without that question.
+On macOS, every ordinary way to quit closes the window first, so unsaved work is
+written or asked about: Quit in the application menu or the Dock, logging out
+and shutting down. Choosing to keep editing also cancels the logout or shutdown.
+Force Quit still ends the application without that question, and so did the
+Dock, logging out and shutting down in versions through 0.0.13.
 
 Leaving a book asks before it discards text typed but not saved in the revision
 plan, the cast, who appears in a scene or the comment box, and accepts no more typing there while it
