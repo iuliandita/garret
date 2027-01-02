@@ -70,8 +70,19 @@ export function createDocumentAuthoring(view: EditorView, options: {
     const option = document.createElement("option"); option.value = value; option.textContent = t(key); width.append(option);
   }
   property("figure-width", "figure.width", width);
+  const sides = (): HTMLSelectElement => {
+    const select = document.createElement("select");
+    for (const [value, key] of [["left", "figure.align-left"], ["", "figure.align-center"], ["right", "figure.align-right"]]) {
+      const option = document.createElement("option"); option.value = value; option.textContent = t(key); select.append(option);
+    }
+    select.value = "";
+    return select;
+  };
+  const align = sides(), captionAlign = sides();
+  property("figure-align", "figure.align", align);
   const caption = document.createElement("textarea"); caption.rows = 2;
   property("figure-caption", "figure.caption", caption);
+  property("figure-caption-align", "figure.caption-align", captionAlign);
   const alt = document.createElement("textarea"); alt.rows = 3;
   property("figure-alt", "figure.alt", alt);
   const resolution = document.createElement("p"); resolution.setAttribute("role", "status");
@@ -177,6 +188,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
     }
     const attrs = captured.kind === "endnote" ? { id: captured.id, fmt: "text", body: field.value } : {
       id: captured.id, asset_id: captured.assetId, width: width.value, caption: caption.value, alt: alt.value,
+      align: align.value || undefined, caption_align: captionAlign.value || undefined,
     };
     const tr = view.state.tr;
     if (captured.inserted) {
@@ -198,7 +210,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
     captured.doc = view.state.doc;
     busy = true;
     save.disabled = cancel.disabled = discard.disabled = field.disabled = true;
-    width.disabled = caption.disabled = alt.disabled = true;
+    width.disabled = align.disabled = captionAlign.disabled = caption.disabled = alt.disabled = true;
     try {
       if (!await options.committed()) throw new Error("endnote save failed");
       if (alive && target === captured) finish(true, false);
@@ -207,7 +219,7 @@ export function createDocumentAuthoring(view: EditorView, options: {
     } finally {
       busy = false;
       save.disabled = cancel.disabled = discard.disabled = field.disabled = false;
-      width.disabled = caption.disabled = alt.disabled = false;
+      width.disabled = align.disabled = captionAlign.disabled = caption.disabled = alt.disabled = false;
     }
   }
   return {
@@ -236,6 +248,8 @@ export function createDocumentAuthoring(view: EditorView, options: {
         details = await options.figureDetails(captured.assetId!);
         if (!alive || target !== captured) return;
         width.value = editing ? node.attrs.width as string : "full";
+        align.value = (editing ? node.attrs.align as string | undefined : undefined) ?? "";
+        captionAlign.value = (editing ? node.attrs.caption_align as string | undefined : undefined) ?? "";
         caption.value = editing ? node.attrs.caption as string : "";
         alt.value = editing ? node.attrs.alt as string : "";
         originalWarning.textContent = details.original_warning ? t("figure.original-warning") : "";

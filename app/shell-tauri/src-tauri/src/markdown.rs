@@ -26,6 +26,11 @@ struct Figure {
     width: String,
     caption: String,
     alt: String,
+    /// Left out when centered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    align: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    caption_align: Option<String>,
 }
 
 fn line_of(caption: &str) -> String {
@@ -87,6 +92,8 @@ pub(crate) fn document(id: &str, doc: &Value, plan: &Plan) -> (String, u64) {
                     width: attrs["width"].as_str().unwrap().into(),
                     caption: attrs["caption"].as_str().unwrap().into(),
                     alt: attrs["alt"].as_str().unwrap().into(),
+                    align: attrs["align"].as_str().map(Into::into),
+                    caption_align: attrs["caption_align"].as_str().map(Into::into),
                 }));
             }
             "scene_break" => blocks.push("---".into()),
@@ -176,6 +183,7 @@ pub(crate) fn parse(
             )
             .map_err(|e| e.to_string())?;
             if !matches!(figure.width.as_str(), "full" | "half" | "page")
+                || [&figure.align, &figure.caption_align].into_iter().flatten().any(|side| !matches!(side.as_str(), "left" | "right"))
                 || figure.caption.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES
                 || figure.alt.len() > crate::store::document_format::MAX_ATTRIBUTE_BYTES
             {
@@ -207,9 +215,10 @@ pub(crate) fn parse(
                 assets.insert(figure.path, bytes);
                 id
             };
-            Some(
-                json!({"type":"figure","attrs":{"id":uuid(),"asset_id":id,"width":figure.width,"caption":figure.caption,"alt":figure.alt}}),
-            )
+            let mut node = json!({"type":"figure","attrs":{"id":uuid(),"asset_id":id,"width":figure.width,"caption":figure.caption,"alt":figure.alt}});
+            if let Some(side) = figure.align { node["attrs"]["align"] = side.into(); }
+            if let Some(side) = figure.caption_align { node["attrs"]["caption_align"] = side.into(); }
+            Some(node)
         } else if line == "---" {
             Some(json!({"type":"scene_break"}))
         } else if line.starts_with("<!-- garret-") {
@@ -411,10 +420,12 @@ mod tests {
             width: "half".into(),
             caption: "caption\n<!-- strange -->".into(),
             alt: "view [^1] \"quoted\"".into(),
+            align: None,
+            caption_align: None,
         };
         let text = format!("{MARKER}# Book\n\n## Scene\n\n{}\n", figure_text(&figure));
         assert!(read(&text).is_ok());
-        let plain = Figure { path: "assets/image.png".into(), width: "half".into(), caption: String::new(), alt: "View".into() };
+        let plain = Figure { path: "assets/image.png".into(), width: "half".into(), caption: String::new(), alt: "View".into(), align: None, caption_align: None };
         let bare = format!("{MARKER}# Book\n\n## Scene\n\n{}\n\nAfter\n", figure_text(&plain));
         assert!(!bare.contains("**"), "{bare}");
         // Packages written before the empty caption line went still have it.
@@ -427,7 +438,7 @@ mod tests {
         }
         // The visible caption leaves its outer spaces out; the metadata keeps them,
         // and a package from before still has them on the line.
-        let spaced = Figure { path: "assets/image.png".into(), width: "half".into(), caption: " a cove ".into(), alt: "View".into() };
+        let spaced = Figure { path: "assets/image.png".into(), width: "half".into(), caption: " a cove ".into(), alt: "View".into(), align: None, caption_align: None };
         let shown = format!("{MARKER}# Book\n\n## Scene\n\n{}\n", figure_text(&spaced));
         assert!(shown.contains("\n*a cove*\n"), "{shown}");
         for source in [shown.clone(), shown.replace("*a cove*", "* a cove *")] {
@@ -436,7 +447,7 @@ mod tests {
             assert_eq!(doc["content"][0]["attrs"]["caption"], " a cove ");
         }
         let oversized = format!("{MARKER}# Book\n\n## Scene\n\n{}", (0..=MAX_PACKAGE_ASSETS)
-            .map(|i| figure_text(&Figure { path: format!("assets/{i}.png"), width: "half".into(), caption: "".into(), alt: "View".into() }))
+            .map(|i| figure_text(&Figure { path: format!("assets/{i}.png"), width: "half".into(), caption: "".into(), alt: "View".into(), align: None, caption_align: None }))
             .collect::<Vec<_>>().join("\n\n"));
         let mut resolved = 0;
         assert!(parse(&oversized, "book", |_| {
@@ -462,6 +473,8 @@ mod tests {
             width: "full".into(),
             caption: String::new(),
             alt: "view".into(),
+            align: None,
+            caption_align: None,
         };
         assert!(read(&format!("{MARKER}# Book\n\n{}\n", figure_text(&long_path))).is_err());
         let large = Figure {
