@@ -367,6 +367,44 @@ const deps = (over: Partial<MountDeps> & Pick<MountDeps, "invoke">): MountDeps =
   ...over,
 });
 
+describe("the place the writer left", () => {
+  const mountAt = async (place: unknown) => {
+    shell();
+    const h = host({ bodies: { "scene-1": body("the evening train") } });
+    const saved: unknown[] = [];
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "writing_place") { if (place instanceof Error) throw place; return place; }
+      if (cmd === "writing_place_set") { saved.push(args); return null; }
+      return h.invoke(cmd, args);
+    } }));
+    return { mounted, saved, done: () => mounted.destroy() };
+  };
+
+  test("opens again at its scene and caret, and a visit that moves nothing saves nothing new", async () => {
+    const { mounted, saved, done } = await mountAt({ scene: "scene-1", from: 5, to: 12 });
+    try {
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(mounted.editor.selection()).toEqual({ from: 5, to: 12 });
+      expect(await mounted.prepareToLeave()).toBe(true);
+      expect(saved).toEqual([]);
+    } finally { done(); }
+  });
+
+  test.each([
+    ["a scene that is gone", { scene: "scene-9", from: 5, to: 5 }],
+    ["an answer that is no place", { scene: 3 }],
+    ["a place that cannot be read", new Error("refused")],
+  ])("%s opens the first scene, and leaving keeps the new place", async (_, place) => {
+    const { mounted, saved, done } = await mountAt(place);
+    try {
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      mounted.editor.restoreSelection(3, 3);
+      expect(await mounted.prepareToLeave()).toBe(true);
+      expect(saved).toEqual([{ generation: 1, place: { scene: "scene-0", from: 3, to: 3 } }]);
+    } finally { done(); }
+  });
+});
+
 test.each([false, true])("a newly inserted figure preview waits for its placement to finish saving (failure: %s)", async (failure) => {
   shell(); const h = host(); const asset = { id: crypto.randomUUID(), width_px: 1920, height_px: 1200, orientation: 1 };
   let release!: () => void;

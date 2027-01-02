@@ -541,6 +541,12 @@ export interface Editor {
    *  text interface against a live window. */
   /** `atom` is the id of a selected figure or note. */
   selection(): { from: number; to: number; atom?: string };
+  /** How far down the scrolling page the caret is, as a share of the page's
+   *  height: outside 0 to 1 when it is scrolled away. Null without layout. */
+  caretHeight(): number | null;
+  /** Scroll the page until the caret is that far down, or as near as the text
+   *  allows. False without layout. */
+  showCaretAt(height: number): boolean;
   /** The selection's box in viewport coordinates, or null when the
    *  selection is collapsed or the view has no layout (happy-dom). The
    *  union of coordsAtPos at both ends, which is right for one line and a
@@ -727,24 +733,28 @@ export function createEditor(
     });
   }
 
+  /** The caret's top and the page it scrolls in, or null without layout. */
+  function caretInPage(): { page: HTMLElement; box: DOMRect; caret: number } | null {
+    const page = mount.closest("#editor");
+    if (!(page instanceof HTMLElement)) return null;
+    const box = page.getBoundingClientRect();
+    if (box.height <= 0) return null;
+    try {
+      return { page, box, caret: view.coordsAtPos(view.state.selection.head).top };
+    } catch {
+      // An unrendered or detached view.
+      return null;
+    }
+  }
+
   function scrollToTypewriterLine(): void {
     // Re-checked in the frame: the writer can turn the mode off between the
     // transaction and the callback, and a scroll they did not ask for is worse
     // than a frame's delay.
     if (document.documentElement.getAttribute("data-typewriter") !== "on") return;
-    const pane = mount.closest("#editor");
-    if (!(pane instanceof HTMLElement)) return;
-    let caretTop: number;
-    try {
-      caretTop = view.coordsAtPos(view.state.selection.head).top;
-    } catch {
-      // An unrendered or detached view. Nothing to scroll to, and a caret
-      // position is not worth an exception on the typing path.
-      return;
-    }
-    const box = pane.getBoundingClientRect();
-    if (box.height <= 0) return;
-    pane.scrollTop = typewriterScrollTop(box.top, box.height, pane.scrollTop, caretTop);
+    const at = caretInPage();
+    if (at === null) return;
+    at.page.scrollTop = typewriterScrollTop(at.box.top, at.box.height, at.page.scrollTop, at.caret);
   }
 
   const endsInText = opts.authoring === true || opts.endsInText === true;
@@ -1144,6 +1154,16 @@ export function createEditor(
       const { selection } = view.state;
       const id: unknown = selection instanceof NodeSelection ? selection.node.attrs.id : undefined;
       return { from: selection.from, to: selection.to, ...(typeof id === "string" ? { atom: id } : {}) };
+    },
+    caretHeight(): number | null {
+      const at = caretInPage();
+      return at === null ? null : (at.caret - at.box.top) / at.box.height;
+    },
+    showCaretAt(height: number): boolean {
+      const at = caretInPage();
+      if (at === null) return false;
+      at.page.scrollTop += at.caret - at.box.top - height * at.box.height;
+      return true;
     },
     selectionRect(): SelectionBox | null {
       const { from, to } = view.state.selection;

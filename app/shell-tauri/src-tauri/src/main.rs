@@ -4838,6 +4838,8 @@ fn main() {
             commands::settings::__wire_settings_set_typography,
             commands::settings::__wire_settings_set_daily_target,
             commands::settings::__wire_settings_set_bible_rows,
+            commands::writing_place::__wire_writing_place,
+            commands::writing_place::__wire_writing_place_set,
             commands::settings::__wire_settings_set_writing_modes,
             commands::settings::__wire_settings_set_mark_cast_names,
             commands::settings::__wire_settings_set_library_summary,
