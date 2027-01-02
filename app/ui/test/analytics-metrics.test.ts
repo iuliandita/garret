@@ -151,6 +151,8 @@ describe("session metrics", () => {
     const days = [{ day: "2026-09-24", minutes: 1, typingNet: 14 }, { day: "2026-09-25", minutes: 1, typingNet: -4 }];
     expect(forecast(days, 28, "2026-09-25")).toBe(40);
     expect(forecast([], 28, "2026-09-25")).toBeNull();
+    // As many words left as the last fourteen days brought.
+    expect(forecast([{ day: "2026-09-25", minutes: 1, typingNet: 17 }], 17, "2026-09-25")).toBe(14);
     expect(forecast([{ day: "2026-09-25", minutes: 1, typingNet: -4 }], 28, "2026-09-25")).toBeNull();
     expect(streak(days)).toEqual({ current: 2, longest: 2 });
   });

@@ -548,3 +548,20 @@ describe("a match that already is the replacement", () => {
     expect(editor.commentAnchors()[0]).toMatchObject({ from: 3, to: 6 });
   });
 });
+
+test("a note loses its passage when replace all takes every word of it, and only then", () => {
+  const passages: [string, number, number, string | null][] = [
+    ["x aa x", 3, 5, null], ["x aab x", 3, 6, "bbb"], ["x aca x", 3, 6, "bcb"], ["x a x", 3, 4, null],
+  ];
+  for (const [prose, from, to, after] of passages) {
+    const { editor } = open([prose]);
+    editor.setCommentAnchors([{ id: 1, from, to, resolved: false }]);
+    const on = (): string => { const at = editor.commentAnchors()[0]!; return editor.textIn(at.from, at.to); };
+    editor.replaceAll("a", "b");
+    expect(on()).toBe(after ?? "");
+    editor.undo();
+    expect(on()).toBe(prose.slice(from - 1, to - 1));
+    editor.redo();
+    expect(on()).toBe(after ?? "");
+  }
+});

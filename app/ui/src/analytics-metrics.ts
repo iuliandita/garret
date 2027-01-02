@@ -222,6 +222,6 @@ export function forecast(days: readonly Daily[], goalRemaining: number, today: s
   const start = end - 13 * 86_400_000;
   const recent = days.filter((day) => { const time = new Date(`${day.day}T00:00:00Z`).getTime(); return time >= start && time <= end; });
   const net = recent.reduce((total, day) => total + day.typingNet, 0);
-  const pace = net / 14;
-  return pace > 0 ? Math.ceil(goalRemaining / pace) : null;
+  // Multiplied first: a pace rounded on the way can add a day.
+  return net > 0 ? Math.ceil(goalRemaining * 14 / net) : null;
 }
