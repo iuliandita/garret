@@ -83,6 +83,7 @@ import {
   createCastPanel,
   type CastMemberRow,
   type CastPanel,
+  type NamedScene,
   type PictureView,
 } from "./cast-panel";
 import { createAppearancesPanel, type AppearancesPanel } from "./appearances-panel";
@@ -92,7 +93,8 @@ import { createNavContextMenu, type NavContextMenu } from "./nav-context-menu";
 import { createCommentsPanel, type CommentsPanel } from "./comments-panel";
 import { type CommentRow, flushAnchorsFor, hasUnreadEdits, isAddCommentChord, placeUnread, type UnreadEdits } from "./comments";
 import { createSceneNotes, type SceneNotes } from "./scene-notes";
-import { castNamesFor } from "./cast-marks";
+import { castNamesFor, sharedCastNames } from "./cast-marks";
+import type { FieldLocator } from "./find-locate";
 import { createCastCard, isShowCastCardChord, type CastCard } from "./cast-card";
 import { rollUpCounts, type DocumentCounts, type DocumentStatisticsCounts } from "./outline-counts";
 import { createStatusDot, type StatusDot } from "./status-dot";
@@ -518,6 +520,48 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let inflightOpens = 0;
   let openRequest = 0;
   let resultPicks = 0;
+  /** Open a scene and select a passage found in its saved text. */
+  function openMatch(itemId: string, query: string, locator?: FieldLocator): void {
+    const pick = ++resultPicks;
+    // Settling an open endnote or figure moves the selection, so what was
+    // selected is only known once that is done.
+    const settled = editor.atomDraftPending() ? editor.confirmAtomDraft() : null;
+    let asked = { scene: session?.activeDocId(), ...editor.selection() };
+    const jump = settled === null ? jumpTo(itemId) : settled.then((left) => {
+      asked = { scene: session?.activeDocId(), ...editor.selection() };
+      return left && pick === resultPicks && !projectDestroyed ? jumpTo(itemId) : false;
+    });
+    void jump
+      .then((opened) => {
+        // A later pick answers for the selection now.
+        if (projectDestroyed || timelineMount !== null || pick !== resultPicks) return;
+        // A refused or cancelled open leaves the previous scene in place.
+        // An earlier match still selected there is not the one chosen, and
+        // the next Replace would change it. A selection made since is the
+        // writer's own.
+        const letGo = (): void => {
+          const { from, to } = editor.selection();
+          if (session?.activeDocId() === asked.scene && from === asked.from && to === asked.to) editor.restoreSelection(from, from);
+        };
+        if (!opened) {
+          letGo();
+          return;
+        }
+        // AFTER the open resolves, so the document being searched is the
+        // one now in the editor. A reveal fired alongside the open would
+        // race it and, on the losing side, select a word in the scene the
+        // writer was leaving.
+        //
+        // A miss is not something to tell the writer about: they asked to
+        // go to a scene and they are in that scene. But what was selected
+        // there is not the match they chose either.
+        if (!editor.revealMatch(query, locator)) letGo();
+      })
+      .catch((err: unknown) => {
+        raiseNotice(t("project.error.open-document", { error: String(err) }));
+      });
+  }
+
   let opening: Promise<void> = Promise.resolve();
   /** Where the focus was when the document now opening was asked for. */
   let openedFrom: Element | null = null;
@@ -2342,46 +2386,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // second opener: everything already true about opening -- the fixed
       // order in session.switchTo, the undo scope, the word-count refresh --
       // stays true and is not restated here.
-      openItem: (itemId, query, locator) => {
-        const pick = ++resultPicks;
-        // Settling an open endnote or figure moves the selection, so what was
-        // selected is only known once that is done.
-        const settled = editor.atomDraftPending() ? editor.confirmAtomDraft() : null;
-        let asked = { scene: session?.activeDocId(), ...editor.selection() };
-        const jump = settled === null ? jumpTo(itemId) : settled.then((left) => {
-          asked = { scene: session?.activeDocId(), ...editor.selection() };
-          return left && pick === resultPicks && !projectDestroyed ? jumpTo(itemId) : false;
-        });
-        void jump
-          .then((opened) => {
-            // A later pick answers for the selection now.
-            if (projectDestroyed || timelineMount !== null || pick !== resultPicks) return;
-            // A refused or cancelled open leaves the previous scene in place.
-            // An earlier match still selected there is not the one chosen, and
-            // the next Replace would change it. A selection made since is the
-            // writer's own.
-            const letGo = (): void => {
-              const { from, to } = editor.selection();
-              if (session?.activeDocId() === asked.scene && from === asked.from && to === asked.to) editor.restoreSelection(from, from);
-            };
-            if (!opened) {
-              letGo();
-              return;
-            }
-            // AFTER the open resolves, so the document being searched is the
-            // one now in the editor. A reveal fired alongside the open would
-            // race it and, on the losing side, select a word in the scene the
-            // writer was leaving.
-            //
-            // A miss is not something to tell the writer about: they asked to
-            // go to a scene and they are in that scene. But what was selected
-            // there is not the match they chose either.
-            if (!editor.revealMatch(query, locator)) letGo();
-          })
-          .catch((err: unknown) => {
-            raiseNotice(t("project.error.open-document", { error: String(err) }));
-          });
-      },
+      openItem: openMatch,
       // A part or a chapter holds no document. Selecting is the whole of what
       // can honestly happen, and it is more than hiding the row would be.
       selectItem: showInOutline,
@@ -3420,6 +3425,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // rather than kilobytes and nobody should pay for it by opening a panel.
       fullPicture: async (id) => (await invoke("cast_picture_full", { id })) as PictureView,
       showFullSize: (dataUri, label) => pictureViewer?.show(dataUri, label),
+      // The names come with the same read: a save a moment ago may have changed them.
+      namedIn: async (id) => {
+        await session?.flushPending().catch(() => undefined);
+        const names = sharedCastNames((await invoke("cast_list")) as CastMemberRow[]);
+        return (await invoke("cast_named_in", { memberId: id, names })) as { scenes: NamedScene[]; skipped: number };
+      },
+      openPassage: (itemId, passage) => openMatch(itemId, passage.text, passage.locator),
       onDone: announce,
       onNotice: raiseNotice,
       onDismiss: focusText,

@@ -34,10 +34,12 @@
 // writer pressing a button and watching nothing happen.
 import { isCompositionKey } from "./composition-key";
 import { HostCommandError } from "./command-error";
-import { t } from "./i18n";
+import { plural, t } from "./i18n";
 import { createPanelShell } from "./panel-shell";
 import { CAST_KINDS, groupKeyFor, kindIconFor, kindKeyFor } from "./cast-kinds";
 import { createIcon } from "./icons";
+import type { FieldLocator } from "./find-locate";
+import { sideCoversWorkspace } from "./side-layout";
 
 export interface CastFieldRow {
   label: string;
@@ -77,6 +79,21 @@ export interface PictureView {
    *  through to a sentence, not fail to parse. */
   state: string;
   data_uri: string | null;
+}
+
+/** A place in the saved prose that names somebody. */
+export interface NamedPassage {
+  text: string;
+  snippet: string;
+  /** The name belongs to somebody else as well. */
+  shared: boolean;
+  locator: FieldLocator;
+}
+
+export interface NamedScene {
+  item_id: string;
+  title: string;
+  passages: NamedPassage[];
 }
 
 export interface CastPanelDeps {
@@ -122,6 +139,9 @@ export interface CastPanelDeps {
   /** Take the picture off, and its files with it. Permanent, like the member's
    *  own delete, and for the same reason: there is no bin for a file. */
   clearPicture(id: string): Promise<CastMemberRow>;
+  /** The scenes whose prose names this member, in the book's order. */
+  namedIn?(id: string): Promise<{ scenes: NamedScene[]; skipped: number }>;
+  openPassage?(itemId: string, passage: NamedPassage): void;
   /** Good news. Its own channel, never the failure banner: every success in this
    *  application was painted in the alert surface for four slices. */
   onDone(message: string): void;
@@ -441,7 +461,22 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
   sheetFields.id = "cast-sheet-fields";
   sheetFields.className = "cast-sheet-fields";
 
+  // APART FROM THE TAGS of "Appears in", which the writer sets by hand: this is
+  // what the prose says, and the two may well differ.
+  const named = document.createElement("section");
+  named.id = "cast-named";
+  named.setAttribute("aria-labelledby", "cast-named-heading");
+  const namedHeading = document.createElement("h4");
+  namedHeading.id = "cast-named-heading";
+  namedHeading.textContent = t("cast.named.heading");
+  const namedState = document.createElement("p");
+  namedState.id = "cast-named-state";
+  const namedList = document.createElement("ul");
+  namedList.id = "cast-named-list";
+  named.append(namedHeading, namedState, namedList);
+
   sheetRecord.append(sheetHeader, sheetPicture, sheetAliases, sheetSummary, sheetFields);
+  if (deps.namedIn !== undefined) sheetRecord.append(named);
   sheet.append(sheetRecord);
 
   panel.append(status, newRow, entries, deletedToggle, sheet, detail);
@@ -648,6 +683,75 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     }
     // NO FIELDS SHOWS NOTHING, the same rule as the summary above.
     sheetFields.hidden = member.fields.length === 0;
+  }
+
+  let namedReads = 0;
+
+  function passageButton(scene: NamedScene, passage: NamedPassage, title: boolean): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cast-named-passage";
+    button.dataset.weight = "quiet";
+    if (title) {
+      const name = document.createElement("span");
+      name.className = "cast-named-title";
+      name.textContent = scene.title;
+      button.append(name);
+    }
+    const words = document.createElement("span");
+    words.className = "cast-named-words";
+    words.textContent = passage.snippet;
+    button.append(words);
+    if (passage.shared) {
+      const shared = document.createElement("span");
+      shared.className = "cast-named-shared";
+      shared.textContent = t("cast.named.shared", { name: passage.text });
+      button.append(shared);
+    }
+    button.addEventListener("click", () => {
+      // Beside the page the list stays, to go from one passage to the next.
+      if (sideCoversWorkspace()) close();
+      deps.openPassage?.(scene.item_id, passage);
+    });
+    return button;
+  }
+
+  function namedRow(scene: NamedScene): HTMLElement {
+    const row = document.createElement("li");
+    const [first, ...rest] = scene.passages;
+    if (first === undefined) return row;
+    row.append(passageButton(scene, first, true));
+    if (rest.length > 0) {
+      const more = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = plural("cast.named.more", rest.length);
+      // Built when asked for: a main character is named thousands of times.
+      more.addEventListener("toggle", () => {
+        if (more.open && more.childElementCount === 1) more.append(...rest.map((passage) => passageButton(scene, passage, false)));
+      });
+      more.append(summary);
+      row.append(more);
+    }
+    return row;
+  }
+
+  /** Read again for every sheet shown: the prose and the names both change. */
+  function loadNamed(id: string): void {
+    if (deps.namedIn === undefined) return;
+    const mine = ++namedReads;
+    namedList.replaceChildren();
+    namedState.textContent = t("cast.named.reading");
+    const current = (): boolean => !destroyed && mine === namedReads && editing === id;
+    deps.namedIn(id).then(({ scenes, skipped }) => {
+      if (!current()) return;
+      const passages = scenes.reduce((sum, scene) => sum + scene.passages.length, 0);
+      const found = scenes.length === 0 ? t("cast.named.none")
+        : t("cast.named.count", { passages: plural("cast.named.passages", passages), scenes: plural("cast.named.scenes", scenes.length) });
+      namedState.textContent = [found, ...(skipped === 0 ? [] : [plural("cast.named.skipped", skipped)])].join(" ");
+      namedList.replaceChildren(...scenes.map(namedRow));
+    }, (err: unknown) => {
+      if (current()) namedState.textContent = t("cast.named.error", { error: String(err) });
+    });
   }
 
   /** Choosing is offered as "add" until the host has said there is a picture,
@@ -916,6 +1020,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     if (held !== undefined) paintForm(held);
     else if (member !== undefined) paintForm(draftOf(member));
     if (member !== undefined) paintSheet(member);
+    loadNamed(id);
     detail.hidden = false;
     status.textContent = t("cast.status.about", { name: member?.name ?? "" });
     // THE PICTURE IS NOT A DRAFT. Everything else in this form is unsaved
@@ -1190,11 +1295,13 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         if (typedSince()) {
           stash();
           paintSheet(saved);
+          loadNamed(saved.id);
           return;
         }
         if (editing === id) {
           paintForm(draftOf(saved));
           paintSheet(saved);
+          loadNamed(saved.id);
           status.textContent = t("cast.status.about", { name: saved.name });
           // A SUCCESSFUL SAVE RETURNS TO READ. Inside the
           // `editing === id` guard on purpose: a save that lands after the

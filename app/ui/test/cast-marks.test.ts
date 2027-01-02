@@ -14,6 +14,7 @@ import {
   castMarksPlugin,
   matchesInDoc,
   matchesInText,
+  sharedCastNames,
   type CastNamePair,
 } from "../src/cast-marks";
 
@@ -402,4 +403,26 @@ describe("names outside plain Latin", () => {
     expect(found(letter.repeat(2), letter.repeat(2))).toEqual([]);
     expect(found(letter.repeat(3), letter.repeat(3))).toEqual([letter.repeat(3)]);
   });
+});
+
+test("the marks follow the rule the host's name search is held to", async () => {
+  const cases = await Bun.file(new URL("../../fixtures/cast-names.json", import.meta.url)).json() as { text: string; names: string[]; found: string[] }[];
+  expect(cases.length).toBeGreaterThan(5);
+  for (const { text, names, found } of cases) {
+    const hits = matchesInText(text, names.map((name) => ({ text: name, memberId: "m" })));
+    expect(hits.map(({ from, to }) => text.slice(from, to))).toEqual(found);
+  }
+});
+
+test("a name of two members is kept with both, where the marks leave it out", () => {
+  const cast = [
+    { id: "a", name: "Maria Kell", aliases: ["Mouse"] },
+    { id: "b", name: "Maestro Kell", aliases: [] },
+  ];
+  expect(castNamesFor(cast).some((name) => name.text === "Kell")).toBe(false);
+  const names = new Map(sharedCastNames(cast).map((name) => [name.text, name.members]));
+  expect(names.get("Kell")).toEqual(["a", "b"]);
+  expect(names.get("Maria")).toEqual(["a"]);
+  expect(names.get("Mouse")).toEqual(["a"]);
+  expect(names.get("Maestro Kell")).toEqual(["b"]);
 });

@@ -21,11 +21,13 @@ if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 import {
   createCastPanel,
   type CastPanel,
+  type NamedScene,
   type CastMemberRow,
   type PictureView,
 } from "../src/cast-panel";
 import { CAST_KINDS, KIND_CHARACTER, KIND_PLACE, KIND_POI } from "../src/cast-kinds";
 import { t } from "../src/i18n";
+import { reportSide } from "../src/side-layout";
 
 interface Rig {
   panel: CastPanel;
@@ -67,6 +69,9 @@ interface Rig {
   holdList: { wait: Promise<void>; release: (() => void) | undefined } | null;
   holdRestore: { wait: Promise<void>; release: (() => void) | undefined } | null;
   next: number;
+  /** What the saved scenes say about a member, or null when they cannot be read. */
+  named: Map<string, { scenes: NamedScene[]; skipped: number } | null>;
+  opened: Array<{ item: string; text: string }>;
 }
 
 const rigs: Rig[] = [];
@@ -114,6 +119,8 @@ function rig(seed: CastMemberRow[] = []): Rig {
     holdList: null,
     holdRestore: null,
     next: 100,
+    named: new Map(),
+    opened: [],
   };
   r.panel = createCastPanel({
     container,
@@ -127,6 +134,12 @@ function rig(seed: CastMemberRow[] = []): Rig {
       }));
     },
     listDeleted: async () => r.deleted.map((m) => ({ ...m })),
+    namedIn: async (id) => {
+      const answer = r.named.get(id);
+      if (answer === null) throw new Error("no book");
+      return answer ?? { scenes: [], skipped: 0 };
+    },
+    openPassage: (item, passage) => r.opened.push({ item, text: passage.text }),
     restore: async (id) => {
       if (r.holdRestore !== null) await r.holdRestore.wait;
       const restored = r.deleted.find((m) => m.id === id);
@@ -2085,5 +2098,47 @@ describe("answers that arrive late", () => {
     el("cast-picture-full").click(); el("cast-picture-full").click();
     await settle();
     expect([r.fulls.length, r.shown.length]).toEqual([2, 1]);
+  });
+});
+
+describe("where the prose names a member", () => {
+  const scene = (id: string, title: string, texts: string[], shared = false): NamedScene => ({
+    item_id: id,
+    title,
+    passages: texts.map((text, at) => ({
+      text, snippet: `so ${text} said`, shared, locator: { item_id: id, instance_id: null, field: "prose" as const, from: at * 10 + 1, to: at * 10 + 5 },
+    })),
+  });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const state = (r: Rig) => r.container.querySelector("#cast-named-state")?.textContent;
+  const buttons = (r: Rig) => [...r.container.querySelectorAll<HTMLButtonElement>(".cast-named-passage")];
+
+  test("lists the scenes, and a passage opens there, closing the panel only where it covers the page", async () => {
+    const r = rig([member(), member({ id: "m2", name: "Otto" })]);
+    r.named.set("m1", { scenes: [scene("s1", "The Letter", ["Ilse", "Ilse", "Ilse"]), scene("s2", "Dawn", ["Ilse"], true)], skipped: 1 });
+    r.named.set("m2", null);
+    await r.panel.open("m1");
+    await settled();
+    expect(state(r)).toBe("4 times in 2 scenes. 1 scene could not be read.");
+    expect(buttons(r).length).toBe(2);
+    expect(buttons(r)[1]?.querySelector(".cast-named-shared")?.textContent).toContain("Ilse");
+    const more = r.container.querySelector<HTMLDetailsElement>("#cast-named details")!;
+    more.open = true;
+    more.dispatchEvent(new Event("toggle"));
+    expect(more.querySelectorAll("button").length).toBe(2);
+    more.querySelectorAll("button")[1]!.click();
+    expect(r.panel.isOpen()).toBe(true);
+    reportSide("inspector", 5000);
+    try {
+      buttons(r).at(-1)!.click();
+    } finally {
+      reportSide("inspector", null);
+    }
+    expect(r.panel.isOpen()).toBe(false);
+    expect(r.opened).toEqual([{ item: "s1", text: "Ilse" }, { item: "s2", text: "Ilse" }]);
+    await r.panel.open("m2");
+    await settled();
+    expect(state(r)).toContain("no book");
+    expect(buttons(r).length).toBe(0);
   });
 });
