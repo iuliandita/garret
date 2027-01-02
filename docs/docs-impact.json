@@ -35,7 +35,7 @@
     "encryption": {
       "breaking": "none",
       "docs": {
-        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34"
+        "README.md": "2f2d27a8fbe5d53fbd7f631b5a13f0bea3e085310a5929691123ecca8ca4a7e7"
       },
       "migration": "",
       "no_impact": "",
@@ -55,8 +55,8 @@
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34",
-        "docs/RELEASES.md": "ec7aa427e92800ee6f24754dcd93b6a0171ade6b08fcba766e32337c7daae5d5"
+        "README.md": "2f2d27a8fbe5d53fbd7f631b5a13f0bea3e085310a5929691123ecca8ca4a7e7",
+        "docs/RELEASES.md": "8f2823b4d72dc70726b47704369b26c7b1878635cdbc2e7413209b63233b26e4"
       },
       "migration": "",
       "no_impact": "",
