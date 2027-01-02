@@ -31,12 +31,12 @@
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
+        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "",
       "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "be112eeb228e2dbc50c85fc7d89608e51b92d9ec86d121874cdaea9ead099eab"
+      "note": "Only the package version changes in the manifest and lockfile; the README names the new update asset and the encryption code is untouched.",
+      "source_sha256": "bbd8c992951d7476e3fd866d29b7d0c6cb96ca0408247ea80333d7ba8703342f"
     },
     "maintenance": {
       "breaking": "none",
@@ -49,12 +49,13 @@
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
+        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34",
+        "docs/RELEASES.md": "ec7aa427e92800ee6f24754dcd93b6a0171ade6b08fcba766e32337c7daae5d5"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "",
       "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "0d30d5cabc8b887b877e90e13f99fa4c7c1b767cdcd72d7c241d249beb68751e"
+      "note": "The package version moves to 0.0.13; the README names the new Android asset and the release notes describe what is in it. Packaging and supported platforms stay unchanged.",
+      "source_sha256": "98c4508b4b4248f6c917b69a024b8fe21175fd17147568b51842a5a4a226e524"
     },
     "project-format": {
       "breaking": "none",
