@@ -2601,7 +2601,8 @@ body.nav-hidden #nav-column {
 #project-backup-destination-choose,
 #project-archive-encrypted,
 #project-archive-encrypted-verify,
-#project-archive-encrypted-restore {
+#project-archive-encrypted-restore,
+#project-archive-encrypted-restore-rest {
   margin-top: 6px;
   margin-right: 6px;
 }
@@ -4637,17 +4638,32 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
 .outline-view-synopsis .tip { max-width: 360px; }
 .outline-view-synopsis .tip-name { font-weight: 400; white-space: pre-line; }
 
-.outline-view-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-4); }
-.outline-view-cards .outline-view-row { display: flex; flex-direction: column; min-width: 0; padding: var(--space-4); background: var(--nav-bg); border-radius: var(--radius-panel); }
+/* Cards: as many scenes as the page holds. The chapter is a line on the card,
+   and the one menu button waits for the pointer or the keyboard, except where
+   there is no pointer to wait for. */
+.outline-view-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: var(--space-3); }
+.outline-view-cards .outline-view-row { position: relative; display: flex; flex-direction: column; min-width: 0; padding: var(--space-3); background: var(--nav-bg); border-radius: var(--radius-panel); }
 .outline-view-cards .outline-view-row .outline-view-title { margin-left: 0; }
-.outline-view-cards h2 { margin: 0 0 var(--space-1); font-size: var(--text-lg); font-weight: 400; }
-.outline-view-meta { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-sm); }
-.outline-view-cards .outline-view-synopsis { flex: 1; min-height: 3em; margin-bottom: var(--space-3); color: var(--muted); }
-.outline-view-cards .outline-view-row-actions { justify-content: flex-end; }
-/* Parts and chapters head their scenes rather than sitting among them as
+.outline-view-cards h2 { margin: 0; font-size: var(--text-md); font-weight: 400; line-height: var(--leading-ui); overflow-wrap: break-word; }
+.outline-view-place { margin: 0; padding-right: var(--space-5); overflow: hidden; color: var(--muted); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.outline-view-meta { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.outline-view-cards .outline-view-synopsis { margin-top: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
+.outline-view-cards .outline-view-synopsis:has(.outline-view-unseen) { margin: 0; }
+.outline-view-cards .outline-view-row-actions { position: absolute; top: var(--space-1); right: var(--space-1); }
+.outline-view-cards .outline-view-row-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0; background: var(--nav-bg); border: 0; opacity: 0; }
+.outline-view-cards .outline-view-row-actions svg { width: 16px; height: 16px; }
+.outline-view-cards .outline-view-row:hover .outline-view-row-actions button,
+.outline-view-cards .outline-view-row:focus-within .outline-view-row-actions button,
+.outline-view-cards .outline-view-row-actions button[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) {
+  .outline-view-cards .outline-view-row-actions button { min-width: 44px; min-height: 44px; opacity: 1; }
+  .outline-view-cards .outline-view-row:not(.outline-view-group) { padding-right: 48px; }
+}
+.outline-view-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A part, and a chapter without scenes, heads what follows rather than sitting among them as
    cards: one full-width line with the title, its figures and Move. */
 .outline-view-cards .outline-view-row.outline-view-group {
-  display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+  display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
   align-items: baseline; column-gap: var(--space-3);
   margin-top: var(--space-2); padding: var(--space-1) var(--space-3); background: none;
 }
@@ -4655,7 +4671,6 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
 .outline-view-cards .outline-view-group[data-selected="true"] { background: var(--accent-soft); }
 .outline-view-cards .outline-view-group h2 { margin: 0; font-size: var(--text-lg); }
 .outline-view-cards .outline-view-group[data-type="part"] h2 { font-size: var(--text-xl); }
-.outline-view-cards .outline-view-group .outline-view-meta { margin: 0; }
 .outline-view-cards .outline-view-group .outline-view-synopsis { grid-column: 1 / -1; min-height: 0; margin: var(--space-1) 0 0; }
 .outline-view-cards .outline-view-group .outline-view-synopsis[hidden] { display: none; }
 .outline-view-cards .outline-view-row:not(.outline-view-group) .outline-view-synopsis-text { -webkit-line-clamp: 4; }
@@ -5515,12 +5530,14 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
    wrong end) to line-right 868 against box-right 893, which is the right one.
    Chromium is not WebKitGTK, so the screenshot pair beside the slice is the
    other half of this. */
-#editor .ProseMirror p {
+#editor .ProseMirror p,
+.reading-document .saved-prose p {
   margin: 0;
   unicode-bidi: plaintext;
 }
 
-#editor .ProseMirror p + p {
+#editor .ProseMirror p + p,
+.reading-document .saved-prose p + p {
   text-indent: 1.5em;
 }
 
@@ -6160,6 +6177,26 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
   font-size: var(--text-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.app-banner-action {
+  flex: 0 0 auto;
+  font: inherit;
+  padding: 4px 12px;
+  color: inherit;
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-control);
+  cursor: default;
+}
+
+.app-banner-action:hover {
+  background: color-mix(in oklab, currentColor 15%, transparent);
+}
+
+.app-banner-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .app-banner-dismiss {
@@ -8284,11 +8321,44 @@ body.chrome-hidden #editor .ProseMirror .cast-mark {
 #craft-panel .craft-metrics dt { display: inline-flex; align-items: center; color: var(--muted); }
 #craft-panel .craft-metrics dd { margin: 0; text-align: right; }
 #craft-panel .craft-saved-quote { display: block; color: var(--muted); font-style: italic; white-space: pre-wrap; }
-.reading-documents { max-width: 66ch; margin: 0 auto; }
-.reading-document { padding: 18px 0 28px; border-bottom: 1px solid var(--muted); }
-.reading-document h2 { margin: 0 0 8px; font-size: var(--text-lg); }
-.reading-revision { margin: 0 0 8px; color: var(--muted); font-size: var(--text-xs); }
-.reading-document button { margin-bottom: 16px; }
+/* The same page the editor shows: #editor's side padding, then the prose column
+   at the writer's own font, size and width. The size sits on the element whose
+   width is stated in em, as it does on the editor's own page. */
+#outline-view:has(> .reading-documents) { padding-inline: 24px; }
+.reading-documents {
+  max-width: var(--prose-measure, 39em);
+  margin: 0 auto;
+  padding: 0 32px 40px;
+  font-family: var(--prose-family, "Crimson Pro", Georgia, "Times New Roman", serif);
+  font-size: var(--prose-size, 19px);
+  line-height: 1.7;
+}
+.reading-document h2,
+.reading-document h3 {
+  margin: 2em 0 0;
+  font-size: 1.45em;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  text-align: center;
+  unicode-bidi: plaintext;
+}
+.reading-document h3 { font-size: 1.2em; }
+.reading-document h2 + h3 { margin-top: 1em; }
+.reading-document .saved-prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reading-about {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  min-height: 48px;
+  font: var(--text-sm)/var(--leading-ui) system-ui, sans-serif;
+  color: var(--muted);
+  opacity: 0;
+}
+.reading-document:hover .reading-about,
+.reading-about:focus-within { opacity: 1; }
+@media (hover: none) { .reading-about { opacity: 1; } }
 @media (max-width: 900px) {
   #reference-rail { position: fixed; inset: 39px 0 34px auto; z-index: 9; width: min(380px, 100vw); }
 }

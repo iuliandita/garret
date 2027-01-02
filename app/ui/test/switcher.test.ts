@@ -175,7 +175,7 @@ interface RigOptions {
   importProject?: (filename: string) => Promise<ImportOutcome>;
   listRecoveryPoints?: () => Promise<RecoveryPoint[]>;
   legacyProtection?: () => Promise<LegacyProtection[]>;
-  restorePoint?: (id: string, allowPictureGaps?: boolean) => Promise<ProjectSummary>;
+  restorePoint?: (id: string, allowPictureGaps?: boolean, leaveOutDamaged?: boolean) => Promise<ProjectSummary>;
   listArchives?: () => Promise<Archive[]>;
   archiveStatus?: () => Promise<ArchiveReport>;
   makeArchive?: () => Promise<Archive>;
@@ -184,7 +184,7 @@ interface RigOptions {
   chooseEncryptedBackupDestination?: () => Promise<string | null>;
   makeEncryptedArchive?: () => Promise<{ file: string; recipient: string; encrypted: true } | null>;
   verifyEncryptedArchive?: () => Promise<{ file: string; encrypted: true } | null>;
-  restoreEncryptedArchive?: () => Promise<ProjectSummary | null>;
+  restoreEncryptedArchive?: (leaveOutDamaged?: boolean) => Promise<ProjectSummary | null>;
   canReportArchive?: () => Promise<boolean>;
   currentGeneration?: () => number;
   mirrorStatus?: () => Promise<MirrorReport>;
@@ -287,10 +287,10 @@ function mount(options: RigOptions = {}): Rig {
       calls.listedLegacy++;
       return options.legacyProtection?.() ?? Promise.resolve([]);
     },
-    restorePoint: (id, allowPictureGaps) => {
+    restorePoint: (id, allowPictureGaps, leaveOutDamaged) => {
       calls.restored.push(id);
       return (
-        options.restorePoint?.(id, allowPictureGaps) ??
+        options.restorePoint?.(id, allowPictureGaps, leaveOutDamaged) ??
         Promise.resolve({ path: `/p/${id}-recovered.mss`, name: "One (recovered)", modified_at: 9 })
       );
     },
@@ -1570,6 +1570,91 @@ describe("restoring from a recovery point", () => {
     click(rig.container.querySelector<HTMLElement>("[data-restore-with-gaps]")!);
     await settle();
     expect(asked).toEqual([[whole.id, false], [whole.id, false], [whole.id, true]]);
+    teardown(rig);
+  });
+
+  const LEFT_OUT = { timelines: ["The war"], versions: [{ title: "Dawn", count: 2 }] };
+  const DAMAGED = 'restore would have to leave out the contents of the timeline "The war"';
+
+  test("a point with damaged parts asks first, then names what it left out", async () => {
+    const asked: unknown[] = [];
+    const point: RecoveryPoint = { ...POINTS[0]!, verified: false, unrestorable: true, bundle: true };
+    let reason: string | null = "bundle cannot be restored: face.png: hash mismatch";
+    const rig = mount({
+      listRecoveryPoints: () => Promise.resolve([point]),
+      restorePoint: async (_id, gaps, damaged) => {
+        asked.push([gaps, damaged]);
+        if (reason) throw new Error(reason);
+        return { path: "/p/r.db", name: "Restored", modified_at: 1, left_out: LEFT_OUT };
+      },
+    });
+    await open(rig);
+    const row = pointRow(rig.container, point.id);
+    expect(row.textContent).toContain("damaged");
+    click(row);
+    await settle();
+    expect(asked).toEqual([]);
+    const confirm = row.querySelector<HTMLElement>("[data-restore-with-gaps]")!;
+    expect(confirm.textContent).toBe(t("switcher.damaged.confirm"));
+    click(confirm);
+    await settle();
+    // Its originals turn out to be missing too, which is agreed to separately.
+    expect(confirm.textContent).toBe(t("switcher.damaged.confirm-both"));
+    reason = null;
+    click(confirm);
+    await settle();
+    expect(asked).toEqual([[false, true], [true, true]]);
+    const done = rig.calls.dones.at(-1)!;
+    for (const part of ["Restored", "The war", "Dawn (2)", t("switcher.damaged.keep")]) expect(done).toContain(part);
+    teardown(rig);
+  });
+
+  test("a point called verified but refused for damaged parts is offered without them", async () => {
+    const asked: unknown[] = [];
+    const point: RecoveryPoint = { ...POINTS[0]!, verified: true, bundle: true };
+    const rig = mount({
+      listRecoveryPoints: () => Promise.resolve([point]),
+      restorePoint: async (_id, gaps, damaged) => {
+        asked.push([gaps, damaged]);
+        if (!damaged) throw new Error(DAMAGED);
+        return { path: "/p/r.db", name: "Restored", modified_at: 1, left_out: LEFT_OUT };
+      },
+    });
+    await open(rig);
+    click(pointRow(rig.container, point.id));
+    await settle();
+    expect(rig.calls.notices.at(-1)).toContain(t("switcher.damaged.offer"));
+    click(rig.container.querySelector<HTMLElement>("[data-restore-with-gaps]")!);
+    await settle();
+    expect(asked).toEqual([[false, false], [false, true]]);
+    teardown(rig);
+  });
+
+  test("an archive refused for damaged parts can be restored without them", async () => {
+    const asked: unknown[] = [];
+    let reason = "encrypted archive is unreadable";
+    const rig = mount({
+      restoreEncryptedArchive: async (damaged) => {
+        asked.push(damaged);
+        if (!damaged) throw new Error(reason);
+        return { path: "/p/r.db", name: "Restored", modified_at: 1, left_out: LEFT_OUT };
+      },
+    });
+    await open(rig);
+    const rest = el(rig.container, "project-archive-encrypted-restore-rest");
+    click(el(rig.container, "project-archive-encrypted-restore"));
+    await settle();
+    expect(rest.hidden).toBe(true);
+    reason = DAMAGED;
+    click(el(rig.container, "project-archive-encrypted-restore"));
+    await settle();
+    expect(rest.hidden).toBe(false);
+    expect(rig.calls.notices.at(-1)).toContain(t("switcher.damaged.offer"));
+    click(rest);
+    await settle();
+    expect(asked).toEqual([false, false, true]);
+    expect(rest.hidden).toBe(true);
+    for (const part of ["Restored", "The war", "Dawn (2)"]) expect(rig.calls.dones.at(-1)).toContain(part);
     teardown(rig);
   });
 

@@ -678,19 +678,20 @@ pub fn verify(cipher: &Path, key: &Identity, data_home: &Path) -> Result<(), Str
     // An archive can be intact and still hold a document restore refuses.
     let result = extract_verified_bundle(cipher, key, temp.path()).and_then(|bundle| {
         Store::open_readonly(&backup_bundle::db_path(&bundle))
-            .and_then(|store| store.validate_retained_formats())
+            .map_err(|e| e.to_string())
+            .and_then(|store| store.check_restorable())
             .map_err(|e| format!("the archive is intact, but this version of garret cannot restore it: {e}"))
     });
     finish_stage(temp, result)
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn restore(cipher: &Path, key: &Identity, library: &Path, stem: &str, now_ms: i64, data_home: &Path)
+pub fn restore(cipher: &Path, key: &Identity, library: &Path, stem: &str, now_ms: i64, data_home: &Path, leave_out_damaged: bool)
     -> Result<projects::ProjectSummary, String>
 {
     let temp = stage(&private_stage_root(data_home)?, StageScope::Private)?;
     let result = extract_verified_bundle(cipher, key, temp.path())
-        .and_then(|bundle| projects::restore_unpacked_point(&bundle, cipher, library, stem, now_ms));
+        .and_then(|bundle| projects::restore_unpacked_point(&bundle, cipher, library, stem, now_ms, leave_out_damaged));
     let cleaned = temp.close();
     match (result, cleaned) {
         (Ok(summary), Ok(())) => Ok(summary),
@@ -764,9 +765,16 @@ mod tests {
         let damaged = root.path().join("damaged.age");
         create_from_project(&db, &damaged, &key, root.path()).unwrap();
         let library = root.path().join("library");
-        assert!(restore(&damaged, &key, &library, "book", 1, root.path()).is_err());
+        assert!(restore(&damaged, &key, &library, "book", 1, root.path(), false).is_err());
         let error = verify(&damaged, &key, root.path()).unwrap_err();
         assert!(error.contains("intact, but this version of garret cannot restore it"), "{error}");
+
+        let before = fs::read(&damaged).unwrap();
+        let restored = restore(&damaged, &key, &library, "book", 1, root.path(), true).unwrap();
+        assert_eq!(restored.left_out.unwrap().timelines, ["Timeline"]);
+        assert_eq!(fs::read(&damaged).unwrap(), before);
+        let whole = restore(&good, &key, &library, "book", 1, root.path(), true).unwrap();
+        assert!(whole.left_out.is_none());
     }
 
     /// The other tests write and read with the same age version, so only a
@@ -1071,9 +1079,9 @@ mod tests {
         assert!(create_from_project(&db, &dest, &key, root.path()).is_err());
         let wrong = Identity::generate();
         let library = root.path().join("library");
-        assert!(restore(&dest, &wrong, &library, "book", 1_700_000_000_000, root.path()).is_err());
+        assert!(restore(&dest, &wrong, &library, "book", 1_700_000_000_000, root.path(), false).is_err());
         assert!(!library.exists());
-        let restored = restore(&dest, &key, &library, "book", 1_700_000_000_000, root.path()).unwrap();
+        let restored = restore(&dest, &key, &library, "book", 1_700_000_000_000, root.path(), false).unwrap();
         let restored_db = Path::new(&restored.path);
         assert_eq!(Store::open_readonly(restored_db).unwrap().get_meta(projects::RECOVERED_FROM_KEY).unwrap().as_deref(), Some("portable.age"));
         assert_eq!(fs::read(pictures::dir_for(restored_db).join("face.png")).unwrap(),
@@ -1127,7 +1135,7 @@ mod tests {
         }] {
             fs::write(&dest, changed).unwrap();
             let library = root.path().join("library");
-            assert!(restore(&dest, &key, &library, "book", 1_700_000_000_000, root.path()).is_err());
+            assert!(restore(&dest, &key, &library, "book", 1_700_000_000_000, root.path(), false).is_err());
             assert!(!library.exists());
         }
     }
@@ -1169,7 +1177,7 @@ mod tests {
             let cipher = root.path().join("bad.age");
             fs::write(&cipher, encrypted.finish().unwrap()).unwrap();
             let library = root.path().join("library");
-            assert!(restore(&cipher, &key, &library, "book", 1_700_000_000_000, root.path()).is_err());
+            assert!(restore(&cipher, &key, &library, "book", 1_700_000_000_000, root.path(), false).is_err());
             assert!(!library.exists());
             assert!(!root.path().join("outside").exists());
         }

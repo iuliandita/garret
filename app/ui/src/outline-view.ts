@@ -46,20 +46,44 @@ export function createOutlineViewTransitions(deps: {
   };
 }
 
-export function outlinePage(items: readonly ProjectItem[], page: number): { rows: ProjectItem[]; page: number; pages: number; total: number } {
+/** The rows a mode lists. Cards leave out a chapter that holds documents: each
+ *  of them names it, where a heading of its own would give a chapter with one
+ *  scene a whole line of the page. */
+function outlineRows(items: readonly ProjectItem[], cards: boolean): ProjectItem[] {
   const rows = manuscriptItemsIn(items);
+  if (!cards) return rows;
+  const holds = new Set(rows.filter((item) => isOpenableType(item.type)).map((item) => item.parent_id));
+  return rows.filter((item) => item.type !== "chapter" || !holds.has(item.id));
+}
+
+export function outlinePage(items: readonly ProjectItem[], page: number, cards = false): { rows: ProjectItem[]; page: number; pages: number; total: number } {
+  const rows = outlineRows(items, cards);
   const pages = Math.max(1, Math.ceil(rows.length / OUTLINE_PAGE_SIZE));
   const current = Math.max(1, Math.min(page, pages));
   return { rows: rows.slice((current - 1) * OUTLINE_PAGE_SIZE, current * OUTLINE_PAGE_SIZE), page: current, pages, total: rows.length };
 }
 
-export function readingPage(items: readonly ProjectItem[], page: number): { rows: { item: ProjectItem; path: string }[]; page: number; pages: number; total: number } {
-  const ancestors: string[] = [];
-  const rows: { item: ProjectItem; path: string }[] = [];
+export interface ReadingRow {
+  item: ProjectItem;
+  /** The titles that stand above this document: the parts and chapters that
+   *  begin with it, outermost first, or its own where it belongs to none. */
+  headings: string[];
+}
+
+export function readingPage(items: readonly ProjectItem[], page: number): { rows: ReadingRow[]; page: number; pages: number; total: number } {
+  const ancestors: ProjectItem[] = [];
+  const begun = new Set<string>();
+  const rows: ReadingRow[] = [];
   for (const item of manuscriptItemsIn(items)) {
     ancestors.length = item.depth;
-    if (proseItem(item.type)) rows.push({ item, path: [...ancestors.filter(Boolean), item.title].join(" / ") });
-    ancestors[item.depth] = item.title;
+    if (proseItem(item.type)) {
+      // Front and back matter are places in the outline, not titles in the book.
+      const over = ancestors.filter((ancestor) => ancestor !== undefined && !MATTER_ROOT_TYPES.includes(ancestor.type));
+      const headings = over.length === 0 ? [item] : over.filter((ancestor) => !begun.has(ancestor.id));
+      for (const heading of headings) begun.add(heading.id);
+      rows.push({ item, headings: headings.map((heading) => heading.title).filter((title) => title.trim() !== "") });
+    }
+    ancestors[item.depth] = item;
   }
   const pages = Math.max(1, Math.ceil(rows.length / READING_PAGE_SIZE));
   const current = Math.max(1, Math.min(page, pages));
@@ -286,7 +310,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       if (target?.dataset.action === "row" && target.dataset.itemId !== undefined) setActive(target.dataset.itemId);
       target?.focus();
     };
-    const projection = outlinePage(items, page);
+    const projection = outlinePage(items, page, currentMode === "cards");
     page = projection.page;
     const heading = document.createElement("h1");
     heading.textContent = t(currentMode === "table" ? "outline-view.table" : "outline-view.cards");
@@ -333,10 +357,10 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     if (!projection.rows.some((item) => item.id === activeId)) {
       activeId = projection.rows.find((item) => item.id === selectedId)?.id ?? projection.rows[0]!.id;
     }
-    // Cards group scenes under their part and chapter headings, so a page that
-    // opens partway through a chapter would otherwise lose which one it is in.
+    // Cards group scenes under their part's heading, so a page that opens
+    // partway through a part would otherwise lose which one it is in.
+    const byId = new Map(items.map((entry) => [entry.id, entry]));
     if (currentMode === "cards") {
-      const byId = new Map(items.map((entry) => [entry.id, entry]));
       const path: string[] = [];
       const seen = new Set<string>();
       let parent = projection.rows[0]!.parent_id;
@@ -344,7 +368,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
         seen.add(parent);
         const ancestor = byId.get(parent);
         if (ancestor === undefined) break;
-        path.unshift(ancestor.title);
+        if (ancestor.type !== "chapter") path.unshift(ancestor.title);
         parent = ancestor.parent_id;
       }
       if (path.length > 0) {
@@ -383,21 +407,12 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       const synopsisText = document.createElement("p");
       synopsisText.className = "outline-view-synopsis-text";
       synopsisText.dataset.synopsisId = item.id;
-      if (group) {
-        synopsisText.dataset.group = "true";
-        synopsisText.textContent = synopsisFailures.has(item.id) ? t("outline-view.synopsis-unavailable") : synopsisCache.get(item.id) ?? "";
-        synopsis.hidden = synopsisText.textContent === "";
-      } else {
-        synopsisText.textContent = synopsisFailures.has(item.id)
-          ? t("outline-view.synopsis-unavailable")
-          : synopsisCache.has(item.id)
-            ? synopsisCache.get(item.id) || t("outline-view.no-synopsis")
-            : t("outline-view.synopsis-loading");
-      }
+      if (group) synopsisText.dataset.group = "true";
       synopsis.append(synopsisText);
+      fillSynopsis(synopsisText);
       const controls = document.createElement(currentMode === "table" ? "td" : "div");
       controls.className = "outline-view-row-actions";
-      if (openable) {
+      if (openable && currentMode === "table") {
         // "Open" on the row, "Open in editor" to a screen reader: the long
         // label beside Move pushed the column past the pane's right edge.
         const open = button(t("outline-view.open.short"), () => deps.onOpen(item.id), false, "open", item.id);
@@ -405,7 +420,8 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
         controls.append(open);
       }
       const move = button(t("outline-view.move"), () => toggleMenu(item.id, move), false, "move", item.id);
-      move.setAttribute("aria-label", t("outline-view.move.label", { title: item.title }));
+      if (currentMode === "cards") move.replaceChildren(createIcon("ellipsis"));
+      move.setAttribute("aria-label", rowMenuLabel(item));
       move.setAttribute("aria-haspopup", "menu");
       move.setAttribute("aria-expanded", "false");
       controls.append(move);
@@ -439,9 +455,27 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
         const cardTitle = document.createElement("h2"); cardTitle.append(title);
         const meta = document.createElement("p"); meta.className = "outline-view-meta";
         const wordsLine = counted === undefined ? words : plural("outline-view.words", counted, { count: words });
-        meta.textContent = item.state === null
-          ? t("outline-view.meta.no-state", { type: itemTypeLabel(item.type), words: wordsLine })
-          : t("outline-view.meta", { type: itemTypeLabel(item.type), state, words: wordsLine });
+        if (group) {
+          meta.textContent = item.state === null
+            ? t("outline-view.meta.no-state", { type: itemTypeLabel(item.type), words: wordsLine })
+            : t("outline-view.meta", { type: itemTypeLabel(item.type), state, words: wordsLine });
+        } else {
+          // "Scene" and a missing state say nothing new on every card: they are
+          // left to a screen reader, and the card shows what differs.
+          const full = t("outline-view.meta", { type: itemTypeLabel(item.type), state, words: wordsLine });
+          const from = full.indexOf(item.state === null ? wordsLine : state);
+          const unseen = document.createElement("span");
+          unseen.className = "outline-view-unseen";
+          unseen.textContent = full.slice(0, from);
+          meta.append(unseen, full.slice(from));
+          const chapter = item.parent_id === null ? undefined : byId.get(item.parent_id);
+          if (chapter?.type === "chapter") {
+            const place = document.createElement("p");
+            place.className = "outline-view-place";
+            place.textContent = chapter.title;
+            row.append(place);
+          }
+        }
         row.append(cardTitle, meta, synopsis, controls);
       }
       row.addEventListener("click", (event) => {
@@ -481,26 +515,30 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       if (generation !== readGeneration || element.hidden) return;
       const byId = new Map(synopses.map((synopsis) => [synopsis.item_id, synopsis.body]));
       for (const id of ids) synopsisCache.set(id, byId.get(id) ?? null);
-      for (const node of element.querySelectorAll<HTMLElement>("[data-synopsis-id]")) {
-        const text = synopsisCache.get(node.dataset.synopsisId ?? "");
-        if (node.dataset.group === "true") {
-          node.textContent = text ?? "";
-          if (node.parentElement !== null) node.parentElement.hidden = !text;
-        } else {
-          node.textContent = text || t("outline-view.no-synopsis");
-        }
-      }
+      for (const node of element.querySelectorAll<HTMLElement>("[data-synopsis-id]")) fillSynopsis(node);
       tipTruncated(generation);
     }).catch((error: unknown) => {
       if (generation !== readGeneration || element.hidden) return;
       for (const id of ids) synopsisFailures.add(id);
       for (const node of element.querySelectorAll<HTMLElement>("[data-synopsis-id]")) {
-        if (!ids.includes(node.dataset.synopsisId ?? "")) continue;
-        node.textContent = t("outline-view.synopsis-unavailable");
-        if (node.parentElement !== null) node.parentElement.hidden = false;
+        if (ids.includes(node.dataset.synopsisId ?? "")) fillSynopsis(node);
       }
       deps.onError(error);
     });
+  }
+
+  /** What a row says of its synopsis. A card without one stays blank to the eye
+   *  and still says so to a screen reader; a part without one shows nothing. */
+  function fillSynopsis(node: HTMLElement): void {
+    const id = node.dataset.synopsisId ?? "";
+    const text = synopsisFailures.has(id) ? t("outline-view.synopsis-unavailable") : synopsisCache.get(id);
+    if (node.dataset.group === "true") {
+      node.textContent = text ?? "";
+      if (node.parentElement !== null) node.parentElement.hidden = !text;
+      return;
+    }
+    node.textContent = text || t(synopsisCache.has(id) ? "outline-view.no-synopsis" : "outline-view.synopsis-loading");
+    node.classList.toggle("outline-view-unseen", currentMode === "cards" && !text);
   }
 
   /** The synopsis is clamped to two lines; the whole of it is in the DOM, so
@@ -604,10 +642,17 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
 
   function closeMenu(): void { menu.close(); }
 
+  /** A card keeps Open in the same menu; everywhere else it only moves. */
+  function rowMenuLabel(item: ProjectItem): string {
+    const key = currentMode === "cards" && isOpenableType(item.type) ? "outline-view.card-menu" : "outline-view.move.label";
+    return t(key, { title: item.title });
+  }
+
   function toggleMenu(id: string, opener: HTMLButtonElement): void {
     if (menuFor === id) { closeMenu(); return; }
     closeMenu();
-    const title = items.find((item) => item.id === id)?.title ?? id;
+    const item = items.find((candidate) => candidate.id === id);
+    if (item === undefined) return;
     const can = moveAvailability(items, id);
     const specs: MenuItemSpec[] = MOVE_ORDER.map(({ direction, key }) => ({
       id: `outline-move-${direction}`,
@@ -615,8 +660,10 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       enabled: () => can[direction],
       run: () => { void moveRow(id, direction); },
     }));
+    const opens = currentMode === "cards" && isOpenableType(item.type);
+    if (opens) specs.unshift({ id: "outline-open", label: () => t("outline-view.open"), enabled: () => true, run: () => deps.onOpen(id) });
     setActive(id);
-    menu.paint(specs, t("outline-view.move.label", { title }));
+    menu.paint(specs, rowMenuLabel(item));
     menuFor = id;
     menuOpener = opener;
     opener.setAttribute("aria-expanded", "true");
@@ -628,7 +675,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     const at = clampToViewport(box.right - width, y, width, height, window.innerWidth, window.innerHeight);
     menu.element.style.left = `${at.x}px`;
     menu.element.style.top = `${at.y}px`;
-    const first = MOVE_ORDER.findIndex(({ direction }) => can[direction]);
+    const first = opens ? 0 : MOVE_ORDER.findIndex(({ direction }) => can[direction]);
     menu.focusItem(Math.max(0, first));
   }
 
@@ -789,16 +836,26 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       const article = document.createElement("article");
       article.className = "reading-document";
       article.dataset.itemId = row.item.id;
-      const label = document.createElement("h2");
-      label.textContent = row.path;
-      const revision = document.createElement("p");
+      const label = document.createElement("span");
+      label.textContent = row.item.title;
+      const revision = document.createElement("span");
       revision.className = "reading-revision";
       revision.textContent = t("reading.loading");
       const open = button(t("outline-view.open"), () => deps.onOpen(row.item.id), false, "open", row.item.id);
       const content = document.createElement("div");
       content.className = "saved-prose";
       content.textContent = t("reading.loading");
-      article.append(label, revision, open, content);
+      const headings = row.headings.map((title, level) => {
+        const heading = document.createElement(level === 0 ? "h2" : "h3");
+        heading.textContent = title;
+        return heading;
+      });
+      // Above the text and always there for a screen reader; sight gets it on
+      // hover and focus, and the row's own height is the gap between scenes.
+      const about = document.createElement("div");
+      about.className = "reading-about";
+      about.append(label, revision, open);
+      article.append(...headings, about, content);
       surface.append(article);
       if (deps.readDocument === undefined) { revision.textContent = t("reading.unavailable"); content.textContent = t("reading.unavailable"); continue; }
       readingRows.push({ id: row.item.id, revision, content });
@@ -818,11 +875,23 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     }
   }
 
+  /** The row that stands for an item: its own, or, for a chapter cards leave
+   *  out, its first scene's. */
+  function rowFor(id: string): number {
+    const rows = outlineRows(items, currentMode === "cards");
+    const own = rows.findIndex((item) => item.id === id);
+    return own >= 0 ? own : rows.findIndex((item) => item.parent_id === id);
+  }
+
+  function showPageOf(id: string | null): void {
+    const index = id === null ? -1 : rowFor(id);
+    if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1;
+  }
+
   function selectById(id: string | null): void {
     selectedId = id;
     if (currentMode !== "table" && currentMode !== "cards") return;
-    const index = manuscriptItemsIn(items).findIndex((item) => item.id === id);
-    if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1;
+    showPageOf(id);
     paint();
   }
 
@@ -831,7 +900,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     show(mode) { ++readGeneration; if (currentMode === "manuscript") { synopsisCache.clear(); synopsisFailures.clear(); } currentMode = mode; page = 1; element.hidden = false; paint(); element.querySelector<HTMLElement>("h1")?.setAttribute("tabindex", "-1"); element.querySelector<HTMLElement>("h1")?.focus(); },
     hide() { ++readGeneration; tableResize?.disconnect(); cancelDrag(); closeMenu(); currentMode = "manuscript"; element.hidden = true; },
     mode: () => currentMode,
-    setItems(next) { items = next; synopsisCache.clear(); synopsisFailures.clear(); if (currentMode !== "reading") { const index = manuscriptItemsIn(items).findIndex((item) => item.id === selectedId); if (index >= 0) page = Math.floor(index / OUTLINE_PAGE_SIZE) + 1; } paint(); },
+    setItems(next) { items = next; synopsisCache.clear(); synopsisFailures.clear(); if (currentMode !== "reading") showPageOf(selectedId); paint(); },
     setCounts(next) { counts = next; if (currentMode !== "reading") paint(); },
     sourceChanged() {
       // Several documents taken at once are one reread.
@@ -845,7 +914,7 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
     selectById,
     focusItem(id) {
       selectById(id);
-      focusRow(id);
+      focusRow(outlineRows(items, currentMode === "cards")[rowFor(id)]?.id ?? id);
       if (!element.contains(document.activeElement)) element.querySelector<HTMLElement>("h1")?.focus();
     },
     destroy() {

@@ -101,7 +101,9 @@ usage:
   garret history   <project.db> [--item ID] [--json]
   garret knowledge <project.db> [--json]
   garret salvage   <project.db> <out-dir> [--json]
-  garret restore   <point.point|legacy-point.db> <library-dir> [--allow-picture-gaps]
+  garret restore   <point.point|legacy-point.db> <library-dir> [--allow-picture-gaps] [--leave-out-damaged]
+                            (--leave-out-damaged restores without timelines and older
+                            versions that cannot be read, and names them)
   garret import    <manuscript> <library-dir> [--json]
                             (manuscript is Markdown or DOCX, decided by content)
                             (keep Markdown with its adjacent assets folder when sharing)
@@ -110,7 +112,7 @@ usage:
   garret keygen <recovery-key.txt>
   garret archive-encrypt <project.db|complete.point> <dest.age> --key <file|->
   garret archive-verify <archive.age> --key <file|->
-  garret archive-restore <archive.age> <library-dir> --key <file|->
+  garret archive-restore <archive.age> <library-dir> --key <file|-> [--leave-out-damaged]
                             (--key - reads one X25519 identity from non-TTY stdin)
   garret archive-stage-list <parent-dir>
   garret archive-stage-clean <parent-dir> <stage-name>
@@ -1153,6 +1155,7 @@ fn print_salvage(v: &salvage::Salvage, out_dir: &Path) {
 struct Options {
     json: bool,
     allow_picture_gaps: bool,
+    leave_out_damaged: bool,
     limit: usize,
     item: Option<String>,
     key: Option<String>,
@@ -1179,10 +1182,11 @@ fn accepts(command: &str) -> Option<(usize, &'static [&'static str])> {
         "export" => (2, &["--format", "--story"]),
         "history" => (1, &["--json", "--item"]),
         "salvage" | "import" | "design-preview" => (2, &["--json"]),
-        "restore" => (2, &["--allow-picture-gaps"]),
+        "restore" => (2, &["--allow-picture-gaps", "--leave-out-damaged"]),
         "preflight" => (1, &["--json", "--format"]),
         "keygen" | "archive-stage-list" => (1, &[]),
-        "archive-encrypt" | "archive-restore" => (2, &["--key"]),
+        "archive-encrypt" => (2, &["--key"]),
+        "archive-restore" => (2, &["--key", "--leave-out-damaged"]),
         "archive-verify" => (1, &["--key"]),
         "archive-stage-clean" | "design-export" => (2, &[]),
         "design-apply" => (3, &["--json"]),
@@ -1190,10 +1194,17 @@ fn accepts(command: &str) -> Option<(usize, &'static [&'static str])> {
     })
 }
 
+fn print_left_out(restored: &projects::ProjectSummary) {
+    if let Some(left_out) = &restored.left_out {
+        eprintln!("Left out because it could not be read: {left_out}. Keep the copy you restored from; it still holds them.");
+    }
+}
+
 fn parse(args: &[String]) -> Result<Options, String> {
     let mut out = Options {
         json: false,
         allow_picture_gaps: false,
+        leave_out_damaged: false,
         limit: find::DEFAULT_LIMIT,
         item: None,
         key: None,
@@ -1214,6 +1225,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         match args[i].as_str() {
             "--json" => out.json = true,
             "--allow-picture-gaps" => out.allow_picture_gaps = true,
+            "--leave-out-damaged" => out.leave_out_damaged = true,
             "--limit" => {
                 let raw = value.ok_or("--limit needs a number")?;
                 // A limit of 0 is refused rather than honoured: it would return
@@ -1482,8 +1494,9 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             let key = if spec == "-" { crate::encrypted_archive::key_from_stdin() } else { crate::encrypted_archive::key_from_path(Path::new(spec)) }
                 .map_err(Refusal::Unreadable)?;
             read(&|| {
-                let result = crate::encrypted_archive::restore(&cipher, &key, &library, "recovered", crate::store::now_ms(), data_home)?;
+                let result = crate::encrypted_archive::restore(&cipher, &key, &library, "recovered", crate::store::now_ms(), data_home, opts.leave_out_damaged)?;
                 println!("restored {} as {:?}", result.path, result.name);
+                print_left_out(&result);
                 Ok(EXIT_OK)
             })
         }
@@ -1631,24 +1644,17 @@ fn dispatch(argv: &[String], data_home: &Path) -> Result<i32, Refusal> {
             let point = PathBuf::from(arg(0)?);
             let library = PathBuf::from(arg(1)?);
             read(&|| {
-                let (summary, gaps) = if opts.allow_picture_gaps {
-                    projects::restore_point_with_picture_gaps(
-                        &point,
-                        &library,
-                        &source_slug_of(&point),
-                        crate::store::now_ms(),
-                    )?
-                } else {
-                    (projects::restore_point_into(
-                        &point,
-                        &library,
-                        &source_slug_of(&point),
-                        crate::store::now_ms(),
-                    )?, Vec::new())
-                };
+                let (summary, gaps) = projects::restore_point_accepting(
+                    &point,
+                    &library,
+                    &source_slug_of(&point),
+                    crate::store::now_ms(),
+                    projects::Accept { originals: opts.allow_picture_gaps, damaged: opts.leave_out_damaged },
+                )?;
                 // No `--json`, for `export`'s reason: the answer is a FILE and
                 // the one line saying where it landed is the same either way.
                 println!("restored {} as {:?}", summary.path, summary.name);
+                print_left_out(&summary);
                 if !point.is_dir() {
                     eprintln!("This older database-only point did not include original pictures, covers or research files.");
                 } else if !gaps.is_empty() {

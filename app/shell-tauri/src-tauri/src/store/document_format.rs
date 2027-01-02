@@ -190,6 +190,49 @@ pub(crate) fn validate_timeline(value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// A stored text that restore refuses: an item's current one, or an older
+/// version of it.
+struct Refused {
+    item_id: String,
+    version: Option<i64>,
+    reason: StoreError,
+}
+
+/// What a restore leaves out because it cannot be read.
+#[cfg(not(target_os = "android"))]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct LeftOut {
+    /// Titles of the timelines that come back empty.
+    pub timelines: Vec<String>,
+    /// Items that lose older versions. Their current text is not touched.
+    pub versions: Vec<LostVersions>,
+}
+
+#[cfg(not(target_os = "android"))]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct LostVersions {
+    pub title: String,
+    pub count: usize,
+}
+
+#[cfg(not(target_os = "android"))]
+impl LeftOut {
+    pub fn is_empty(&self) -> bool {
+        self.timelines.is_empty() && self.versions.is_empty()
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl std::fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let timelines = self.timelines.iter().map(|title| format!("the contents of the timeline {title:?}"));
+        let versions = self.versions.iter().map(|lost| {
+            format!("{} older version{} of {:?}", lost.count, if lost.count == 1 { "" } else { "s" }, lost.title)
+        });
+        f.write_str(&timelines.chain(versions).collect::<Vec<_>>().join(", "))
+    }
+}
+
 pub(crate) struct FormatContext {
     schema: i64,
     assets: HashSet<String>,
@@ -266,25 +309,108 @@ impl Store {
     }
 
     pub(crate) fn validate_retained_formats(&self) -> Result<()> {
+        self.each_refused_format(|refused| Err(refused.reason))
+    }
+
+    fn each_refused_format(&self, mut found: impl FnMut(Refused) -> Result<()>) -> Result<()> {
         let context = self.format_context()?;
-        for (id, body) in self.documents()? {
+        let check = |id: &str, body: &str| {
             if context.schema >= READ_SCHEMA_VERSION {
-                self.validate_body_read_in(&id, &body, &context)?;
-            } else { refuse_new_nodes(&id, &body)?; }
+                self.validate_body_read_in(id, body, &context)
+            } else { refuse_new_nodes(id, body) }
+        };
+        for (item_id, body) in self.documents()? {
+            if let Err(reason) = check(&item_id, &body) {
+                found(Refused { item_id, version: None, reason })?;
+            }
         }
         if context.schema >= 2 {
             let mut stmt = self.conn.prepare(
-                "SELECT v.item_id, b.body FROM doc_version v JOIN blob b ON b.key = v.blob_key",
+                "SELECT v.id, v.item_id, b.body FROM doc_version v JOIN blob b ON b.key = v.blob_key",
             )?;
-            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
             for row in rows {
-                let (id, body) = row?;
-                if context.schema >= READ_SCHEMA_VERSION {
-                    self.validate_body_read_in(&id, &body, &context)?;
-                } else { refuse_new_nodes(&id, &body)?; }
+                let (version, item_id, body) = row?;
+                if let Err(reason) = check(&item_id, &body) {
+                    found(Refused { item_id, version: Some(version), reason })?;
+                }
             }
         }
         Ok(())
+    }
+
+    /// Every refused text, when a restore can do without all of them: timelines
+    /// and older versions. The current text of anything else is the manuscript,
+    /// so one of those refuses the book.
+    #[cfg(not(target_os = "android"))]
+    fn refused_parts(&self) -> Result<Vec<Refused>> {
+        let mut parts = Vec::new();
+        self.each_refused_format(|refused| {
+            if !matches!(refused.reason, StoreError::InvalidDocument(_)) {
+                return Err(refused.reason);
+            }
+            if refused.version.is_none() && self.item_type(&refused.item_id)?.as_deref() != Some(TIMELINE_TYPE) {
+                return Err(refused.reason);
+            }
+            parts.push(refused);
+            Ok(())
+        })?;
+        Ok(parts)
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn name_parts(&self, parts: &[Refused]) -> Result<LeftOut> {
+        let mut out = LeftOut::default();
+        let mut older = std::collections::BTreeMap::<&str, usize>::new();
+        let title = |id: &str| -> Result<String> {
+            Ok(self.conn.query_row("SELECT title FROM item WHERE id = ?1", [id], |r| r.get(0))?)
+        };
+        for part in parts {
+            if part.version.is_some() { *older.entry(&part.item_id).or_default() += 1; }
+            else { out.timelines.push(title(&part.item_id)?); }
+        }
+        for (id, count) in older { out.versions.push(LostVersions { title: title(id)?, count }); }
+        out.timelines.sort();
+        out.versions.sort_by(|a, b| a.title.cmp(&b.title));
+        Ok(out)
+    }
+
+    /// Whether a restore could take the book without its damaged parts.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn check_restorable_without_damage(&self) -> std::result::Result<(), String> {
+        self.refused_parts().map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Whether a restore takes the whole book. The page looks for "would have to
+    /// leave out" to offer a restore without the named parts.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn check_restorable(&self) -> std::result::Result<(), String> {
+        let parts = self.refused_parts().map_err(|e| e.to_string())?;
+        let Some(first) = parts.first() else { return Ok(()) };
+        let named = self.name_parts(&parts).map_err(|e| e.to_string())?;
+        Err(format!("restore would have to leave out {named} ({})", first.reason))
+    }
+
+    /// Empty the damaged timelines and drop the unreadable versions. Only for
+    /// the private copy a restore is filling: nothing here can be undone.
+    #[cfg(not(target_os = "android"))]
+    pub(crate) fn leave_out_damaged_parts(&self) -> Result<LeftOut> {
+        let parts = self.refused_parts()?;
+        let named = self.name_parts(&parts)?;
+        for part in &parts {
+            match part.version {
+                Some(id) => self.conn.execute("DELETE FROM doc_version WHERE id = ?1", [id])?,
+                None => self.conn.execute(
+                    "UPDATE doc SET body = ?2, rev = rev + 1 WHERE item_id = ?1",
+                    [part.item_id.as_str(), super::EMPTY_TIMELINE_BODY],
+                )?,
+            };
+        }
+        if !named.versions.is_empty() {
+            self.conn.execute_batch("DELETE FROM blob WHERE key NOT IN (SELECT blob_key FROM doc_version)")?;
+        }
+        self.validate_retained_formats()?;
+        Ok(named)
     }
 }
 

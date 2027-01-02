@@ -36,6 +36,7 @@ const CLASSES: ReadonlyArray<readonly [string, RegExp]> = [
   ["host-error.picture-unreadable", /^that picture could not be read/],
   ["host-error.figure-alt", /^item [^:\s]+: figure needs alternative text/],
   ["host-error.archive-stage", /^unfinished encrypted archive staging /],
+  ["host-error.damaged-parts", /restore would have to leave out /],
   ["host-error.corrupt", /database disk image is malformed|file is not a database|sqlite_corrupt|sqlite_notadb/],
   ["host-error.disk-full", /database or disk is full|no space left on device|\(os error 28\)|disk quota exceeded|\(os error 122\)|^disk full|sqlite_full/],
   ["host-error.read-only", /readonly database|write-protected|read-only file system|\(os error 30\)|sqlite_readonly/],

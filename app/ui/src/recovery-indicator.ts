@@ -63,6 +63,8 @@ export interface RecoveryPoint {
   readonly verified: boolean;
   /** Database and inventory are sound; originals may still be incomplete. */
   readonly database_verified?: boolean;
+  /** The copy is intact, but it holds text that restore refuses to take. */
+  readonly unrestorable?: boolean;
   readonly verified_at: number | null;
   /** False for older database-only points, which omitted original pictures. */
   readonly bundle?: boolean;

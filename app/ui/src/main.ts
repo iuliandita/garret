@@ -490,8 +490,8 @@ async function main(): Promise<void> {
           (await invoke("legacy_protection")) as { surface: "recovery" | "mirror"; dir: string }[],
         // `pointId` camelCase on the way out, snake_case fields on the way
         // back: two different mechanisms, both recorded.
-        restorePoint: async (id, allowPictureGaps = false) =>
-          (await invoke("project_restore_point", { pointId: id, allowPictureGaps })) as ProjectSummary,
+        restorePoint: async (id, allowPictureGaps = false, leaveOutDamaged = false) =>
+          (await invoke("project_restore_point", { pointId: id, allowPictureGaps, leaveOutDamaged })) as ProjectSummary,
         listArchives: async () => (await invoke("archives")) as Archive[],
         archiveStatus: async () => (await invoke("archive_status")) as ArchiveReport,
         makeArchive: async () => (await invoke("project_archive_now", { generation: await prepareArchive() })) as Archive,
@@ -509,7 +509,7 @@ async function main(): Promise<void> {
           }
         },
         verifyEncryptedArchive: async () => (await invoke("encrypted_archive_verify")) as { file: string; encrypted: true } | null,
-        restoreEncryptedArchive: async () => (await invoke("encrypted_archive_restore")) as ProjectSummary | null,
+        restoreEncryptedArchive: async (leaveOutDamaged = false) => (await invoke("encrypted_archive_restore", { leaveOutDamaged })) as ProjectSummary | null,
         canReportArchive: async () => {
           privacyStatus = await invoke("privacy_status") as PrivacyStatus;
           return !privacyStatus.locked && !privacyStatus.recovery;

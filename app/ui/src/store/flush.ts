@@ -96,7 +96,7 @@ export interface FlushSchedulerOptions {
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
-  /** Raised once, on the first failure. `error` is what was thrown, so the
+  /** Raised on a failure that stops autosave, and again if `retry` fails. `error` is what was thrown, so the
    *  banner can keep the host's diagnostic apart from its sentence. */
   onFailure?: (message: string, error?: unknown) => void;
   /** Fired on a TRANSITION only, never on every edit. `markDirty` runs on the
@@ -123,6 +123,10 @@ export interface FlushScheduler {
    *  them to land. `settled()` only awaits a flush already in flight; a timer
    *  armed but not yet fired would otherwise be lost at shutdown. */
   drain(): Promise<void>;
+  /** Save again after a failure, because the writer asked. Each entry still
+   *  carries the revision it was written against, so a conflict is refused again
+   *  rather than overwritten. Autosave resumes only if the save lands. */
+  retry(): Promise<void>;
   /** Retire this scheduler: clear any armed timer and refuse further work.
    *  Idempotent, synchronous, and it does NOT flush - the caller drains first.
    *
@@ -326,18 +330,21 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
   /** One entry for each day the words were written on. */
   function claimAttribution(itemId: string, document: DirtyDocument): FlushAttribution[] {
     const ledger = document.ledger;
-    if (!ledger || !ledger.current || !wordCountOf || !ledger.day || ledger.segments > MAX_SOURCE_SEGMENTS) return [];
-    let finalWords: number;
-    try {
-      finalWords = wordCountOf(document.body);
-    } catch {
-      return [];
+    if (!ledger || !wordCountOf || !ledger.day || ledger.segments > MAX_SOURCE_SEGMENTS) return [];
+    // No open segment: a failed save closed it, and its words are in `changes`.
+    if (ledger.current) {
+      let finalWords: number;
+      try {
+        finalWords = wordCountOf(document.body);
+      } catch {
+        return [];
+      }
+      if (!usableCount(finalWords)) return [];
+      appendMovement(ledger, ledger.current.source, ledger.current.beforeWords, finalWords);
+      ledger.claimed = { source: ledger.current.source, words: finalWords };
+      claimedBaselines.set(itemId, ledger.claimed);
+      ledger.current = undefined;
     }
-    if (!usableCount(finalWords)) return [];
-    appendMovement(ledger, ledger.current.source, ledger.current.beforeWords, finalWords);
-    ledger.claimed = { source: ledger.current.source, words: finalWords };
-    claimedBaselines.set(itemId, ledger.claimed);
-    ledger.current = undefined;
     const days = new Map<string, SourceMovement[]>();
     for (const { day, ...change } of ledger.changes) {
       if (day === undefined || (change.added === 0 && change.deleted === 0)) continue;
@@ -445,6 +452,24 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       });
   }
 
+  async function drain(): Promise<void> {
+    // UNTIL NOTHING IS LEFT, which is known only after a wait: words typed
+    // while a save was under way are new work, and that save's own follow-up
+    // is a later one.
+    for (;;) {
+      if (!failedFlag && dirty.size > 0) {
+        if (timer !== null) {
+          clearTimer(timer);
+          timer = null;
+        }
+        fire();
+      }
+      const waited = inFlight;
+      await waited;
+      if (failedFlag || (dirty.size === 0 && inFlight === waited)) break;
+    }
+  }
+
   return {
     register(itemId: string, rev: number): void {
       if (dirty.has(itemId) || inFlightItems.has(itemId)) return;
@@ -510,22 +535,13 @@ export function createFlushScheduler(opts: FlushSchedulerOptions): FlushSchedule
       }
       dirty.clear();
     },
-    async drain(): Promise<void> {
-      // UNTIL NOTHING IS LEFT, which is known only after a wait: words typed
-      // while a save was under way are new work, and that save's own follow-up
-      // is a later one.
-      for (;;) {
-        if (!failedFlag && dirty.size > 0) {
-          if (timer !== null) {
-            clearTimer(timer);
-            timer = null;
-          }
-          fire();
-        }
-        const waited = inFlight;
-        await waited;
-        if (failedFlag || (dirty.size === 0 && inFlight === waited)) break;
-      }
+    drain,
+    async retry(): Promise<void> {
+      if (stopped || !failedFlag) return;
+      failedFlag = false;
+      const saving = drain();
+      announce();
+      await saving;
     },
   };
 }

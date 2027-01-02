@@ -16,7 +16,7 @@ import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
 import { onMac } from "./editing-keys";
 import { MIN_PROSE_PANE, NAV_COLUMN_WIDTH, sideCoversWorkspace } from "./side-layout";
-import { createBanner, type Tone } from "./banner";
+import { createBanner, type BannerAction, type Tone } from "./banner";
 import { HostCommandError } from "./command-error";
 import { refusedDocumentId } from "./document-format";
 import { createEditor, type DocInput, type Editor, readableBody, bodyText, storedBody } from "./editor";
@@ -64,6 +64,7 @@ import { createAnalyticsWorkspace, type AnalyticsWorkspace } from "./analytics-w
 import type { TodayFigures, SourceWordSummary } from "./statistics";
 import type { SidebarWordCounts } from "./sidebar-word-counts";
 import { countWords } from "./words";
+import { keepWritingPlace, parseWritingPlace, type WritingPlaceKeeper } from "./writing-place";
 import { createWritingTime, type TimeTracking } from "./writing-time";
 import {
   createStatisticsExport,
@@ -384,7 +385,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // the book has no other.
   const isScene = (item: ProjectItem): boolean => item.type === "scene";
   const liveScene = manuscriptItemsIn(storeItems).find(isScene) ?? liveItemsIn(storeItems).find(isScene);
-  const firstScene = liveScene ?? storeItems.find(isScene);
+  // The place the writer left, when its scene is still in the book. A place
+  // that cannot be read is no reason to keep a book shut.
+  const leftAt = persistMode === "write"
+    ? parseWritingPlace(await invoke("writing_place", { generation: deps.generation }).catch(() => null))
+    : null;
+  const leftScene = leftAt === null ? undefined
+    : liveItemsIn(storeItems).find((item) => isScene(item) && item.id === leftAt.scene);
+  const firstScene = leftScene ?? liveScene ?? storeItems.find(isScene);
   if (firstScene === undefined) {
     throw new Error("project has no scene: nothing to open in the editor");
   }
@@ -527,6 +535,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let reviewOpenInFlight = false;
   let reviewTransportInFlight = false;
   let projectLeaving = false;
+  let writingPlace: WritingPlaceKeeper | null = null;
   let reviewReconcileFailed = false;
   let reviewPanel: ReviewPanel | null = null;
   // Where the writer has been. Per project and it dies with the project: the
@@ -973,6 +982,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     onStateChange: () => {
       formatBubble?.setActive(editor.activeMarks());
       formatBubble?.onSelection();
+      writingPlace?.changed();
     },
     onFocus: () => formatBubble?.onFocus(),
     onBlur: (event) => formatBubble?.onBlur(event),
@@ -1142,11 +1152,46 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // SAME surface with nothing mounted - see that module for the shape and for
   // why each mount holds its own instance rather than a shared one.
   const noticeBanner = createBanner();
-  function banner(id: string, text: string, tone: Tone, detail?: string): void {
-    noticeBanner.raise(id, text, tone, detail);
+  function banner(id: string, text: string, tone: Tone, detail?: string, action?: BannerAction): void {
+    noticeBanner.raise(id, text, tone, detail, action);
   }
   function raiseFailure(message: string, error?: unknown): void {
     if (persistError !== null) return;
+    showFailure(message, error);
+  }
+  /** A failed save outranks any failure already shown: it is the one with a way
+   *  out, and that one comes back once the save has landed. */
+  let failureBefore: string | null = null;
+  function saveFailed(message: string, error?: unknown): void {
+    if (!retrying) failureBefore = persistError;
+    // A conflict and a refused format answer the same way every time.
+    const again = flusher.stats().conflicts === 0;
+    showFailure(message, error, again ? { label: t("project.error.retry"), run: () => void retrySave() } : undefined);
+  }
+  let retrying = false;
+  async function retrySave(): Promise<void> {
+    if (retrying) return;
+    retrying = true;
+    const button = document.querySelector<HTMLButtonElement>("#persist-error .app-banner-action");
+    if (button !== null) {
+      // Not `disabled`, which would drop the keyboard focus it holds.
+      button.setAttribute("aria-disabled", "true");
+      button.textContent = t("project.error.retrying");
+    }
+    await flusher.retry();
+    retrying = false;
+    if (projectDestroyed) return;
+    if (flusher.failed()) {
+      document.querySelector<HTMLButtonElement>("#persist-error .app-banner-action")?.focus();
+      return;
+    }
+    persistError = null;
+    noticeBanner.destroy(["persist-error"]);
+    if (failureBefore !== null) raiseFailure(failureBefore);
+    banner("open-error", t("project.error.saved-again"), "success");
+    if (session?.activeDocId() === proseId) editor.focus();
+  }
+  function showFailure(message: string, error?: unknown, action?: BannerAction): void {
     persistError = message;
     const refused = refusedDocumentId(error instanceof HostCommandError ? error.detail : message);
     if (refused !== null) {
@@ -1156,9 +1201,9 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // The host's sentence names its own recovery; the diagnostic goes behind
     // Details rather than into the one line that says automatic saving stopped.
     if (error instanceof HostCommandError) {
-      banner("persist-error", t("project.error.persist", { message: error.problem }), "failure", error.detail);
+      banner("persist-error", t("project.error.persist", { message: error.problem }), "failure", error.detail, action);
     } else {
-      banner("persist-error", t("project.error.persist", { message }), "failure");
+      banner("persist-error", t("project.error.persist", { message }), "failure", undefined, action);
     }
   }
   // A failed OPEN is not a failed save, and must not go through raiseFailure:
@@ -1278,7 +1323,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             editor.commentsCapped(),
             editor.commentAnchors(),
           ),
-    onFailure: raiseFailure,
+    onFailure: saveFailed,
     // The indicator is built below, after the flusher it reads. A
     // transition arriving before then has nothing to draw on and nothing
     // to lose: the indicator opens on `flusher.saveState()`, so it starts
@@ -3832,6 +3877,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     });
   }
 
+  if (persistMode === "write") {
+    if (leftScene !== undefined && leftAt !== null) editor.restoreSelection(leftAt.from, leftAt.to, leftAt.atom);
+    writingPlace = keepWritingPlace({
+      restored: leftScene === undefined ? null : leftAt,
+      page: editorPane,
+      content: editorPane.querySelector<HTMLElement>(".ProseMirror") ?? editorPane,
+      showCaretAt: (height) => editor.showCaretAt(height),
+      read: () => {
+        const scene = session?.activeDocId();
+        if (scene === undefined || projectDestroyed || typeOf(scene) !== "scene") return null;
+        const height = editor.caretHeight();
+        return { scene, ...editor.selection(), ...(height === null ? {} : { height: Number(height.toFixed(4)) }) };
+      },
+      save: (place) => invoke("writing_place_set", { generation: deps.generation, place }),
+    });
+  }
+
   const mounted: MountedProject = {
     preset,
     navigator,
@@ -3875,6 +3937,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
       timelineMount?.commit();
       saveMovedNote();
+      // Waited for at the end, so no question is held up by it.
+      const placeSaved = writingPlace?.settle();
       projectLeaving = true;
       editor.setEditable(false);
       setPanelsInert(true);
@@ -3907,6 +3971,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           mounted.cancelLeave();
           return false;
         }
+        await placeSaved;
         return true;
       } catch {
         mounted.cancelLeave();
@@ -4157,6 +4222,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     destroy(): void {
       projectDestroyed = true;
+      writingPlace?.destroy();
       if (noteContextTimer !== null) clearTimeout(noteContextTimer);
       timelineMount?.destroy();
       timelineMount = null;

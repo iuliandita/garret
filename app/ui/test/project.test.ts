@@ -367,6 +367,44 @@ const deps = (over: Partial<MountDeps> & Pick<MountDeps, "invoke">): MountDeps =
   ...over,
 });
 
+describe("the place the writer left", () => {
+  const mountAt = async (place: unknown) => {
+    shell();
+    const h = host({ bodies: { "scene-1": body("the evening train") } });
+    const saved: unknown[] = [];
+    const mounted = await mountProject(deps({ invoke: async (cmd, args) => {
+      if (cmd === "writing_place") { if (place instanceof Error) throw place; return place; }
+      if (cmd === "writing_place_set") { saved.push(args); return null; }
+      return h.invoke(cmd, args);
+    } }));
+    return { mounted, saved, done: () => mounted.destroy() };
+  };
+
+  test("opens again at its scene and caret, and a visit that moves nothing saves nothing new", async () => {
+    const { mounted, saved, done } = await mountAt({ scene: "scene-1", from: 5, to: 12 });
+    try {
+      expect(mounted.session!.activeDocId()).toBe("scene-1");
+      expect(mounted.editor.selection()).toEqual({ from: 5, to: 12 });
+      expect(await mounted.prepareToLeave()).toBe(true);
+      expect(saved).toEqual([]);
+    } finally { done(); }
+  });
+
+  test.each([
+    ["a scene that is gone", { scene: "scene-9", from: 5, to: 5 }],
+    ["an answer that is no place", { scene: 3 }],
+    ["a place that cannot be read", new Error("refused")],
+  ])("%s opens the first scene, and leaving keeps the new place", async (_, place) => {
+    const { mounted, saved, done } = await mountAt(place);
+    try {
+      expect(mounted.session!.activeDocId()).toBe("scene-0");
+      mounted.editor.restoreSelection(3, 3);
+      expect(await mounted.prepareToLeave()).toBe(true);
+      expect(saved).toEqual([{ generation: 1, place: { scene: "scene-0", from: 3, to: 3 } }]);
+    } finally { done(); }
+  });
+});
+
 test.each([false, true])("a newly inserted figure preview waits for its placement to finish saving (failure: %s)", async (failure) => {
   shell(); const h = host(); const asset = { id: crypto.randomUUID(), width_px: 1920, height_px: 1200, orientation: 1 };
   let release!: () => void;
@@ -2544,6 +2582,55 @@ describe("mountProject failure surface", () => {
     expect(banner?.textContent).toContain("disk is full");
     expect(banner?.textContent).not.toContain("something else");
     expect(mounted.persistError()).toBe("disk is full");
+    mounted.destroy();
+  });
+
+  test("a failed save can be tried again until it lands", async () => {
+    shell();
+    const h = host();
+    let refusal: string | null = "database is locked";
+    const mounted = await mountProject(deps({
+      invoke: (async (command: string, args?: Record<string, unknown>) => {
+        if (command === "doc_flush" && refusal !== null) throw new Error(refusal);
+        return h.invoke(command, args);
+      }) as typeof h.invoke,
+    }));
+    const button = () => document.querySelector<HTMLButtonElement>("#persist-error button");
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    mounted.flusher!.markDirty("scene-0", body("edited"));
+    await mounted.flusher!.drain();
+    expect(button()?.textContent).toBe("Try again");
+
+    button()!.click();
+    expect(button()?.textContent).toBe("Saving\u2026");
+    await settle();
+    expect(button()?.textContent).toBe("Try again");
+    expect(document.activeElement).toBe(button());
+    expect(mounted.persistError()).not.toBeNull();
+
+    refusal = null;
+    button()!.click();
+    await settle();
+    expect(document.getElementById("persist-error")).toBeNull();
+    expect(mounted.persistError()).toBeNull();
+    expect(h.flushed()).toEqual([{ item_id: "scene-0", body: body("edited"), base_rev: 7 }]);
+    expect(labelOf("open-error")).toBe("Saved. Automatic saving is on again.");
+    mounted.destroy();
+  });
+
+  test("a conflict offers no second try, which could only be refused again", async () => {
+    shell();
+    const h = host();
+    const mounted = await mountProject(deps({
+      invoke: (async (command: string, args?: Record<string, unknown>) => {
+        if (command === "doc_flush") throw new Error("conflict: scene-0 changed underneath this flush");
+        return h.invoke(command, args);
+      }) as typeof h.invoke,
+    }));
+    mounted.flusher!.markDirty("scene-0", body("edited"));
+    await mounted.flusher!.drain();
+    expect(document.getElementById("persist-error")).not.toBeNull();
+    expect(document.querySelector("#persist-error button")).toBeNull();
     mounted.destroy();
   });
 
@@ -7114,7 +7201,7 @@ describe("a slow scene, and what the writer does meanwhile", () => {
     } finally { release(); mounted.destroy(); }
   });
 
-  test("a chapter chosen in Go to takes the keyboard to its row", async () => {
+  test("a chapter chosen in Go to takes the keyboard to its row, or its first scene's card", async () => {
     const { mounted, release } = await slow();
     try {
       const chapter = mounted.navigator.rows().find((row) => row.itemType === "chapter")!;
@@ -7131,11 +7218,11 @@ describe("a slow scene, and what the writer does meanwhile", () => {
       expect(document.activeElement?.id).toBe("nav");
       // A narrow window hides the navigator beside the outline table and cards.
       one("#nav").focus = () => {};
-      for (const show of [mounted.menuActions.showOutlineTable, mounted.menuActions.showOutlineCards]) {
+      for (const [show, itemId] of [[mounted.menuActions.showOutlineTable, chapter.id], [mounted.menuActions.showOutlineCards, "scene-0"]] as const) {
         show();
         await settle();
         await choose();
-        expect((document.activeElement as HTMLElement).dataset).toMatchObject({ itemId: chapter.id, action: "row" });
+        expect((document.activeElement as HTMLElement).dataset).toMatchObject({ itemId, action: "row" });
       }
       mounted.menuActions.showReadThrough();
       await settle();
