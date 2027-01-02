@@ -38,17 +38,20 @@ on run argv
     delay 0.5
     set {x, y} to position of window 1 of target
     set {w, h} to size of window 1 of target
-    click at {(x + w * 0.6) as integer, (y + h * 0.5) as integer}
+    click at {(x + w * ((item 2 of argv) as real)) as integer, (y + h * ((item 3 of argv) as real)) as integer}
   end tell
 end run
 """
 RETURN = "Application('System Events').keyCode(36)"
-# Option+Tab reaches buttons whatever the Mac's keyboard navigation setting.
-DISCARD = "const e = Application('System Events'); e.keyCode(48, { using: 'option down' }); delay(0.5); e.keyCode(36)"
 
 
 def script(source, *arguments, language="JavaScript"):
     subprocess.run(["osascript", "-l", language, "-e", source, *arguments], check=True, timeout=30)
+
+
+def click(process, across, down):
+    """Click at a fraction of the window's width and height."""
+    script(CLICK, str(process.pid), str(across), str(down), language="AppleScript")
 
 
 def saved(book, text):
@@ -77,7 +80,7 @@ def launch(binary, book, home, log):
     process = subprocess.Popen([binary], env=environment, stdout=log, stderr=log)
     time.sleep(12)
     check(process.poll() is None, "the application started", needed=True)
-    script(CLICK, str(process.pid), language="AppleScript")
+    click(process, 0.6, 0.5)
     time.sleep(1)
     return process
 
@@ -133,7 +136,8 @@ def main(binary, output):
             # Automatic saving stays stopped after a failed save, so the typing is
             # still only in the window.
             check(process.poll() is None, "the next quit asks again while typing is unsaved", needed=True)
-            script(DISCARD)
+            # The second button of the question, which Tab skips by default on a Mac.
+            click(process, 0.54, 0.612)
             code = finish(process)
             check(code == 0, f"choosing to close ends the application (exit {code})")
         finally:
