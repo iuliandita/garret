@@ -20,10 +20,15 @@
 // scene created a moment ago must be reachable, and a Map built at mount answers
 // `undefined` for it - the defect the outline slice shipped once, where a
 // created row appeared and clicking it did nothing.
+//
+// COMMANDS COME AFTER TITLES and only once something is typed. They are the
+// menu's own items, asked for at open time, so a command has one name, one
+// chord and one action wherever it is reached.
 import { isCompositionKey } from "./composition-key";
 import { formatNumber, plural, t } from "./i18n";
 import { closeOnOutsideClick } from "./dismiss-outside";
 import { foldForFind, trimQuery } from "./find-locate";
+import type { MenuCommand } from "./menu-bar";
 import { isOpenableType } from "./open";
 
 /** What the panel needs of an item. A structural subset of the store's
@@ -48,6 +53,9 @@ export interface QuickOpenDeps {
   openItem: (itemId: string) => void;
   /** Moves the navigator's selection to a part or a chapter. */
   selectItem: (itemId: string) => void;
+  /** What the application menu can run. Read on every open, so a label that
+   *  depends on the selection is the one the writer reads and runs. */
+  commands?: () => readonly MenuCommand[];
   /** Where focus goes when the panel is dismissed without choosing. */
   onDismiss: () => void;
 }
@@ -98,6 +106,24 @@ export function matchItems(
   return { shown: all.slice(0, SHOWN_LIMIT), total: all.length };
 }
 
+/** The commands a query names: in full, by the start of their words, anywhere in
+ *  them, then by the menu they stand under. */
+export function matchCommands(commands: readonly MenuCommand[], query: string): MenuCommand[] {
+  const needle = foldForFind(trimQuery(query));
+  if (needle.length === 0) return [];
+  const rank = (command: MenuCommand): number => {
+    const label = foldForFind(command.label);
+    if (label === needle) return 0;
+    if (label.startsWith(needle)) return 1;
+    if (label.includes(needle)) return 2;
+    return command.path.some((menu) => foldForFind(menu).includes(needle)) ? 3 : 4;
+  };
+  const ranked = commands.map((command) => ({ command, rank: rank(command) }));
+  return [0, 1, 2, 3].flatMap((at) => ranked.filter((entry) => entry.rank === at).map((entry) => entry.command));
+}
+
+type Choice = { item: QuickOpenItem } | { command: MenuCommand };
+
 export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
   const { container } = deps;
   container.replaceChildren();
@@ -137,14 +163,57 @@ export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
 
   let destroyed = false;
   /** The rows currently painted, and which one is highlighted. */
-  let shown: QuickOpenItem[] = [];
+  let shown: Choice[] = [];
   let active = 0;
+  let commands: readonly MenuCommand[] = [];
+  /** What held the keyboard before the panel did: a command acts from there. */
+  let before: Element | null = null;
+
+  const rows = (): HTMLElement[] => [...results.querySelectorAll<HTMLElement>('[role="option"]')];
+
+  function paintCommands(matches: readonly MenuCommand[]): HTMLElement {
+    const group = document.createElement("div");
+    group.id = "quick-open-commands";
+    group.setAttribute("role", "group");
+    group.setAttribute("aria-labelledby", "quick-open-commands-label");
+    const heading = document.createElement("div");
+    heading.id = "quick-open-commands-label";
+    heading.textContent = t("quick-open.commands");
+    group.append(heading);
+    for (const command of matches) {
+      const row = document.createElement("div");
+      row.id = `quick-open-row-${command.id}`;
+      row.setAttribute("role", "option");
+      row.dataset.commandId = command.id;
+      const label = document.createElement("span");
+      label.textContent = command.label;
+      const where = document.createElement("span");
+      where.className = "quick-open-path";
+      where.textContent = command.path.join(" / ");
+      row.append(label, where);
+      if (command.unavailable !== undefined) {
+        row.setAttribute("aria-disabled", "true");
+        const why = document.createElement("span");
+        why.className = "quick-open-why";
+        why.textContent = command.unavailable;
+        row.append(why);
+      } else if (command.shortcut) {
+        const keys = document.createElement("span");
+        keys.className = "quick-open-keys";
+        keys.textContent = command.shortcut;
+        row.append(keys);
+      }
+      group.append(row);
+    }
+    return group;
+  }
 
   function paint(): void {
     const items = deps.items();
     const byId = new Map(items.map((item) => [item.id, item]));
     const { shown: matches, total } = matchItems(items, input.value);
-    shown = matches;
+    const found = matchCommands(commands, input.value);
+    shown = [...matches.map((item) => ({ item })), ...found.map((command) => ({ command }))];
     active = 0;
     const frag = document.createDocumentFragment();
     for (const [index, item] of matches.entries()) {
@@ -173,7 +242,14 @@ export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
       }
       frag.appendChild(row);
     }
+    if (found.length > 0) frag.append(paintCommands(found));
     results.replaceChildren(frag);
+    const foundCount = found.length === 0 ? "" : plural("quick-open.command-count", found.length, { count: formatNumber(found.length) });
+    if (total === 0 && found.length > 0) {
+      status.textContent = foundCount;
+      markActive();
+      return;
+    }
     if (total === 0) {
       status.textContent = t("quick-open.none", { query: input.value.trim() });
     } else if (total > matches.length) {
@@ -189,17 +265,17 @@ export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
         count: formatNumber(total),
       });
     }
+    if (foundCount !== "") status.append(` ${foundCount}`);
     markActive();
   }
 
   function markActive(): void {
-    const rows = [...results.children];
-    for (const [index, row] of rows.entries()) {
-      if (!(row instanceof HTMLElement)) continue;
+    const painted = rows();
+    for (const [index, row] of painted.entries()) {
       row.setAttribute("aria-selected", index === active ? "true" : "false");
     }
-    const current = rows[active];
-    if (current instanceof HTMLElement) {
+    const current = painted[active];
+    if (current !== undefined) {
       // The field keeps focus; this is what tells a screen reader which row the
       // field's own arrow keys have landed on. Moving focus onto the rows would
       // mean Shift+Tab to correct a typo, and would put forty rows in the page's
@@ -217,8 +293,26 @@ export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
     panel.hidden = !open;
   }
 
-  function choose(item: QuickOpenItem | undefined): void {
-    if (item === undefined) return;
+  function runCommand(command: MenuCommand): void {
+    if (command.unavailable !== undefined) {
+      status.textContent = command.unavailable;
+      return;
+    }
+    setOpen(false);
+    // The editor takes its own focus back, caret and all; anything else that
+    // had the keyboard is simply given it again.
+    if (before instanceof HTMLElement && before.isConnected && before !== document.body && before.closest("[contenteditable]") === null) before.focus();
+    else deps.onDismiss();
+    command.run();
+  }
+
+  function choose(choice: Choice | undefined): void {
+    if (choice === undefined) return;
+    if ("command" in choice) {
+      runCommand(choice.command);
+      return;
+    }
+    const { item } = choice;
     // Closed BEFORE the item is reached, not after. Opening a scene moves focus
     // into the editor, and a panel still up over the prose the writer just asked
     // for is the find panel's recorded mistake - it took a whole slice and a
@@ -262,10 +356,8 @@ export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
   const onResultsClick = (event: Event): void => {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
-    const row = target.closest("[data-item-id]");
-    if (!(row instanceof HTMLElement)) return;
-    const id = row.dataset.itemId;
-    choose(shown.find((item) => item.id === id));
+    const row = target.closest<HTMLElement>('[role="option"]');
+    if (row !== null) choose(shown[rows().indexOf(row)]);
   };
 
   // ON THE DOCUMENT, for the same two reasons Ctrl+F is: the editor's keymap
@@ -285,6 +377,8 @@ export function createQuickOpen(deps: QuickOpenDeps): QuickOpen {
   };
 
   function openPanel(): void {
+    if (panel.hidden) before = document.activeElement;
+    commands = deps.commands?.() ?? [];
     setOpen(true);
     // Cleared, unlike the find panel's query. Quick open is a jump, not a
     // search: the writer is going somewhere new, and the previous destination

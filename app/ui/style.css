@@ -6024,8 +6024,44 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
 /* A part or a chapter cannot be opened - choosing one selects it in the
    navigator instead. Saying which is which up front is cheaper than a writer
    pressing Return and wondering why the prose did not change. */
-#quick-open-results [role="option"]:not([data-item-type="scene"]) {
+#quick-open-results [data-item-type]:not([data-item-type="scene"]) {
   color: var(--muted);
+}
+
+#quick-open-commands-label {
+  padding: var(--space-2) 8px var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+#quick-open-results [data-command-id] {
+  display: flex;
+  align-items: baseline;
+}
+
+#quick-open-results [data-command-id] .quick-open-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A reason is a sentence: it takes its own line rather than an ellipsis. */
+#quick-open-results [aria-disabled="true"] {
+  flex-wrap: wrap;
+  color: var(--muted);
+}
+
+.quick-open-why {
+  flex-basis: 100%;
+  white-space: normal;
+  font-size: var(--text-sm);
+}
+
+.quick-open-keys {
+  flex: none;
+  margin-left: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 
 /* Positioned against #project-bar exactly like #find-panel and

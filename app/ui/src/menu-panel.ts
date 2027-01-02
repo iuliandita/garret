@@ -42,6 +42,9 @@ export interface MenuItemSpec {
   opensDialog?: boolean;
   visible?: () => boolean;
   enabled?: () => boolean;
+  /** Why an item that is not enabled cannot run, and what would change that.
+   *  Shown where there is room for a sentence: Go to, not the dropdown. */
+  disabledReason?: () => string;
   checked?: () => boolean;
   /** An on/off state of its own, rather than one choice among siblings
    *  (`checked`): painted as a checkbox item. */

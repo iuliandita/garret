@@ -221,7 +221,50 @@ export interface MenuBarDeps {
   quit: () => void;
 }
 
+/** One menu item as Go to lists it. Its words and its state are the ones at the
+ *  moment of asking, for the reason the dropdown holds its own labels. */
+export interface MenuCommand {
+  id: string;
+  label: string;
+  /** The menus it stands under, outermost first. */
+  path: readonly string[];
+  shortcut?: string;
+  /** Why it cannot run now; absent when it can. */
+  unavailable?: string;
+  run: () => void;
+}
+
+/** Every item the menus would run, in their order. An item two menus share, by
+ *  the same words, is listed once. */
+function commandsIn(menus: readonly MenuSpec[], skip: () => void): MenuCommand[] {
+  const commands: MenuCommand[] = [];
+  const named = new Set<string>();
+  const walk = (specs: readonly MenuItemSpec[], path: readonly string[]): void => {
+    for (const spec of specs) {
+      if (spec.visible?.() === false || spec.run === skip) continue;
+      const label = spec.label();
+      if (spec.children !== undefined) {
+        walk(spec.children, [...path, label]);
+        continue;
+      }
+      if (named.has(label)) continue;
+      named.add(label);
+      commands.push({
+        id: spec.id,
+        label,
+        path,
+        shortcut: spec.shortcut,
+        unavailable: spec.enabled?.() === false ? spec.disabledReason?.() ?? "" : undefined,
+        run: spec.run,
+      });
+    }
+  };
+  for (const menu of menus) walk(menu.items, [menu.label]);
+  return commands;
+}
+
 export interface MenuBar {
+  commands(): MenuCommand[];
   /** Close whatever is open. The page calls this when a project switch tears
    *  the mount down, so a dropdown cannot outlive the project it acts on. */
   close(): void;
@@ -285,7 +328,7 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
           run: deps.openLibrary,
         },
         { id: "menu-preferences", opensDialog: true, label: () => t("menu.preferences"), run: deps.openPreferences },
-        { id: "menu-privacy-lock", label: () => t("privacy.lock"), get shortcut() { return privacyShortcutLabel(deps.privacyShortcut?.() ?? "ctrl_alt_l"); }, enabled: () => deps.canLockPrivacy?.() ?? false, run: () => deps.lockPrivacy?.() },
+        { id: "menu-privacy-lock", label: () => t("privacy.lock"), get shortcut() { return privacyShortcutLabel(deps.privacyShortcut?.() ?? "ctrl_alt_l"); }, enabled: () => deps.canLockPrivacy?.() ?? false, disabledReason: () => t("privacy.lock.unavailable"), run: () => deps.lockPrivacy?.() },
         { id: "menu-quit", label: () => t("menu.quit"), shortcut: t("menu.shortcut.quit"), run: deps.quit }
       ]
     },
@@ -792,6 +835,8 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
 
   let destroyed = false;
   return {
+    // Go to lists these, and does not list itself.
+    commands: () => commandsIn(MENUS, deps.openQuickOpen),
     close,
     destroy(): void {
       if (destroyed) return;

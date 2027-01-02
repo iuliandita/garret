@@ -595,6 +595,7 @@ export const DE = {
   "menu.analytics": "Aktivitätsanalyse…",
   "privacy.settings": "Privatsphärensperre…",
   "privacy.lock": "Anwendung sperren",
+  "privacy.lock.unavailable": "Richten Sie zuerst die Privatsphärensperre in den Einstellungen ein.",
   "privacy.shortcut": "Strg+Alt+L",
   "privacy.shortcut.alternate": "Strg+Alt+P",
   "privacy.shortcut.off": "Aus",
@@ -987,7 +988,7 @@ export const DE = {
   "help.underline": "Unterstrichen (der Markdown-Export trägt es nicht mit)",
   "help.comment": "Notiz zur markierten Stelle",
   "help.cast-card": "Die Figurenkarte zu einem markierten Namen anzeigen",
-  "help.quick-open": "Zu einem Teil, Kapitel oder einer Szene per Titel springen",
+  "help.quick-open": "Zu einem Teil, Kapitel oder einer Szene per Titel springen oder einen Menübefehl per Namen ausführen",
   "help.find": "Im Manuskript suchen",
   "help.inspector": "Zwischen Text und offener Seitenleiste wechseln",
   "help.nav-history": "Vor und zurück durch die Szenen, die Sie geöffnet hatten",
@@ -1147,13 +1148,16 @@ export const DE = {
   "find.error.replace-book": "Im ganzen Manuskript konnte nicht ersetzt werden: {error}",
 
   // ---- quick-open.ts ------------------------------------------------------
-  "quick-open.panel.label": "zu einem Teil, Kapitel oder einer Szene gehen",
-  "quick-open.query.label": "einen Teil eines Titels tippen",
-  "quick-open.results.label": "passende Titel",
-  "quick-open.none": "Kein Titel enthält \"{query}\".",
+  "quick-open.panel.label": "zu einem Titel oder Befehl gehen",
+  "quick-open.query.label": "einen Teil eines Titels oder Befehls tippen",
+  "quick-open.results.label": "passende Titel und Befehle",
+  "quick-open.none": "Kein Titel oder Befehl enthält \"{query}\".",
   "quick-open.truncated": "{total} Titel passen. Die ersten {shown} werden gezeigt; tippen Sie weiter, um einzugrenzen.",
   "quick-open.count.one": "{count} Titel.",
   "quick-open.count.other": "{count} Titel.",
+  "quick-open.commands": "Befehle",
+  "quick-open.command-count.one": "{count} Befehl.",
+  "quick-open.command-count.other": "{count} Befehle.",
 
   // ---- rename-panel.ts ----------------------------------------------------
   "rename.title": "Umbenennen",
