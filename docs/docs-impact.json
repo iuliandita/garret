@@ -33,12 +33,12 @@
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
-      "source_sha256": "be112eeb228e2dbc50c85fc7d89608e51b92d9ec86d121874cdaea9ead099eab"
+      "note": "Only the package version changes in the manifest and lockfile; the README names the new update asset and the encryption code is untouched.",
+      "source_sha256": "bbd8c992951d7476e3fd866d29b7d0c6cb96ca0408247ea80333d7ba8703342f"
     },
     "maintenance": {
       "breaking": "none",
@@ -53,12 +53,13 @@
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34",
+        "docs/RELEASES.md": "ec7aa427e92800ee6f24754dcd93b6a0171ade6b08fcba766e32337c7daae5d5"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
-      "source_sha256": "3bf70ac62ce4fd8b9575ce445564e4c47e87d64142f3db0132edb30b5578d722"
+      "note": "The package version moves to 0.0.13; the README names the new Android asset and the release notes describe what is in it. Packaging and supported platforms stay unchanged.",
+      "source_sha256": "603d9cd1f75593ed9e59eb6aaae2a30942255693239efa0fca9e9274a88e1fc4"
     },
     "project-format": {
       "breaking": "none",
