@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The reading view is a screen-only presentation of saved text; book files, exports and every documented step stay the same.",
-      "note": "The reading view is a screen-only presentation of saved text; book files, exports and every documented step stay the same.",
-      "source_sha256": "3844fba692c47563ebeddc85492122b383692621447dc9b758ef3758458d14e1"
+      "no_impact": "The cards view lists the same saved scenes more densely; no stored data, export or documented step changes.",
+      "note": "The cards view lists the same saved scenes more densely; no stored data, export or documented step changes.",
+      "source_sha256": "67fd489edff37181621e0f0d4257a573be064fd3dba64cb2d9c2f1b49df0b353"
     },
     "encryption": {
       "breaking": "none",
