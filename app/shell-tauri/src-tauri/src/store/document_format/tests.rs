@@ -399,6 +399,11 @@ fn format_gate_database_restore_and_newer_open_leave_files_unchanged() {
             "{error}"
         );
         assert!(!library.exists());
+        // Agreeing to lose damaged parts gives up an old version, never the text.
+        let accept = crate::projects::Accept { originals: false, damaged: true };
+        let rest = crate::projects::restore_point_accepting(&db, &library, "book", 1, accept);
+        assert_eq!(rest.is_ok(), placement == "history", "{placement}");
+        assert_eq!(library.exists(), placement == "history");
         assert_eq!(std::fs::read(&db).unwrap(), before);
         if placement == "newer schema" {
             let conn = rusqlite::Connection::open(&db).unwrap();

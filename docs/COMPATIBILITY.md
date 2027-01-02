@@ -627,9 +627,18 @@ can restore it, and says so when the archive is intact but holds a document that
 restore refuses. An archive or a recovery point with such a document is not counted as verified
 and never pushes out an older point that can be restored; the recovery status names
 the document. The point stays on disk for salvage, and its manifest entry gains an
-optional `unrestorable` field, which older versions ignore. Restoring a named
-snapshot changes nothing when the stored text of
-any document in it is missing.
+optional `unrestorable` field, which older versions ignore.
+
+When only timelines or older versions of a document cannot be read, garret offers to
+restore the rest. Each such timeline keeps its title and place but comes back empty,
+and the unreadable versions are left out; the result names them. Nothing is left out
+without asking, and the archive or point is not changed, so keep it. The command
+line does the same with `--leave-out-damaged` on `restore` and `archive-restore`.
+Damaged current text of a scene or note still refuses the whole book; use `salvage`.
+A phone refuses such an archive, so restore it on a computer first.
+
+Restoring a named snapshot changes nothing when the stored text of any document in
+it is missing.
 
 If garret is stopped while it makes a recovery point, the next one lists the copy
 that was left, provided it belongs to this book and still verifies. Any other

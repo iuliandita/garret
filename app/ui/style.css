@@ -2601,7 +2601,8 @@ body.nav-hidden #nav-column {
 #project-backup-destination-choose,
 #project-archive-encrypted,
 #project-archive-encrypted-verify,
-#project-archive-encrypted-restore {
+#project-archive-encrypted-restore,
+#project-archive-encrypted-restore-rest {
   margin-top: 6px;
   margin-right: 6px;
 }

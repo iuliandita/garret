@@ -171,7 +171,8 @@ fn incomplete(point: &Point) -> bool {
 /// copy of a damaged book passes every other check.
 fn restorable(database: &Path) -> Result<(), String> {
     crate::store::Store::open_readonly(database)
-        .and_then(|store| store.validate_retained_formats())
+        .map_err(|e| e.to_string())
+        .and_then(|store| store.check_restorable())
         .map_err(|e| format!("the copy is intact, but it cannot be restored: {e}"))
 }
 
@@ -1494,11 +1495,12 @@ pub fn verified_points(dir: &Path) -> Vec<Point> {
 }
 
 /// Points with a sound database, including those that need explicit recovery
-/// with picture gaps. The status count still uses fully verified points only.
+/// with picture gaps or without damaged parts. The status count still uses fully
+/// verified points only.
 pub fn restorable_points(dir: &Path) -> Vec<Point> {
     let mut points: Vec<Point> = listed_points(dir)
         .into_iter()
-        .filter(|p| p.verified || p.database_verified)
+        .filter(|p| p.verified || p.database_verified || p.unrestorable)
         .collect();
     points.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
     points
@@ -1530,12 +1532,13 @@ pub fn verified_point_path(dir: &Path, id: &str) -> Option<PathBuf> {
         })
 }
 
-pub fn restorable_point_path(dir: &Path, id: &str, allow_picture_gaps: bool) -> Option<PathBuf> {
+pub fn restorable_point_path(dir: &Path, id: &str, accept: crate::projects::Accept) -> Option<PathBuf> {
     if !point_id_safe(id) {
         return None;
     }
     let point = restorable_points(dir).into_iter().find(|p| p.id == id)?;
-    if !point.verified && !allow_picture_gaps {
+    let offered = if point.unrestorable { accept.damaged } else { point.verified || accept.originals };
+    if !offered {
         return None;
     }
     Some(if point.bundle {
@@ -2194,13 +2197,13 @@ mod tests {
 
         let report = describe_dir(&out, "book");
         assert_eq!((report.newest_verified_ms, report.newest_partial_ms), (Some(NOW - 4 * DAY), Some(NOW - DAY)));
-        let bundle = restorable_point_path(&out, &incomplete[2].id, true).unwrap();
-        assert!(restorable_point_path(&out, &incomplete[2].id, false).is_none());
+        let bundle = restorable_point_path(&out, &incomplete[2].id, ORIGINALS).unwrap();
+        assert!(restorable_point_path(&out, &incomplete[2].id, WHOLE).is_none());
         let library = root.path().join("library");
         assert!(crate::projects::restore_point_into(&bundle, &library, "book", NOW).is_err());
         assert!(!library.exists());
         let (restored, gaps) =
-            crate::projects::restore_point_with_picture_gaps(&bundle, &library, "book", NOW)
+            crate::projects::restore_point_accepting(&bundle, &library, "book", NOW, ORIGINALS)
                 .unwrap();
         assert!(gaps.iter().any(|gap| gap.contains("face.png")), "{gaps:?}");
         let restored_db = Path::new(&restored.path);
@@ -3948,6 +3951,81 @@ mod tests {
         assert!(entry.unrestorable && !entry.verified && !entry.database_verified, "{entry:?}");
     }
 
+    const WHOLE: crate::projects::Accept = crate::projects::Accept { originals: false, damaged: false };
+    const ORIGINALS: crate::projects::Accept = crate::projects::Accept { originals: true, damaged: false };
+    const DAMAGED: crate::projects::Accept = crate::projects::Accept { originals: false, damaged: true };
+
+    #[test]
+    fn a_restore_can_leave_out_damaged_timelines_and_old_versions_but_never_a_scene() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("book.db");
+        let store = crate::test_support::seeded_project(&source);
+        let bible = store.item_create(None, crate::store::BIBLE_TYPE, "Bible").unwrap();
+        let lost = store.item_create(Some(&bible.id), crate::store::TIMELINE_TYPE, "The war").unwrap();
+        let kept = store.item_create(Some(&bible.id), crate::store::TIMELINE_TYPE, "The peace").unwrap();
+        let scene = store.item_create(None, "scene", "Dawn").unwrap();
+        let prose = |text: &str| format!(r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#);
+        let newer = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"endnote","attrs":{"id":"x","fmt":"later","body":""}}]}]}"#;
+        let conn = rusqlite::Connection::open(&source).unwrap();
+        conn.execute("UPDATE doc SET body = ?2 WHERE item_id = ?1", [&scene.id, &prose("now")]).unwrap();
+        for (key, body) in [("good", prose("before")), ("bad", newer.to_string())] {
+            conn.execute("INSERT INTO blob (key, body) VALUES (?1, ?2)", [key, &body]).unwrap();
+            conn.execute("INSERT INTO doc_version (item_id, blob_key, created_at, words) VALUES (?1, ?2, 1, 1)", [&scene.id, key]).unwrap();
+        }
+        let peace = crate::store::EMPTY_TIMELINE_BODY.replace(r#""zero":"""#, r#""zero":"Treaty""#);
+        conn.execute("UPDATE doc SET body = ?2 WHERE item_id = ?1", [&kept.id, &peace]).unwrap();
+        conn.execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&lost.id]).unwrap();
+
+        let out = root.path().join("points");
+        let point = take_point(&source, "book", "Book", &out, NOW).unwrap();
+        assert!(point.unrestorable);
+        for named in ["The war", "1 older version of \"Dawn\""] {
+            assert!(point.errors[0].contains(named), "{:?}", point.errors);
+        }
+        assert!(!point.errors[0].contains("The peace"));
+        let path = restorable_point_path(&out, &point.id, DAMAGED).unwrap();
+        let before = std::fs::read(crate::backup_bundle::db_path(&path)).unwrap();
+        let library = root.path().join("library");
+        let refused = crate::projects::restore_point_into(&path, &library, "book", NOW).unwrap_err();
+        assert!(refused.contains("would have to leave out"), "{refused}");
+        assert!(!library.exists());
+
+        let (restored, gaps) = crate::projects::restore_point_accepting(&path, &library, "book", NOW, DAMAGED).unwrap();
+        assert!(gaps.is_empty());
+        let left_out = restored.left_out.unwrap();
+        assert_eq!(left_out.timelines, ["The war"]);
+        assert_eq!(left_out.versions.iter().map(|v| (v.title.as_str(), v.count)).collect::<Vec<_>>(), [("Dawn", 1)]);
+        assert_eq!(std::fs::read(crate::backup_bundle::db_path(&path)).unwrap(), before);
+        let book = crate::store::Store::open_readonly(Path::new(&restored.path)).unwrap();
+        assert_eq!(book.load_doc(&lost.id).unwrap().body, crate::store::EMPTY_TIMELINE_BODY);
+        assert_eq!(book.load_doc(&kept.id).unwrap().body, peace);
+        assert_eq!(book.load_doc(&scene.id).unwrap().body, prose("now"));
+        assert_eq!(book.doc_versions(&scene.id).unwrap().len(), 1);
+        assert_eq!(book.items().unwrap().len(), store.items().unwrap().len());
+        drop(book);
+        // The new book backs up cleanly again.
+        assert!(take_point(Path::new(&restored.path), "new", "New", &root.path().join("new"), NOW).unwrap().verified);
+
+        // An old version that is not even JSON may have named a picture, so the
+        // originals cannot be called complete and that is agreed to as well.
+        conn.execute("UPDATE blob SET body = '{' WHERE key = 'bad'", []).unwrap();
+        let torn = take_point(&source, "book", "Book", &out, NOW + HOUR / 2).unwrap();
+        let path = restorable_point_path(&out, &torn.id, DAMAGED).unwrap();
+        let both = crate::projects::Accept { originals: true, damaged: true };
+        let refused = crate::projects::restore_point_accepting(&path, &library, "torn", NOW, DAMAGED).unwrap_err();
+        assert!(refused.contains("bundle cannot be restored"), "{refused}");
+        let (restored, _) = crate::projects::restore_point_accepting(&path, &library, "torn", NOW, both).unwrap();
+        assert_eq!(restored.left_out.unwrap(), left_out);
+
+        // The manuscript itself is never what gets left out.
+        conn.execute("UPDATE doc SET body = '{' WHERE item_id = ?1", [&scene.id]).unwrap();
+        let worse = take_point(&source, "book", "Book", &out, NOW + HOUR).unwrap();
+        assert!(restorable_point_path(&out, &worse.id, both).is_none());
+        let other = root.path().join("other");
+        assert!(crate::projects::restore_point_accepting(&generated_bundle(&out, &worse.id), &other, "book", NOW, both).is_err());
+        assert!(!other.exists());
+    }
+
     #[test]
     fn points_restore_refuses_do_not_push_out_one_it_accepts() {
         // Written by this version, or by one that still called it verified.
@@ -3980,13 +4058,15 @@ mod tests {
             }
             take_point(&source, "book", "Book", &out, NOW).unwrap();
 
-            let point = restorable_point_path(&out, &good.id, false).unwrap();
+            let point = restorable_point_path(&out, &good.id, WHOLE).unwrap();
             crate::projects::restore_point_into(&point, &root.path().join("library"), "book", NOW).unwrap();
             // The refused copies are still thinned like any other point.
             let entries = read_point_manifest(&out).unwrap().unwrap().entries;
             assert_eq!(entries.len(), 3);
             assert!(entries[..2].iter().all(|p| p.unrestorable && !p.verified && !p.database_verified));
-            assert!(restorable_point_path(&out, &bad.id, true).is_none());
+            // Offered, but only to a writer who agreed to go without the damage.
+            assert!(restorable_point_path(&out, &bad.id, ORIGINALS).is_none());
+            assert!(restorable_point_path(&out, &bad.id, DAMAGED).is_some());
         }
     }
 

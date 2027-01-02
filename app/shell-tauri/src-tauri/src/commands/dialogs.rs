@@ -517,25 +517,47 @@ pub(crate) async fn encrypted_archive_verify(
     Ok(Some(info))
 }
 
+/// The archive and key file of the last refused restore, and the privacy epoch
+/// they were chosen in. Paths only; the key itself is read again.
+#[derive(Default)]
+pub(crate) struct RefusedRestore(std::sync::Mutex<Option<(u64, PathBuf, PathBuf)>>);
+
 #[command_boundary::command]
 pub(crate) async fn encrypted_archive_restore(
     app: tauri::AppHandle,
     data_home: State<'_, DataHome>,
+    refused: State<'_, RefusedRestore>,
+    leave_out_damaged: Option<bool>,
 ) -> Result<Option<crate::projects::ProjectSummary>, String> {
     let epoch = dialog_epoch(&app);
     dialog_still_owned(&app, epoch)?;
-    let dir = export_dir(&data_home.0);
-    let Some(cipher) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(ENCRYPTED_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.encrypted.filter"), "age").await else { return Ok(None); };
-    dialog_still_owned(&app, epoch)?;
-    let Some(key_path) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(KEY_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.key.filter"), "txt").await else { return Ok(None); };
-    dialog_still_owned(&app, epoch)?;
+    let leave_out_damaged = leave_out_damaged.unwrap_or(false);
+    // Agreeing to go without the damaged parts is about the archive just
+    // refused, so its two files are not asked for again.
+    let remembered = refused.0.lock().map_err(|_| "archive restore is busy")?.take()
+        .filter(|(at, ..)| leave_out_damaged && *at == epoch);
+    let (cipher, key_path) = if let Some((_, cipher, key_path)) = remembered {
+        (cipher, key_path)
+    } else {
+        let dir = export_dir(&data_home.0);
+        let Some(cipher) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(ENCRYPTED_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.encrypted.filter"), "age").await else { return Ok(None); };
+        dialog_still_owned(&app, epoch)?;
+        let Some(key_path) = ask_for_named_open(&app, &dir, &crate::privacy_host::strings(&app).t(KEY_OPEN_DIALOG_TITLE), &crate::privacy_host::strings(&app).t("dialog.key.filter"), "txt").await else { return Ok(None); };
+        dialog_still_owned(&app, epoch)?;
+        (cipher, key_path)
+    };
     let key = crate::encrypted_archive::key_from_path(&key_path)?;
     let library = new_book_dir(&data_home.0)?;
     let stage_home = data_home.0.clone();
     let destination = library.clone();
+    let source = cipher.clone();
     let result = tauri::async_runtime::spawn_blocking(move ||
-        crate::encrypted_archive::restore(&cipher, &key, &library, "recovered", crate::store::now_ms(), &stage_home))
-        .await.map_err(|_| "encrypted archive restore task failed")??;
+        crate::encrypted_archive::restore(&source, &key, &library, "recovered", crate::store::now_ms(), &stage_home, leave_out_damaged))
+        .await.map_err(|_| "encrypted archive restore task failed")?;
+    if result.is_err() && !leave_out_damaged {
+        *refused.0.lock().map_err(|_| "archive restore is busy")? = Some((epoch, cipher, key_path));
+    }
+    let result = result?;
     Ok(Some(crate::book_registration::remember(&data_home.0, &destination, result)))
 }
 

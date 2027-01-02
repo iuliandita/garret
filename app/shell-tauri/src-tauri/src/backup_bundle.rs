@@ -1173,8 +1173,8 @@ mod tests {
         let incomplete = root.path().join("missing.point");
         assert!(!write(&source, &read, &incomplete).unwrap().verified);
         assert!(verify(&incomplete).is_err());
-        let (recovered, gaps) = crate::projects::restore_point_with_picture_gaps(
-            &incomplete, &library, "missing", 1_700_000_000_001,
+        let (recovered, gaps) = crate::projects::restore_point_accepting(
+            &incomplete, &library, "missing", 1_700_000_000_001, crate::projects::Accept { originals: true, damaged: false },
         ).unwrap();
         assert!(gaps.iter().any(|gap| gap.contains("research original unavailable")));
         let recovered_db = Path::new(&recovered.path);
@@ -1226,8 +1226,8 @@ mod tests {
         let bundle = root.path().join("damaged.point");
         let written = write(&source, &Store::open_readonly(&source).unwrap(), &bundle).unwrap();
         assert!(written.database_verified && !written.verified, "{:?}", written.errors);
-        let (restored, gaps) = crate::projects::restore_point_with_picture_gaps(
-            &bundle, &root.path().join("library"), "damaged", 1_700_000_000_000,
+        let (restored, gaps) = crate::projects::restore_point_accepting(
+            &bundle, &root.path().join("library"), "damaged", 1_700_000_000_000, crate::projects::Accept { originals: true, damaged: false },
         ).unwrap();
         assert!(!gaps.is_empty());
         let restored = Path::new(&restored.path);
@@ -1331,11 +1331,12 @@ mod tests {
         std::os::unix::fs::symlink(pictures::dir_for(&source), bundle.join(PICTURES_NAME)).unwrap();
         assert!(verify(&bundle).is_err());
         let library = root.path().join("library");
-        let (restored, gaps) = crate::projects::restore_point_with_picture_gaps(
+        let (restored, gaps) = crate::projects::restore_point_accepting(
             &bundle,
             &library,
             "book",
             1_700_000_000_000,
+            crate::projects::Accept { originals: true, damaged: false },
         )
         .unwrap();
         assert!(gaps

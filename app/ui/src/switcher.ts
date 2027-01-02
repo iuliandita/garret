@@ -55,7 +55,24 @@ export interface ProjectSummary {
   registration_warning?: { token: string | null; kind?: "registration_pending" | "destination_preference" | "registration_unavailable"; error: string } | null;
   /** What a DOCX import could not carry into this book, kept with it. */
   import_losses?: ImportLosses | null;
+  /** What a restore left out of this book because it could not be read. */
+  left_out?: { timelines: readonly string[]; versions: readonly { title: string; count: number }[] } | null;
 }
+
+/** What a restore says when it is done, and what the book came back without. */
+function restoredNotice(done: string, project: ProjectSummary): string {
+  const left = project.left_out;
+  if (!left) return done;
+  return [
+    /[.!?]$/.test(done) ? done : done + ".",
+    left.timelines.length > 0 ? t("switcher.damaged.timelines", { names: left.timelines.join(", ") }) : "",
+    left.versions.length > 0 ? t("switcher.damaged.versions", { names: left.versions.map((v) => t("switcher.damaged.version", { title: v.title, count: String(v.count) })).join(", ") }) : "",
+    t("switcher.damaged.keep"),
+  ].filter((part) => part !== "").join(" ");
+}
+
+/** The host names the parts a restore could go without, and only then. */
+const damagedPartsRefused = (error: unknown): boolean => /restore would have to leave out /.test(failureDetail(error));
 
 export interface PendingRegistration {
   token: string;
@@ -161,7 +178,7 @@ export interface SwitcherDeps {
   legacyProtection?(): Promise<LegacyProtection[]>;
   /** Restore one, as a NEW project. Like importProject, does NOT switch, and
    *  cannot replace anything that already exists. */
-  restorePoint(id: string, allowPictureGaps?: boolean): Promise<ProjectSummary>;
+  restorePoint(id: string, allowPictureGaps?: boolean, leaveOutDamaged?: boolean): Promise<ProjectSummary>;
   /** The verified archives for this project, newest first. */
   listArchives(): Promise<Archive[]>;
   /** Where the archives are written, so the panel can tell the writer where to
@@ -179,7 +196,9 @@ export interface SwitcherDeps {
   makeEncryptedArchive?(): Promise<{ file: string; recipient: string; encrypted: true } | null>;
   exportForDevice?(recipient: string): Promise<{ file: string; recipient: string; encrypted: true } | null>;
   verifyEncryptedArchive?(): Promise<{ file: string; encrypted: true } | null>;
-  restoreEncryptedArchive?(): Promise<ProjectSummary | null>;
+  /** `leaveOutDamaged` retries the archive just refused, without asking for its
+   *  files again. */
+  restoreEncryptedArchive?(leaveOutDamaged?: boolean): Promise<ProjectSummary | null>;
   /** A status read after a native operation, so a lock never reveals its result. */
   canReportArchive?(): Promise<boolean>;
   /** The host's opening generation, including a reopen of the same path. */
@@ -593,6 +612,12 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
   archiveRestore.type = "button";
   archiveRestore.textContent = t("switcher.archive.encrypted.restore");
   archiveRestore.hidden = deps.restoreEncryptedArchive === undefined;
+  // Shown only after a restore was refused over parts it could go without.
+  const archiveRestoreRest = document.createElement("button");
+  archiveRestoreRest.id = "project-archive-encrypted-restore-rest";
+  archiveRestoreRest.type = "button";
+  archiveRestoreRest.textContent = t("switcher.damaged.confirm");
+  archiveRestoreRest.hidden = true;
 
   // The mirror, and it is LAST because it is the only section here that ends
   // with the writer in another application entirely, working on the same book.
@@ -740,6 +765,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     encryptedStatus,
     archiveVerify,
     archiveRestore,
+    archiveRestoreRest,
     transferToggle,
     transferBody,
     mirrorHeading,
@@ -1090,10 +1116,11 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       row.dataset.pointId = point.id;
       row.dataset.legacyPoint = point.bundle ? "false" : "true";
       row.dataset.partialPoint = point.database_verified && !point.verified ? "true" : "false";
+      row.dataset.damagedPoint = point.unrestorable ? "true" : "false";
       // `formatWhen` rather than a fourth copy of the relative-time shape, and
       // rather than the raw id: the id is a UTC stamp with its colons replaced,
       // which is a file name and not something to ask a writer to read.
-      row.textContent = t(row.dataset.partialPoint === "true" ? "switcher.recovery.row.partial" : point.bundle ? "switcher.recovery.row" : "switcher.recovery.row.legacy", { when: formatWhen(point.mtime_ms, now) });
+      row.textContent = t(point.unrestorable ? "switcher.recovery.row.damaged" : row.dataset.partialPoint === "true" ? "switcher.recovery.row.partial" : point.bundle ? "switcher.recovery.row" : "switcher.recovery.row.legacy", { when: formatWhen(point.mtime_ms, now) });
       const restore = document.createElement("button");
       restore.type = "button";
       restore.className = "switcher-restore";
@@ -1216,17 +1243,27 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     const id = row.dataset.pointId;
     if (id === undefined || restoring) return;
     const partial = row.dataset.partialPoint === "true";
+    const damaged = row.dataset.damagedPoint === "true";
+    // One button, naming what pressing it gives up. A point can need both: each
+    // is offered when the host has said so, and the label then says the two.
     const offerWithGaps = (): void => {
-      if (row.querySelector("[data-restore-with-gaps]")) return;
-      const confirm = document.createElement("button");
-      confirm.type = "button";
-      confirm.dataset.restoreWithGaps = "true";
-      confirm.textContent = t("switcher.recovery.partial.confirm");
-      row.append(confirm);
+      let confirm = row.querySelector<HTMLButtonElement>("[data-restore-with-gaps]");
+      if (!confirm) {
+        confirm = document.createElement("button");
+        confirm.type = "button";
+        confirm.dataset.restoreWithGaps = "true";
+        row.append(confirm);
+      }
+      const key = row.dataset.damagedPoint !== "true" ? "switcher.recovery.partial.confirm"
+        : row.dataset.partialPoint === "true" ? "switcher.damaged.confirm-both" : "switcher.damaged.confirm";
+      confirm.textContent = t(key);
     };
-    if (partial && !target.closest("[data-restore-with-gaps]")) {
+    if ((partial || damaged) && !target.closest("[data-restore-with-gaps]")) {
       offerWithGaps();
-      deps.onNotice(t("switcher.recovery.partial.warning"));
+      deps.onNotice([
+        damaged ? t("switcher.damaged.warning") : "",
+        partial ? t("switcher.recovery.partial.warning") : "",
+      ].filter((part) => part !== "").join(" "));
       return;
     }
     restoring = true;
@@ -1236,7 +1273,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     void (async (): Promise<void> => {
       let restored: ProjectSummary;
       try {
-        restored = await deps.restorePoint(id, partial);
+        restored = await deps.restorePoint(id, partial, damaged);
       } catch (error) {
         if (!await outcomeCurrent(path, opened)) return;
         // Damaged since it was verified. The host checks the manuscript again
@@ -1245,6 +1282,12 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
           row.dataset.partialPoint = "true";
           offerWithGaps();
           deps.onNotice([messageOf(error), t("switcher.recovery.partial.offer")].join(" "));
+          return;
+        }
+        if (!damaged && damagedPartsRefused(error)) {
+          row.dataset.damagedPoint = "true";
+          offerWithGaps();
+          deps.onNotice([messageOf(error), t("switcher.damaged.offer")].join(" "));
           return;
         }
         deps.onNotice(messageOf(error));
@@ -1258,9 +1301,10 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       // one they have open is the application making that choice for them.
       if (!await outcomeCurrent(path, opened)) return;
       const warning = registrationNotice(restored);
-      const disclosure = t(partial ? "switcher.recovery.done.partial" : row.dataset.legacyPoint === "true" ? "switcher.recovery.done.legacy" : "switcher.recovery.done", { name: restored.name });
+      const done = t(partial ? "switcher.recovery.done.partial" : row.dataset.legacyPoint === "true" ? "switcher.recovery.done.legacy" : "switcher.recovery.done", { name: restored.name });
+      const disclosure = restoredNotice(done, restored);
       if (warning) {
-        deps.onNotice(partial || row.dataset.legacyPoint === "true" ? `${warning} ${disclosure}` : warning);
+        deps.onNotice(restored.left_out || partial || row.dataset.legacyPoint === "true" ? `${warning} ${disclosure}` : warning);
       } else {
         deps.onDone(disclosure);
       }
@@ -1637,7 +1681,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     const path = deps.currentPath();
     const opened = deps.currentGeneration?.();
     encryptedBusy = true;
-    for (const button of [backupChoose, archiveKey, archiveEncrypted, exportDevice, archiveVerify, archiveRestore]) button.disabled = true;
+    for (const button of [backupChoose, archiveKey, archiveEncrypted, exportDevice, archiveVerify, archiveRestore, archiveRestoreRest]) button.disabled = true;
     void (async (): Promise<void> => {
       try {
         const done = await action();
@@ -1655,7 +1699,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       } finally {
         encryptedBusy = false;
         if (!destroyed) {
-          for (const button of [backupChoose, archiveKey, archiveEncrypted, exportDevice, archiveVerify, archiveRestore]) button.disabled = false;
+          for (const button of [backupChoose, archiveKey, archiveEncrypted, exportDevice, archiveVerify, archiveRestore, archiveRestoreRest]) button.disabled = false;
           paintBookAvailability();
         }
       }
@@ -1690,16 +1734,26 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     const archive = await deps.verifyEncryptedArchive?.();
     return archive ? t("switcher.archive.encrypted.verified", { file: archive.file }) : null;
   });
-  const onArchiveRestore = (): void => {
+  const restoreArchive = (leaveOutDamaged: boolean): void => {
     let warning = false;
     encryptedAction(async () => {
-      const project = await deps.restoreEncryptedArchive?.();
+      archiveRestoreRest.hidden = true;
+      let project: ProjectSummary | null | undefined;
+      try {
+        project = await deps.restoreEncryptedArchive?.(leaveOutDamaged);
+      } catch (error) {
+        if (leaveOutDamaged || !damagedPartsRefused(error)) throw error;
+        archiveRestoreRest.hidden = false;
+        throw new Error([messageOf(error), t("switcher.damaged.offer")].join(" "));
+      }
       if (!project) return null;
       const notice = registrationNotice(project);
       warning = notice !== null;
-      return notice ?? t("switcher.archive.encrypted.restored", { name: project.name });
+      return restoredNotice(notice ?? t("switcher.archive.encrypted.restored", { name: project.name }), project);
     }, true, () => warning);
   };
+  const onArchiveRestore = (): void => restoreArchive(false);
+  const onArchiveRestoreRest = (): void => restoreArchive(true);
 
   function setOpen(open: boolean): void {
     panel.hidden = !open;
@@ -2012,6 +2066,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
   archiveEncrypted.addEventListener("click", onArchiveEncrypted);
   archiveVerify.addEventListener("click", onArchiveVerify);
   archiveRestore.addEventListener("click", onArchiveRestore);
+  archiveRestoreRest.addEventListener("click", onArchiveRestoreRest);
   mirrorToggle.addEventListener("click", onMirrorToggle);
   importToggle.addEventListener("click", onImportToggle);
   copiesToggle.addEventListener("click", onCopiesToggle);
@@ -2176,6 +2231,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       exportDevice.removeEventListener("click", onExportDevice);
       archiveVerify.removeEventListener("click", onArchiveVerify);
       archiveRestore.removeEventListener("click", onArchiveRestore);
+      archiveRestoreRest.removeEventListener("click", onArchiveRestoreRest);
       mirrorToggle.removeEventListener("click", onMirrorToggle);
       importToggle.removeEventListener("click", onImportToggle);
       copiesToggle.removeEventListener("click", onCopiesToggle);
