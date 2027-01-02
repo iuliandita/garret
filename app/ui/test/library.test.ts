@@ -7,6 +7,7 @@ import {
   coverTint,
   createLibrary,
   deskAndShelf,
+  libraryIdentity,
   filterBooks,
   sortBooks,
   type Library,
@@ -231,7 +232,8 @@ describe("createLibrary", () => {
     // Import and Restore share New book's row, ahead of the desk.
     expect(document.querySelector("#library-new-book-area")?.nextElementSibling?.id).toBe("library-existing-books");
     expect(document.querySelector("#library-existing-books")?.parentElement?.id).toBe("library-new-book-row");
-    expect(document.querySelector("#library-new-book-row")?.nextElementSibling?.id).toBe("library-desk");
+    expect(document.querySelector("#library-new-book-row")?.parentElement?.id).toBe("library-top");
+    expect(document.querySelector("#library-top")!.compareDocumentPosition(document.getElementById("library-desk")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(document.getElementById("library-new-book-tile")).not.toBeNull();
     expect(document.querySelector("#library-desk h3")?.textContent).toBe("A");
     expect(document.getElementById("library")?.classList.contains("library-is-empty")).toBe(false);
@@ -589,7 +591,8 @@ describe("createLibrary", () => {
     r.answer = overview([]);
     r.library.open();
     await flush();
-    document.getElementById("library-new-pen-name")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    document.getElementById("library-menu")!.click();
+    document.getElementById("library-new-pen-name")!.click();
     const name = document.getElementById("library-pen-name-name") as HTMLInputElement;
     name.value = "Ada Vane";
     document.getElementById("library-pen-name-save")?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -855,7 +858,7 @@ describe("Library keyboard ownership", () => {
     await flush();
     expect(editor.inert).toBe(true);
     expect(document.activeElement?.id).toBe("library");
-    const first = document.querySelector<HTMLButtonElement>("#library .pill")!;
+    const first = document.getElementById("library-menu")!;
     const last = document.getElementById("library-copies")!;
     first.focus();
     const tab = new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true });
@@ -1508,6 +1511,7 @@ test("a list that could not be read is not called empty, and a file date is not 
 
 test("leaving garret asks about a pen name typed in the Library", async () => {
   const r = rig(); r.library.open(); await flush();
+  document.getElementById("library-menu")!.click();
   document.getElementById("library-new-pen-name")!.click();
   const bio = document.getElementById("library-pen-name-bio") as HTMLTextAreaElement;
   expect(r.library.hasUnsaved()).toBe(false);
@@ -1536,4 +1540,55 @@ test("leaving garret waits for a series being saved instead of asking", async ()
   expect([left, document.querySelector("dialog.upgrade-prompt") === null]).toEqual([null, true]);
   land(); await leaving;
   expect(left!).toBe(true);
+});
+
+test("pen names are offered once there is one to choose", async () => {
+  const r = rig(); r.library.open(); await flush();
+  const names = document.querySelector<HTMLElement>(".library-pen-names")!;
+  expect(names.hidden).toBe(true);
+  r.library.close();
+  r.answer = overview([book()], { identities: [{ id: "i1", name: "Ada", sort_name: "Ada", bio: "" }] });
+  r.library.open(); await flush();
+  expect(names.hidden).toBe(false);
+  expect([...names.querySelectorAll(".pill")].map((pill) => pill.textContent)).toEqual(["All", "Ada"]);
+});
+
+test("an empty library says where new books are kept, and a filter that finds nothing does not", async () => {
+  const r = rig();
+  r.answer = overview([], { new_book_dir: "/home/ada/Documents/Books" });
+  r.library.open(); await flush();
+  const line = document.getElementById("library-empty")!;
+  expect(line.hidden).toBe(false);
+  expect(line.textContent).toContain("/home/ada/Documents/Books");
+  r.library.close();
+  r.answer = overview([], { new_book_dir: null });
+  r.library.open(); await flush();
+  expect(line.textContent).toBe("No books yet.");
+  r.library.close();
+  r.answer = overview([book()], {
+    new_book_dir: "/home/ada/Documents/Books", selected_identity: "i1",
+    identities: [{ id: "i1", name: "Ada", sort_name: "Ada", bio: "" }],
+  });
+  r.library.open(); await flush();
+  expect(line.textContent).toBe("No books yet.");
+});
+
+test("a generated cover carries its book's type for the stylesheet", async () => {
+  const r = rig();
+  r.answer = overview([book({ path: "a", preset: "nonfiction" })]);
+  r.library.open(); await flush();
+  expect(document.querySelector<HTMLElement>(".cover-generated")?.dataset.preset).toBe("nonfiction");
+});
+
+test("a pen name just saved shows its name, as the vault answers it", async () => {
+  const r = rig({ saveIdentity: async () => [
+    { id: "i1", public: { name: "Ada Vane", sort_name: "Vane, Ada", bio: "By the sea" }, rev: 1 },
+  ].map(libraryIdentity) });
+  r.library.open(); await flush();
+  document.getElementById("library-menu")!.click();
+  document.getElementById("library-new-pen-name")!.click();
+  (document.getElementById("library-pen-name-name") as HTMLInputElement).value = "Ada Vane";
+  document.getElementById("library-pen-name-save")!.click();
+  await flush(); await flush();
+  expect([...document.querySelectorAll(".library-pen-names .pill")].map((pill) => pill.textContent)).toEqual(["All", "Ada Vane"]);
 });

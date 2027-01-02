@@ -8946,7 +8946,7 @@ body[data-side-layout="full"] #preview-rail {
 #library-summary-coverage { font-size: var(--text-sm); color: var(--fg) !important; }
 #library-summary-coverage[hidden] { display: none; }
 
-#library-menu-anchor { position: relative; }
+#library-menu-anchor { position: relative; margin-left: auto; }
 #library button#library-menu { display: inline-flex; align-items: center; padding: 7px 9px; }
 #library-menu svg { display: block; width: 16px; height: 16px; }
 #library button#library-menu[aria-expanded="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
@@ -8959,8 +8959,20 @@ body[data-side-layout="full"] #preview-rail {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 16px;
   margin-bottom: 8px;
+}
+
+.library-pen-names {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 240px;
+}
+
+.library-pen-names[hidden] {
+  display: none;
 }
 
 .library-strip-label {
@@ -9007,7 +9019,6 @@ body[data-side-layout="full"] #preview-rail {
    own treatment because it is not an opted-in data-weight control. */
 #library .library-close {
   align-self: center;
-  margin-left: auto;
   background: transparent;
   border-color: transparent;
 }
@@ -9046,7 +9057,7 @@ body[data-side-layout="full"] #preview-rail {
    224px wide. */
 #library-wordmark {
   flex: none;
-  width: 144px;
+  width: 112px;
   aspect-ratio: 224 / 95;
   background: url("garret-wordmark-ink.png") left center / contain no-repeat;
 }
@@ -9061,11 +9072,24 @@ body[data-side-layout="full"] #preview-rail {
   background-image: url("garret-wordmark-paper.png");
 }
 
+/* The room's name and its ways in share a line, so the covers start higher. */
+#library-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 28px;
+}
+
+#library.library-is-empty #library-top {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
 #library-heading {
   font-family: var(--prose-family, serif);
   font-size: var(--text-2xl);
   font-weight: 500;
-  margin: 4px 0 0;
+  margin: 0;
 }
 
 #library-heading-bio {
@@ -9084,9 +9108,8 @@ body[data-side-layout="full"] #preview-rail {
   display: flex;
   gap: 24px;
   align-items: flex-start;
-  padding-bottom: 24px;
+  padding-bottom: 20px;
   border-bottom: 1px solid var(--border-soft);
-  margin-bottom: 24px;
 }
 
 #library-desk[hidden] {
@@ -9094,8 +9117,8 @@ body[data-side-layout="full"] #preview-rail {
 }
 
 #library-desk .desk-cover {
-  width: 160px;
-  height: 240px;
+  width: 128px;
+  height: 192px;
   flex: 0 0 auto;
 }
 
@@ -9249,6 +9272,50 @@ body[data-side-layout="full"] #preview-rail {
   color: var(--fg);
 }
 
+/* Each type has its own layout, so the shelf tells them apart at a glance. A
+   novel keeps the plain one above. */
+.cover-generated[data-preset="short"] {
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.cover-generated[data-preset="short"] .cover-title {
+  border-top: 0;
+  padding-right: 12px;
+}
+
+.cover-generated[data-preset="short"] .cover-byline {
+  margin-top: auto;
+}
+
+.cover-generated[data-preset="nonfiction"] {
+  align-items: stretch;
+  justify-content: flex-end;
+  text-align: left;
+  background-image: linear-gradient(color-mix(in srgb, var(--fg) 14%, transparent) 20%, transparent 20%);
+}
+
+.cover-generated[data-preset="nonfiction"] .cover-title {
+  border-bottom: 0;
+}
+
+.cover-generated[data-preset="collection"]::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border: 3px double color-mix(in srgb, var(--fg) 35%, transparent);
+  pointer-events: none;
+}
+
+.cover-generated[data-preset="collection"] {
+  padding: 20px;
+}
+
+.cover-generated[data-preset="collection"] .cover-title {
+  border: 0;
+}
+
 /* THE NEW BOOK TILE: a dashed EMPTY COVER with a plus, the same
    cover-plus-label shape every other tile has, not a solid bordered card
    around the whole tile. `.cover-new` overrides `.cover`'s own resting
@@ -9286,6 +9353,10 @@ body[data-side-layout="full"] #preview-rail {
 
 /* With no books, the next action leads. The shelf's cover-shaped placeholder
    returns as soon as there is a book to sit beside. */
+#library > h3 {
+  margin: 8px 0 4px;
+}
+
 #library > h3[hidden] {
   display: none;
 }
@@ -9546,15 +9617,15 @@ body[data-side-layout="full"] #scene-notes {
 #library-new-book-area { margin: 0 0 24px; }
 #library-existing-books { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 24px; }
 #library-existing-books button { min-height: 32px; }
-/* Empty: the row is not a box, so New book and the two routes stack as before. */
+/* Empty: the row is not a box, so New book and the two routes stack. */
 #library-new-book-row { display: contents; }
 #library:not(.library-is-empty) #library-new-book-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  margin: 0 0 24px;
 }
+#library:not(.library-is-empty) #library-top { margin: 0 0 20px; }
 #library:not(.library-is-empty) #library-new-book-area,
 #library:not(.library-is-empty) #library-existing-books { margin: 0; gap: 8px; }
 #library:not(.library-is-empty) #library-existing-books button {
@@ -9658,7 +9729,7 @@ body.nav-narrow:not(.nav-hidden) #nav-column {
   #library:has(#library-desk:not([hidden])) #library-heading-bio:empty { display: none; }
   #library:has(#library-desk:not([hidden])) #library-new-book-area,
   #library:has(#library-desk:not([hidden])) #library-existing-books,
-  #library:has(#library-desk:not([hidden])) #library-new-book-row { margin-bottom: 0; }
+  #library:has(#library-desk:not([hidden])) #library-top { margin-bottom: 0; }
   #library:has(#library-desk:not([hidden])) #library-desk {
     gap: 16px;
     padding-bottom: 12px;
