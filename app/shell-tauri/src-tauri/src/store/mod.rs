@@ -8,6 +8,7 @@ pub mod analytics;
 pub mod book_identity;
 pub mod cast;
 pub mod comments;
+pub mod contents;
 pub mod crash_child;
 pub mod dict;
 pub mod document_format;

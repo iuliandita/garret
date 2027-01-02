@@ -9158,6 +9158,18 @@ body[data-side-layout="full"] #preview-rail {
   border-color: var(--accent-strong);
 }
 
+#library button#library-sample-desk-remove {
+  align-self: flex-start;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+#library button#library-sample-desk-remove:hover:not(:disabled) {
+  background: var(--control-tone-hover);
+  color: var(--fg);
+}
+
 /* ------------------------------------------------------------- the shelf */
 
 #library-shelf {
