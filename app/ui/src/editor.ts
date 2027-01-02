@@ -733,6 +733,16 @@ export function createEditor(
     });
   }
 
+  function scrollToTypewriterLine(): void {
+    // Re-checked in the frame: the writer can turn the mode off between the
+    // transaction and the callback, and a scroll they did not ask for is worse
+    // than a frame's delay.
+    if (document.documentElement.getAttribute("data-typewriter") !== "on") return;
+    const at = caretInPage();
+    if (at === null) return;
+    at.page.scrollTop = typewriterScrollTop(at.box.top, at.box.height, at.page.scrollTop, at.caret);
+  }
+
   /** The caret's top and the page it scrolls in, or null without layout. */
   function caretInPage(): { page: HTMLElement; box: DOMRect; caret: number } | null {
     const page = mount.closest("#editor");
@@ -745,16 +755,6 @@ export function createEditor(
       // An unrendered or detached view.
       return null;
     }
-  }
-
-  function scrollToTypewriterLine(): void {
-    // Re-checked in the frame: the writer can turn the mode off between the
-    // transaction and the callback, and a scroll they did not ask for is worse
-    // than a frame's delay.
-    if (document.documentElement.getAttribute("data-typewriter") !== "on") return;
-    const at = caretInPage();
-    if (at === null) return;
-    at.page.scrollTop = typewriterScrollTop(at.box.top, at.box.height, at.page.scrollTop, at.caret);
   }
 
   const endsInText = opts.authoring === true || opts.endsInText === true;

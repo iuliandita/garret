@@ -1000,6 +1000,12 @@ do a move, recovery points, archives, the readable folder, search and analytics.
 On Linux and macOS the file of an open book cannot be picked as an import,
 research file, picture, key or archive either, under any name.
 
+A book opens again at the scene, caret and scroll position where it was left. These
+places are in `writing-places.json` beside `settings.json`, on this device only. The
+file holds ids and positions, no titles or text, and is not part of the book, its
+archives or its recovery points. Deleting it opens every book at its first scene again;
+versions through 0.0.13 always do that and ignore the file.
+
 While a book is being moved, an `unfinished-move-` file beside `settings.json`
 says from where to where. If garret or the computer stops during the move, the
 next start reunites the database with its pictures and research folders and
