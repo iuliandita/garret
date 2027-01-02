@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Trying a failed save again sends the same request against the same revision; no stored data, export or documented step changes.",
-      "note": "Trying a failed save again sends the same request against the same revision; no stored data, export or documented step changes.",
-      "source_sha256": "8d5afa4e034e5a426a180695ac903f203262cd94e2d1a51702b18643982a04f3"
+      "no_impact": "Go to also lists the existing menu commands; every command, step and stored file the guides describe is unchanged.",
+      "note": "Go to also lists the existing menu commands; every command, step and stored file the guides describe is unchanged.",
+      "source_sha256": "007ed3b60e56e7c4fbc41ccaed68683a0b1754c9cd65d9bc13767b97f8969bdd"
     },
     "encryption": {
       "breaking": "none",
