@@ -93,7 +93,10 @@ test("figure registration precedes placement; properties, retry and undo retain 
   align.value = "right"; captionAlign.value = "left"; press("authoring.save"); await tick();
   expect(figures()[0].attrs).toMatchObject({ align: "right", caption_align: "left", alt: "A mountain" });
   expect({ ...mount.querySelector<HTMLElement>("figure")!.dataset }).toMatchObject({ align: "right", captionAlign: "left" });
-  await open();
+  // The form shows the figure, not what it was last left at.
+  editor.undo(); await open();
+  expect([align.value, captionAlign.value]).toEqual(["", ""]);
+  press("authoring.cancel"); await tick(); editor.redo(); await open();
   expect([align.value, captionAlign.value]).toEqual(["right", "left"]);
   align.value = ""; captionAlign.value = ""; press("authoring.save"); await tick();
   expect(Object.keys(figures()[0].attrs)).toEqual(["id", "asset_id", "width", "caption", "alt"]);
