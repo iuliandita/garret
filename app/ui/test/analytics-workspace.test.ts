@@ -617,6 +617,7 @@ test("a refused change keeps the page open, and typed text is asked about", asyn
   goal.value = "84"; goal.dispatchEvent(new Event("input")); goal.dispatchEvent(new Event("change"));
   document.getElementById("analytics-close")!.click(); await settle();
   expect([root().hidden, workspace.hasUnsaved(), document.getElementById("analytics-status")!.textContent!.includes("the disk is full")]).toEqual([false, true, true]);
+  expect(document.querySelector("dialog.upgrade-prompt")).toBeNull();
   const press = (at: number) => document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click();
   document.getElementById("analytics-close")!.click(); press(0); await settle();
   expect([root().hidden, goal.value]).toEqual([false, "84"]);

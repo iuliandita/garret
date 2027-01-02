@@ -559,19 +559,6 @@ describe("captured review integration", () => {
     } finally { mounted.destroy(); }
   });
 
-  test("a proposal given up for leaving can be begun again when the writer stays", async () => {
-    shell(); const r = reviewHost(); const mounted = await mountProject(deps({ invoke: r.invoke }));
-    try {
-      mounted.menuActions.openReviewProposals(); await settle();
-      const tab = [...document.querySelectorAll<HTMLButtonElement>("#review-panel button")].find((entry) => entry.textContent === t("review.new"))!;
-      tab.click();
-      const drafts = (): number => document.querySelectorAll("#review-panel .ProseMirror").length;
-      expect(drafts()).toBe(1);
-      await mounted.prepareToLeave(); mounted.cancelLeave();
-      expect(drafts()).toBe(1);
-    } finally { mounted.destroy(); }
-  });
-
   test("departure asks about unsaved planning text and keeps it when the writer stays", async () => {
     shell(); const r = reviewHost(); const mounted = await mountProject(deps({ invoke: r.invoke }));
     const answer = (index: number): void =>
