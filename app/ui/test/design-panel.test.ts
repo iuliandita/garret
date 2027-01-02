@@ -556,6 +556,44 @@ describe("the book design panel", () => {
     expect(rig.notices()).toEqual([(EN["design.error.save"] ?? "").replace("{error}", "the disk is full")]);
   });
 
+  test("a change made while the panel reads again is kept, whatever the old answer says", async () => {
+    const held: { release: ((v: BookDesignView) => void) | null } = { release: null };
+    let slow = false;
+    const rig = mount({ read: () => slow ? new Promise<BookDesignView>((resolve) => (held.release = resolve)) : Promise.resolve(view(FICTION)) });
+    await rig.panel.open();
+    rig.panel.close();
+    slow = true;
+    const opening = rig.panel.open();
+    await settle();
+    rig.button("font", "EB Garamond").click();
+    await settle();
+    held.release!(view(FICTION));
+    await opening; await settle();
+    expect(rig.button("font", "EB Garamond").getAttribute("aria-pressed")).toBe("true");
+    const field = rig.field("inner");
+    field.value = "30";
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(rig.writes().map((design) => design.font)).toEqual(["EB Garamond", "EB Garamond"]);
+  });
+
+  test("a refused margin leaves the field even while the writer is in it, but not what they typed since", async () => {
+    let refuse: (error: Error) => void = () => undefined;
+    const rig = mount({ write: () => new Promise((_, reject) => { refuse = reject; }) });
+    await rig.panel.open();
+    const field = rig.field("inner");
+    const stored = field.value;
+    for (const since of [null, "31"]) {
+      field.focus();
+      field.value = "30";
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      if (since !== null) field.value = since;
+      refuse(new Error("the disk is full"));
+      await settle();
+      expect([document.activeElement === field, field.value]).toEqual([true, since ?? stored]);
+    }
+  });
+
   test("a host that cannot answer is said, not painted as a book with no design", async () => {
     // The recorded `renderImports([])` defect: a catch that renders the designed
     // empty state reports a failure as an answer.

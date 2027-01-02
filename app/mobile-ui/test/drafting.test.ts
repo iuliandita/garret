@@ -13,7 +13,7 @@ const structure = [
   { id: "later", parent_id: null, type: "chapter", title: "Later", rev: 7, depth: 0 },
 ];
 const task = () => new Promise(resolve => setTimeout(resolve, 0));
-function fixture(overrides: Partial<MobileDrafting> = {}, locale: "en" | "de" = "en", theme: "light" | "dark" = "light", initialBody = body("Tide at dawn, tide at dusk"), noteOffset = () => 0, localDay = () => "2026-10-17") {
+function fixture(overrides: Partial<MobileDrafting> = {}, locale: "en" | "de" = "en", theme: "light" | "dark" = "light", initialBody = body("Tide at dawn, tide at dusk"), noteOffset: () => number | Promise<number> = () => 0, localDay = () => "2026-10-17") {
   const host: MobileDrafting = {
     structure: async () => structure,
     rename: async () => scenes, move: async () => scenes,
@@ -28,7 +28,7 @@ function fixture(overrides: Partial<MobileDrafting> = {}, locale: "en" | "de" = 
   const workspace = createMobileWorkspace(mount, {
     bookTitle: "The Ferry", scenes, locale, theme,
     initial: { item_id: "a", body: initialBody, rev: 1, comments: [], note_offset: 0 },
-    loadDoc: async id => ({ item_id: id, body: body("A different tide"), rev: 1, comments: [], note_offset: noteOffset() }),
+    loadDoc: async id => ({ item_id: id, body: body("A different tide"), rev: 1, comments: [], note_offset: await noteOffset() }),
     flush: async entries => { writes.push(...entries.map(entry => entry.body)); return entries.map(entry => ({ item_id: entry.item_id, rev: entry.base_rev + 1 })); },
     drafting: host, localDay, onLeave: () => {},
     textSize: 22, saveTextSize: size => { sizes.push(size); return true; },
@@ -117,6 +117,22 @@ test("moving a scene numbers its notes again", async () => {
   move.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); await task(); await task();
   expect(number()).toContain("4");
   expect(f.writes).toHaveLength(0);
+  await finish(f);
+});
+
+test("an older answer never numbers the notes after a newer one", async () => {
+  const note = { type: "endnote", attrs: { id: "0199ed16-8c00-7000-8000-000000000001", fmt: "text", body: "A source." } };
+  const asked: ((offset: number) => void)[] = [];
+  const f = fixture({ move: async () => scenes }, "en", "light",
+    JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Tide" }, note] }] }),
+    () => new Promise<number>(resolve => { asked.push(resolve); }));
+  for (let n = 0; n < 2; n += 1) {
+    const move = await open(f, f.m.move);
+    move.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true })); await task(); await task();
+  }
+  expect(asked.length).toBe(2);
+  asked[1]!(0); await task(); asked[0]!(3); await task();
+  expect(f.mount.querySelector(".document-endnote-reader")!.textContent).toContain("1");
   await finish(f);
 });
 

@@ -583,8 +583,15 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       input.value = formatMargin(marginOf(design.margins, axis));
       return;
     }
+    const typed = input.value;
     void commit((now) => um === marginOf(now.margins, axis) ? null
-      : { ...now, margins: withMargin(now.margins, axis, um) });
+      : { ...now, margins: withMargin(now.margins, axis, um) }).then(() => {
+      // Repainting leaves the field the writer is in alone, so a refused
+      // measurement is taken out here, unless they have typed on.
+      if (destroyed || current === null || input.value !== typed) return;
+      const stored = marginOf(current.margins, axis);
+      if (parseMargin(typed) !== stored) input.value = formatMargin(stored);
+    });
   };
 
   const onMarginChange = (event: Event): void => {
@@ -651,11 +658,17 @@ export function createDesignPanel(deps: DesignPanelDeps): DesignPanel {
       // setting had been reached for.
       panel.focus();
       try {
-        if (writing !== null) await writing;
-        const answer = await deps.read();
-        if (destroyed || mine !== generation) return;
-        view = answer;
-        current = answer.design;
+        // In turn with the writes: a change pressed during the read is built on
+        // its answer, and an old answer cannot put an old design back.
+        let read: BookDesignView | null = null;
+        await inTurn(async () => {
+          read = await deps.read();
+          if (destroyed) return;
+          view = read;
+          current = read.design;
+        });
+        const answer = read as BookDesignView | null;
+        if (answer === null || destroyed || mine !== generation) return;
         buildButtons(
           presetGroup,
           "preset",
