@@ -38,7 +38,7 @@ env:
 
 jobs:
   prepare:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -185,7 +185,7 @@ jobs:
 
   android:
     needs: prepare
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,7 +215,7 @@ jobs:
   # enter the tag-restricted environment; the rest sign with a disposable key.
   android-sign:
     needs: android
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: ${{ github.event_name == 'push' && 'release' || '' }}
     steps:
@@ -277,7 +277,7 @@ jobs:
   sign:
     if: github.event_name == 'push'
     needs: [prepare, desktop, android-sign]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: release
     permissions:
@@ -324,7 +324,7 @@ jobs:
   attest:
     if: github.event_name == 'push'
     needs: sign
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -347,7 +347,7 @@ jobs:
   publish:
     if: github.event_name == 'push'
     needs: [prepare, sign, attest]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write
