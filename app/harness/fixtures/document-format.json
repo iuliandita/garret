@@ -115,6 +115,103 @@
     "legacy": false
   },
   {
+    "id": "figure-aligned",
+    "body": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "figure",
+          "attrs": {
+            "id": "0199ed16-8c00-7000-8000-000000000002",
+            "asset_id": "0199ed16-8c00-7000-8000-000000000003",
+            "width": "full",
+            "caption": "Figure caption",
+            "alt": "Figure description",
+            "align": "left",
+            "caption_align": "right"
+          }
+        }
+      ]
+    },
+    "assets": [
+      "0199ed16-8c00-7000-8000-000000000003"
+    ],
+    "valid": true,
+    "legacy": false
+  },
+  {
+    "id": "figure-align-center",
+    "body": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "figure",
+          "attrs": {
+            "id": "0199ed16-8c00-7000-8000-000000000002",
+            "asset_id": "0199ed16-8c00-7000-8000-000000000003",
+            "width": "full",
+            "caption": "Figure caption",
+            "alt": "Figure description",
+            "align": "center"
+          }
+        }
+      ]
+    },
+    "assets": [
+      "0199ed16-8c00-7000-8000-000000000003"
+    ],
+    "valid": false,
+    "legacy": false
+  },
+  {
+    "id": "figure-align-null",
+    "body": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "figure",
+          "attrs": {
+            "id": "0199ed16-8c00-7000-8000-000000000002",
+            "asset_id": "0199ed16-8c00-7000-8000-000000000003",
+            "width": "full",
+            "caption": "Figure caption",
+            "alt": "Figure description",
+            "align": null
+          }
+        }
+      ]
+    },
+    "assets": [
+      "0199ed16-8c00-7000-8000-000000000003"
+    ],
+    "valid": false,
+    "legacy": false
+  },
+  {
+    "id": "figure-caption-align-number",
+    "body": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "figure",
+          "attrs": {
+            "id": "0199ed16-8c00-7000-8000-000000000002",
+            "asset_id": "0199ed16-8c00-7000-8000-000000000003",
+            "width": "full",
+            "caption": "Figure caption",
+            "alt": "Figure description",
+            "caption_align": 1
+          }
+        }
+      ]
+    },
+    "assets": [
+      "0199ed16-8c00-7000-8000-000000000003"
+    ],
+    "valid": false,
+    "legacy": false
+  },
+  {
     "id": "scene-break",
     "body": {
       "type": "doc",

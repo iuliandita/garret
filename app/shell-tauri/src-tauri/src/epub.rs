@@ -389,6 +389,31 @@ pub fn render(epub: &Epub) -> Vec<u8> {
 
 const UNTITLED_CSS: &str = ".untitled { margin: 2em 0 1em; }\n.untitled + p { text-indent: 0; }\n";
 
+fn places_figures(document: &serde_json::Value) -> bool {
+    document["content"].as_array().into_iter().flatten()
+        .any(|block| block["attrs"]["align"].is_string() || block["attrs"]["caption_align"].is_string())
+}
+
+/// The classes of a figure. One with the centered default keeps the single class
+/// it always had; the caption of any other sits under the image, not the column.
+fn placement_class(attrs: &serde_json::Value) -> String {
+    let mut class = attrs["width"].as_str().unwrap().to_string();
+    let (align, caption) = (attrs["align"].as_str(), attrs["caption_align"].as_str());
+    if align.is_some() || caption.is_some() { class.push_str(" placed"); }
+    if let Some(side) = align { class.push_str(&format!(" {side}")); }
+    if let Some(side) = caption { class.push_str(&format!(" caption-{side}")); }
+    class
+}
+
+/// Only in a book that places a figure other than centered.
+const PLACED_CSS: &str = "\
+    figure.placed.half { width: 50%; margin-left: auto; margin-right: auto; }\n\
+    figure.placed.half img { max-width: 100%; }\n\
+    figure.placed.left { margin-left: 0; }\n\
+    figure.placed.right { margin-right: 0; }\n\
+    figure.caption-left figcaption { text-align: left; }\n\
+    figure.caption-right figcaption { text-align: right; }\n";
+
 const ATOM_CSS: &str = "figure { margin: 1.5em 0; break-inside: avoid; }\n\
     figure img { display: block; width: 100%; max-width: 100%; height: auto; margin: auto; }\n\
     figure.half img { max-width: 50%; }\n\
@@ -446,7 +471,7 @@ fn render_blocks(
             Some("figure") => {
                 let attrs = &block["attrs"];
                 let asset = &plan.assets[attrs["asset_id"].as_str().unwrap()];
-                out.push_str(&format!("<figure class=\"{}\"><img src=\"../{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n", attrs["width"].as_str().unwrap(), xml_escape(&asset.href), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap()).replace('\n', "<br/>")));
+                out.push_str(&format!("<figure class=\"{}\"><img src=\"../{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n", placement_class(attrs), xml_escape(&asset.href), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap()).replace('\n', "<br/>")));
             }
             Some("scene_break") => out.push_str("<hr class=\"scene-break\"/>\n"),
             _ => unreachable!("validated publication block"),
@@ -688,6 +713,7 @@ fn render_checked(epub: &Epub) -> Result<Vec<u8>, String> {
         &[
             stylesheet(epub.font, &epub.style).as_str(),
             if plan.has_new { ATOM_CSS } else { "" },
+            if plan.documents.values().any(places_figures) { PLACED_CSS } else { "" },
             if untitled { UNTITLED_CSS } else { "" },
         ].concat(),
     ));

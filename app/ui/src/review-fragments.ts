@@ -1,9 +1,10 @@
 import type { Node as PmNode, Schema } from "prosemirror-model";
+import { validFigureSide, type FigureSide } from "./document-format";
 
 export type ReviewMark = "em" | "strong" | "underline";
 export type ReviewAtom =
   | { type: "endnote"; attrs: { id: string; fmt: "text"; body: string } }
-  | { type: "figure"; attrs: { id: string; asset_id: string; width: "full" | "half" | "page"; caption: string; alt: string } }
+  | { type: "figure"; attrs: { id: string; asset_id: string; width: "full" | "half" | "page"; caption: string; alt: string; align?: FigureSide; caption_align?: FigureSide } }
   | { type: "scene_break" };
 export type FragmentToken =
   | { kind: "open" | "close" }
@@ -60,7 +61,7 @@ function validateRaw(value: unknown, limits: Limits): void {
     else {
       const endnote = node.type === "endnote" && inline;
       if (!endnote && !(node.type === "figure" && !inline)) throw new Error("Unsupported review atom");
-      const attrs = object(node.attrs, endnote ? ["id", "fmt", "body"] : ["id", "asset_id", "width", "caption", "alt"]);
+      const attrs = object(node.attrs, endnote ? ["id", "fmt", "body"] : ["id", "asset_id", "width", "caption", "alt", "align", "caption_align"]);
       const id = uuid(attrs.id);
       if (ids.has(id)) throw new Error("Duplicate review instance ID");
       ids.add(id);
@@ -70,6 +71,7 @@ function validateRaw(value: unknown, limits: Limits): void {
       } else {
         uuid(attrs.asset_id);
         if (typeof attrs.width !== "string" || !["full", "half", "page"].includes(attrs.width)) throw new Error("Unsupported review figure width");
+        if (![attrs.align, attrs.caption_align].every(validFigureSide)) throw new Error("Unsupported review figure alignment");
         unicode(attrs.caption, MAX_ATTRIBUTE_BYTES); unicode(attrs.alt, MAX_ATTRIBUTE_BYTES);
       }
     }

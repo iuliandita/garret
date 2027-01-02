@@ -83,6 +83,20 @@ test("figure registration precedes placement; properties, retry and undo retain 
   alt.value = "Changed mountain"; press("authoring.save"); await tick();
   expect(figures()[0].attrs.alt).toBe("Changed mountain");
   editor.undo(); expect(figures()[0].attrs.alt).toBe("A mountain");
+  // Centered is what a figure starts as, and it is not written down.
+  const align = document.querySelector<HTMLSelectElement>("#figure-align")!;
+  const captionAlign = document.querySelector<HTMLSelectElement>("#figure-caption-align")!;
+  const open = async () => { mount.querySelector<HTMLButtonElement>("figure button")!.click(); await tick(); };
+  expect(Object.keys(figures()[0].attrs)).toEqual(["id", "asset_id", "width", "caption", "alt"]);
+  await open();
+  expect([align.value, captionAlign.value]).toEqual(["", ""]);
+  align.value = "right"; captionAlign.value = "left"; press("authoring.save"); await tick();
+  expect(figures()[0].attrs).toMatchObject({ align: "right", caption_align: "left", alt: "A mountain" });
+  expect({ ...mount.querySelector<HTMLElement>("figure")!.dataset }).toMatchObject({ align: "right", captionAlign: "left" });
+  await open();
+  expect([align.value, captionAlign.value]).toEqual(["right", "left"]);
+  align.value = ""; captionAlign.value = ""; press("authoring.save"); await tick();
+  expect(Object.keys(figures()[0].attrs)).toEqual(["id", "asset_id", "width", "caption", "alt"]);
 });
 
 test("a figure placed at the end of a scene leaves a paragraph to write in, in one change and one undo", async () => {

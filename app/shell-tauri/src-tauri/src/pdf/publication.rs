@@ -7,6 +7,13 @@ pub(super) const CSS: &str = ".proof-leaf[data-kind=interior] .proof-runhead, .p
     figure.proof-figure { margin: 0.6em 0 0; padding: 0; break-inside: avoid; }\n\
     .proof-figure img { display: block; margin: auto; image-orientation: from-image; }\n\
     .proof-figure figcaption { margin: 0.4em 0 0; font-size: 0.9em; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; }\n\
+    .proof-figure[data-placed][data-width=half] { margin-left: 25%; margin-right: 25%; }\n\
+    .proof-figure[data-placed][data-width=half][data-align=left] { margin-left: 0; margin-right: 50%; }\n\
+    .proof-figure[data-placed][data-width=half][data-align=right] { margin-left: 50%; margin-right: 0; }\n\
+    .proof-figure[data-align=left] img { margin-left: 0; }\n\
+    .proof-figure[data-align=right] img { margin-right: 0; }\n\
+    .proof-figure[data-caption-align=left] figcaption { text-align: left; }\n\
+    .proof-figure[data-caption-align=right] figcaption { text-align: right; }\n\
     .proof-note { white-space: pre-wrap; text-indent: 0; }\n\
     .proof-noteref { vertical-align: super; font-size: smaller; }\n\
     .proof-scene-break { text-align: center; margin: 1.2em 0; }\n\
@@ -68,8 +75,15 @@ pub(super) fn blocks(
                 } else {
                     ""
                 };
+                // Centered needs no mark. The caption of any other figure sits
+                // under the image, not under the column.
+                let mut side = String::new();
+                for (key, name) in [("align", "data-align"), ("caption_align", "data-caption-align")] {
+                    if let Some(value) = attrs[key].as_str() { side.push_str(&format!(" {name}=\"{value}\"")); }
+                }
+                if !side.is_empty() { side.push_str(" data-placed"); }
                 let run = run();
-                flow.push_str(&format!("<figure class=\"proof-figure\"{own}{run} data-width=\"{}\" data-item=\"{}\" data-instance=\"{}\" data-pixels-width=\"{width}\" data-pixels-height=\"{height}\" data-orientation=\"{orientation}\"><img src=\"data:{};base64,{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n",
+                flow.push_str(&format!("<figure class=\"proof-figure\"{own}{run}{side} data-width=\"{}\" data-item=\"{}\" data-instance=\"{}\" data-pixels-width=\"{width}\" data-pixels-height=\"{height}\" data-orientation=\"{orientation}\"><img src=\"data:{};base64,{}\" alt=\"{}\"/><figcaption>{}</figcaption></figure>\n",
                     attrs["width"].as_str().unwrap(), xml_escape(item), attrs["id"].as_str().unwrap(), asset.mime,
                     crate::pictures::base64(&asset.bytes), xml_escape(attrs["alt"].as_str().unwrap()), xml_escape(attrs["caption"].as_str().unwrap())));
             }

@@ -99,6 +99,8 @@ export function readerViews(load?: LoadFigurePreview, options: {
       const dom = document.createElement("figure");
       dom.className = "document-figure";
       dom.dataset.width = node.attrs.width as string;
+      if (node.attrs.align !== undefined) dom.dataset.align = node.attrs.align as string;
+      if (node.attrs.caption_align !== undefined) dom.dataset.captionAlign = node.attrs.caption_align as string;
       dom.contentEditable = "false";
       const placeholder = document.createElement("span");
       placeholder.textContent = t("document.figure-placeholder");

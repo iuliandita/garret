@@ -77,10 +77,11 @@ function parseDocument(body: string, assets: ReadonlySet<string>, legacyOnly: bo
       case "figure": {
         if (legacyOnly) refuse("this rig supports only paragraph/text documents");
         record(raw, ["type", "attrs"]);
-        const attrs = record(block.attrs, ["id", "asset_id", "width", "caption", "alt"]);
+        const attrs = record(block.attrs, ["id", "asset_id", "width", "caption", "alt", "align", "caption_align"]);
         instance(attrs.id);
         if (!assets.has(id(attrs.asset_id))) refuse("unregistered figure asset");
         if (typeof attrs.width !== "string" || !["full", "half", "page"].includes(attrs.width)) refuse("invalid figure width");
+        for (const side of [attrs.align, attrs.caption_align]) if (side !== undefined && side !== "left" && side !== "right") refuse("invalid figure alignment");
         attribute(attrs.caption);
         attribute(attrs.alt);
         break;

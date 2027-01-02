@@ -46,7 +46,9 @@ export const schema = new Schema({
     },
     figure: {
       group: "block", atom: true, marks: "",
-      attrs: { id: {}, asset_id: {}, width: {}, caption: {}, alt: {} },
+      attrs: { id: {}, asset_id: {}, width: {}, caption: {}, alt: {},
+        // Left out of the saved text when undefined, which is centered.
+        align: { default: undefined }, caption_align: { default: undefined } },
       toDOM: node => ["figure", { class: "document-figure", "data-garret-figure": JSON.stringify(node.attrs), contenteditable: "false" },
         ["span", {}, t("document.figure-placeholder")], ["figcaption", {}, node.attrs.caption as string]],
       parseDOM: [{ tag: "figure[data-garret-figure]", getAttrs: dom => clipboardAttrs(dom, "figure") }],
