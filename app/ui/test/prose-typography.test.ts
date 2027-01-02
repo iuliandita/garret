@@ -20,14 +20,13 @@ const css = readFileSync(join(import.meta.dir, "..", "style.css"), "utf8").repla
   "",
 );
 
-/** The declaration block of a rule, by its exact selector. */
+/** The declaration block of the first rule outside a media query that names
+ *  exactly this selector, alone or in a list. */
 function block(selector: string): string {
-  const at = css.indexOf(`\n${selector} {`);
-  if (at < 0) throw new Error(`no rule for ${selector} in style.css`);
-  const open = css.indexOf("{", at);
-  const close = css.indexOf("}", open);
-  if (close < 0) throw new Error(`unterminated rule for ${selector}`);
-  return css.slice(open + 1, close);
+  for (const [, selectors, declarations] of css.matchAll(/\n([^\s{}@][^{}]*)\{([^{}]*)\}/g)) {
+    if (selectors!.split(",").some((one) => one.trim() === selector)) return declarations!;
+  }
+  throw new Error(`no rule for ${selector} in style.css`);
 }
 
 function lengthOf(declarations: string, property: string, unit: "px" | "em"): number {
