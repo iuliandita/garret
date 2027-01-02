@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "panels keep the newest answer and report late failures; documented behavior is unchanged",
-      "note": "panels keep the newest answer and report late failures; documented behavior is unchanged",
-      "source_sha256": "7d58c2337098461e398071686ab755a03afdba0ac4049b6798bf89bbe6b85a70"
+      "no_impact": "panels keep typed text and leaving waits for saves; no command, setting or file format changes",
+      "note": "panels keep typed text and leaving waits for saves; no command, setting or file format changes",
+      "source_sha256": "2b926722f39449c0b17c4bfdf2d0b760d00a89d5fd833fe8251e6af627d7e1ca"
     },
     "encryption": {
       "breaking": "none",
