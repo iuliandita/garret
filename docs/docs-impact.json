@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "note": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "source_sha256": "c0a43d4fd33acdce009795846b8625122f0c30f48a186ec329d31325c982a169"
+      "no_impact": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
+      "note": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
+      "source_sha256": "b57c2862cc8e4950461c2bcf49898ed671a80e62de9fe29ba01b9b3885bce9ba"
     },
     "encryption": {
       "breaking": "none",
@@ -44,9 +44,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "note": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
-      "source_sha256": "ba32a387c7b60546855ebb26d27abb979610b1901901f72c64edce535565ba15"
+      "no_impact": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
+      "note": "The library lists the same books in less space and names the folder new books already go to; no stored data, export or documented step changes.",
+      "source_sha256": "769b09a841fc7cd6c2b8862dcb64906ac339989422f37efbbae5027dbf6e5ac9"
     },
     "native-packaging": {
       "breaking": "none",
