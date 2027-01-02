@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The cards view lists the same saved scenes more densely; no stored data, export or documented step changes.",
-      "note": "The cards view lists the same saved scenes more densely; no stored data, export or documented step changes.",
-      "source_sha256": "67fd489edff37181621e0f0d4257a573be064fd3dba64cb2d9c2f1b49df0b353"
+      "no_impact": "Trying a failed save again sends the same request against the same revision; no stored data, export or documented step changes.",
+      "note": "Trying a failed save again sends the same request against the same revision; no stored data, export or documented step changes.",
+      "source_sha256": "8d5afa4e034e5a426a180695ac903f203262cd94e2d1a51702b18643982a04f3"
     },
     "encryption": {
       "breaking": "none",
