@@ -756,7 +756,7 @@ test("changes that could not be read again cannot be taken any more", async () =
   const all = rig.panel.querySelector<HTMLButtonElement>("#mirror-changes-accept-all")!;
   expect(all.hidden).toBe(false);
   fail = true;
-  await rig.unit.setOpen(false); await rig.unit.setOpen(true);
+  await rig.unit.setOpen(true);
   expect([all.hidden, items(rig).length]).toEqual([true, 0]);
   rig.unit.destroy();
 });

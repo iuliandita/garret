@@ -3260,13 +3260,13 @@ describe("answers that arrive in another order", () => {
     teardown(rig);
   });
 
-  test("the archive button works again after the list of books was read during an archive", async () => {
+  test("the archive button works again when a book was opened during an archive", async () => {
     let finish!: (value: Archive) => void;
     const rig = mount({ makeArchive: () => new Promise((resolve) => { finish = resolve; }) });
     await open(rig);
     const button = el(rig.container, "project-archive-now") as HTMLButtonElement;
     click(button); await settle();
-    rig.switcher.open("list"); await settle();
+    rig.switcher.setBookOpen(false); rig.switcher.setBookOpen(true); await settle();
     finish(ARCHIVES[0]!); await settle();
     expect(button.disabled).toBe(false);
     teardown(rig);
