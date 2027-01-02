@@ -77,6 +77,7 @@ const ALLOWLIST: readonly string[] = [
   // option sentences, which stayed full German prose.
   "Start",
   "English",
+  "Essay",
   "Deutsch",
   "Name",
   "Import",

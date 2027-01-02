@@ -1256,7 +1256,32 @@ impl Store {
         })
     }
 
-    /// Short fiction starts flat; other presets keep a starter chapter.
+    /// The type a writer chose, or `unknown` for one a later version wrote.
+    pub fn project_type(&self) -> Result<&'static str> {
+        use crate::core_constants::{PRESET_KEY, PROJECT_PRESETS, PROJECT_TYPES, TYPE_KEY};
+        let stored = self.get_meta(PRESET_KEY)?;
+        if stored.as_deref().is_some_and(|preset| !PROJECT_PRESETS.contains(&preset)) { return Ok("unknown"); }
+        let preset = self.project_preset()?;
+        let Some(finer) = self.get_meta(TYPE_KEY)? else { return Ok(preset) };
+        Ok(match PROJECT_TYPES.iter().find(|(name, _)| *name == finer) {
+            Some((name, family)) if *family == preset => name,
+            // The preset is the one an earlier version could have changed.
+            Some(_) => preset,
+            None => "unknown",
+        })
+    }
+
+    /// Changes what the book is called and how it behaves, never its items.
+    pub fn set_project_type(&self, wanted: &str) -> std::result::Result<(), String> {
+        use crate::core_constants::{PRESET_KEY, PROJECT_TYPES, TYPE_KEY};
+        let (name, preset) = PROJECT_TYPES.iter().find(|(name, _)| *name == wanted).ok_or("unknown project type")?;
+        self.with_immediate(|store| {
+            if *preset == "novel" { store.delete_meta(PRESET_KEY) } else { store.set_meta(PRESET_KEY, preset) }.map_err(|e| e.to_string())?;
+            if name == preset { store.delete_meta(TYPE_KEY) } else { store.set_meta(TYPE_KEY, name) }.map_err(|e| e.to_string())
+        })
+    }
+
+    /// Short fiction and essays start flat; other types keep a starter chapter.
     /// Imports with an existing outline retain their own structure.
     pub fn ensure_starter_structure(&self, strings: &crate::strings::Strings) -> Result<bool> {
         // A SCENE, not merely an item. The condition used to be "the store is
@@ -1290,7 +1315,7 @@ impl Store {
         // application adding a row to somebody's outline, which is the same
         // objection that keeps `create_imported` from becoming "create plus a
         // fill". A brand-new book has no outline to disturb.
-        let holder = if self.items()?.is_empty() && self.project_preset()? != "short" {
+        let holder = if self.items()?.is_empty() && self.project_preset()? != "short" && self.project_type()? != "essay" {
             Some(
                 self.item_create(
                     None,

@@ -124,6 +124,7 @@ function host(opts: HostOpts = {}): Host {
     // moving figure would make a stale reading look like a fresh one.
     if (cmd === "endnote_context") return { offset: 0 };
     if (cmd === "project_preset") return opts.preset ?? "novel";
+    if (cmd === "project_type") return opts.preset ?? "novel";
     if (cmd === "project_progress") return { total: ++counted * WORD_COUNT_STEP, today: 40 };
     if (cmd === "project_items") {
       if (opts.walks === undefined) return items;

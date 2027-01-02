@@ -67,6 +67,7 @@ pub struct LibraryBook {
     pub membership_error: Option<String>,
     /// The project type the book was created as; None when it could not be read.
     pub preset: Option<String>,
+    pub book_type: Option<String>,
     /// The sample book, which totals leave out.
     pub sample: bool,
     pub cover: PictureView,
@@ -375,7 +376,7 @@ fn describe(library: &Path, path: PathBuf, opened_at: Option<u64>, modified_at: 
     let key = path.to_string_lossy().into_owned();
     let missing = projects::book_is_missing(&path).unwrap_or(false);
 
-    let (name, error, identity_id, identity_name, book_id, membership, membership_error, preset, sample, cover) = match Store::open_readonly(&path) {
+    let (name, error, identity_id, identity_name, book_id, membership, membership_error, preset, book_type, sample, cover) = match Store::open_readonly(&path) {
         Ok(store) => {
             let (name, name_error) = match store.get_meta(projects::NAME_KEY) {
                 Ok(Some(n)) if !n.is_empty() => (n, None),
@@ -398,6 +399,7 @@ fn describe(library: &Path, path: PathBuf, opened_at: Option<u64>, modified_at: 
                 Err(e) => (Membership::default(), Some(e.to_string())),
             };
             let preset = store.project_preset().ok().map(str::to_string);
+            let book_type = store.project_type().ok().map(str::to_string);
             let sample = super::sample::is_sample(library, &path, &store);
             let cover = if want_cover {
                 let cover_name = crate::covers::cover_of(&store, crate::covers::SIDE_FRONT)
@@ -407,9 +409,9 @@ fn describe(library: &Path, path: PathBuf, opened_at: Option<u64>, modified_at: 
             } else {
                 none_cover()
             };
-            (name, name_error.or(identity_error), identity_id, identity_name, book_id, membership, membership_error, preset, sample, cover)
+            (name, name_error.or(identity_error), identity_id, identity_name, book_id, membership, membership_error, preset, book_type, sample, cover)
         }
-        Err(e) => (stem, Some(e.to_string()), None, None, None, Membership::default(), None, None, false, none_cover()),
+        Err(e) => (stem, Some(e.to_string()), None, None, None, Membership::default(), None, None, None, false, none_cover()),
     };
 
     LibraryBook {
@@ -424,6 +426,7 @@ fn describe(library: &Path, path: PathBuf, opened_at: Option<u64>, modified_at: 
         universe: membership.universe,
         membership_error,
         preset,
+        book_type,
         sample,
         cover,
         error,
@@ -557,6 +560,7 @@ mod tests {
         assert_eq!(ov.books[2].opened_at, None);
         assert_eq!(ov.books[0].preset.as_deref(), Some("novel"));
         assert_eq!(ov.books[1].preset.as_deref(), Some("short"));
+        assert_eq!(ov.books[1].book_type.as_deref(), Some("short"));
         // A sanity bound rather than an exact figure: `took_ms` is a real
         // wall-clock reading and this is three tiny stores opened on a local
         // disk, not a claim about what a slower machine would report.

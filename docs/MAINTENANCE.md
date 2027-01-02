@@ -321,6 +321,8 @@ State the actual isolated validation performed and any untested platform.
 Project presets use the optional `project.preset` metadata key at SQLite schema
 17, with no schema migration or preset conversion for rollback. Missing and
 unknown stored values use novel defaults; preserve unknown values verbatim.
+A finer type goes in `project.type` and must name one of the four presets as the
+one it is stored under, so that Android and earlier builds still open the book.
 Backup snapshots, encrypted archive restores, portable copies, and salvage must
 carry this metadata with the rest of the book, including per-story
 `collection.author.<item-id>` public bylines. Collection stories are ordinary

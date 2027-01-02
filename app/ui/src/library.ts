@@ -1,4 +1,4 @@
-import { createPresetChoice, projectPreset, type ProjectPreset } from "./project-preset";
+import { createTypeChoice, projectType, type ProjectType } from "./project-preset";
 // app/ui/src/library.ts
 // The library screen: the pen-name strip, the desk, the shelf,
 // and the generated cover -- what the window shows before a book is open, and
@@ -84,6 +84,7 @@ export interface LibraryBook {
   membership_error: string | null;
   /** The project type; absent or null when the host could not read it. */
   preset?: string | null;
+  book_type?: string | null;
   /** The sample book, which totals leave out. */
   sample?: boolean;
   cover: PictureView;
@@ -127,7 +128,7 @@ export interface LibraryDeps {
   openBook(path: string, name?: string): Promise<boolean>;
   /** Creates and opens the book. A refused switch keeps the room open;
    *  failed attribution preserves its notice without announcing success. */
-  createBook(name: string, identityId: string | null, preset?: ProjectPreset): Promise<LibraryCreateResult>;
+  createBook(name: string, identityId: string | null, preset?: ProjectType): Promise<LibraryCreateResult>;
   openBooks(focus: "list" | "import" | "restore" | "backups"): void;
   /** Opens the panel and returns it, so the room can hold it in front of
    *  itself instead of closing onto the workspace behind. */
@@ -1017,7 +1018,9 @@ export function createLibrary(deps: LibraryDeps): Library {
 
   function presetLabel(book: LibraryBook): string {
     if (book.sample) return t("library.sample");
-    return typeof book.preset === "string" ? t(`preset.${projectPreset(book.preset)}`) : "";
+    if (typeof book.book_type !== "string") return "";
+    const type = projectType(book.book_type) ?? "unknown";
+    return t(`preset.${type}`);
   }
 
   function renderCover(container: HTMLElement, book: LibraryBook): void {
@@ -1254,7 +1257,7 @@ export function createLibrary(deps: LibraryDeps): Library {
         document.getElementById("library-new-book-tile")?.focus();
       }
     });
-    const presetChoice = createPresetChoice("library-new-book-preset");
+    const presetChoice = createTypeChoice("library-new-book-preset");
     const create = document.createElement("button");
     create.type = "button";
     create.id = "library-new-book-create";
@@ -1444,7 +1447,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     restoreFocus(operationGeneration, () => control);
   }
 
-  async function createBook(name: string, preset: ProjectPreset): Promise<void> {
+  async function createBook(name: string, preset: ProjectType): Promise<void> {
     if (creatingBook || openingBook || removingSample || savingMembership || name === "") return;
     if (editorOpen && editorDirty) { showDiscard(); return; }
     creatingBook = true;

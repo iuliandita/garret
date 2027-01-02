@@ -1259,6 +1259,19 @@ fn project_preset(state: State<'_, StoreState>) -> Result<String, String> {
 }
 
 #[command_boundary::command]
+fn project_type(state: State<'_, StoreState>) -> Result<String, String> {
+    let guard = locked(&state);
+    open_project(&guard)?.store.project_type().map(str::to_owned).map_err(|e| e.to_string())
+}
+
+/// The page opens the book again afterwards; the type is read at mounting.
+#[command_boundary::command]
+fn project_type_set(window: tauri::Window, state: State<'_, StoreState>, dirty: State<'_, MirrorDirty>, book_type: String) -> Result<(), String> {
+    // The folder orders a story collection its own way.
+    mirrored_change(&window, &state, &dirty, |project| project.store.set_project_type(&book_type))
+}
+
+#[command_boundary::command]
 fn project_pending_registrations(data_home: State<'_, DataHome>) -> Vec<book_registration::PendingSummary> {
     book_registration::list(&data_home.0)
 }
@@ -4866,6 +4879,8 @@ fn main() {
             __wire_project_new_dir,
             __wire_project_create,
             __wire_project_preset,
+            __wire_project_type,
+            __wire_project_type_set,
             commands::collection::__wire_story_get,
             commands::collection::__wire_story_save,
             __wire_project_pending_registrations,

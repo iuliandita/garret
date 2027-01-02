@@ -246,6 +246,12 @@ describe("createProjectSwitcher", () => {
     expect(r.setCurrentCalls).toEqual([]);
   });
 
+  test("the open project can be opened again when that is what was asked", async () => {
+    const r = rig();
+    expect(await r.switchTo("/p/a.db", undefined, true)).toBe("switched");
+    expect(r.setCurrentCalls.length).toBe(1);
+  });
+
   test("a switch during a switch is `busy` and opens nothing", async () => {
     const r = rig();
     let release: (v: { path: string; name: string; generation: number }) => void = () => {};

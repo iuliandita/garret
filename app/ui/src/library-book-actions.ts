@@ -1,4 +1,4 @@
-import type { ProjectPreset } from "./project-preset";
+import type { ProjectType } from "./project-preset";
 import { t } from "./i18n";
 import type { Invoke } from "./project";
 import type { ProjectSwitchOutcome } from "./project-switch";
@@ -17,7 +17,7 @@ export function createLibraryBookActions(deps: {
 }): {
   openBook(path: string, name?: string): Promise<boolean>;
   openSample(): Promise<boolean>;
-  createBook(name: string, identityId: string | null, preset?: ProjectPreset): Promise<LibraryCreateResult>;
+  createBook(name: string, identityId: string | null, preset?: ProjectType): Promise<LibraryCreateResult>;
 } {
   const opened = (outcome: ProjectSwitchOutcome): boolean => outcome === "switched" || outcome === "same";
   return {

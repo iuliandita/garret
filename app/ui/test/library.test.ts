@@ -1414,14 +1414,14 @@ test("Library menu preserves dirty membership drafts and labels the identity cho
   expect(document.getElementById("library-membership")?.hidden).toBe(false);
 });
 
-test.each(["novel", "short", "nonfiction", "collection"])("Library creation chooser forwards %s", async (preset) => {
+test.each(["novel", "novella", "story", "essay", "collection"])("Library creation chooser forwards %s", async (preset) => {
   const choices: unknown[][] = [];
   const r = rig({ createBook: async (...args) => { choices.push(args); return "opened"; } });
   r.library.open();
   await flush();
   document.getElementById("library-new-book-tile")!.click();
-  const pills = [...document.querySelectorAll<HTMLButtonElement>("#library-new-book-preset button")];
-  expect(pills.map((pill) => pill.dataset.preset)).toEqual(["novel", "short", "nonfiction", "collection"]);
+  const pills = [...document.querySelectorAll<HTMLButtonElement>("#library-new-book-preset button")].filter((pill) => !pill.hidden);
+  expect(pills.map((pill) => pill.dataset.preset)).toEqual(["novel", "novella", "novelette", "story", "collection", "nonfiction", "essay"]);
   expect(pills.filter((pill) => pill.getAttribute("aria-pressed") === "true").map((pill) => pill.dataset.preset)).toEqual(["novel"]);
   pills.find((pill) => pill.dataset.preset === preset)!.click();
   (document.getElementById("library-new-book-name") as HTMLInputElement).value = "Draft";
@@ -1468,15 +1468,15 @@ test("Preferences opens in front of the room and goes home when it hides", async
 test("series pills filter the shelf, covers name the project type, and the summary follows its setting", async () => {
   const r = rig({ showSummary: false });
   r.answer = overview([
-    book({ path: "a", name: "Harbour", opened_at: 30, preset: "novel", series: { id: "s1", name: "Tides" } }),
-    book({ path: "b", name: "Fence", opened_at: 20, preset: "short" }),
-    book({ path: "c", name: "Salt", opened_at: 10, preset: "collection", series: { id: "s1", name: "Tides" } }),
+    book({ path: "a", name: "Harbour", opened_at: 30, preset: "novel", book_type: "novella", series: { id: "s1", name: "Tides" } }),
+    book({ path: "b", name: "Fence", opened_at: 20, preset: "short", book_type: "short" }),
+    book({ path: "c", name: "Salt", opened_at: 10, preset: "collection", book_type: "sonnets", series: { id: "s1", name: "Tides" } }),
   ]);
   r.library.open();
   await flush();
   expect(document.getElementById("library-summary")?.hidden).toBe(true);
-  expect(document.querySelector("#library-desk .desk-kind")?.textContent).toBe("Novel");
-  expect([...document.querySelectorAll("#library-shelf .shelf-kind")].map((el) => el.textContent)).toEqual(["Short fiction", "Story collection"]);
+  expect(document.querySelector("#library-desk .desk-kind")?.textContent).toBe("Novella");
+  expect([...document.querySelectorAll("#library-shelf .shelf-kind")].map((el) => el.textContent)).toEqual(["Short fiction", "Unknown type"]);
   const pills = [...document.querySelectorAll<HTMLButtonElement>("#library-series-filter button")];
   expect(pills.map((pill) => pill.textContent)).toEqual(["All", "Tides"]);
   pills[1].click();

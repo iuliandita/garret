@@ -1367,7 +1367,7 @@ pub fn create_in(
 pub fn validate_preset(preset: Option<&str>) -> Result<(), String> {
     match preset {
         None => Ok(()),
-        Some(preset) if crate::core_constants::PROJECT_PRESETS.contains(&preset) => Ok(()),
+        Some(wanted) if crate::core_constants::PROJECT_TYPES.iter().any(|(name, _)| *name == wanted) => Ok(()),
         Some(_) => Err("unknown project preset".into()),
     }
 }
@@ -1381,9 +1381,7 @@ pub fn create_in_preset(
     validate_preset(preset)?;
     create_book_with(dir, name, |_| {}, |store, _| {
         if let Some(value) = preset.filter(|value| *value != "novel") {
-            store
-                .set_meta(crate::core_constants::PRESET_KEY, value)
-                .map_err(|e| e.to_string())?;
+            store.set_project_type(value)?;
         }
         if store.project_preset().map_err(|e| e.to_string())? == "nonfiction" {
             crate::design::write_design(
@@ -7623,6 +7621,41 @@ mod project_presets_tests {
                 );
             }
         }
+    }
+    #[test]
+    fn project_types_keep_a_preset_earlier_builds_know_and_never_touch_items() {
+        use crate::core_constants::{PRESET_KEY, PROJECT_PRESETS, PROJECT_TYPES, TYPE_KEY};
+        let strings = crate::strings::Strings::english();
+        for (name, preset) in PROJECT_TYPES {
+            let dir = tempfile::tempdir().unwrap();
+            let made = create_in_preset(dir.path(), "Draft", &strings, Some(name)).unwrap();
+            let store = Store::open(Path::new(&made.path)).unwrap();
+            assert_eq!((store.project_type().unwrap(), store.project_preset().unwrap()), (*name, *preset));
+            assert!(store.get_meta(PRESET_KEY).unwrap().is_none_or(|stored| PROJECT_PRESETS.contains(&stored.as_str())));
+            crate::mobile_core::supported(&store).unwrap();
+            let chapters = store.items().unwrap().iter().filter(|item| item.item_type == "chapter").count();
+            assert_eq!(chapters, usize::from(!matches!(*name, "short" | "story" | "novelette" | "essay")), "{name}");
+            let point = dir.path().join("type.point");
+            assert!(crate::backup_bundle::write(Path::new(&made.path), &store, &point).unwrap().verified);
+            let items = serde_json::to_string(&store.items().unwrap()).unwrap();
+            for (next, _) in PROJECT_TYPES {
+                store.set_project_type(next).unwrap();
+                assert_eq!(store.project_type().unwrap(), *next);
+                assert_eq!(serde_json::to_string(&store.items().unwrap()).unwrap(), items);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let made = create_in_preset(dir.path(), "Draft", &strings, Some("essay")).unwrap();
+        let store = Store::open(Path::new(&made.path)).unwrap();
+        assert!(store.set_project_type("sonnet").is_err());
+        assert_eq!(store.project_type().unwrap(), "essay");
+        // An earlier build changed the preset and kept the key it did not know.
+        store.set_meta(PRESET_KEY, "short").unwrap();
+        assert_eq!(store.project_type().unwrap(), "short");
+        store.set_meta(TYPE_KEY, "sonnet").unwrap();
+        assert_eq!(store.project_type().unwrap(), "unknown");
+        store.set_meta(PRESET_KEY, "later").unwrap();
+        assert_eq!((store.project_type().unwrap(), store.project_preset().unwrap()), ("unknown", "novel"));
     }
     #[test]
     fn project_presets_creation_refuses_unknown_values() {

@@ -400,6 +400,8 @@ export function manuscriptItemsIn(items: readonly ProjectItem[]): ProjectItem[] 
 
 export interface OutlineDeps {
   preset?: ProjectPreset;
+  /** Where new rows land, when that is another type's way than `preset`. */
+  placement?: ProjectPreset;
   generation: number;
   canMutate?: () => boolean;
   invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -1007,7 +1009,7 @@ export function createOutline(deps: OutlineDeps): Outline {
         // each one back to where THIS walk - not any later one - had it.
         const before = walk;
         const anchor = relativeTo ?? deps.selectedId();
-        const place = planPlacement(walk, anchor, itemType, deps.preset);
+        const place = planPlacement(walk, anchor, itemType, deps.placement ?? deps.preset);
         // THE HOLDERS FIRST, THEN THE ITEM INSIDE THE LAST. `holders` is empty
         // in every case but one -- a chapter with no part above it, which is
         // the press that could not produce indentation, a reported defect.
