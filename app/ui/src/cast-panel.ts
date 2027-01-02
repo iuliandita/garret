@@ -141,6 +141,9 @@ export interface CastPanel {
   isOpen(): boolean;
   /** Whether any entry has typing the store has not taken. */
   hasUnsaved(): boolean;
+  /** Whether an entry is being added, saved, removed or put back. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -816,6 +819,14 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
   /** Saves on their way to the store, by member. Until one lands, what the
    *  store holds is not known, so nothing typed can be called saved. */
   const saving = new Map<string, number>();
+  /** Every change to the cast that has been sent and not answered. */
+  const running = new Set<Promise<unknown>>();
+  function sent<T>(change: Promise<T>): Promise<T> {
+    running.add(change);
+    const ended = (): void => void running.delete(change);
+    change.then(ended, ended);
+    return change;
+  }
   /** The latest save that landed, by member. */
   const landed = new Map<string, number>();
   function saveEnded(id: string): void {
@@ -1109,8 +1120,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     disarm();
     generation += 1;
     const mine = generation;
-    void deps
-      .create(chosen, wanted)
+    void sent(deps.create(chosen, wanted))
       .then(async (made) => {
         if (destroyed) return;
         // Only what was added: another name may have been typed since.
@@ -1147,8 +1157,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     generation += 1;
     const mine = generation;
     saving.set(id, (saving.get(id) ?? 0) + 1);
-    void deps
-      .save(id, form.kind, form.name, form.summary, form.fields, form.aliases)
+    void sent(deps.save(id, form.kind, form.name, form.summary, form.fields, form.aliases))
       .then(async (saved) => {
         saveEnded(id);
         if (destroyed) return;
@@ -1250,7 +1259,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       if (typed === undefined || settled) return true;
       saving.set(id, (saving.get(id) ?? 0) + 1);
       try {
-        const saved = await deps.save(id, typed.kind, typed.name, typed.summary, typed.fields, typed.aliases);
+        const saved = await sent(deps.save(id, typed.kind, typed.name, typed.summary, typed.fields, typed.aliases));
         if (mine > (landed.get(id) ?? 0)) {
           landed.set(id, mine);
           members = members.map((m) => (m.id === id ? saved : m));
@@ -1263,7 +1272,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         saveEnded(id);
       }
     })()
-      .then((kept) => (kept ? deps.remove(id).then(() => true) : false))
+      .then((kept) => (kept ? sent(deps.remove(id)).then(() => true) : false))
       .then(async (removed) => {
         if (!removed) return;
         drafts.delete(id);
@@ -1332,7 +1341,7 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
       generation += 1;
       const mine = generation;
       const restored = deletedMembers.find((m) => m.id === restoreId);
-      void deps.restore(restoreId).then(async () => {
+      void sent(deps.restore(restoreId)).then(async () => {
         if (destroyed || mine !== generation) return;
         deps.onDone(t("cast.done.restored", { name: restored?.name ?? "" }));
         showingDeleted = false;
@@ -1499,6 +1508,10 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
     hasUnsaved(): boolean {
       stash();
       return drafts.size > 0 || newName.value.trim() !== "";
+    },
+    saving: () => running.size > 0,
+    async settled(): Promise<void> {
+      while (running.size > 0) await Promise.allSettled([...running]);
     },
     destroy(): void {
       if (destroyed) return;

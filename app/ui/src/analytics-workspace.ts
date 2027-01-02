@@ -5,6 +5,8 @@ import type { LibraryBook, LibraryOverview } from "./library";
 import { chosenCopy, duplicateCopies, groupLabel, groupsOf, type LibraryScope } from "./library-summary";
 import type { BookStats } from "./library-summary";
 import { localDate } from "./goals";
+import { staysOnSurface, tabStaysIn } from "./modal-keys";
+import { askUpgrade } from "./upgrade-prompt";
 import { isBlank, wholeNumber } from "./whole-number";
 import {
   SOURCES, emptyTotals, forecast, selectLibraryBooks, streak, summarize,
@@ -32,7 +34,15 @@ function matchesBook(book: LibraryBook, value: LibraryAnalyticsReport | BookStat
     && JSON.stringify(value.membership.universe) === JSON.stringify(book.universe);
 }
 
-export interface AnalyticsWorkspace { open(): Promise<void>; close(): void; destroy(): void }
+export interface AnalyticsWorkspace {
+  open(): Promise<void>; close(): void;
+  /** Whether a correction, a goal or an activity name is typed and not sent. */
+  hasUnsaved(): boolean;
+  /** Whether a change is on its way to the book. */
+  saving(): boolean;
+  settled(): Promise<void>;
+  destroy(): void;
+}
 
 const BUILTINS: Category[] = [
   { id: "drafting", name: "" }, { id: "revision", name: "" },
@@ -136,11 +146,14 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   const root = node("section", "analytics-workspace");
   root.id = "analytics-workspace";
   root.hidden = true;
-  root.setAttribute("role", "region");
+  // It covers the page, and nothing under it may be reached from here.
+  root.setAttribute("role", "dialog");
+  root.setAttribute("aria-modal", "true");
+  root.tabIndex = -1;
   root.setAttribute("aria-label", t("analytics.title"));
   const header = node("header", "analytics-header");
   const title = node("h2", "", "analytics.title");
-  const closeButton = button("analytics.close", "analytics-close", () => close());
+  const closeButton = button("analytics.close", "analytics-close", () => void leave());
   header.append(title, closeButton);
   const status = node("p", "analytics-status");
   status.id = "analytics-status";
@@ -178,6 +191,8 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
   let changing: Promise<void> = Promise.resolve();
   const waiting = new Set<string>();
   let opening = 0;
+  let failures = 0;
+  let leaving = false;
 
   const currentArgs = (): Record<string, unknown> => {
     if (view === null) throw new Error(t("analytics.error.closed"));
@@ -212,6 +227,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
       if (!destroyed && !root.hidden && request === reloadEpoch && focusId) document.getElementById(focusId)?.focus();
     } catch (error) {
       if (!active()) return;
+      failures += 1;
       const message = command === "analytics_custom_add" && error instanceof HostCommandError
         && error.detail === "analytics_category_name_taken"
         ? t("analytics.category.duplicate") : t("analytics.error.action", { error: String(error) });
@@ -518,7 +534,7 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     const marked = Object.values(view.structure.revision_states).reduce((total, count) => total + count, 0);
     states.textContent = plural("analytics.structure.states", marked, { count: formatNumber(marked) });
     structure.append(states);
-    structure.append(button("analytics.structure.statistics", "analytics-open-statistics", () => { close(); deps.openStatistics(); }));
+    structure.append(button("analytics.structure.statistics", "analytics-open-statistics", () => void leave(deps.openStatistics)));
     content.append(structure);
 
     const motivation = node("section", "analytics-controls");
@@ -688,14 +704,43 @@ export function createAnalyticsWorkspace(deps: AnalyticsWorkspaceDeps): Analytic
     content.replaceChildren();
     deps.onDismiss();
   }
+  const saving = (): boolean => waiting.size > 0;
+  async function settled(): Promise<void> { while (saving()) await changing; }
+  function hasUnsaved(): boolean {
+    if (root.hidden || view === null) return false;
+    return [...corrections.values()].some(({ form, opened }) => correctionFields(form).map(fieldValue).join("\n") !== opened.join("\n")) ||
+      (goalTyped !== null && goalTyped.trim() !== String(view.report.forecast_goal_words ?? "")) || activityName.trim() !== "";
+  }
+  /** The writer closes the page: what was sent is answered first, and what was
+   *  not sent is asked about. */
+  async function leave(then?: () => void): Promise<void> {
+    if (leaving || root.hidden) return;
+    const mine = opening, failed = failures;
+    leaving = true;
+    try {
+      if (saving()) await settled();
+      // A change that was refused is said here, beside what was typed.
+      if (destroyed || root.hidden || mine !== opening || failed !== failures) return;
+      if (hasUnsaved() && !await askUpgrade(t("leave.unsaved-text", { panels: t("analytics.title") }), t("review.keep"), t("review.discard"))) return;
+      if (destroyed || root.hidden || mine !== opening) return;
+    } finally { leaving = false; }
+    close();
+    then?.();
+  }
   const keydown = (event: KeyboardEvent): void => {
+    if (root.hidden) return;
+    // A press on an empty spot leaves the focus on the page itself.
+    if (!root.contains(event.target as Node) && event.target !== document.body && event.target !== document.documentElement) return;
+    if (staysOnSurface(event)) event.stopPropagation();
     if (event.isComposing || event.keyCode === 229) return;
-    if (!root.hidden && event.key === "Escape") { event.preventDefault(); close(); }
+    if (tabStaysIn(root, event)) return;
+    if (event.key === "Escape") { event.preventDefault(); void leave(); }
   };
-  root.addEventListener("keydown", keydown);
+  document.addEventListener("keydown", keydown, true);
   return {
     async open(): Promise<void> { if (destroyed) return; root.hidden = false; closeButton.focus(); await reload(); },
     close,
-    destroy(): void { destroyed = true; request++; root.remove(); },
+    hasUnsaved, saving, settled,
+    destroy(): void { destroyed = true; request++; document.removeEventListener("keydown", keydown, true); root.remove(); },
   };
 }

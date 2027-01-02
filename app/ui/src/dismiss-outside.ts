@@ -45,6 +45,8 @@ export function closeOnOutsideClick(
     // which is what a guard nothing can reach looks like - and a reader credits
     // it for a refusal it never makes. Same call as `import_name_ok`.
     if (target instanceof Node && panel.contains(target)) return;
+    // The answer to a question over the page is not a click on the page.
+    if (target instanceof Element && target.closest("dialog") !== null) return;
     close();
   };
   // CAPTURE, exactly as the menu bar registers its own. A menu item that opens

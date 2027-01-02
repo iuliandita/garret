@@ -154,3 +154,10 @@ describe("naming what the host offers", () => {
     expect(keys.length).toBeGreaterThan(4);
   });
 });
+
+test("measurements carry the decimal mark of the interface language", () => {
+  const module = new URL("../src/book-design.ts", import.meta.url).pathname;
+  const shown = (locale: string): string => Bun.spawnSync([process.execPath, "-e",
+    `globalThis.__appLocale = "${locale}"; const { localDecimal } = await import(${JSON.stringify(module)}); console.log(localDecimal("12.7"), localDecimal("1000"));`]).stdout.toString().trim();
+  expect([shown("en"), shown("de")]).toEqual(["12.7 1000", "12,7 1000"]);
+});

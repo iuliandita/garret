@@ -274,6 +274,7 @@ export function mountEmpty(deps: EmptyProjectDeps): MountedProject {
     reviewPending: () => false,
     reviewPrivacyChanged: () => undefined,
     refreshProgress: () => undefined,
+    focusText: () => undefined,
     prepareToLeave: async () => true,
     cancelLeave: () => undefined,
     menuActions,

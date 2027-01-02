@@ -72,6 +72,11 @@ export interface IdentityPanel {
   open(): Promise<void>;
   close(): void;
   isOpen(): boolean;
+  /** Whether the form holds typing the library has not taken. */
+  hasUnsaved(): boolean;
+  /** Whether a change is on its way to the library. */
+  saving(): boolean;
+  settled(): Promise<void>;
   destroy(): void;
 }
 
@@ -167,8 +172,9 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
   let opened = "";
   /** The form holds one pen name. What was typed in it stays until it is saved
    *  or cancelled, whatever else is pressed. */
+  const hasUnsaved = (): boolean => editing !== null && JSON.stringify(readForm()) !== opened;
   const holdsDraft = (): boolean => {
-    if (editing === null || JSON.stringify(readForm()) === opened) return false;
+    if (!hasUnsaved()) return false;
     deps.onNotice(t("identity.unsaved-first"));
     form.querySelector<HTMLElement>("[data-identity-field]")?.focus();
     return true;
@@ -620,6 +626,11 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     close,
     isOpen(): boolean {
       return !panel.hidden;
+    },
+    hasUnsaved,
+    saving: () => busy,
+    async settled(): Promise<void> {
+      while (busy) await acting;
     },
     destroy(): void {
       if (destroyed) return;

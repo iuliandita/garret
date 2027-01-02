@@ -107,5 +107,5 @@ export function progressSpoken(today: number, target: DailyTarget): string {
       : plural("goals.spoken.written", today, { count: magnitude });
   return words === null
     ? t("goals.spoken.today", { count })
-    : t("goals.spoken.today.target", { count, target: formatNumber(words) });
+    : plural("goals.spoken.today.target", words, { count, target: formatNumber(words) });
 }

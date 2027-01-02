@@ -250,6 +250,13 @@ export function folderName(path: string, file: boolean): string {
  *  the distinction structural rather than a caret position. */
 export type SwitcherFocus = "list" | "create" | "import" | "copies" | "backups" | "restore";
 
+export interface TitleDraft {
+  hasUnsaved(): boolean;
+  saving(): boolean;
+  settled(): Promise<void>;
+  focus(): void;
+}
+
 export interface Switcher {
   /** Repaint the current project's name after a switch. */
   refresh(name: string): void;
@@ -259,6 +266,8 @@ export interface Switcher {
   /** Start renaming the open book, in the header, without a click on it.
    *  File > Rename project... calls this: one implementation, two routes. */
   beginRename(): void;
+  /** A title typed in the header that the book does not have yet. */
+  readonly titleDraft: TitleDraft;
   /** Show or hide the header's own book-shaped controls -- the rename button,
    *  its field, and the cast button beside it. `false` at the empty boot:
    *  `createSwitcher` builds these into `#nav-header` unconditionally,
@@ -1798,6 +1807,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
   // Two affordances for one act is what that earlier argument
   // rejected for the three File items, and the header was chosen instead.
   let renaming = false;
+  let renamed: Promise<void> = Promise.resolve();
 
   function beginRename(): void {
     // PRE-FILLED and selected. A rename is an edit of a label that already
@@ -1842,7 +1852,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     nameField.readOnly = true;
     const path = deps.currentPath();
     const opened = deps.currentGeneration?.();
-    void (async (): Promise<void> => {
+    renamed = (async (): Promise<void> => {
       try {
         const renamed = await deps.renameProject(wanted);
         // The header names another book by now.
@@ -2076,6 +2086,12 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
       }
     },
     beginRename,
+    titleDraft: {
+      hasUnsaved: () => !nameField.hidden && nameField.value.trim() !== (name.textContent ?? "").trim(),
+      saving: () => renaming,
+      settled: async () => { if (renaming) await renamed; },
+      focus: () => nameField.focus(),
+    },
     open(focus): void {
       if (pendingMirrorPreview !== null || mirrorPreviewing) closeMirrorPreview(false);
       // Idempotent, unlike onToggle: the menu item says "open", so a second

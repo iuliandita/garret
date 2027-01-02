@@ -12,6 +12,7 @@ import {
   type RevisionPassRow,
   type RevisionPlanningApi,
 } from "../src/revision-panel";
+import { t } from "../src/i18n";
 import { NO_STATE_LABEL, REVISION_STATES, STATE_LABELS } from "../src/revision-states";
 
 interface Rig {
@@ -241,6 +242,24 @@ describe("revision planning", () => {
       expect(open()).toBe(0);
       p.releaseCreate(); await settle(); await settle();
       expect(open()).toBeGreaterThan(0);
+    } finally { teardown(p.rig); }
+  });
+
+  test("a task being written names its scene by the new title, open or closed", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const scope = p.rig.el().querySelector<HTMLSelectElement>("#planning-scope")!;
+      scope.value = "selected"; scope.dispatchEvent(new Event("change"));
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      body.value = "Check"; body.dispatchEvent(new Event("input"));
+      p.rig.el().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      p.select({ id: "one", title: "Landfall", state: null });
+      p.rig.panel.itemsChanged((id) => id === "one" ? "Landfall" : "");
+      p.rig.panel.open(); await settle();
+      const text = p.rig.el().textContent ?? "";
+      expect(text).toContain(t("planning.target", { title: "Landfall" }));
+      expect(text).not.toContain(t("planning.target", { title: "First scene" }));
     } finally { teardown(p.rig); }
   });
 

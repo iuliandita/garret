@@ -59,6 +59,7 @@ import {
 } from "./mirror-changes";
 import { createSessionWords, type SessionWords } from "./statistics";
 import { createStatisticsPanel, type StatisticsPanel } from "./statistics-panel";
+import type { TitleDraft } from "./switcher";
 import { createAnalyticsWorkspace, type AnalyticsWorkspace } from "./analytics-workspace";
 import type { TodayFigures, SourceWordSummary } from "./statistics";
 import type { SidebarWordCounts } from "./sidebar-word-counts";
@@ -209,6 +210,8 @@ export interface MountDeps {
    *  the switcher in main.ts; the status dot offers it while the folder is off. */
   openProjectPanel?: () => void;
   openEncryptedBackups?: () => void;
+  /** The title being typed in the header, which belongs to the open book. */
+  titleDraft?: () => TitleDraft | undefined;
 }
 
 export interface MountedProject {
@@ -269,6 +272,8 @@ export interface MountedProject {
   reviewPrivacyChanged(): void;
   /** Ask again for the figures the host refuses while locked. */
   refreshProgress(): void;
+  /** Put the keyboard back on what the page shows, prose or not. */
+  focusText(): void;
   prepareToLeave(): Promise<boolean>;
   cancelLeave(): void;
   destroy(): void;
@@ -1683,7 +1688,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (treeSelection() !== selected) outlineView?.selectById(treeSelection());
         synopsisPanel?.itemsChanged(shownTitle);
         appearancesPanel?.itemsChanged(shownTitle);
-        revisionPanel?.itemsChanged();
+        revisionPanel?.itemsChanged(shownTitle);
+        reviewPanel?.itemsChanged(shownTitle);
         // The ONE place the header follows a rename. Every route to one - the
         // rename panel from the menu or the row's context menu - ends in the
         // unit's rename, and the unit re-reads on both of its outcomes, so a
@@ -2687,6 +2693,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
             theFlusher.register(itemId, rev);
             await loadComments(itemId);
             if (projectDestroyed) return;
+            comments?.documentChanged();
             editor.setCastNames(namesForCast(castMembers));
             wordCount?.refreshSceneNow();
           }
@@ -3074,13 +3081,19 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (id != null) void synopsisPanel?.open(id, titleOf(id)).catch(() => undefined);
       } },
       { name: t("comments.heading"), unsaved: comments?.hasUnsaved(), open: () => void comments?.open("list").catch(() => undefined) },
+      { name: t("identity.heading"), unsaved: identityPanel?.hasUnsaved(), open: () => void identityPanel?.open().catch(() => undefined) },
+      { name: t("analytics.title"), unsaved: analytics?.hasUnsaved(), open: () => void analytics?.open().catch(() => undefined) },
+      { name: t("switcher.rename.label"), unsaved: deps.titleDraft?.()?.hasUnsaved(), open: () => deps.titleDraft?.()?.focus() },
     ].filter((panel) => panel.unsaved === true);
   }
+
+  /** What a departure waits for: sent, and not answered yet. */
+  const savingUnits = () => [castPanel, identityPanel, analytics, deps.titleDraft?.()];
 
   /** Once the writer has answered, nothing more may be typed there: the last
    *  writes are still running and the answer covered only what was there. */
   function setPanelsInert(inert: boolean): void {
-    for (const id of ["state-panel", "synopsis-panel", "cast-panel", "appears-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card"]) {
+    for (const id of ["state-panel", "synopsis-panel", "cast-panel", "appears-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card", "identity-panel", "analytics-workspace", "project-name-field"]) {
       document.getElementById(id)?.toggleAttribute("inert", inert);
     }
   }
@@ -3848,7 +3861,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     persistError: () => persistError,
     copiesNeedAttention: () => statusDot.state() === "amber",
     reviewPending: () => editor.atomDraftPending() || historyOperationInFlight || projectLeaving || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || (reviewPanel?.busy() ?? false) || (reviewPanel?.hasUnsaved() ?? false) ||
-      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || (previewRail?.saving() ?? false) || unsavedPanels().length > 0 ||
+      (revisionPanel?.busy() ?? false) || (designPanel?.saving() ?? false) || (previewRail?.saving() ?? false) || unsavedPanels().length > 0 || savingUnits().some((unit) => unit?.saving()) ||
       unreadEdits.size > 0 || hasUnreadEdits(editor.commentsUnread()),
     reviewPrivacyChanged: () => reviewPanel?.invalidateTransport(),
     refreshProgress: () => {
@@ -3856,6 +3869,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       scheduleCountRefresh();
       void mirrorIndicator?.refresh();
     },
+    focusText,
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
@@ -3870,6 +3884,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (synopsisPanel?.saving()) await synopsisPanel.settled();
         if (appearancesPanel?.saving()) await appearancesPanel.settled();
         if (comments?.saving()) await comments.saving();
+        for (const unit of savingUnits()) if (unit?.saving()) await unit.settled();
         const unsaved = unsavedPanels();
         if (unsaved.length > 0 && !await askUpgrade(
           t("leave.unsaved", { panels: unsaved.map((panel) => panel.name).join(", ") }),

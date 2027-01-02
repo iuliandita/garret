@@ -83,7 +83,7 @@ export interface RevisionPanel {
   /** Another row is selected. Nothing to do while the panel is closed. */
   selectionChanged(): void;
   /** The outline was read again: the same row may have another state or name. */
-  itemsChanged(): void;
+  itemsChanged(titleOf: (id: string) => string): void;
   /** Whether a task or a pass has typing the store has not taken. */
   hasUnsaved(): boolean;
   /** Whether a planning change is on its way to the store. */
@@ -275,7 +275,8 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
       paint();
       planning?.selectionChanged();
     },
-    itemsChanged(): void {
+    itemsChanged(titleOf): void {
+      planning?.itemsChanged(titleOf);
       if (destroyed || panel.hidden || shownOf(deps.selected()) === painted) return;
       paint();
       planning?.selectionChanged();
@@ -296,7 +297,7 @@ export function createRevisionPanel(deps: RevisionPanelDeps): RevisionPanel {
 const TASK_LIMIT_NEAR = 3600;
 
 function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
-  refresh(): Promise<void>; selectionChanged(): void; hasUnsaved(): boolean; busy(): boolean; destroy(): void;
+  refresh(): Promise<void>; selectionChanged(): void; itemsChanged(titleOf: (id: string) => string): void; hasUnsaved(): boolean; busy(): boolean; destroy(): void;
 } {
   const api = deps.planning!;
   const section = document.createElement("section");
@@ -721,6 +722,12 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
     refresh,
     // A change in flight repaints when it answers.
     selectionChanged: () => { if (!mutationPending) { renderSelectors(); renderTasks(); showTarget(); } },
+    itemsChanged(titleOf) {
+      const title = draftTarget?.id == null ? "" : titleOf(draftTarget.id);
+      if (draftTarget === null || title === "" || title === draftTarget.title) return;
+      draftTarget = { ...draftTarget, title };
+      showTarget();
+    },
     hasUnsaved: () =>
       (taskDraftDirty && (editingTask !== null || taskBody.value.trim() !== "")) ||
       (passDraftDirty && (passDraftId !== null || passName.value.trim() !== "" || passPurpose.value.trim() !== "")),

@@ -580,3 +580,73 @@ test("nothing from the last time is offered while the workspace opens again", as
   expect(field("analytics-record-toggle")).not.toBeNull();
   workspace.destroy();
 });
+
+test("closing sends what was pressed first, and then goes on", async () => {
+  const sent: unknown[] = []; const answers: (() => void)[] = []; let opened = 0;
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command, args) => {
+      if (command === "analytics_set_motivation") { sent.push(args!.goalWords); await new Promise<void>((resolve) => { answers.push(resolve); }); }
+      return view();
+    },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => { opened += 1; }, onDismiss: () => {},
+  });
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await workspace.open();
+  const goal = (value: string): void => {
+    const input = document.getElementById("analytics-goal") as HTMLInputElement; input.value = value;
+    input.dispatchEvent(new Event("input")); input.dispatchEvent(new Event("change"));
+  };
+  goal("53"); await settle(); goal("84");
+  document.getElementById("analytics-open-statistics")!.click(); await settle();
+  expect(opened).toBe(0);
+  answers[0]!(); await settle(); answers[1]!(); await settle(); await settle();
+  expect([sent, opened, document.getElementById("analytics-workspace")!.hidden]).toEqual([[53, 84], 1, true]);
+  workspace.destroy();
+});
+
+test("a refused change keeps the page open, and typed text is asked about", async () => {
+  let fail = true;
+  const workspace = createAnalyticsWorkspace({
+    invoke: async (command) => { if (command === "analytics_set_motivation" && fail) throw new Error("the disk is full"); return view(); },
+    drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const root = () => document.getElementById("analytics-workspace")!;
+  await workspace.open();
+  const goal = document.getElementById("analytics-goal") as HTMLInputElement;
+  goal.value = "84"; goal.dispatchEvent(new Event("input")); goal.dispatchEvent(new Event("change"));
+  document.getElementById("analytics-close")!.click(); await settle();
+  expect([root().hidden, workspace.hasUnsaved(), document.getElementById("analytics-status")!.textContent!.includes("the disk is full")]).toEqual([false, true, true]);
+  const press = (at: number) => document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click();
+  document.getElementById("analytics-close")!.click(); press(0); await settle();
+  expect([root().hidden, goal.value]).toEqual([false, "84"]);
+  fail = false;
+  document.getElementById("analytics-close")!.click(); press(1); await settle();
+  expect(root().hidden).toBe(true);
+  workspace.destroy();
+});
+
+test("the page under it hears no shortcut, and Tab stays inside", async () => {
+  const workspace = createAnalyticsWorkspace({
+    invoke: async () => view(), drain: async () => {}, bookWords: async () => 0, openStatistics: () => {}, onDismiss: () => {},
+  });
+  await workspace.open();
+  const heard: string[] = [];
+  const listen = (event: KeyboardEvent): void => { heard.push(event.key); };
+  document.addEventListener("keydown", listen);
+  const press = (target: HTMLElement, init: KeyboardEventInit): void => { target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })); };
+  try {
+    for (const target of [document.getElementById("analytics-close")!, document.body])
+      for (const key of ["f", "q"]) press(target, { key, ctrlKey: true });
+    expect(heard).toEqual(["q", "q"]);
+    const first = document.getElementById("analytics-close")!;
+    first.focus(); press(first, { key: "Tab", shiftKey: true });
+    const last = document.activeElement as HTMLElement;
+    expect(last === first || !document.getElementById("analytics-workspace")!.contains(last)).toBe(false);
+    press(last, { key: "Tab" });
+    expect(document.activeElement?.id).toBe("analytics-close");
+    workspace.close(); heard.length = 0;
+    press(document.body, { key: "f", ctrlKey: true });
+    expect(heard).toEqual(["f"]);
+  } finally { document.removeEventListener("keydown", listen); workspace.destroy(); }
+});

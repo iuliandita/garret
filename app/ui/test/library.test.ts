@@ -19,6 +19,7 @@ import {
 import { createLibraryBookActions } from "../src/library-book-actions";
 import { askUpgrade } from "../src/upgrade-prompt";
 import type { BookStats, LibraryMembership, MembershipEdit } from "../src/library-summary";
+import { t } from "../src/i18n";
 import { reportSide } from "../src/side-layout";
 
 function book(over: Partial<LibraryBook> = {}): LibraryBook {
@@ -1503,4 +1504,36 @@ test("a list that could not be read is not called empty, and a file date is not 
   expect(said("library-vault-error").hidden).toBe(true);
   expect(document.body.textContent).toContain("last changed just now");
   expect(document.body.textContent).not.toContain("last opened");
+});
+
+test("leaving garret asks about a pen name typed in the Library", async () => {
+  const r = rig(); r.library.open(); await flush();
+  document.getElementById("library-new-pen-name")!.click();
+  const bio = document.getElementById("library-pen-name-bio") as HTMLTextAreaElement;
+  expect(r.library.hasUnsaved()).toBe(false);
+  bio.value = "Born by the sea";
+  expect(r.library.hasUnsaved()).toBe(true);
+  const answer = (at: number): void => { document.querySelectorAll<HTMLButtonElement>("dialog.upgrade-prompt button")[at]!.click(); };
+  const staying = r.library.confirmLeave(); answer(0);
+  expect([await staying, bio.isConnected, bio.value]).toEqual([false, true, "Born by the sea"]);
+  const leaving = r.library.confirmLeave(); answer(1);
+  expect([await leaving, r.library.hasUnsaved()]).toEqual([true, false]);
+});
+
+test("leaving garret waits for a series being saved instead of asking", async () => {
+  let land = (): void => undefined;
+  const r = rig({ saveMembership: () => new Promise((resolve) => { land = () => resolve(undefined as never); }) });
+  r.currentPath = "/lib/a.db"; r.answer = overview([book()]);
+  r.library.open(); await flush();
+  document.getElementById("library-membership-open")?.click(); await flush();
+  const choice = document.querySelector<HTMLSelectElement>("#library-membership select")!;
+  choice.value = "__new__"; choice.dispatchEvent(new Event("change", { bubbles: true }));
+  const name = document.querySelector<HTMLInputElement>("#library-membership input")!;
+  name.value = "Harbour"; name.dispatchEvent(new Event("input", { bubbles: true }));
+  [...document.querySelectorAll<HTMLButtonElement>("#library-membership button")].find((entry) => entry.textContent === t("library.membership.save"))!.click();
+  let left: boolean | null = null;
+  const leaving = r.library.confirmLeave().then((answer) => { left = answer; }); await flush();
+  expect([left, document.querySelector("dialog.upgrade-prompt") === null]).toEqual([null, true]);
+  land(); await leaving;
+  expect(left!).toBe(true);
 });

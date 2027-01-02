@@ -199,3 +199,12 @@ for (const inherited of [false, true]) {
     }
   });
 }
+
+test("the answer to a question over the page does not close the panel behind it", () => {
+  const r = rig(); r.open = true;
+  const dialog = document.createElement("dialog"); const answer = document.createElement("button");
+  dialog.append(answer); document.body.append(dialog);
+  answer.click();
+  dialog.remove();
+  expect(r.closes).toBe(0);
+});

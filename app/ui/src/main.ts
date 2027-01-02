@@ -228,6 +228,7 @@ async function main(): Promise<void> {
       projectPath,
       invoke,
       markCastNames: () => markCastNames,
+      titleDraft: () => switcherHandle?.titleDraft,
       sidebarWordCounts: () => sidebarWordCounts,
       privacyLocked: () => privacyStatus.locked || privacyStatus.recovery,
       openProjectPanel: () => switcherHandle?.open("copies"),
@@ -567,7 +568,7 @@ async function main(): Promise<void> {
         // strip to go, and <body> is not an answer. `current` is read at call
         // time, so a panel dismissed after a project switch focuses the editor
         // that is actually on screen rather than the one that was.
-        onDismiss: () => current.editor.focus(),
+        onDismiss: () => current.focusText(),
         copiesNeedAttention: () => current.copiesNeedAttention?.() ?? false,
       });
       switcher.refresh(currentName);
@@ -695,7 +696,7 @@ async function main(): Promise<void> {
         preferences?.setZoom(next);
       });
       const restoreWorkspaceFocus = (): void => {
-        if (currentPath !== "") current.editor.focus();
+        if (currentPath !== "") current.focusText();
         else document.getElementById("empty-open-library")?.focus();
       };
       const applySpellingAttribute = (on: boolean): void => {

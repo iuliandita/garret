@@ -48,6 +48,8 @@ export interface ReviewTransportDeps {
 }
 export interface ReviewTransportPanel {
   setTarget(itemId: string, title: string, authors: ReviewAuthor[]): Promise<void>;
+  /** The same scene under another name. */
+  retitle(title: string): void;
   setAuthors(authors: ReviewAuthor[]): void;
   setBlocked(blocked: boolean): void;
   hasPendingReturn(): boolean;
@@ -294,6 +296,7 @@ export function createReviewTransportPanel(deps: ReviewTransportDeps): ReviewTra
       itemId = id; scope.textContent = t("review.transport.scope", { title: caption });
       authors = [...localAuthors]; update();
     },
+    retitle(title) { scope.textContent = t("review.transport.scope", { title }); },
     setAuthors(value) { authors = [...value]; update(); },
     setBlocked(value) { blocked = value; update(); },
     hasPendingReturn: () => kind === "return" && held !== null,

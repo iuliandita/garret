@@ -359,3 +359,10 @@ test("ticks stay when the same proposal is read again and nothing has changed", 
   r.get<HTMLButtonElement>('[data-decision="accept"]').click(); await tick();
   expect(r.calls.decisions).toEqual([["scene", 7, 2, 4, [10], "accept", 3]]);
 });
+
+test("another name for the scene shows in the open panel", async () => {
+  const r = rig(); await r.panel.open("scene", "Arrival");
+  r.panel.itemsChanged((id) => id === "scene" ? "Landfall" : "");
+  expect(r.el.textContent).toContain("Landfall");
+  expect(r.el.textContent).not.toContain("Arrival");
+});
