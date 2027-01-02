@@ -24,13 +24,11 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "c2226a60f5acdc22da6d55a8954410a61556560306fd16c85f5c7a8e4ca28863"
-      },
-      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
-      "no_impact": "",
-      "note": "A book opens again where the writer left it; the guide describes the new file beside the settings, what it holds and what happens without it.",
-      "source_sha256": "761d0867af1494fdf0b9ae792efa0370640e8766ceddbbb1435e6267f62c6d95"
+      "docs": {},
+      "migration": "",
+      "no_impact": "The reading view is a screen-only presentation of saved text; book files, exports and every documented step stay the same.",
+      "note": "The reading view is a screen-only presentation of saved text; book files, exports and every documented step stay the same.",
+      "source_sha256": "3844fba692c47563ebeddc85492122b383692621447dc9b758ef3758458d14e1"
     },
     "encryption": {
       "breaking": "none",
