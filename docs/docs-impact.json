@@ -15,42 +15,42 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "docs/COMPATIBILITY.md": "2145502600626ea2910e224c8dc9efbe075e73c0066f8d98709ec1591a460da5"
       },
-      "migration": "The book schema stays 18, so a schema-18 book opens without an upgrade; a schema-17 book still upgrades only after consent and a verified copy. Older versions through 0.0.12 cannot open a scene that holds a figure or caption placed left or right, and refuse a Markdown package with one; choose Center for both before going back. Make a closed-book backup of the database with its pictures and research folders before trying this version. Roll back by restoring that copy as a separate book, which leaves out later writing. New optional fields in the folder manifest, recovery manifest and settings are ignored by older versions. See docs/COMPATIBILITY.md.",
+      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "The whole range since 0.0.12 was reviewed: recovery points, archives, moves and salvage resume after interruptions and name what cannot be restored; the guide describes each.",
-      "source_sha256": "08a9806524f612386057ff4a4b3fdc59b21a3c397e5349a6faa91c8fa1ee829a"
+      "note": "Restore can leave out damaged timelines and unreadable older versions after asking, and names them; the guide describes what comes back and what still refuses.",
+      "source_sha256": "3d2edfc38523852938628b2c47e7a8c75b485142a80f325573975a045ed9659a"
     },
     "editor": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "docs/COMPATIBILITY.md": "2145502600626ea2910e224c8dc9efbe075e73c0066f8d98709ec1591a460da5"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
-      "source_sha256": "3fa0a6633bc6b743d3b59f862ee4cfb8ff7911270ce5dd84883c6cf5d339af4e"
+      "note": "Restore can leave out damaged timelines and unreadable older versions after asking, and names them; the guide describes what comes back and what still refuses.",
+      "source_sha256": "91cccd09f1fcf3ec2413dd3fcb6470ff7ad1ae5eb55cec2bfedb91c3d605ea0f"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "README.md": "2f2d27a8fbe5d53fbd7f631b5a13f0bea3e085310a5929691123ecca8ca4a7e7"
+        "docs/COMPATIBILITY.md": "2145502600626ea2910e224c8dc9efbe075e73c0066f8d98709ec1591a460da5"
       },
-      "migration": "",
+      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "Only the package version changes in the manifest and lockfile; the README names the new update asset and the encryption code is untouched.",
-      "source_sha256": "bbd8c992951d7476e3fd866d29b7d0c6cb96ca0408247ea80333d7ba8703342f"
+      "note": "Restore can leave out damaged timelines and unreadable older versions after asking, and names them; the guide describes what comes back and what still refuses.",
+      "source_sha256": "7bf3c2cb4afbb9e7f81fc8fcb07b7a03b5e3698f4ad97179b1052a55423b814a"
     },
     "maintenance": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "docs/COMPATIBILITY.md": "2145502600626ea2910e224c8dc9efbe075e73c0066f8d98709ec1591a460da5"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
-      "source_sha256": "6b75f823f79ce04459ad1fe488dfad1796db5a2c8f182fe9f3f30a10a6d44278"
+      "note": "Restore can leave out damaged timelines and unreadable older versions after asking, and names them; the guide describes what comes back and what still refuses.",
+      "source_sha256": "ac00f448dcbab3c5d3dd931403ae481f99dc9d133a4f80ba5049d0ffa9b370b1"
     },
     "native-packaging": {
       "breaking": "none",
@@ -66,22 +66,22 @@
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "docs/COMPATIBILITY.md": "2145502600626ea2910e224c8dc9efbe075e73c0066f8d98709ec1591a460da5"
       },
-      "migration": "The book schema stays 18, so a schema-18 book opens without an upgrade; a schema-17 book still upgrades only after consent and a verified copy. Older versions through 0.0.12 cannot open a scene that holds a figure or caption placed left or right, and refuse a Markdown package with one; choose Center for both before going back. Make a closed-book backup of the database with its pictures and research folders before trying this version. Roll back by restoring that copy as a separate book, which leaves out later writing. New optional fields in the folder manifest, recovery manifest and settings are ignored by older versions. See docs/COMPATIBILITY.md.",
+      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "The whole range since 0.0.12 was reviewed: imports, exports, the readable folder and packages keep more text, and the guide names each change that an older version would notice.",
-      "source_sha256": "170e7460476056c4a353ddb736b58500cced40e7756a114d67f2a23210ab71cd"
+      "note": "Restore can leave out damaged timelines and unreadable older versions after asking, and names them; the guide describes what comes back and what still refuses.",
+      "source_sha256": "d4ca30732b243a459b763e234b9e10d742a3782ec53aed46e2fcb344020433df"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "docs/COMPATIBILITY.md": "2145502600626ea2910e224c8dc9efbe075e73c0066f8d98709ec1591a460da5"
       },
-      "migration": "The book schema stays 18, so a schema-18 book opens without an upgrade; a schema-17 book still upgrades only after consent and a verified copy. Older versions through 0.0.12 cannot open a scene that holds a figure or caption placed left or right, and refuse a Markdown package with one; choose Center for both before going back. Make a closed-book backup of the database with its pictures and research folders before trying this version. Roll back by restoring that copy as a separate book, which leaves out later writing. New optional fields in the folder manifest, recovery manifest and settings are ignored by older versions. See docs/COMPATIBILITY.md.",
+      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "The whole range since 0.0.12 was reviewed: the schema version is unchanged, figures gain two optional placement fields, and reads and writes check stored documents more strictly.",
-      "source_sha256": "9d8da8d7a4b0bb55c99aa58b2cfc270f6c3df8ed526cf1c2ba2020295a50712f"
+      "note": "Restore can leave out damaged timelines and unreadable older versions after asking, and names them; the guide describes what comes back and what still refuses.",
+      "source_sha256": "30dd9282cfd6929b3105cc33f4980d772440d91e4571ce92c22ec570b37c0bac"
     }
   },
   "version": 1

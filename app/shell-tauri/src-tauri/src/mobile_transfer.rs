@@ -588,6 +588,7 @@ pub(crate) mod tests {
             "book",
             1_700_000_000_000,
             root.path(),
+            false,
         )
         .unwrap();
         assert_eq!(

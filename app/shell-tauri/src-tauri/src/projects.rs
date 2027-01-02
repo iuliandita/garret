@@ -650,6 +650,10 @@ pub struct ProjectSummary {
     /// that no longer parses: a damaged report must not make a book unopenable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub import_losses: Option<crate::docx_import::Losses>,
+    /// What a restore left out of this book because it could not be read. Only
+    /// the restore that made the book answers with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<crate::store::document_format::LeftOut>,
 }
 
 /// 0 rather than an error: an unreadable mtime costs the list its ordering, not
@@ -709,6 +713,7 @@ pub(crate) fn summarize(path: &Path) -> ProjectSummary {
         missing: book_is_missing(path).unwrap_or(false),
         registration_warning: None,
         import_losses,
+        left_out: None,
     }
 }
 
@@ -1600,6 +1605,15 @@ pub fn copy_point(point: &Path, dest: &Path) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", dest.display()))
 }
 
+/// What the writer agreed to do without. Each one is asked for on its own.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Accept {
+    /// Original pictures and research files that are missing or damaged.
+    pub originals: bool,
+    /// Timelines and older versions that cannot be read.
+    pub damaged: bool,
+}
+
 pub fn restore_point_into(
     point: &Path,
     library: &Path,
@@ -1621,7 +1635,7 @@ pub fn restore_point_with(
     now_ms: i64,
     copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<ProjectSummary, String> {
-    restore_point_impl(point, library, stem, now_ms, false, point, copy).map(|(summary, _)| summary)
+    restore_point_impl(point, library, stem, now_ms, Accept::default(), point, copy).map(|(summary, _)| summary)
 }
 
 /// `restore_point_into` for a point unpacked from `archive`, which is the file
@@ -1633,21 +1647,27 @@ pub fn restore_unpacked_point(
     library: &Path,
     stem: &str,
     now_ms: i64,
+    leave_out_damaged: bool,
 ) -> Result<ProjectSummary, String> {
-    restore_point_impl(point, library, stem, now_ms, false, archive, crate::backup_bundle::copy_database)
+    let accept = Accept { damaged: leave_out_damaged, ..Accept::default() };
+    restore_point_impl(point, library, stem, now_ms, accept, archive, crate::backup_bundle::copy_database)
         .map(|(summary, _)| summary)
 }
 
-pub fn restore_point_with_picture_gaps(
+pub fn restore_point_accepting(
     point: &Path,
     library: &Path,
     stem: &str,
     now_ms: i64,
+    accept: Accept,
 ) -> Result<(ProjectSummary, Vec<String>), String> {
     if !point.is_dir() {
-        return Err("picture-gap restore requires a whole point folder".into());
+        if accept.originals {
+            return Err("picture-gap restore requires a whole point folder".into());
+        }
+        return restore_point_impl(point, library, stem, now_ms, accept, point, copy_point);
     }
-    restore_point_impl(point, library, stem, now_ms, true, point, crate::backup_bundle::copy_database)
+    restore_point_impl(point, library, stem, now_ms, accept, point, crate::backup_bundle::copy_database)
 }
 
 fn restore_point_impl(
@@ -1655,7 +1675,7 @@ fn restore_point_impl(
     library: &Path,
     stem: &str,
     now_ms: i64,
-    allow_picture_gaps: bool,
+    accept: Accept,
     from: &Path,
     copy: impl FnOnce(&Path, &Path) -> Result<(), String>,
 ) -> Result<(ProjectSummary, Vec<String>), String> {
@@ -1667,7 +1687,7 @@ fn restore_point_impl(
         point.to_path_buf()
     };
     if bundled {
-        let check = if allow_picture_gaps {
+        let check = if accept.originals {
             crate::backup_bundle::verify_database_for_restore(point)
         } else {
             crate::backup_bundle::verify(point)
@@ -1691,9 +1711,12 @@ fn restore_point_impl(
         );
     }
 
-    Store::open_readonly(&source_db)
-        .and_then(|store| store.validate_retained_formats())
-        .map_err(|e| e.to_string())?;
+    let readable = |database: &Path| -> Result<(), String> {
+        let store = Store::open_readonly(database).map_err(|e| e.to_string())?;
+        if accept.damaged { store.check_restorable_without_damage() }
+        else { store.check_restorable() }
+    };
+    readable(&source_db)?;
 
     crate::private_fs::create_dir_all(library).map_err(|e| format!("cannot create {}: {e}", library.display()))?;
     // A sidecar occupies a name even when its database is missing. Claim only
@@ -1811,12 +1834,10 @@ fn restore_point_impl(
         let staged = stage.as_ref().unwrap().path().join("project.db");
         crate::private_fs::file_options().write(true).create_new(true).open(&staged).map_err(|e| format!("{}: {e}", staged.display()))?;
         copy(&source_db, &staged)?;
-        Store::open_readonly(&staged)
-            .and_then(|store| store.validate_retained_formats())
-            .map_err(|e| e.to_string())?;
+        readable(&staged)?;
         if bundled {
             crate::backup_bundle::verify_database_copy(point, &staged)?;
-            if allow_picture_gaps {
+            if accept.originals {
                 picture_gaps = crate::backup_bundle::copy_assets_with_gaps(point, &path)?;
             } else {
                 crate::backup_bundle::copy_assets(point, &path)?;
@@ -1825,6 +1846,10 @@ fn restore_point_impl(
         }
         // Keep format-17 rollback copies usable by the previous package.
         let store = Store::open_restored(&staged).map_err(|e| format!("{}: {e}", path.display()))?;
+        let left_out = if accept.damaged {
+            store.leave_out_damaged_parts()
+                .map_err(|e| format!("{}: cannot leave out the damaged parts: {e}", path.display()))?
+        } else { Default::default() };
         let copied_id = store
             .book_id()
             .map_err(|e| {
@@ -1890,6 +1915,7 @@ fn restore_point_impl(
         }
         summary.path = path.to_string_lossy().into_owned();
         summary.modified_at = modified_at(&path);
+        summary.left_out = (!left_out.is_empty()).then_some(left_out);
         Ok(summary)
     })();
 

@@ -1171,6 +1171,7 @@ fn summary_of(project: &OpenProject) -> projects::ProjectSummary {
         missing: false,
         registration_warning: None,
         import_losses: None,
+        left_out: None,
     }
 }
 
@@ -3227,22 +3228,21 @@ fn project_restore_point(
     explicit: State<'_, ExplicitProject>,
     point_id: String,
     allow_picture_gaps: Option<bool>,
+    leave_out_damaged: Option<bool>,
 ) -> std::result::Result<projects::ProjectSummary, String> {
     let (slug, recovery_dir) = recovery_target(&state, &data_home.0, explicit.0.as_deref())
         .ok_or_else(|| "there is no registered book to restore a recovery point for".to_string())?;
-    let allow_picture_gaps = allow_picture_gaps.unwrap_or(false);
-    let point = recovery::restorable_point_path(&recovery_dir, &point_id, allow_picture_gaps)
+    let accept = projects::Accept {
+        originals: allow_picture_gaps.unwrap_or(false),
+        damaged: leave_out_damaged.unwrap_or(false),
+    };
+    let point = recovery::restorable_point_path(&recovery_dir, &point_id, accept)
         .ok_or_else(|| format!("{point_id} is not a restorable recovery point"))?;
     let dest = new_book_dir(&data_home.0)?;
-    let restored = if allow_picture_gaps {
-        let (summary, gaps) = projects::restore_point_with_picture_gaps(&point, &dest, &slug, store::now_ms())?;
-        if !gaps.is_empty() {
-            eprintln!("recovery: restored project from a point with these problems: {}", gaps.join(", "));
-        }
-        summary
-    } else {
-        projects::restore_point_into(&point, &dest, &slug, store::now_ms())?
-    };
+    let (restored, gaps) = projects::restore_point_accepting(&point, &dest, &slug, store::now_ms(), accept)?;
+    if !gaps.is_empty() {
+        eprintln!("recovery: restored project from a point with these problems: {}", gaps.join(", "));
+    }
     Ok(book_registration::remember(&data_home.0, &dest, restored))
 }
 
@@ -5012,6 +5012,7 @@ fn main() {
             app.manage(MirrorPassing(std::sync::Mutex::new(())));
             app.manage(MirrorPreviewState(std::sync::Mutex::new(None)));
             app.manage(commands::dialogs::DesignTransferPending::default());
+            app.manage(commands::dialogs::RefusedRestore::default());
             app.manage(commands::review_transport::Pending::default());
             app.manage(MirrorRoot(mirror_root));
 
