@@ -43,6 +43,8 @@ on run argv
 end run
 """
 RETURN = "Application('System Events').keyCode(36)"
+# Option+Tab reaches buttons whatever the Mac's keyboard navigation setting.
+DISCARD = "const e = Application('System Events'); e.keyCode(48, { using: 'option down' }); delay(0.5); e.keyCode(36)"
 
 
 def script(source, *arguments, language="JavaScript"):
@@ -126,9 +128,14 @@ def main(binary, output):
             capture(output, "kept-open")
             check(process.poll() is None, "choosing to stay keeps the application open")
             script(DRIVE, str(process.pid), "", "quit")
+            time.sleep(10)
+            capture(output, "asked-again")
+            # Automatic saving stays stopped after a failed save, so the typing is
+            # still only in the window.
+            check(process.poll() is None, "the next quit asks again while typing is unsaved", needed=True)
+            script(DISCARD)
             code = finish(process)
-            check(code == 0, f"the next quit ends the application (exit {code})")
-            check(saved(book, "quitwaits"), "the typing that could not be saved was kept")
+            check(code == 0, f"choosing to close ends the application (exit {code})")
         finally:
             if process.poll() is None:
                 capture(output, "still-running")
