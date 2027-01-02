@@ -1,5 +1,5 @@
 import { chapterItemsIn } from "./outline-items";
-import { projectPreset, referenceTitle, type ProjectPreset } from "./project-preset";
+import { outlinePreset, projectPreset, projectType, referenceTitle, type ProjectPreset, type ProjectType } from "./project-preset";
 // app/ui/src/project.ts
 // Page assembly for one open project: source, navigator, editor, failure
 // surface, flush scheduler, session and opener. Extracted from main.ts because
@@ -220,6 +220,8 @@ export interface MountDeps {
 
 export interface MountedProject {
   preset?: ProjectPreset;
+  /** Null for a type a later version wrote. */
+  type?: ProjectType | null;
   navigator: ManuscriptNavigator;
   editor: Editor;
   session: Session | null;
@@ -378,6 +380,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
 
   if (invoke === undefined) throw new Error("APP_PROJECT is set but the Tauri bridge is absent");
   const preset = projectPreset(await invoke("project_preset"));
+  const type = projectType(await invoke("project_type"));
   const store = await loadStoreSource(invoke, deps.seed);
   const source: FixtureSource = storeSourceFrom(readingOrderItems(store.items), deps.seed, preset);
   // The boot-time walk, kept for the mutation phase.
@@ -1692,6 +1695,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   {
     const unit = createOutline({
       preset,
+      placement: outlinePreset(preset, type),
       generation: deps.generation,
       canMutate: () => !projectDestroyed && !projectLeaving && !historyOperationInFlight && !deps.privacyLocked?.(),
       invoke,
@@ -3913,6 +3917,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
 
   const mounted: MountedProject = {
     preset,
+    type,
     navigator,
     editor,
     session,

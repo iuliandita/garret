@@ -15,68 +15,72 @@
     "backup-recovery": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "The library can make, open and remove a sample book, marked in its own database.",
+      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
       "source_sha256": "3d2edfc38523852938628b2c47e7a8c75b485142a80f325573975a045ed9659a"
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
+      },
       "migration": "",
-      "no_impact": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
-      "note": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
-      "source_sha256": "335ef636a0c93a073b059b99a8276883cfe7cf464a1a0ec7b8015304fe53da47"
+      "no_impact": "",
+      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
+      "source_sha256": "3e0cfdda992c950ee7d26febf60ebe21548084a0de72220664d2c1ed3ba602bb"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "The library can make, open and remove a sample book, marked in its own database.",
+      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
       "source_sha256": "3a36beb4486922687c42c54999e9b3f67f140f9c295d82f585ea6f9a7a415d1b"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
+      "docs": {
+        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
+      },
       "migration": "",
-      "no_impact": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
-      "note": "The footer shows where the open book already is and can show it in the file manager; no stored data, export or documented step changes.",
-      "source_sha256": "e402f3a2d9e1742a32b5d90896ea21e4445ad6a8d3a1a23209305ec2bd876cef"
+      "no_impact": "",
+      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
+      "source_sha256": "114d9d49765fdc1e37912bd55105e26fd2d45eda1d7d2a3e07c84a960dd74ea2"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
       },
       "migration": "",
       "no_impact": "",
-      "note": "The library can make, open and remove a sample book, marked in its own database.",
+      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
       "source_sha256": "8ef568da7434d5af903914f58fd5edacf07b23cd23cd92e146923b4f5f3ab92e"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
       },
       "migration": "",
       "no_impact": "",
-      "note": "The library can make, open and remove a sample book, marked in its own database.",
-      "source_sha256": "cbf80f926c73e905135da54162ddd06a1460b16dd366fb413c525e4ec186575a"
+      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
+      "source_sha256": "d44e1c24b3406a6ff88a7cb5562d4ed92acb930cdda4a972c254dfcdfdc4c866"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "122f5709d31922347416c78619f0d73bbec7a81c177baff68fc890e2e69a043c"
+        "docs/COMPATIBILITY.md": "37a4a23cbc4c4693f5281499959d78390307a04bfb91ea083cd24d16532ecdc8"
       },
       "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "The library can make, open and remove a sample book, marked in its own database.",
-      "source_sha256": "d8c60684397c38fecbc089902580d602a29dad2562c5b6479172470fadb96122"
+      "note": "A book can name a finer type in its own metadata beside the preset earlier builds read.",
+      "source_sha256": "0b2a5803125c1e84a1d400a6492f22de777f0afdfaf0ee9c4d6cf16455ffa8d7"
     }
   },
   "version": 1

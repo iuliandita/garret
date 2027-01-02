@@ -37,8 +37,9 @@ Write in a calm editor with formatting, book-wide search, undo/redo, and
 scene history. Arrange parts, chapters, and scenes with outlines and cards.
 Choose light or dark mode, in English or German.
 
-New desktop books offer Novel, Short fiction, Nonfiction, and Story collection project types.
-Short fiction starts with one scene and grows structure as needed. Nonfiction
+New desktop books can be a Novel, Novella, Novelette, Short story, Story collection, Nonfiction, or Essay.
+Each type names its usual length and locks nothing; File > Open book changes it later without touching the text.
+Novelettes, short stories, and essays start with one scene and grow structure as needed. Nonfiction
 starts with its own book design, calls the Bible Reference notes, and keeps
 fiction tools available under Planning > More. A single-scene manuscript
 exports without generated contents or outline headings; front and back matter

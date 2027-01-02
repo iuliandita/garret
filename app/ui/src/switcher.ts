@@ -1,4 +1,4 @@
-import { createPresetChoice, type ProjectPreset } from "./project-preset";
+import { createTypeChoice, type ProjectPreset, type ProjectType } from "./project-preset";
 // app/ui/src/switcher.ts
 // The project surface: a header strip naming the open manuscript, and a panel
 // listing the others. There is deliberately no native file dialog - it would be
@@ -143,6 +143,11 @@ export interface LegacyProtection {
 
 export interface SwitcherDeps {
   projectPreset?: () => ProjectPreset;
+  /** The open book's type; null for one a later version wrote. */
+  projectType?: () => ProjectType | null;
+  /** Record another type and open the book again with it. False when the type
+   *  is recorded but the book was not opened again. */
+  setProjectType?(type: ProjectType): Promise<boolean>;
   /** Where the book's NAME is painted: the strip above the outline, not the
    *  project bar. Separate from `container` because the panel is positioned
    *  against #project-bar and the name is not in it any more. */
@@ -152,14 +157,14 @@ export interface SwitcherDeps {
   listProjects(): Promise<ProjectSummary[]>;
   listPendingRegistrations?(): Promise<PendingRegistration[]>;
   retryRegistration?(token: string): Promise<ProjectSummary>;
-  createProject(name: string, preset?: ProjectPreset): Promise<ProjectSummary>;
+  createProject(name: string, preset?: ProjectType): Promise<ProjectSummary>;
   /** Create a book in a folder the WRITER picks, through the operating system.
    *
    *  `null` is the writer CANCELLING the dialog, and it is an answer rather
    *  than a failure: it must raise no notice and leave the typed name alone, so
    *  a writer who changed their mind about the folder has not lost the name
    *  they were half way through choosing. */
-  createProjectIn(name: string, preset?: ProjectPreset): Promise<ProjectSummary | null>;
+  createProjectIn(name: string, preset?: ProjectType): Promise<ProjectSummary | null>;
   /** Where the next new book would go, resolved. */
   newDir(): Promise<string>;
   /** The Markdown files the writer has dropped in for import, by name. */
@@ -418,7 +423,30 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
   input.type = "text";
   input.setAttribute("aria-label", t("switcher.name.label"));
 
-  const presetChoice = createPresetChoice("project-new-preset");
+  const presetChoice = createTypeChoice("project-new-preset");
+
+  let changingType = false;
+  const openType = createTypeChoice("project-type", (type) => {
+    if (!hasBook() || changingType || deps.setProjectType === undefined) return;
+    changingType = true;
+    void (async (): Promise<void> => {
+      try {
+        const opened = await deps.setProjectType?.(type);
+        const name = t(`preset.${type}`);
+        if (opened) deps.onDone(t("preset.changed", { type: name }));
+        else deps.onNotice(t("preset.changed-later", { type: name }));
+      } catch (error) {
+        deps.onNotice(messageOf(error));
+      } finally {
+        changingType = false;
+        paintType();
+      }
+    })();
+  });
+  function paintType(): void {
+    openType.field.hidden = !hasBook() || deps.setProjectType === undefined;
+    openType.show(deps.projectType?.() ?? null);
+  }
 
   const newNameField = document.createElement("div");
   newNameField.className = "field-with-label";
@@ -802,6 +830,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     pendingList,
     here,
     move,
+    openType.field,
     newHeading,
     newNameField,
     presetChoice.field,
@@ -956,6 +985,7 @@ export function createSwitcher(deps: SwitcherDeps): Switcher {
     here.textContent = t("switcher.here", { folder: folderName(path, true) });
     here.title = path;
     here.hidden = path === "";
+    paintType();
     const newDirRead = renderNewDir();
     void reloadPending();
     try {

@@ -1,4 +1,4 @@
-import type { ProjectPreset } from "../src/project-preset";
+import type { ProjectPreset, ProjectType } from "../src/project-preset";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { afterEach, describe, expect, test } from "bun:test";
 
@@ -157,16 +157,18 @@ interface Rig {
 
 interface RigOptions {
   projectPreset?: () => ProjectPreset;
+  projectType?: () => ProjectType | null;
+  setProjectType?: (type: ProjectType) => Promise<boolean>;
   listProjects?: () => Promise<ProjectSummary[]>;
   listPendingRegistrations?: () => Promise<PendingRegistration[]>;
   retryRegistration?: (token: string) => Promise<ProjectSummary>;
-  createProject?: (name: string, preset?: ProjectPreset) => Promise<ProjectSummary>;
-  createProjectIn?: (name: string, preset?: ProjectPreset) => Promise<ProjectSummary | null>;
+  createProject?: (name: string, preset?: ProjectType) => Promise<ProjectSummary>;
+  createProjectIn?: (name: string, preset?: ProjectType) => Promise<ProjectSummary | null>;
   newDir?: () => Promise<string>;
   /** The FILES only. The rig wraps them in the report shape with `importDir`,
    *  so a test that is about the list does not have to restate a path. */
   currentName?: () => string;
-  renameProject?: (name: string, preset?: ProjectPreset) => Promise<ProjectSummary>;
+  renameProject?: (name: string, preset?: ProjectType) => Promise<ProjectSummary>;
   forgetProject?: (path: string) => Promise<void>;
   moveProject?: () => Promise<ProjectSummary | null>;
   currentPath?: () => string;
@@ -236,6 +238,8 @@ function mount(options: RigOptions = {}): Rig {
   document.body.appendChild(nameContainer);
   const switcher = createSwitcher({
     projectPreset: options.projectPreset,
+    projectType: options.projectType,
+    setProjectType: options.setProjectType,
     container,
     nameContainer,
     listProjects: () => {
@@ -462,7 +466,7 @@ describe("switcher structure", () => {
     expect(heading.getAttribute("aria-level")).toBe("3");
     expect(heading.textContent).toBe(t("switcher.new.heading"));
     expect(heading.getAttribute("aria-label")).toBe(t("switcher.new.heading"));
-    expect(heading.previousElementSibling?.id).toBe("project-move");
+    expect(heading.previousElementSibling?.querySelector("#project-type")).not.toBeNull();
     const field = el(rig.container, "project-new-name") as HTMLInputElement;
     field.value = "Dracula";
     expect(heading.nextElementSibling?.contains(field)).toBe(true);
@@ -2592,6 +2596,56 @@ describe("the book's name in the sidebar", () => {
   });
 });
 
+describe("the type of the open book", () => {
+  const pressed = (rig: Rig): string | undefined =>
+    rig.container.querySelector<HTMLElement>('#project-type [aria-pressed="true"]')?.dataset.preset;
+  const pill = (rig: Rig, type: string): HTMLButtonElement =>
+    rig.container.querySelector<HTMLButtonElement>(`#project-type [data-preset="${type}"]`)!;
+
+  test("is shown, changed once, and keeps the old one when the change is refused", async () => {
+    let type: ProjectType | null = "short";
+    let refuse = false;
+    const asked: ProjectType[] = [];
+    const rig = mount({
+      projectType: () => type,
+      setProjectType: async (next) => {
+        asked.push(next);
+        if (refuse) throw new Error("the book is read-only");
+        type = next;
+        return true;
+      },
+    });
+    rig.switcher.open("list");
+    await settle();
+    expect(pressed(rig)).toBe("short");
+    expect(pill(rig, "short").hidden).toBe(false);
+    pill(rig, "short").click();
+    expect(asked).toEqual([]);
+    pill(rig, "novelette").click();
+    pill(rig, "essay").click();
+    await settle();
+    expect(asked).toEqual(["novelette"]);
+    expect(pressed(rig)).toBe("novelette");
+    expect(pill(rig, "short").hidden).toBe(true);
+    expect(rig.calls.dones.at(-1)).toContain("Novelette");
+    refuse = true;
+    pill(rig, "novel").click();
+    await settle();
+    expect(pressed(rig)).toBe("novelette");
+    expect(rig.calls.notices.at(-1)).toContain("read-only");
+    teardown(rig);
+  });
+
+  test("a type a later version wrote presses nothing and says so", async () => {
+    const rig = mount({ projectType: () => null, setProjectType: async () => true });
+    rig.switcher.open("list");
+    await settle();
+    expect(pressed(rig)).toBeUndefined();
+    expect(rig.container.querySelector("#project-type-hint")?.textContent).toBe(t("preset.hint.unknown"));
+    teardown(rig);
+  });
+});
+
 describe("the cast button in the header", () => {
   const cast = (): HTMLButtonElement =>
     document.getElementById("nav-cast") as HTMLButtonElement;
@@ -3257,7 +3311,7 @@ for (const departure of ["same", "privacy", "workspace", "reopen"] as const) {
   });
 }
 
-test.each(["short", "nonfiction", "collection"] as const)("switcher forwards %s to both creation destinations", async (preset) => {
+test.each(["story", "novella", "essay", "collection"] as const)("switcher forwards %s to both creation destinations", async (preset) => {
   const calls: unknown[][] = [];
   const r = mount({
     createProject: async (...args) => { calls.push(args); return { path: "/p/new.db", name: "Draft", modified_at: 0 }; },

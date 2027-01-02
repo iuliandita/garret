@@ -9806,6 +9806,8 @@ body.nav-narrow:not(.nav-hidden) #nav-column {
 #history-panel .field-with-label { width: 240px; }
 #history-panel .field-with-label > #snapshot-name { width: 100%; margin: 0; }
 #project-panel .field-with-label { display: flex; width: 204px; }
+#project-panel .field-with-label:has(> .pill-row) { width: auto; }
+.type-hint { display: block; margin-top: 4px; font-size: var(--text-xs); line-height: var(--leading-ui); color: var(--muted); }
 #project-panel .field-with-label > input { width: 100%; min-width: 0; }
 #project-panel .field-with-label > select { width: 100%; min-width: 0; }
 #find-panel label[for="find-query"],

@@ -29,7 +29,7 @@ interface Rig {
   closedFailures: boolean[];
   flushRejects: { value: boolean };
   currentProject(): FakeProject;
-  switchTo(path: string, name?: string): Promise<ProjectSwitchOutcome>;
+  switchTo(path: string, name?: string, again?: boolean): Promise<ProjectSwitchOutcome>;
 }
 
 function rig(opts: {
@@ -244,6 +244,12 @@ describe("createProjectSwitcher", () => {
     expect(await r.switchTo("/p/a.db")).toBe("same");
     expect(r.log).toEqual([]);
     expect(r.setCurrentCalls).toEqual([]);
+  });
+
+  test("the open project can be opened again when that is what was asked", async () => {
+    const r = rig();
+    expect(await r.switchTo("/p/a.db", undefined, true)).toBe("switched");
+    expect(r.setCurrentCalls.length).toBe(1);
   });
 
   test("a switch during a switch is `busy` and opens nothing", async () => {

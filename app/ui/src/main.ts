@@ -457,8 +457,8 @@ async function main(): Promise<void> {
         },
       });
 
-      const switchProject = async (path: string, name?: string) => {
-        const pending = performProjectSwitch(path, name);
+      const switchProject = async (path: string, name?: string, again = false) => {
+        const pending = performProjectSwitch(path, name, again);
         const attempt = dictionarySwitch;
         const outcome = await pending;
         // Cancellation and pre-teardown failures retain the outgoing book.
@@ -483,6 +483,13 @@ async function main(): Promise<void> {
         nameContainer: navHeader,
         openCreation: () => current.menuActions.openCreation(),
         projectPreset: () => current.preset ?? "novel",
+        projectType: () => current.type ?? null,
+        setProjectType: async (bookType) => {
+          await invoke("project_type_set", { bookType });
+          const outcome = await switchProject(currentPath, currentName, true);
+          switcher.refresh(currentName);
+          return outcome === "switched";
+        },
         listProjects: async () => (await invoke("project_list")) as ProjectSummary[],
         listPendingRegistrations: async () => (await invoke("project_pending_registrations")) as import("./switcher").PendingRegistration[],
         retryRegistration: async (token) => (await invoke("project_retry_registration", { token })) as ProjectSummary,

@@ -67,11 +67,12 @@ export interface ProjectSwitchDeps<P extends SwitchableProject> {
 
 export function createProjectSwitcher<P extends SwitchableProject>(
   deps: ProjectSwitchDeps<P>,
-): (path: string, name?: string) => Promise<ProjectSwitchOutcome> {
+): (path: string, name?: string, again?: boolean) => Promise<ProjectSwitchOutcome> {
   let switching = false;
 
-  return async function switchProject(path: string, name?: string): Promise<ProjectSwitchOutcome> {
-    if (path === deps.currentPath()) return "same";
+  // `again` opens the open book a second time, for a change read at mounting.
+  return async function switchProject(path: string, name?: string, again = false): Promise<ProjectSwitchOutcome> {
+    if (path === deps.currentPath() && !again) return "same";
     // Dropped, not queued, for the same reason session.switchTo drops: the head
     // of a queue is stale by the time it runs, and a project switch is far more
     // expensive to run twice. The user's next click still works.

@@ -660,6 +660,17 @@ with one scene at the root; nonfiction uses the non-fiction book design and
 keeps fiction tools under Planning > More. Reference notes use the same stored
 section as the Bible. Existing books and their data are unchanged.
 
+Novella, novelette, short story, and essay are finer types. Each is stored in a
+second optional key, `project.type`, beside the `project.preset` it behaves as:
+novella beside novel, novelette and short story beside `short`, essay beside
+`nonfiction`. Earlier desktop and Android builds read only the preset, open the
+book as that broader type, and keep the second key. A finer type that does not
+belong to the stored preset is ignored, because an earlier build may have
+changed the preset. A type written by a later version is shown as unknown and
+stays as it is until the writer chooses another. Changing the type of a book
+writes these two keys and no outline item or document; it opens the book again
+and leaves its book design alone. Older Short fiction books stay Short fiction.
+
 A manuscript consisting of one scene, optionally inside its chapter and part,
 exports without generated contents in Markdown, EPUB, PDF proof, and Word.
 Only empty or automatically numbered outline headings are omitted; titles
