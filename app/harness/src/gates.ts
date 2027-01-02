@@ -5315,7 +5315,7 @@ export interface HomeMetrics {
   home_project_path: string;
   /** `rows` the sink reported for the `home` boot. 0 is correct. */
   home_rows: number;
-  /** Whether `#library`'s own marker (`library-new-pen-name`, present
+  /** Whether `#library`'s own marker (`library-menu`, present
    *  whatever the vault or the filter holds) was found in the AT-SPI tree for
    *  the `home` boot. GATED: the empty workspace's own button no
    *  longer distinguishes the two screens, since `home` now shows the

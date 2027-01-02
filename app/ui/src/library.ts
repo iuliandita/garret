@@ -61,6 +61,16 @@ export interface LibraryIdentity {
   bio: string;
 }
 
+/** An identity as the vault's own commands answer it. */
+export interface SavedIdentity {
+  id: string;
+  public: { name: string; sort_name: string; bio: string };
+}
+
+export function libraryIdentity({ id, public: { name, sort_name, bio } }: SavedIdentity): LibraryIdentity {
+  return { id, name, sort_name, bio };
+}
+
 export interface LibraryBook {
   path: string;
   name: string;
@@ -87,6 +97,8 @@ export interface LibraryOverview {
   settings_error: string | null;
   books: LibraryBook[];
   more: number;
+  /** The folder a new book goes to, or null when there is none. */
+  new_book_dir?: string | null;
   /** How long the host's own read took, wall-clock, around the whole
    *  answer -- painted into `#library-timing` and never derived here. */
   took_ms: number;
@@ -298,6 +310,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       { id: "library-open-book", label: () => t("menu.project-open"), opensDialog: true, run: leaveFor("list") },
       { id: "library-import-book", label: () => t("menu.import"), opensDialog: true, run: leaveFor("import") },
       { id: "library-encrypted-backups", label: () => t("menu.encrypted-backups"), opensDialog: true, run: leaveFor("backups") },
+      { id: "library-new-pen-name", label: () => t("library.new-pen-name"), run: () => penNameForm.open() },
       { id: "library-preferences", separatorBefore: true, label: () => t("menu.preferences"), opensDialog: true, run: () => hostPanel(deps.openPreferences?.() ?? null) },
       { id: "library-privacy-lock", label: () => t("privacy.lock"), shortcut: privacyShortcutLabel(deps.privacyShortcut?.() ?? "ctrl_alt_l"),
         enabled: () => deps.canLockPrivacy?.() ?? false, run: () => deps.lockPrivacy?.() },
@@ -308,7 +321,10 @@ export function createLibrary(deps: LibraryDeps): Library {
     menu.focusItem(0);
   });
   const removeOutsideMenu = closeOnOutsideClick(menuAnchor, menu.isOpen, menu.close);
-  strip.append(stripLabel, pillRow, menuAnchor, closeButton, vaultError);
+  const penNames = document.createElement("div");
+  penNames.className = "library-pen-names";
+  penNames.append(stripLabel, pillRow);
+  strip.append(wordmark, penNames, menuAnchor, closeButton, vaultError);
 
   const formAnchor = document.createElement("div");
   formAnchor.id = "library-pen-name-form-anchor";
@@ -379,6 +395,10 @@ export function createLibrary(deps: LibraryDeps): Library {
   newBookRow.id = "library-new-book-row";
   newBookRow.append(newBookArea, existingBooks);
 
+  const top = document.createElement("div");
+  top.id = "library-top";
+  top.append(headingRow, newBookRow);
+
   const desk = document.createElement("div");
   desk.id = "library-desk";
   desk.className = "desk";
@@ -391,7 +411,6 @@ export function createLibrary(deps: LibraryDeps): Library {
   // AFTER the tile it was explaining.
   const empty = document.createElement("p");
   empty.id = "library-empty";
-  empty.textContent = t("library.empty");
   empty.hidden = true;
   const shelf = document.createElement("div");
   shelf.id = "library-shelf";
@@ -415,7 +434,7 @@ export function createLibrary(deps: LibraryDeps): Library {
   timing.className = "library-timing";
   timing.setAttribute("aria-hidden", deps.diagnostics === true ? "false" : "true");
 
-  root.append(wordmark, strip, groupFilters, membershipPanel, headingRow, bioLine, newBookRow, desk, shelfHeading, empty, shelf, more, summaryPanel, timing);
+  root.append(strip, groupFilters, membershipPanel, top, bioLine, empty, desk, shelfHeading, shelf, more, summaryPanel, timing);
   document.body.append(root);
 
   const penNameForm = createPenNameForm({
@@ -436,7 +455,7 @@ export function createLibrary(deps: LibraryDeps): Library {
     },
     onNotice: (message) => deps.onNotice(message),
     onCreated: (id) => void selectIdentity(id),
-    onCancel: () => penNameForm.close(),
+    onCancel: () => { penNameForm.close(); menuButton.focus(); },
   });
 
   let isOpen = false;
@@ -996,6 +1015,8 @@ export function createLibrary(deps: LibraryDeps): Library {
     } else {
       cover.classList.add("cover-generated");
       cover.dataset.tint = String(coverTint(book.path));
+      // A type this version does not know gets the plain layout.
+      cover.dataset.preset = book.preset ?? "";
       const title = document.createElement("span");
       title.className = "cover-title";
       title.textContent = book.name;
@@ -1009,6 +1030,9 @@ export function createLibrary(deps: LibraryDeps): Library {
 
   function paintStrip(): void {
     clear(pillRow);
+    // With no pen names there is nothing to choose. One is enough to show
+    // them: the choice also decides whose name a new book carries.
+    penNames.hidden = latest.identities.length === 0;
     const allPill = document.createElement("button");
     allPill.type = "button";
     allPill.className = "pill";
@@ -1027,14 +1051,6 @@ export function createLibrary(deps: LibraryDeps): Library {
       pill.addEventListener("click", () => void selectIdentity(identity.id));
       pillRow.append(pill);
     }
-
-    const newPenName = document.createElement("button");
-    newPenName.type = "button";
-    newPenName.id = "library-new-pen-name";
-    newPenName.className = "pill";
-    newPenName.textContent = t("library.new-pen-name");
-    newPenName.addEventListener("click", () => (penNameForm.isOpen() ? penNameForm.close() : penNameForm.open()));
-    pillRow.append(newPenName);
 
     vaultError.textContent = [
       latest.settings_error === null ? "" : t("library.settings-error", { error: latest.settings_error }),
@@ -1263,6 +1279,8 @@ export function createLibrary(deps: LibraryDeps): Library {
 
     // "No books yet" is not known when the list could not be read.
     empty.hidden = filtered.length > 0 || latest.settings_error !== null;
+    const folder = latest.new_book_dir ?? null;
+    empty.textContent = isEmptyLibrary && folder !== null ? t("library.empty.where", { folder }) : t("library.empty");
     if (latest.more > 0) {
       more.hidden = false;
       moreText.textContent = plural("library.more", latest.more, { count: formatNumber(latest.more) });

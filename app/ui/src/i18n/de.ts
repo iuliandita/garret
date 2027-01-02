@@ -2456,6 +2456,7 @@ export const DE = {
   "library.new-book.name": "Buchname",
   "library.new-book.create": "Erstellen",
   "library.empty": "Noch keine Bücher.",
+  "library.empty.where": "Noch keine Bücher. Neue Bücher werden auf diesem Computer gespeichert, in {folder}.",
   "library.import": "Manuskript importieren…",
   "library.restore": "Verschlüsselte Sicherung wiederherstellen…",
   "library.more.one": "{count} weiteres Buch wird nicht angezeigt.",
