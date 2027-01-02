@@ -64,6 +64,13 @@ dirs = "7.0"
 # This version is already locked through tauri-plugin-dialog.
 rfd = { version = "0.18.0", default-features = false }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The answer to a quit from the Dock or a logout, and nothing else. All three
+# are already locked under the window toolkit, at these versions.
+objc2 = "0.6.4"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
+
 [target.'cfg(windows)'.dependencies]
 # Safe MoveFileExW wrapper; exclusive moves never copy or replace.
 renamore = { version = "=0.3.2", default-features = false, features = ["always-supported"] }

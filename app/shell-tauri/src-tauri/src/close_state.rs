@@ -19,6 +19,8 @@ pub enum Request {
 struct State {
     phase: Phase,
     attempt: u64,
+    /// The system asked the application to quit and waits for the answer.
+    quit_waiting: bool,
 }
 
 pub struct CloseState(Mutex<State>);
@@ -28,6 +30,7 @@ impl Default for CloseState {
         Self(Mutex::new(State {
             phase: Phase::Idle,
             attempt: 0,
+            quit_waiting: false,
         }))
     }
 }
@@ -38,6 +41,35 @@ impl CloseState {
             // A poisoned close state must not authorize window destruction.
             return Request::Prevent;
         };
+        Self::advance(&mut state, locked, content_shown)
+    }
+
+    /// The same question, asked by the system instead of the window. Unless it
+    /// is allowed at once, the system waits until `quit_answer` has one. None
+    /// when no answer could ever come, so the system must not wait.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn request_quit(&self, locked: bool, content_shown: bool) -> Option<Request> {
+        let mut state = self.0.lock().ok()?;
+        let request = Self::advance(&mut state, locked, content_shown);
+        state.quit_waiting = request != Request::Allow;
+        Some(request)
+    }
+
+    /// What to tell a system that is waiting to quit: true once the close is
+    /// approved, false once it was given up. None while the question is open or
+    /// nobody waits. Each wait is answered once.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn quit_answer(&self) -> Option<bool> {
+        let mut state = self.0.lock().ok()?;
+        let answer = match state.phase {
+            Phase::Approved => true,
+            Phase::Idle => false,
+            _ => return None,
+        };
+        std::mem::take(&mut state.quit_waiting).then_some(answer)
+    }
+
+    fn advance(state: &mut State, locked: bool, content_shown: bool) -> Request {
         match state.phase {
             Phase::Idle if locked && !content_shown => Request::Allow,
             Phase::Idle => {
@@ -291,6 +323,40 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_quit_is_answered_once_when_the_close_is_decided() {
+        let refuse: [fn(&CloseState); 3] = [
+            |state| state.release(0),
+            |state| assert!(state.timeout_release(0)),
+            |state| state.reset(),
+        ];
+        for give_up in refuse {
+            let state = CloseState::default();
+            assert_eq!(state.request_quit(false, true), Some(Request::Begin(0)));
+            assert_eq!(state.quit_answer(), None);
+            give_up(&state);
+            assert_eq!(state.quit_answer(), Some(false));
+            assert_eq!(state.quit_answer(), None);
+        }
+
+        // A quit that arrives while a window close is already being asked about.
+        let state = CloseState::default();
+        assert_eq!(state.request(false, true), Request::Begin(0));
+        assert_eq!(state.request_quit(false, true), Some(Request::Prevent));
+        let mut answer = None;
+        state.confirm(0, || assert_eq!(state.quit_answer(), None), || answer = state.quit_answer());
+        assert_eq!(answer, Some(true));
+        assert_eq!(state.request_quit(false, true), Some(Request::Allow));
+        assert_eq!(state.quit_answer(), None);
+    }
+
+    #[test]
+    fn a_window_close_answers_no_quit() {
+        let state = CloseState::default();
+        assert_eq!(state.request(false, true), Request::Begin(0));
+        state.confirm(0, || {}, || assert_eq!(state.quit_answer(), None));
+    }
+
+    #[test]
     fn cold_concealed_close_is_allowed() {
         assert_eq!(CloseState::default().request(true, false), Request::Allow);
     }
@@ -311,6 +377,7 @@ mod tests {
         let state = CloseState(Mutex::new(State {
             phase: Phase::Flushing,
             attempt: u64::MAX,
+            quit_waiting: false,
         }));
         state.release(u64::MAX);
         assert_eq!(state.request(false, true), Request::Begin(0));
