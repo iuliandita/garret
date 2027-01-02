@@ -4638,17 +4638,32 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
 .outline-view-synopsis .tip { max-width: 360px; }
 .outline-view-synopsis .tip-name { font-weight: 400; white-space: pre-line; }
 
-.outline-view-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-4); }
-.outline-view-cards .outline-view-row { display: flex; flex-direction: column; min-width: 0; padding: var(--space-4); background: var(--nav-bg); border-radius: var(--radius-panel); }
+/* Cards: as many scenes as the page holds. The chapter is a line on the card,
+   and the one menu button waits for the pointer or the keyboard, except where
+   there is no pointer to wait for. */
+.outline-view-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: var(--space-3); }
+.outline-view-cards .outline-view-row { position: relative; display: flex; flex-direction: column; min-width: 0; padding: var(--space-3); background: var(--nav-bg); border-radius: var(--radius-panel); }
 .outline-view-cards .outline-view-row .outline-view-title { margin-left: 0; }
-.outline-view-cards h2 { margin: 0 0 var(--space-1); font-size: var(--text-lg); font-weight: 400; }
-.outline-view-meta { margin: 0 0 var(--space-3); color: var(--muted); font-size: var(--text-sm); }
-.outline-view-cards .outline-view-synopsis { flex: 1; min-height: 3em; margin-bottom: var(--space-3); color: var(--muted); }
-.outline-view-cards .outline-view-row-actions { justify-content: flex-end; }
-/* Parts and chapters head their scenes rather than sitting among them as
+.outline-view-cards h2 { margin: 0; font-size: var(--text-md); font-weight: 400; line-height: var(--leading-ui); overflow-wrap: break-word; }
+.outline-view-place { margin: 0; padding-right: var(--space-5); overflow: hidden; color: var(--muted); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.outline-view-meta { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.outline-view-cards .outline-view-synopsis { margin-top: var(--space-2); color: var(--muted); font-size: var(--text-sm); }
+.outline-view-cards .outline-view-synopsis:has(.outline-view-unseen) { margin: 0; }
+.outline-view-cards .outline-view-row-actions { position: absolute; top: var(--space-1); right: var(--space-1); }
+.outline-view-cards .outline-view-row-actions button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0; background: var(--nav-bg); border: 0; opacity: 0; }
+.outline-view-cards .outline-view-row-actions svg { width: 16px; height: 16px; }
+.outline-view-cards .outline-view-row:hover .outline-view-row-actions button,
+.outline-view-cards .outline-view-row:focus-within .outline-view-row-actions button,
+.outline-view-cards .outline-view-row-actions button[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) {
+  .outline-view-cards .outline-view-row-actions button { min-width: 44px; min-height: 44px; opacity: 1; }
+  .outline-view-cards .outline-view-row:not(.outline-view-group) { padding-right: 48px; }
+}
+.outline-view-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A part, and a chapter without scenes, heads what follows rather than sitting among them as
    cards: one full-width line with the title, its figures and Move. */
 .outline-view-cards .outline-view-row.outline-view-group {
-  display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+  display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
   align-items: baseline; column-gap: var(--space-3);
   margin-top: var(--space-2); padding: var(--space-1) var(--space-3); background: none;
 }
@@ -4656,7 +4671,6 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
 .outline-view-cards .outline-view-group[data-selected="true"] { background: var(--accent-soft); }
 .outline-view-cards .outline-view-group h2 { margin: 0; font-size: var(--text-lg); }
 .outline-view-cards .outline-view-group[data-type="part"] h2 { font-size: var(--text-xl); }
-.outline-view-cards .outline-view-group .outline-view-meta { margin: 0; }
 .outline-view-cards .outline-view-group .outline-view-synopsis { grid-column: 1 / -1; min-height: 0; margin: var(--space-1) 0 0; }
 .outline-view-cards .outline-view-group .outline-view-synopsis[hidden] { display: none; }
 .outline-view-cards .outline-view-row:not(.outline-view-group) .outline-view-synopsis-text { -webkit-line-clamp: 4; }

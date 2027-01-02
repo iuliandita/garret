@@ -2039,6 +2039,7 @@ export const EN = {
   "outline-view.open.short": "Open",
   "outline-view.move": "Move",
   "outline-view.move.label": "Move {title}",
+  "outline-view.card-menu": "Actions for {title}",
   "outline-view.moved": "Moved {title}.",
   "outline-view.drop-refused": "A row drags only among the rows beside it. To change its part or chapter, use Move out or Move in.",
   "item-type.note": "Note",
