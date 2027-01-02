@@ -14,10 +14,12 @@
   "receipts": {
     "backup-recovery": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
-      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
+      "docs": {
+        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+      },
+      "migration": "The book schema stays 18, so a schema-18 book opens without an upgrade; a schema-17 book still upgrades only after consent and a verified copy. Older versions through 0.0.12 cannot open a scene that holds a figure or caption placed left or right, and refuse a Markdown package with one; choose Center for both before going back. Make a closed-book backup of the database with its pictures and research folders before trying this version. Roll back by restoring that copy as a separate book, which leaves out later writing. New optional fields in the folder manifest, recovery manifest and settings are ignored by older versions. See docs/COMPATIBILITY.md.",
+      "no_impact": "",
+      "note": "The whole range since 0.0.12 was reviewed: recovery points, archives, moves and salvage resume after interruptions and name what cannot be restored; the guide describes each.",
       "source_sha256": "08a9806524f612386057ff4a4b3fdc59b21a3c397e5349a6faa91c8fa1ee829a"
     },
     "editor": {
@@ -33,12 +35,12 @@
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
-      "source_sha256": "be112eeb228e2dbc50c85fc7d89608e51b92d9ec86d121874cdaea9ead099eab"
+      "note": "Only the package version changes in the manifest and lockfile; the README names the new update asset and the encryption code is untouched.",
+      "source_sha256": "bbd8c992951d7476e3fd866d29b7d0c6cb96ca0408247ea80333d7ba8703342f"
     },
     "maintenance": {
       "breaking": "none",
@@ -53,21 +55,22 @@
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+        "README.md": "10e05597e76ad617371bd3cfbe774fc48c0ac3575cacf0e45cdefa58d890fe34",
+        "docs/RELEASES.md": "ec7aa427e92800ee6f24754dcd93b6a0171ade6b08fcba766e32337c7daae5d5"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
-      "source_sha256": "3bf70ac62ce4fd8b9575ce445564e4c47e87d64142f3db0132edb30b5578d722"
+      "note": "The package version moves to 0.0.13; the README names the new Android asset and the release notes describe what is in it. Packaging and supported platforms stay unchanged.",
+      "source_sha256": "603d9cd1f75593ed9e59eb6aaae2a30942255693239efa0fca9e9274a88e1fc4"
     },
     "project-format": {
       "breaking": "none",
       "docs": {
         "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "The book schema stays 18, so a schema-18 book opens without an upgrade; a schema-17 book still upgrades only after consent and a verified copy. Older versions through 0.0.12 cannot open a scene that holds a figure or caption placed left or right, and refuse a Markdown package with one; choose Center for both before going back. Make a closed-book backup of the database with its pictures and research folders before trying this version. Roll back by restoring that copy as a separate book, which leaves out later writing. New optional fields in the folder manifest, recovery manifest and settings are ignored by older versions. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
+      "note": "The whole range since 0.0.12 was reviewed: imports, exports, the readable folder and packages keep more text, and the guide names each change that an older version would notice.",
       "source_sha256": "170e7460476056c4a353ddb736b58500cced40e7756a114d67f2a23210ab71cd"
     },
     "schema": {
@@ -75,9 +78,9 @@
       "docs": {
         "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
       },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "migration": "The book schema stays 18, so a schema-18 book opens without an upgrade; a schema-17 book still upgrades only after consent and a verified copy. Older versions through 0.0.12 cannot open a scene that holds a figure or caption placed left or right, and refuse a Markdown package with one; choose Center for both before going back. Make a closed-book backup of the database with its pictures and research folders before trying this version. Roll back by restoring that copy as a separate book, which leaves out later writing. New optional fields in the folder manifest, recovery manifest and settings are ignored by older versions. See docs/COMPATIBILITY.md.",
       "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
+      "note": "The whole range since 0.0.12 was reviewed: the schema version is unchanged, figures gain two optional placement fields, and reads and writes check stored documents more strictly.",
       "source_sha256": "9d8da8d7a4b0bb55c99aa58b2cfc270f6c3df8ed526cf1c2ba2020295a50712f"
     }
   },

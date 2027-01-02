@@ -36,8 +36,20 @@ and does not synchronize books automatically.
 
 ## Develop-only work
 
-Nothing user-visible is pending on develop. Future user-visible capabilities
-awaiting release belong here and in the
+The next alpha, 0.0.13, is being prepared. It is mostly a round of fixes for
+writing that could be lost, misplaced or miscounted: text typed in panels while
+something else was loading or closing, comments and endnotes that moved, imports
+and exports that dropped text, readable-folder updates that stopped halfway, and
+salvage of damaged books. New are left, center and right placement for figures
+and their captions, every offered book font in the PDF proof, a question before
+quitting on macOS, and a notice when no spelling dictionary is installed.
+
+The book schema is unchanged from 0.0.12. A scene with a figure or caption placed
+left or right does not open in 0.0.12 or earlier. Command-line options that do not
+apply are refused, and PDF page breaks can move where a substitute font was used
+before. See [compatibility and recovery](COMPATIBILITY.md).
+
+Later user-visible capabilities awaiting release belong here and in the
 separate `develop_only` list in releases.json.
 
 ## Preparing the next release
