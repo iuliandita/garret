@@ -42,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "c2226a60f5acdc22da6d55a8954410a61556560306fd16c85f5c7a8e4ca28863"
-      },
-      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
-      "no_impact": "",
-      "note": "A book opens again where the writer left it; the guide describes the new file beside the settings, what it holds and what happens without it.",
-      "source_sha256": "faaf71930104188bda6f9e875c3ed44d882e504a806fce664dfd75090ef8ed69"
+      "docs": {},
+      "migration": "",
+      "no_impact": "Only a test helper writes its log file before stderr; the application is unchanged.",
+      "note": "Only a test helper writes its log file before stderr; the application is unchanged.",
+      "source_sha256": "c3254f84ba6c76b67385eb2a0f4966a11a803fc1cd8020e16597ef8b5bdadb43"
     },
     "native-packaging": {
       "breaking": "none",
