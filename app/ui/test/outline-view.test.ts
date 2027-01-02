@@ -356,6 +356,22 @@ describe("outline view", () => {
 });
 
 describe("outline view: the pure rules", () => {
+  test("a part or chapter is named once, above the document it begins with", () => {
+    const named = (id: string, type: string, depth: number, title: string): ProjectItem => ({ ...item(id, type, depth), title });
+    const headings = (items: ProjectItem[], page = 1) => readingPage(items, page).rows.map((row) => [row.item.id, ...row.headings]);
+    expect(headings([
+      named("front", "front", 0, "Front matter"), named("m", "matter", 1, "Dedication"),
+      named("p", "part", 0, "North"), named("c1", "chapter", 1, "Return"), item("a", "scene", 2), item("b", "scene", 2),
+      named("empty", "chapter", 1, "Nothing yet"),
+      named("c2", "chapter", 1, "Return"), item("c", "scene", 2),
+      named("c3", "chapter", 1, " "), item("d", "scene", 2),
+      item("loose"),
+    ])).toEqual([["m", "Dedication"], ["a", "North", "Return"], ["b"], ["c", "Return"], ["d"], ["loose", "Title loose"]]);
+    const long = [named("c", "chapter", 0, "Long"), ...Array.from({ length: 21 }, (_, i) => item(`s${i}`, "scene", 1))];
+    expect(headings(long)[0]).toEqual(["s0", "Long"]);
+    expect(headings(long, 2)).toEqual([["s20"]]);
+  });
+
   const tree = [
     item("c1", "chapter"),
     { ...item("a", "scene", 1), parent_id: "c1" },

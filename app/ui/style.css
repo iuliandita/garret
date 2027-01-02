@@ -5516,12 +5516,14 @@ body[data-continuous-open="true"] #editor .ProseMirror { flex: 0 0 auto; }
    wrong end) to line-right 868 against box-right 893, which is the right one.
    Chromium is not WebKitGTK, so the screenshot pair beside the slice is the
    other half of this. */
-#editor .ProseMirror p {
+#editor .ProseMirror p,
+.reading-document .saved-prose p {
   margin: 0;
   unicode-bidi: plaintext;
 }
 
-#editor .ProseMirror p + p {
+#editor .ProseMirror p + p,
+.reading-document .saved-prose p + p {
   text-indent: 1.5em;
 }
 
@@ -8285,11 +8287,44 @@ body.chrome-hidden #editor .ProseMirror .cast-mark {
 #craft-panel .craft-metrics dt { display: inline-flex; align-items: center; color: var(--muted); }
 #craft-panel .craft-metrics dd { margin: 0; text-align: right; }
 #craft-panel .craft-saved-quote { display: block; color: var(--muted); font-style: italic; white-space: pre-wrap; }
-.reading-documents { max-width: 66ch; margin: 0 auto; }
-.reading-document { padding: 18px 0 28px; border-bottom: 1px solid var(--muted); }
-.reading-document h2 { margin: 0 0 8px; font-size: var(--text-lg); }
-.reading-revision { margin: 0 0 8px; color: var(--muted); font-size: var(--text-xs); }
-.reading-document button { margin-bottom: 16px; }
+/* The same page the editor shows: #editor's side padding, then the prose column
+   at the writer's own font, size and width. The size sits on the element whose
+   width is stated in em, as it does on the editor's own page. */
+#outline-view:has(> .reading-documents) { padding-inline: 24px; }
+.reading-documents {
+  max-width: var(--prose-measure, 39em);
+  margin: 0 auto;
+  padding: 0 32px 40px;
+  font-family: var(--prose-family, "Crimson Pro", Georgia, "Times New Roman", serif);
+  font-size: var(--prose-size, 19px);
+  line-height: 1.7;
+}
+.reading-document h2,
+.reading-document h3 {
+  margin: 2em 0 0;
+  font-size: 1.45em;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  text-align: center;
+  unicode-bidi: plaintext;
+}
+.reading-document h3 { font-size: 1.2em; }
+.reading-document h2 + h3 { margin-top: 1em; }
+.reading-document .saved-prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reading-about {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  min-height: 48px;
+  font: var(--text-sm)/var(--leading-ui) system-ui, sans-serif;
+  color: var(--muted);
+  opacity: 0;
+}
+.reading-document:hover .reading-about,
+.reading-about:focus-within { opacity: 1; }
+@media (hover: none) { .reading-about { opacity: 1; } }
 @media (max-width: 900px) {
   #reference-rail { position: fixed; inset: 39px 0 34px auto; z-index: 9; width: min(380px, 100vw); }
 }

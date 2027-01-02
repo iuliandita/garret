@@ -53,13 +53,27 @@ export function outlinePage(items: readonly ProjectItem[], page: number): { rows
   return { rows: rows.slice((current - 1) * OUTLINE_PAGE_SIZE, current * OUTLINE_PAGE_SIZE), page: current, pages, total: rows.length };
 }
 
-export function readingPage(items: readonly ProjectItem[], page: number): { rows: { item: ProjectItem; path: string }[]; page: number; pages: number; total: number } {
-  const ancestors: string[] = [];
-  const rows: { item: ProjectItem; path: string }[] = [];
+export interface ReadingRow {
+  item: ProjectItem;
+  /** The titles that stand above this document: the parts and chapters that
+   *  begin with it, outermost first, or its own where it belongs to none. */
+  headings: string[];
+}
+
+export function readingPage(items: readonly ProjectItem[], page: number): { rows: ReadingRow[]; page: number; pages: number; total: number } {
+  const ancestors: ProjectItem[] = [];
+  const begun = new Set<string>();
+  const rows: ReadingRow[] = [];
   for (const item of manuscriptItemsIn(items)) {
     ancestors.length = item.depth;
-    if (proseItem(item.type)) rows.push({ item, path: [...ancestors.filter(Boolean), item.title].join(" / ") });
-    ancestors[item.depth] = item.title;
+    if (proseItem(item.type)) {
+      // Front and back matter are places in the outline, not titles in the book.
+      const over = ancestors.filter((ancestor) => ancestor !== undefined && !MATTER_ROOT_TYPES.includes(ancestor.type));
+      const headings = over.length === 0 ? [item] : over.filter((ancestor) => !begun.has(ancestor.id));
+      for (const heading of headings) begun.add(heading.id);
+      rows.push({ item, headings: headings.map((heading) => heading.title).filter((title) => title.trim() !== "") });
+    }
+    ancestors[item.depth] = item;
   }
   const pages = Math.max(1, Math.ceil(rows.length / READING_PAGE_SIZE));
   const current = Math.max(1, Math.min(page, pages));
@@ -789,16 +803,26 @@ export function createOutlineView(deps: OutlineViewDeps): OutlineView {
       const article = document.createElement("article");
       article.className = "reading-document";
       article.dataset.itemId = row.item.id;
-      const label = document.createElement("h2");
-      label.textContent = row.path;
-      const revision = document.createElement("p");
+      const label = document.createElement("span");
+      label.textContent = row.item.title;
+      const revision = document.createElement("span");
       revision.className = "reading-revision";
       revision.textContent = t("reading.loading");
       const open = button(t("outline-view.open"), () => deps.onOpen(row.item.id), false, "open", row.item.id);
       const content = document.createElement("div");
       content.className = "saved-prose";
       content.textContent = t("reading.loading");
-      article.append(label, revision, open, content);
+      const headings = row.headings.map((title, level) => {
+        const heading = document.createElement(level === 0 ? "h2" : "h3");
+        heading.textContent = title;
+        return heading;
+      });
+      // Above the text and always there for a screen reader; sight gets it on
+      // hover and focus, and the row's own height is the gap between scenes.
+      const about = document.createElement("div");
+      about.className = "reading-about";
+      about.append(label, revision, open);
+      article.append(...headings, about, content);
       surface.append(article);
       if (deps.readDocument === undefined) { revision.textContent = t("reading.unavailable"); content.textContent = t("reading.unavailable"); continue; }
       readingRows.push({ id: row.item.id, revision, content });
