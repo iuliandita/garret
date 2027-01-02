@@ -44,13 +44,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
-      },
-      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
-      "no_impact": "",
-      "note": "figure and caption placement and what older versions do with it",
-      "source_sha256": "6b75f823f79ce04459ad1fe488dfad1796db5a2c8f182fe9f3f30a10a6d44278"
+      "docs": {},
+      "migration": "",
+      "no_impact": "The document model now wraps attribute validation exceptions; editor operations and the documented book format, recovery and maintenance steps remain the same.",
+      "note": "Reviewed the model release notes and the editor validation and recovery guidance.",
+      "source_sha256": "a9f580ed4f27aac0f34c640dac26241c87d928503d0a8ee86681175f10722a10"
     },
     "native-packaging": {
       "breaking": "none",
