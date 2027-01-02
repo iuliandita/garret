@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Planning beside the text edits existing titles, synopses and items through the existing store calls; no stored format, export or compatibility step changes.",
-      "note": "Planning beside the text edits existing titles, synopses and items through the existing store calls; no stored format, export or compatibility step changes.",
-      "source_sha256": "a30cb1c74cc608efc3c78b87261f8ae030ebdcae79f9dbbef5c130cadb52d2ac"
+      "no_impact": "Home and End move inside an open menu; no stored data, export or documented step changes.",
+      "note": "Home and End move inside an open menu; no stored data, export or documented step changes.",
+      "source_sha256": "a2a07c2e505987abb7813f4b4633b4af7e8769f879d2b8767db5eeb05b6dd868"
     },
     "encryption": {
       "breaking": "none",
