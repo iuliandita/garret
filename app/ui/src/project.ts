@@ -64,6 +64,7 @@ import { createAnalyticsWorkspace, type AnalyticsWorkspace } from "./analytics-w
 import type { TodayFigures, SourceWordSummary } from "./statistics";
 import type { SidebarWordCounts } from "./sidebar-word-counts";
 import { countWords } from "./words";
+import { keepWritingPlace, parseWritingPlace, type WritingPlaceKeeper } from "./writing-place";
 import { createWritingTime, type TimeTracking } from "./writing-time";
 import {
   createStatisticsExport,
@@ -384,7 +385,14 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // the book has no other.
   const isScene = (item: ProjectItem): boolean => item.type === "scene";
   const liveScene = manuscriptItemsIn(storeItems).find(isScene) ?? liveItemsIn(storeItems).find(isScene);
-  const firstScene = liveScene ?? storeItems.find(isScene);
+  // The place the writer left, when its scene is still in the book. A place
+  // that cannot be read is no reason to keep a book shut.
+  const leftAt = persistMode === "write"
+    ? parseWritingPlace(await invoke("writing_place", { generation: deps.generation }).catch(() => null))
+    : null;
+  const leftScene = leftAt === null ? undefined
+    : liveItemsIn(storeItems).find((item) => isScene(item) && item.id === leftAt.scene);
+  const firstScene = leftScene ?? liveScene ?? storeItems.find(isScene);
   if (firstScene === undefined) {
     throw new Error("project has no scene: nothing to open in the editor");
   }
@@ -527,6 +535,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   let reviewOpenInFlight = false;
   let reviewTransportInFlight = false;
   let projectLeaving = false;
+  let writingPlace: WritingPlaceKeeper | null = null;
   let reviewReconcileFailed = false;
   let reviewPanel: ReviewPanel | null = null;
   // Where the writer has been. Per project and it dies with the project: the
@@ -973,6 +982,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     onStateChange: () => {
       formatBubble?.setActive(editor.activeMarks());
       formatBubble?.onSelection();
+      writingPlace?.changed();
     },
     onFocus: () => formatBubble?.onFocus(),
     onBlur: (event) => formatBubble?.onBlur(event),
@@ -3832,6 +3842,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     });
   }
 
+  if (persistMode === "write") {
+    if (leftScene !== undefined && leftAt !== null) editor.restoreSelection(leftAt.from, leftAt.to, leftAt.atom);
+    writingPlace = keepWritingPlace({
+      restored: leftScene === undefined ? null : leftAt,
+      page: editorPane,
+      content: editorPane.querySelector<HTMLElement>(".ProseMirror") ?? editorPane,
+      showCaretAt: (height) => editor.showCaretAt(height),
+      read: () => {
+        const scene = session?.activeDocId();
+        if (scene === undefined || projectDestroyed || typeOf(scene) !== "scene") return null;
+        const height = editor.caretHeight();
+        return { scene, ...editor.selection(), ...(height === null ? {} : { height: Number(height.toFixed(4)) }) };
+      },
+      save: (place) => invoke("writing_place_set", { generation: deps.generation, place }),
+    });
+  }
+
   const mounted: MountedProject = {
     preset,
     navigator,
@@ -3875,6 +3902,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
       timelineMount?.commit();
       saveMovedNote();
+      // Waited for at the end, so no question is held up by it.
+      const placeSaved = writingPlace?.settle();
       projectLeaving = true;
       editor.setEditable(false);
       setPanelsInert(true);
@@ -3907,6 +3936,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
           mounted.cancelLeave();
           return false;
         }
+        await placeSaved;
         return true;
       } catch {
         mounted.cancelLeave();
@@ -4157,6 +4187,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     },
     destroy(): void {
       projectDestroyed = true;
+      writingPlace?.destroy();
       if (noteContextTimer !== null) clearTimeout(noteContextTimer);
       timelineMount?.destroy();
       timelineMount = null;

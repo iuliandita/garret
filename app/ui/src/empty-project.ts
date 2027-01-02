@@ -99,6 +99,8 @@ function inertEditor(): Editor {
     selectRange: () => false,
     restoreSelection: () => undefined,
     selection: () => ({ from: 0, to: 0 }),
+    caretHeight: () => null,
+    showCaretAt: () => false,
     selectionRect: (): SelectionBox | null => null,
     replaceMatch: () => null,
     matchesOutsideText: () => false,
