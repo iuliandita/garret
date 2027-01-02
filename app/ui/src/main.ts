@@ -116,6 +116,8 @@ declare global {
     __appProseFamily?: string;
     __appProseSize?: string;
     __appProseMeasure?: string;
+    __appProseLeading?: string;
+    __appProseParagraph?: string;
     /** How many words a day the writer is aiming for. NOT read by the head
      *  script: a goal cannot flash, so it does not have to be on the root
      *  before first paint. */
@@ -751,6 +753,8 @@ async function main(): Promise<void> {
           family: window.__appProseFamily,
           size: window.__appProseSize,
           measure: window.__appProseMeasure,
+          leading: window.__appProseLeading,
+          paragraph: window.__appProseParagraph,
         }),
         persistTheme: async (theme: Theme) => {
           await invoke("settings_set_theme", { theme });
@@ -812,7 +816,7 @@ async function main(): Promise<void> {
           await invoke("settings_set_writing_modes", { ...modes });
         },
         persistTypography: async (typography: Typography) => {
-          // Spread rather than passed whole: the command's three arguments are
+          // Spread rather than passed whole: the command's arguments are
           // non-Option on the host side, so a renamed field here is a loud
           // deserialization error rather than a silent default.
           await invoke("settings_set_typography", { ...typography });

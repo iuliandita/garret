@@ -41,8 +41,16 @@ describe("the manuscript's paragraphs", () => {
   const paragraph = block("#editor .ProseMirror p");
   const successive = block("#editor .ProseMirror p + p");
 
-  test("successive paragraphs are indented", () => {
-    expect(lengthOf(successive, "text-indent", "em")).toBeGreaterThan(0);
+  test("successive paragraphs are indented, or spaced apart instead", () => {
+    expect(successive).toContain("text-indent: var(--prose-indent, 1.5em)");
+    expect(successive).toContain("margin-top: var(--prose-gap, 0)");
+    // One or the other: both would say the same thing twice.
+    const indented = block(':root[data-prose-paragraph="indented"]');
+    expect(lengthOf(indented, "--prose-indent", "em")).toBeGreaterThan(0);
+    expect(indented).toContain("--prose-gap: 0;");
+    const spaced = block(':root[data-prose-paragraph="spaced"]');
+    expect(spaced).toContain("--prose-indent: 0;");
+    expect(lengthOf(spaced, "--prose-gap", "em")).toBeGreaterThan(0);
   });
 
   test("the first paragraph of a document is NOT indented", () => {

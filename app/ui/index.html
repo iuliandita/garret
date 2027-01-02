@@ -42,6 +42,8 @@
       prose("family", window.__appProseFamily, ["serif", "sans", "mono"]);
       prose("size", window.__appProseSize, ["small", "medium", "large", "larger"]);
       prose("measure", window.__appProseMeasure, ["narrow", "medium", "wide"]);
+      prose("leading", window.__appProseLeading, ["tight", "medium", "loose"]);
+      prose("paragraph", window.__appProseParagraph, ["indented", "spaced"]);
       // The writing modes, here for the same reason: focus changes the colour of
       // every paragraph and typewriter adds 58vh of padding below the prose, so
       // both reflow or repaint the page. Applied after mount, a writer who
