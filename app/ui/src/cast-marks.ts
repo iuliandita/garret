@@ -85,6 +85,27 @@ export function castNamesFor(list: readonly CastNameMember[]): CastNamePair[] {
   return names;
 }
 
+/** One text the prose may name somebody by, and everybody it could mean. */
+export interface SharedCastName {
+  readonly text: string;
+  readonly members: readonly string[];
+}
+
+/** The names of `castNamesFor`, and the ones it leaves out because they belong
+ *  to several members. A mark has to choose one member; a list can say so. */
+export function sharedCastNames(list: readonly CastNameMember[]): SharedCastName[] {
+  const owners = new Map<string, Set<string>>();
+  for (const member of list) {
+    const parts = member.name.trim().split(/\p{White_Space}+/u);
+    for (const text of [member.name.trim(), parts[0] ?? "", parts[parts.length - 1] ?? "", ...member.aliases]) {
+      if (text === "") continue;
+      const key = spelled(text);
+      owners.set(key, (owners.get(key) ?? new Set()).add(member.id));
+    }
+  }
+  return [...owners].map(([text, members]) => ({ text, members: [...members] }));
+}
+
 /** Below this length a "name" is too likely to be an ordinary word ("Al", "Jo")
  *  to mark every occurrence of it in a manuscript's prose. */
 export const MIN_CAST_NAME_LENGTH = 3;

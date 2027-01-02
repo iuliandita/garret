@@ -7205,6 +7205,63 @@ body.chrome-hidden:not(.nav-hidden):not(.nav-narrow):not([data-reference-open="t
   overflow-wrap: break-word;
 }
 
+#cast-named {
+  grid-column: 1 / -1;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+#cast-named-heading {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+#cast-named-state {
+  margin: 2px 0 4px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+#cast-named-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#cast-named .cast-named-passage {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  height: auto;
+  padding: 6px 8px;
+  text-align: start;
+  white-space: normal;
+}
+
+.cast-named-title {
+  font-weight: 500;
+}
+
+.cast-named-words {
+  font-size: var(--text-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.cast-named-shared {
+  font-size: var(--text-xs);
+  color: var(--track-2);
+}
+
+#cast-named summary {
+  padding: 2px 8px;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
 #cast-detail[hidden] {
   display: none;
 }

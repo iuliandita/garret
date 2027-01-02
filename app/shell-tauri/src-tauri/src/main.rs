@@ -36,6 +36,7 @@ mod encrypted_archive;
 mod epub;
 mod publication_plan;
 mod export;
+mod cast_mentions;
 mod find;
 mod hex;
 mod identity;
@@ -2418,12 +2419,7 @@ fn find_open_project(
     limit: usize,
     scan: impl FnOnce(&Path, &str, usize) -> std::result::Result<find::FindResults, String>,
 ) -> std::result::Result<find::FindResults, String> {
-    let path = {
-        let guard = locked(state);
-        let project = open_project(&guard)?;
-        book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
-        project.path.clone()
-    };
+    let path = open_project_path(state)?;
     scan(&path, query, limit)
 }
 
@@ -2457,6 +2453,20 @@ fn find_in(
         skipped,
     };
     Ok(find::search(&search_items, &corpus, query, limit))
+}
+
+/// The scenes that name one member of the cast, read like a search.
+#[command_boundary::command(async)]
+fn cast_named_in(state: State<'_, StoreState>, member_id: String, names: Vec<cast_mentions::Name>) -> std::result::Result<cast_mentions::Mentions, String> {
+    let path = open_project_path(&state)?;
+    cast_mentions::read(&path, &names, &member_id)
+}
+
+fn open_project_path(state: &StoreState) -> std::result::Result<PathBuf, String> {
+    let guard = locked(state);
+    let project = open_project(&guard)?;
+    book_open::require_identity(&project.path, &project.book_id, project.store.file())?;
+    Ok(project.path.clone())
 }
 
 #[derive(serde::Serialize)]
@@ -4902,6 +4912,7 @@ fn main() {
             commands::export::__wire_epub_preview_image,
             commands::export::__wire_pdf_preview,
             __wire_project_find,
+            __wire_cast_named_in,
             commands::settings::__wire_settings_set_theme,
             commands::settings::__wire_settings_set_typography,
             commands::settings::__wire_settings_set_daily_target,

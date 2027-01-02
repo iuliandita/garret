@@ -1,0 +1,11 @@
+[
+  { "text": "Ines Varo met Ines. Inesita did not.", "names": ["Ines Varo", "Ines"], "found": ["Ines Varo", "Ines"] },
+  { "text": "ines and INES are ordinary words here.", "names": ["Ines"], "found": [] },
+  { "text": "O\u2019Brien\u2019s chart, then O'Brien.", "names": ["O'Brien"], "found": ["O\u2019Brien", "O'Brien"] },
+  { "text": "Zo\u00eb wrote to Zoe\u0308. Zoe\u0308s is a plural.", "names": ["Zo\u00eb"], "found": ["Zo\u00eb", "Zoe\u0308"] },
+  { "text": "Kellogg, Maestro Kell, Kell-like Kell3", "names": ["Kell", "Maestro Kell"], "found": ["Maestro Kell", "Kell", "Kell"] },
+  { "text": "Jo and Al left.", "names": ["Jo", "Al"], "found": [] },
+  { "text": "\ud83c\udf0a Mara \ud83c\udf0a Mara", "names": ["Mara"], "found": ["Mara", "Mara"] },
+  { "text": "\u1112\u1161\u11ab\u1102\u1161\u11af\u1103\u1173\u11af came", "names": ["\ud55c\ub0a0\ub4e4"], "found": ["\u1112\u1161\u11ab\u1102\u1161\u11af\u1103\u1173\u11af"] },
+  { "text": "\u05de\u05e8\u05d9\u05dd, \u05de\u05e8\u05d9\u05dd", "names": ["\u05de\u05e8\u05d9\u05dd"], "found": ["\u05de\u05e8\u05d9\u05dd", "\u05de\u05e8\u05d9\u05dd"] }
+]

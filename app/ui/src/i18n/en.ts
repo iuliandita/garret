@@ -1296,6 +1296,20 @@ export const EN = {
   // "this book keeps it" rather than a path: the panel never learns one, and the
   // place is `<project>.pictures/` beside the project file -- which the writer
   // finds through their book, not through a sentence in a form.
+  "cast.named.heading": "Named in",
+  "cast.named.reading": "Reading the scenes\u2026",
+  "cast.named.none": "No scene uses this name yet.",
+  "cast.named.count": "{passages} in {scenes}.",
+  "cast.named.passages.one": "{count} time",
+  "cast.named.passages.other": "{count} times",
+  "cast.named.scenes.one": "{count} scene",
+  "cast.named.scenes.other": "{count} scenes",
+  "cast.named.more.one": "{count} more in this scene",
+  "cast.named.more.other": "{count} more in this scene",
+  "cast.named.shared": "{name} is somebody else\u2019s name too",
+  "cast.named.skipped.one": "{count} scene could not be read.",
+  "cast.named.skipped.other": "{count} scenes could not be read.",
+  "cast.named.error": "The scenes could not be read: {error}",
   "cast.picture.none": "No picture yet.",
   "cast.picture.missing": "The picture file is not where this book keeps it.",
   "cast.picture.unreadable": "That picture could not be read.",
