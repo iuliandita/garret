@@ -86,9 +86,19 @@ fn figure(node: &serde_json::Value, media: &MediaSet, drawing: usize) -> String 
     let available_height = 7_315_200u64;
     let cx = available_width.min(available_height * u64::from(width) / u64::from(height));
     let cy = cx * u64::from(height) / u64::from(width);
+    // Centered is the absence of the field. A half-width figure placed any other
+    // way gets its own half of the column, with the caption under the image.
+    let (align, caption_align) = (attrs["align"].as_str(), attrs["caption_align"].as_str());
+    let indent = if attrs["width"] == "half" && (align.is_some() || caption_align.is_some()) {
+        let (left, right) = match align { Some("left") => (0, 4680), Some("right") => (4680, 0), _ => (2340, 2340) };
+        format!("<w:ind w:left=\"{left}\" w:right=\"{right}\" w:firstLine=\"0\"/>")
+    } else {
+        "<w:ind w:firstLine=\"0\"/>".into()
+    };
+    let (align, caption_align) = (align.unwrap_or("center"), caption_align.unwrap_or("center"));
     let alt = xml_escape(attrs["alt"].as_str().unwrap());
-    let mut out = format!("<w:p><w:pPr><w:keepNext/><w:pageBreakBefore w:val=\"{}\"/><w:ind w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{drawing}\" name=\"Figure {drawing}\" descr=\"{alt}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri=\"{PIC_NS}\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"Figure {drawing}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId{media}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>", if page { 1 } else { 0 });
-    out.push_str(&format!("<w:p><w:pPr><w:keepLines/><w:ind w:firstLine=\"0\"/><w:jc w:val=\"center\"/></w:pPr>{}</w:p>", run_xml(attrs["caption"].as_str().unwrap(), &serde_json::Value::Null)));
+    let mut out = format!("<w:p><w:pPr><w:keepNext/><w:pageBreakBefore w:val=\"{}\"/>{indent}<w:jc w:val=\"{align}\"/></w:pPr><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:docPr id=\"{drawing}\" name=\"Figure {drawing}\" descr=\"{alt}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri=\"{PIC_NS}\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"0\" name=\"Figure {drawing}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId{media}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>", if page { 1 } else { 0 });
+    out.push_str(&format!("<w:p><w:pPr><w:keepLines/>{indent}<w:jc w:val=\"{caption_align}\"/></w:pPr>{}</w:p>", run_xml(attrs["caption"].as_str().unwrap(), &serde_json::Value::Null)));
     if page {
         out.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
     }

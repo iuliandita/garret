@@ -57,7 +57,12 @@ each insertion retains an independent, durable original and registers it before
 placing the figure. Cancel leaves no placement and retains an already copied
 original. Figure properties are available on the figure and through the Edit
 menu. Full text width, half text width and a separate interior page are supported,
-with caption and alternative text. Saving or editing is one isolated undo step.
+with caption and alternative text. The figure and its caption can each be placed
+left, center or right; the editor, the phone, PDF, EPUB and Word show it. Centered
+is the default and is not stored, so a book without other placements opens in
+0.0.12 as before. Version 0.0.12 and earlier cannot open a scene with a figure
+placed left or right, and refuse a Markdown package holding one; choose Center for
+both before sharing with an older version. Saving or editing is one isolated undo step.
 Empty alternative text may be saved as a draft, but blocks publication.
 Properties estimate print DPI from the oriented pixels and book dimensions;
 the PDF proof measures the actual placed size, including caption space. Below

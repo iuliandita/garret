@@ -1181,6 +1181,28 @@ mod tests {
         assert!(!pages[plate_page - 1].contains("Afterplate:"));
         assert!(text.find("Arrivalprose:") < text.find("Crossingnote:"));
         assert!(text.contains("Second line retained."));
+        for (align, caption, image_at, caption_at) in [
+            ("left", "right", 0.0, 1.0), ("right", "left", 0.5, 0.0), ("center", "left", 0.25, 0.0),
+        ] {
+            let side = if align == "center" { String::new() } else { format!(" data-align=\"{align}\"") };
+            let placed = document.replace(" data-width=\"half\"", &format!("{side} data-caption-align=\"{caption}\" data-placed data-width=\"half\""));
+            let probe = r#"<script>
+              window.__proofReady.then(function() {
+                var figure = document.querySelector('figure[data-placed]');
+                var box = figure.closest('.proof-text').getBoundingClientRect();
+                var image = figure.querySelector('img').getBoundingClientRect();
+                var range = document.createRange(); range.selectNodeContents(figure.querySelector('figcaption'));
+                var line = range.getClientRects()[0];
+                window.__proof.pages.push(JSON.stringify([(image.left - box.left) / box.width, image.width / box.width,
+                  (line.left - image.left) / (image.width - line.width)]));
+              }).catch(function(error) { window.__proofError = error.message; });
+            </script>"#;
+            let mut shown = render_for_test(&placed.replace("</body>", &format!("{probe}</body>")), None, page, &watchdog).unwrap();
+            let found: Vec<f64> = serde_json::from_str(&shown.report.pages.pop().unwrap()).unwrap();
+            for (found, wanted) in found.iter().zip([image_at, 0.5, caption_at]) {
+                assert!((found - wanted).abs() < 0.02, "{align} {caption}: {found} is not {wanted}");
+            }
+        }
         if let Some(out) = std::env::var_os("GARRET_PDF_TEST_OUTPUT") {
             let out = std::path::PathBuf::from(out);
             std::fs::create_dir_all(&out).unwrap();

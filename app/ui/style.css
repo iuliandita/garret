@@ -9712,7 +9712,14 @@ body.nav-narrow:not(.nav-hidden) #nav-column {
 .document-endnote-body { position: absolute; z-index: 20; inset-inline-start: 0; top: 1.5em; width: min(20rem, 70vw); padding: 1rem; background: var(--bg); color: var(--fg); border: 1px solid var(--muted); font: 1rem/1.5 system-ui, sans-serif; white-space: pre-wrap; }
 .document-endnote-body[hidden] { display: none; }
 .document-figure img { display: block; max-width: 100%; max-height: 24rem; margin: auto; object-fit: contain; }
-.document-figure[data-width="half"] { width: 50%; }
+.document-figure[data-width="half"] { width: 50%; margin-inline: auto; }
+.document-figure figcaption { text-align: center; }
+.document-figure[data-caption-align="left"] figcaption { text-align: left; }
+.document-figure[data-caption-align="right"] figcaption { text-align: right; }
+.document-figure[data-align="left"] { margin-left: 0; }
+.document-figure[data-align="right"] { margin-right: 0; }
+.document-figure[data-align="left"] img { margin-left: 0; }
+.document-figure[data-align="right"] img { margin-right: 0; }
 
 .upgrade-prompt { max-width: min(34rem, calc(100vw - 3rem)); padding: 1.25rem; color: inherit; background: Canvas; border: 1px solid GrayText; border-radius: .5rem; line-height: 1.5; }
 .upgrade-prompt::backdrop { background: #0008; }

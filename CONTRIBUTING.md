@@ -123,14 +123,14 @@ the same way. These merges preserve the shared history between the two
 long-lived branches, so later promotions do not repeat already merged work.
 
 Do not squash or rebase these branch-to-branch PRs. Both branches still require
-PRs and passing `interface` and `host` checks, including for administrators.
-Force pushes and branch deletion remain blocked.
+PRs and passing `interface`, `host` and `android-check` checks, including for
+administrators. Force pushes and branch deletion remain blocked.
 
 ## Alpha testing releases
 
 The **Alpha builds** workflow packages Linux x86_64, Windows x86_64/arm64, Android
-arm64/x86_64, and macOS for Apple Silicon and Intel. Packaging changes are
-built on pull requests. **Run workflow** makes testing artifacts without
+arm64/x86_64, and macOS for Apple Silicon and Intel. Packaging and host changes
+are built on pull requests. **Run workflow** makes testing artifacts without
 publishing a release. Android artifacts from these build-only runs use a
 disposable signing key; use the published release APK for updates.
 
@@ -168,9 +168,9 @@ prerelease. No partial set is published, and an existing public release is not
 replaced. A failed upload leaves a draft that a rerun can finish. Use a new
 version to replace a public build.
 
-Android tag builds require repository secrets `ANDROID_KEYSTORE_BASE64` and
-`ANDROID_KEYSTORE_PASSWORD`, containing the retained testing keystore and its
-password. The keystore uses alias `preview`. Keep an offline copy: a new key
+Android tag builds require the secrets `ANDROID_KEYSTORE_BASE64` and
+`ANDROID_KEYSTORE_PASSWORD` in the `release` environment, containing the retained
+testing keystore and its password. The keystore uses alias `preview`. Keep an offline copy: a new key
 cannot update an app installed with the old one. Release builds refuse missing
 signing material. Keys are restored only for tag builds, after the unsigned build
 and source checks finish, immediately before the separate signing step. They are

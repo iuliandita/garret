@@ -1199,3 +1199,52 @@ fn a_preview_image_that_changed_on_disk_is_refused() {
     std::fs::write(crate::pictures::dir_for(&fixture.db).join(&asset.stored_name), b"changed").unwrap();
     assert!(crate::figures::archive_image(&fixture.db, &served).unwrap_err().contains("mismatch"));
 }
+
+#[test]
+fn every_format_keeps_the_place_of_a_figure_and_its_caption() {
+    use crate::export::Format;
+    let fixture = fixture();
+    let place = |align: serde_json::Value| {
+        let body: String = rusqlite::Connection::open(&fixture.db).unwrap()
+            .query_row("SELECT body FROM doc WHERE item_id=?1", [&fixture.scenes[1]], |row| row.get(0)).unwrap();
+        let mut body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let attrs = body["content"][1]["attrs"].as_object_mut().unwrap();
+        attrs.remove("align"); attrs.remove("caption_align");
+        attrs.extend(align.as_object().unwrap().clone());
+        rusqlite::Connection::open(&fixture.db).unwrap()
+            .execute("UPDATE doc SET body=?1 WHERE item_id=?2", rusqlite::params![body.to_string(), fixture.scenes[1]]).unwrap();
+    };
+    let render = |format| publishing_fixture(|| render_scope_with(&fixture.db, "Collected", format,
+        &crate::identity::Vault::default(), crate::strings::Strings::english(), None, Some(fixture.stories[1].as_str()))).unwrap().0;
+    let part = |format, name: &str| {
+        let entries = crate::epub::read_zip(&render(format).bytes).unwrap();
+        entries.iter().filter(|(path, _)| path.ends_with(name)).map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned()).collect::<String>()
+    };
+    // Centered books keep the output they always had.
+    assert!(part(Format::Epub, ".xhtml").contains("<figure class=\"half\">"));
+    assert!(!part(Format::Epub, "style.css").contains("placed"));
+    assert!(!part(Format::Docx, "word/document.xml").contains("w:ind w:left"));
+    assert!(!render(Format::Markdown).text().contains("align"));
+    for (attrs, class, indent, image, caption) in [
+        (json!({"align":"left"}), "half placed left", (0, 4680), "left", "center"),
+        (json!({"align":"right","caption_align":"left"}), "half placed right caption-left", (4680, 0), "right", "left"),
+        (json!({"caption_align":"right"}), "half placed caption-right", (2340, 2340), "center", "right"),
+    ] {
+        place(attrs.clone());
+        assert!(part(Format::Epub, ".xhtml").contains(&format!("<figure class=\"{class}\">")), "{class}");
+        assert!(part(Format::Epub, "style.css").contains("figure.placed.half { width: 50%;"));
+        let document = part(Format::Docx, "word/document.xml");
+        let ind = format!("<w:ind w:left=\"{}\" w:right=\"{}\" w:firstLine=\"0\"/>", indent.0, indent.1);
+        assert!(document.contains(&format!("{ind}<w:jc w:val=\"{image}\"/></w:pPr><w:r><w:drawing>")), "{document}");
+        assert!(document.contains(&format!("<w:keepLines/>{ind}<w:jc w:val=\"{caption}\"/>")), "{document}");
+        let markdown = render(Format::Markdown);
+        let package = tempfile::tempdir().unwrap();
+        crate::markdown_package::publish(&package.path().join("book.md"), &markdown.bytes, &markdown.assets).unwrap();
+        let parsed = crate::import::read_package(markdown.text(), "book", package.path()).unwrap();
+        let back = parsed.imported.items.iter().filter_map(|item| item.body.as_ref())
+            .flat_map(|body| serde_json::from_str::<serde_json::Value>(body).unwrap()["content"].as_array().unwrap().clone())
+            .find(|block| block["type"] == "figure").unwrap();
+        for key in ["align", "caption_align"] { assert_eq!(back["attrs"].get(key), attrs.get(key), "{key}"); }
+        assert!(crate::import::read_package(&markdown.text().replace("align\":\"", "align\":\"x"), "book", package.path()).is_err());
+    }
+}
