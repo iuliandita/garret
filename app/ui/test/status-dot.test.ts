@@ -101,6 +101,57 @@ describe("one action per sentence that needs one", () => {
   });
 });
 
+describe("the book itself", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const textOf = (root: HTMLElement, id: string) => root.querySelector<HTMLElement>(`#${id}`)!;
+
+  test("comes before the copies, and its folder is asked for at every opening", async () => {
+    let path: string | null = "/books/one/project.db";
+    let shownInFiles = 0;
+    const { container, popover, dot } = rig(undefined, { bookPath: async () => path, showInFiles: () => { shownInFiles += 1; } }, true);
+    const ids = [...popover.children].map((el) => el.id);
+    expect(ids.slice(0, 3)).toEqual(["status-book", "status-copies-heading", "recovery-controls"]);
+    const button = container.querySelector<HTMLButtonElement>("#status-dot")!;
+    const show = container.querySelector<HTMLButtonElement>("#status-show-in-files")!;
+    expect(show.hidden).toBe(true);
+    button.click();
+    await settle();
+    expect(textOf(popover, "status-folder").textContent).toContain("/books/one/project.db");
+    show.click();
+    expect(shownInFiles).toBe(1);
+    expect(popover.hidden).toBe(true);
+    path = "/elsewhere/project.db";
+    button.click();
+    await settle();
+    expect(textOf(popover, "status-folder").textContent).toContain("/elsewhere/project.db");
+    button.click();
+    path = null;
+    button.click();
+    await settle();
+    expect(textOf(popover, "status-folder").hidden).toBe(true);
+    expect(show.hidden).toBe(true);
+    dot.destroy();
+    expect(popover.querySelector("#status-book, #status-copies-heading")).toBeNull();
+    container.remove();
+  });
+
+  test("a failed save and healthy copies are both said, and the dot stays about copies", () => {
+    const { container, popover, dot } = rig(undefined, { bookPath: async () => null });
+    dot.report("recovery", "protected");
+    dot.report("archive", "taken");
+    dot.report("mirror", "current");
+    dot.saved("failed");
+    expect(textOf(popover, "status-saved").textContent).toContain("not saved");
+    expect(dot.state()).toBe("quiet");
+    dot.saved("saved");
+    dot.report("archive", "failed");
+    expect(textOf(popover, "status-saved").dataset.state).toBe("saved");
+    expect(dot.state()).toBe("amber");
+    dot.destroy();
+    container.remove();
+  });
+});
+
 describe("the dot", () => {
   test("the Changes action dismisses the popover before opening the panel", () => {
     let calls = 0;

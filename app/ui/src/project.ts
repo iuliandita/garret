@@ -549,6 +549,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // it, and built after it because it opens on the flusher's own answer. The
   // cycle is the same one openDocument resolves, for the same reason.
   let saveIndicator: SaveIndicator | null = null;
+  let popoverSaved: StatusDot["saved"] | null = null;
   // The same cycle, for the same reason: the navigator reports Alt+Arrow at
   // construction, the outline resolves it against a selection only the
   // navigator knows. An Alt+Arrow before the outline exists is one during boot,
@@ -1335,6 +1336,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     // returns at once while closed, and this still fires on transitions only.
     onStateChange: (state) => {
       saveIndicator?.set(state);
+      popoverSaved?.(state);
       previewRail?.saveStateChanged(state);
       // The notes of the open scene could not be read before. Saving works, so
       // reading may too.
@@ -2026,12 +2028,23 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     makeArchive: invoke === undefined ? undefined : () => void archiveIndicator?.archiveNow(),
     openMirrorSetup: invoke === undefined ? undefined : deps.openProjectPanel,
     openEncryptedBackups: deps.openEncryptedBackups,
+    bookPath: invoke === undefined ? undefined
+      : async () => ((await invoke("project_current")) as { path: string } | null)?.path ?? null,
+    showInFiles: invoke === undefined ? undefined
+      : () => void invoke("project_show_in_files").catch((error: unknown) => {
+        raiseNotice(t("status.show-in-files.error", { error: error instanceof Error ? error.message : String(error) }));
+      }),
     onOpen: () => {
       recoveryIndicator?.repaint();
       archiveIndicator?.repaint();
       mirrorIndicator?.repaint();
     },
   });
+
+  if (flusher !== null) {
+    popoverSaved = statusDot.saved;
+    popoverSaved(flusher.saveState());
+  }
 
   let recoveryIndicator: RecoveryIndicator | null = null;
   if (recoveryEl !== null && invoke !== undefined) {

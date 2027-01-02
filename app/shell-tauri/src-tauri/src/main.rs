@@ -4891,6 +4891,7 @@ fn main() {
             commands::settings::__wire_settings_set_typography,
             commands::settings::__wire_settings_set_daily_target,
             commands::settings::__wire_settings_set_bible_rows,
+            commands::show_in_files::__wire_project_show_in_files,
             commands::sample::__wire_sample_get,
             commands::sample::__wire_sample_edited,
             commands::sample::__wire_sample_remove,

@@ -60,12 +60,22 @@ suite("what the report is saying", () => {
     expect(view.label).toContain("older .db archives omit pictures");
   });
 
-  test("an archives directory with only unverified files reads as none", () => {
+  test("an archives directory with only unverified files never reads as taken", () => {
     // `archives` counts every file on disk; `newest_verified_ms` counts only
     // the ones the application could vouch for. A surface reading the former
     // would tell a writer they have protection they do not have.
     const view = describe(report({ newest_verified_ms: null, archives: 3 }), NOW);
-    expect(view.state).toBe("none");
+    expect(view.state).toBe("failed");
+    expect(view.text).toContain("none of them could be read back");
+  });
+
+  test("a failed attempt is said beside the age of the good archive", () => {
+    const good = describe(report({ newest_verified_ms: NOW - 3 * HOUR, archives: 1 }), NOW, NOW);
+    expect(good.state).toBe("failed");
+    expect(good.text).toContain("3 hours ago");
+    const none = describe(report(), NOW, NOW);
+    expect(none.state).toBe("failed");
+    expect(none.text).toContain("no earlier one");
   });
 });
 
@@ -207,6 +217,7 @@ suite("a failed archive is not a failed save", () => {
     const element = container.querySelector("#archive-indicator") as HTMLElement;
     expect(element.getAttribute("role")).toBe("group");
     expect(element.getAttribute("aria-live")).toBeNull();
+    expect(element.dataset.state).toBe("failed");
     indicator.destroy();
   });
 

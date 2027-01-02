@@ -149,7 +149,7 @@ suite("one name for the folder and one for the room", () => {
 
   test("the menu, the panel section and the status popover share one word for copies", () => {
     for (const catalog of [EN, DE] as Record<string, string>[]) {
-      const room = catalog["status.popover.label"];
+      const room = catalog["status.copies"];
       expect(strip(catalog["menu.copies"])).toBe(room!);
       expect(catalog["switcher.copies"]).toBe(room!);
     }

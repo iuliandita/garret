@@ -66,7 +66,7 @@ export interface ArchiveReport {
   readonly archives: number;
 }
 
-export type ArchiveState = "none" | "taken";
+export type ArchiveState = "none" | "taken" | "failed";
 
 export interface ArchiveView {
   readonly state: ArchiveState;
@@ -103,15 +103,27 @@ export interface ArchiveIndicator {
   destroy(): void;
 }
 
+/** When an attempt in this window failed, until one succeeds. */
+export type FailedAt = number | null;
+
 /** What the report is saying, in one place, so the element below is only paint.
  *
- *  `none` covers a report with no project resolved, a directory that has never
- *  produced an archive, AND a directory whose archives all failed their
- *  read-back. They are one answer because a writer can act on all three the
- *  same way, and because an archive the application could not vouch for is not
- *  protection to report. `archives` is deliberately NOT what this branches on. */
-export function describe(report: ArchiveReport, now: number): ArchiveView {
+ *  `none` covers a report with no project resolved and a directory that has
+ *  never produced an archive. `failed` is an attempt that did not work, or a
+ *  directory whose archives all failed their read-back: an archive the
+ *  application could not vouch for is not protection to report, so `archives`
+ *  alone never leads to `taken`. */
+export function describe(report: ArchiveReport, now: number, failedAt: FailedAt = null): ArchiveView {
   const verified = report.newest_verified_ms;
+  if (failedAt !== null) {
+    const when = formatWhen(failedAt, now);
+    const text = verified === null ? t("archive.text.failed-none", { when })
+      : t("archive.text.failed", { when, earlier: formatWhen(verified, now) });
+    return { state: "failed", text, label: text };
+  }
+  if (report.slug !== null && verified === null && report.archives > 0) {
+    return { state: "failed", text: t("archive.text.unchecked"), label: t("archive.name.unchecked") };
+  }
   if (report.slug === null || verified === null) {
     return {
       state: "none",
@@ -160,8 +172,9 @@ export function createArchiveIndicator(deps: ArchiveIndicatorDeps): ArchiveIndic
   container.append(element);
 
   let last: ArchiveReport | null = null;
+  let failedAt: FailedAt = null;
   const repaint = (): void => {
-    if (last !== null) set(describe(last, clock()));
+    if (last !== null) set(describe(last, clock(), failedAt));
   };
 
   /** Answers can arrive in another order than they were asked for. */
@@ -188,10 +201,12 @@ export function createArchiveIndicator(deps: ArchiveIndicatorDeps): ArchiveIndic
     if (deps.archive === undefined) return;
     try {
       const written = await deps.archive();
+      failedAt = null;
       // BY NAME. The writer's next act is to find this file in their own file
       // manager, so the one thing the notice owes them is what it is called.
       deps.onDone?.(t("archive.notice.done", { file: written.file }));
     } catch (err: unknown) {
+      failedAt = clock();
       // The notice channel, never the latched save-failure banner: preparation
       // can fail because saving already failed, and should not latch it twice.
       deps.onNotice?.(t("archive.notice.failed", { error: messageOf(err) }));
