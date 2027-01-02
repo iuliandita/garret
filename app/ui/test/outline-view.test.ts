@@ -220,26 +220,52 @@ describe("outline view", () => {
     }
   });
 
-  test("cards head scenes with their part and chapter, and a page opening mid-chapter names it", async () => {
+  test("cards head scenes with their part, and each card names its chapter", async () => {
     const editor = document.createElement("main"); document.body.append(editor);
     const child = (id: string, parent: string, type: string, depth: number): ProjectItem => ({ ...item(id, type, depth), parent_id: parent });
     const scenes = Array.from({ length: 100 }, (_, i) => child(`s${String(i).padStart(3, "0")}`, "c1", "scene", 2));
     const items = [item("p", "part"), child("c1", "p", "chapter", 1), ...scenes, child("c2", "p", "chapter", 1)];
     const view = createOutlineView({ ...noDeps(), editor, items, readSynopses: async () => [{ item_id: "p", body: "The first movement" }] });
+    const groups = () => [...view.element.querySelectorAll<HTMLElement>(".outline-view-group")].map((group) => group.dataset.itemId);
     view.show("cards"); await tick();
-    const groups = [...view.element.querySelectorAll<HTMLElement>(".outline-view-group")];
-    expect(groups.map((group) => group.dataset.itemId)).toEqual(["p", "c1"]);
-    expect(groups.every((group) => group.tagName === "ARTICLE" && group.querySelector("h2") !== null)).toBe(true);
-    expect(groups[1]!.querySelector('button[data-action="move"]')?.getAttribute("aria-label")).toBe("Move Title c1");
-    expect(groups[0]!.textContent).toContain("The first movement");
-    expect(groups[1]!.textContent).not.toContain("No synopsis");
-    expect(groups[1]!.querySelector<HTMLElement>(".outline-view-synopsis")!.hidden).toBe(true);
+    expect(groups()).toEqual(["p"]);
+    const part = view.element.querySelector<HTMLElement>(".outline-view-group")!;
+    expect(part.querySelector('button[data-action="move"]')?.getAttribute("aria-label")).toBe("Move Title p");
+    expect(part.textContent).toContain("The first movement");
+    const places = [...view.element.querySelectorAll(".outline-view-place")];
+    expect(places).toHaveLength(99);
+    expect(places.every((place) => place.textContent === "Title c1")).toBe(true);
     expect(view.element.querySelector(".outline-view-continued")).toBeNull();
     view.element.querySelector<HTMLButtonElement>('button[data-action="next"]')!.click(); await tick();
-    expect(view.element.querySelector(".outline-view-continued")?.textContent).toBe("Title p / Title c1, continued");
-    expect([...view.element.querySelectorAll<HTMLElement>(".outline-view-group")].map((group) => group.dataset.itemId)).toEqual(["c2"]);
+    expect(view.element.querySelector(".outline-view-continued")?.textContent).toBe("Title p, continued");
+    // A chapter with no scene has no card to name it, so it stands for itself.
+    expect(groups()).toEqual(["c2"]);
+    view.selectById("c1");
+    expect(groups()).toEqual(["p"]);
     view.show("table");
-    expect(view.element.querySelector(".outline-view-group, .outline-view-continued")).toBeNull();
+    expect(view.element.querySelector(".outline-view-group, .outline-view-continued, .outline-view-place")).toBeNull();
+    expect(view.element.querySelector('[data-item-id="c1"]')).not.toBeNull();
+    view.destroy(); editor.remove();
+  });
+
+  test("a card says what is missing to a screen reader only, and opens from its one menu", async () => {
+    const editor = document.createElement("main"); document.body.append(editor);
+    const opened: string[] = [];
+    const view = createOutlineView({ ...noDeps(), editor, items: [item("s0"), { ...item("s1"), state: "draft" }], readSynopses: async () => [{ item_id: "s1", body: "They meet" }], onOpen: (id) => opened.push(id) });
+    view.show("cards"); await tick();
+    const [bare, full] = [...view.element.querySelectorAll<HTMLElement>(".outline-view-row")];
+    const seen = (row: HTMLElement) => { const copy = row.cloneNode(true) as HTMLElement; for (const node of copy.querySelectorAll(".outline-view-unseen")) node.remove(); return copy.textContent; };
+    expect(bare!.textContent).toContain("No synopsis");
+    expect(bare!.textContent).toContain("No state");
+    expect(seen(bare!)).not.toMatch(/No s|Scene/);
+    expect(seen(full!)).toContain("They meet");
+    expect(seen(full!)).toContain("Draft");
+    const buttons = [...full!.querySelectorAll<HTMLButtonElement>(".outline-view-row-actions button")];
+    expect(buttons.map((control) => control.getAttribute("aria-label"))).toEqual(["Actions for Title s1"]);
+    buttons[0]!.click();
+    expect([...document.querySelectorAll("#outline-move-menu [role=menuitem]")].map((entry) => entry.textContent)).toHaveLength(5);
+    document.querySelector<HTMLElement>("#outline-open")!.click();
+    expect(opened).toEqual(["s1"]);
     view.destroy(); editor.remove();
   });
 
@@ -252,7 +278,7 @@ describe("outline view", () => {
     expect((document.activeElement as HTMLElement).dataset.action).toBe("row");
     view.setCounts(new Map([["s0", 12]]));
     expect((document.activeElement as HTMLElement).dataset.itemId).toBe("s0");
-    expect(view.element.querySelector(".outline-view-meta")?.textContent).toBe("Scene · 12 words");
+    expect(view.element.querySelector(".outline-view-meta")?.textContent).toBe("Scene, No state · 12 words");
     const next = view.element.querySelector<HTMLButtonElement>('button[data-action="next"]');
     next?.focus(); next?.click();
     expect((document.activeElement as HTMLElement).dataset.action).toBe("previous");

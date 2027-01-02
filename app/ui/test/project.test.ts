@@ -7152,7 +7152,7 @@ describe("a slow scene, and what the writer does meanwhile", () => {
     } finally { release(); mounted.destroy(); }
   });
 
-  test("a chapter chosen in Go to takes the keyboard to its row", async () => {
+  test("a chapter chosen in Go to takes the keyboard to its row, or its first scene's card", async () => {
     const { mounted, release } = await slow();
     try {
       const chapter = mounted.navigator.rows().find((row) => row.itemType === "chapter")!;
@@ -7169,11 +7169,11 @@ describe("a slow scene, and what the writer does meanwhile", () => {
       expect(document.activeElement?.id).toBe("nav");
       // A narrow window hides the navigator beside the outline table and cards.
       one("#nav").focus = () => {};
-      for (const show of [mounted.menuActions.showOutlineTable, mounted.menuActions.showOutlineCards]) {
+      for (const [show, itemId] of [[mounted.menuActions.showOutlineTable, chapter.id], [mounted.menuActions.showOutlineCards, "scene-0"]] as const) {
         show();
         await settle();
         await choose();
-        expect((document.activeElement as HTMLElement).dataset).toMatchObject({ itemId: chapter.id, action: "row" });
+        expect((document.activeElement as HTMLElement).dataset).toMatchObject({ itemId, action: "row" });
       }
       mounted.menuActions.showReadThrough();
       await settle();

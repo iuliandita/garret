@@ -1801,6 +1801,7 @@ export const DE = {
   "outline-view.open.short": "Öffnen",
   "outline-view.move": "Verschieben",
   "outline-view.move.label": "{title} verschieben",
+  "outline-view.card-menu": "Aktionen für {title}",
   "outline-view.moved": "{title} verschoben.",
   "outline-view.drop-refused": "Eine Zeile lässt sich nur zwischen den Zeilen neben ihr ziehen. Um Teil oder Kapitel zu wechseln, nutzen Sie Herausrücken oder Einrücken.",
   "item-type.note": "Notiz",

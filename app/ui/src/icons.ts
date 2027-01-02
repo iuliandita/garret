@@ -60,7 +60,8 @@ export type IconName =
   | "grip-vertical"
   | "sun"
   | "moon"
-  | "unlink";
+  | "unlink"
+  | "ellipsis";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -69,6 +70,10 @@ const NS = "http://www.w3.org/2000/svg";
  *  Keys are the pack's icon names, deliberately: a reader who wants to see one
  *  drawn can look it up upstream by the name in this table. */
 export const ICON_PATHS: Readonly<Record<IconName, readonly string[]>> = Object.freeze({
+  // Lucide's three dots, each circle as two arcs.
+  ellipsis: Object.freeze([
+    "M13 12a1 1 0 1 1-2 0a1 1 0 0 1 2 0", "M20 12a1 1 0 1 1-2 0a1 1 0 0 1 2 0", "M6 12a1 1 0 1 1-2 0a1 1 0 0 1 2 0",
+  ]),
   // Lucide's sun circle as two arcs, followed by its rays.
   sun: Object.freeze([
     "M16 12a4 4 0 1 1-8 0a4 4 0 0 1 8 0",
