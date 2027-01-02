@@ -271,6 +271,7 @@ const SHELL_IDS = [
   "stats-controls",
   "state-controls",
   "synopsis-controls",
+  "plan-controls",
   "cast-controls",
   "craft-controls",
   "appears-controls",

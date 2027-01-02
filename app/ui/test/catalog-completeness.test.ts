@@ -78,6 +78,7 @@ const ALLOWLIST: readonly string[] = [
   "Start",
   "English",
   "Essay",
+  "Plan",
   // Two counts joined by a word both languages share.
   "{passages} in {scenes}.",
   "Deutsch",

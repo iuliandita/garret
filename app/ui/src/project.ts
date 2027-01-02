@@ -79,6 +79,7 @@ import type { ReviewAuthor, ReviewDecision, ReviewGroup, ReviewMessage, ReviewSt
 import type { ReviewHunk } from "./review-fragments";
 import { ReviewAppliedViewError, ReviewBusyError, type ReviewExportPreview, type ReviewReturnPreview, type ReviewReturnRequest } from "./review-transport-panel";
 import { createSynopsisPanel, type SynopsisPanel } from "./synopsis-panel";
+import { createPlanPanel, type PlanPanel } from "./plan-panel";
 import {
   createCastPanel,
   type CastMemberRow,
@@ -328,6 +329,8 @@ export interface MenuProjectActions {
   openReviewProposals(): void;
   /** What the selected row is about. */
   openSynopsis(): void;
+  /** Every scene with its synopsis, beside the text. */
+  openPlan(): void;
   openCast(): void;
   openKnowledge(): void;
   openCraftReports(): void;
@@ -618,6 +621,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // holds: during a reload the unit has not committed the new one yet.
   let latestItems: readonly ProjectItem[] = storeItems;
   let outlineView: OutlineView | null = null;
+  let planPanel: PlanPanel | null = null;
   let outlineViewTransitions: OutlineViewTransitions | null = null;
   let continuousChapter: ContinuousChapter | null = null;
   let outlineCounts: ReadonlyMap<string, number> = new Map();
@@ -681,6 +685,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       outlineCounts = rollUpCounts(outline?.items() ?? latestItems, perDoc);
       navigator.setCounts(outlineCounts);
       outlineView?.setCounts(outlineCounts);
+      planPanel?.setCounts(outlineCounts);
     } catch {
       // See above.
     }
@@ -1522,6 +1527,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         if (typeOf(itemId) === "scene") continuousChapter?.activeChanged(itemId);
         else continuousChapter?.exit();
         navigator.setOpen(itemId);
+        planPanel?.activeChanged();
         paintSceneName(itemId);
         // ON ACTIVATION, and only here. markOpen is the success path of an
         // actual switch - the "same" and "busy" outcomes never reach it - so
@@ -1783,6 +1789,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const selected = treeSelection();
         navigator.reload(storeSourceFrom(readingOrderItems(items), deps.seed, preset));
         outlineView?.setItems(items);
+        planPanel?.setItems(items);
         if (treeSelection() !== selected) outlineView?.selectById(treeSelection());
         synopsisPanel?.itemsChanged(shownTitle);
         appearancesPanel?.itemsChanged(shownTitle);
@@ -3151,6 +3158,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         const id = synopsisPanel?.unsavedItem();
         if (id != null) void synopsisPanel?.open(id, titleOf(id)).catch(() => undefined);
       } },
+      { name: t("plan.heading"), unsaved: planPanel?.hasUnsaved(), open: () => planPanel?.open() },
       { name: t("comments.heading"), unsaved: comments?.hasUnsaved(), open: () => void comments?.open("list").catch(() => undefined) },
       { name: t("identity.heading"), unsaved: identityPanel?.hasUnsaved(), open: () => void identityPanel?.open().catch(() => undefined) },
       { name: t("analytics.title"), unsaved: analytics?.hasUnsaved(), open: () => void analytics?.open().catch(() => undefined) },
@@ -3164,7 +3172,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   /** Once the writer has answered, nothing more may be typed there: the last
    *  writes are still running and the answer covered only what was there. */
   function setPanelsInert(inert: boolean): void {
-    for (const id of ["state-panel", "synopsis-panel", "cast-panel", "appears-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card", "identity-panel", "analytics-workspace", "project-name-field"]) {
+    for (const id of ["state-panel", "synopsis-panel", "plan-panel", "cast-panel", "appears-panel", "comments-panel", "craft-panel", "story-panel", "design-panel", "timeline-card", "identity-panel", "analytics-workspace", "project-name-field"]) {
       document.getElementById(id)?.toggleAttribute("inert", inert);
     }
   }
@@ -3343,6 +3351,13 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
   // export and the readable folder all miss it by construction, because every
   // one of them walks the `doc` table and this is not in it.
   let synopsisPanel: SynopsisPanel | null = null;
+  const writeSynopsis = async (itemId: string, body: string): Promise<void> => {
+    await invoke("synopsis_set", { itemId, body });
+    // The mark on the row follows the save, not a timer: one query, and
+    // the navigator repaints what is mounted.
+    void refreshSynopses();
+    outlineView?.synopsisChanged(itemId);
+  };
   const synopsisEl = document.getElementById("synopsis-controls");
   if (synopsisEl === null) {
     throw new Error("page shell is missing #synopsis-controls: index.html and project.ts disagree");
@@ -3358,17 +3373,41 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         return row?.body ?? null;
       },
       write: async (itemId, body) => {
-        await invoke("synopsis_set", { itemId, body });
-        // The mark on the row follows the save, not a timer: one query, and
-        // the navigator repaints what is mounted.
-        void refreshSynopses();
-        outlineView?.synopsisChanged(itemId);
+        await writeSynopsis(itemId, body);
+        planPanel?.synopsisChanged(itemId);
       },
       onDone: announce,
       onNotice: raiseNotice,
       onDismiss: focusText,
     });
   }
+
+  const planEl = document.getElementById("plan-controls");
+  if (planEl === null) {
+    throw new Error("page shell is missing #plan-controls: index.html and project.ts disagree");
+  }
+  planPanel = createPlanPanel({
+    container: planEl,
+    items: latestItems,
+    counts: outlineCounts,
+    activeId: () => session?.activeDocId() ?? null,
+    firstType: outlinePreset(preset, type) === "novel" ? "chapter" : "scene",
+    addRow: (row) => outline?.addRow(row) ?? Promise.resolve(null),
+    rename: (id, title) => outline?.rename(id, title) ?? Promise.resolve("failed"),
+    move: (id, direction) => outline?.move(id, direction) ?? Promise.resolve("failed"),
+    readSynopses: async (ids) => await invoke("synopsis_batch", { ids }) as { item_id: string; body: string }[],
+    writeSynopsis,
+    openScene: (id) => {
+      uncoverText();
+      void jumpTo(id).then((opened) => {
+        if (opened && timelineMount === null) editor.focus();
+      }).catch((err: unknown) => {
+        raiseNotice(t("project.error.open-document", { error: String(err) }));
+      });
+    },
+    onNotice: raiseNotice,
+    onDismiss: focusText,
+  });
 
   // The cast: the characters, places and points of interest of this book. Rows
   // in two tables of their own, keyed on nothing in the outline -- so unlike the
@@ -3968,6 +4007,8 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
     focusText,
     async prepareToLeave(): Promise<boolean> {
       if (editor.atomDraftPending() && !await editor.confirmAtomDraft()) return false;
+      // Its rows are outline changes, which stop once the book is being left.
+      if (planPanel?.hasUnsaved()) await planPanel.settled();
       if (projectDestroyed || projectLeaving || outline?.busy() || reviewOpenInFlight || reviewDecisionInFlight || reviewTransportInFlight || undoInFlight || sourceCommandInFlight || historyOperationInFlight || inflightOpens > 0 || reviewPanel?.busy() || revisionPanel?.busy() || deps.privacyLocked?.()) return false;
       timelineMount?.commit();
       saveMovedNote();
@@ -4092,6 +4133,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         // synchronous menu handler would be unhandled.
         void synopsisPanel?.open(id, navigator.activeTitle()).catch(() => undefined);
       },
+      openPlan: () => planPanel?.open(),
       // NO SELECTION IS READ. Unlike every other item in the Outline menu, the
       // cast is not about the row the writer is on -- it is about the book -- so
       // there is nothing here to capture and nothing to be wrong about.
@@ -4311,6 +4353,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
       // every element this mount owns and accumulate one live closure per
       // project switch.
       synopsisPanel?.destroy();
+      planPanel?.destroy();
       storyPanel?.destroy();
       // Latching for the reason the panel above does: it registers a
       // document-level outside-click listener that would otherwise outlive every

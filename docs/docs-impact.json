@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "The cast panel lists passages already in the saved scenes; no stored data, export or documented step changes.",
-      "note": "The cast panel lists passages already in the saved scenes; no stored data, export or documented step changes.",
-      "source_sha256": "1f20d6c8017e0b53662c5b44cdd61d698f0a8c9572b4479c26afc5410d355c1f"
+      "no_impact": "Planning beside the text edits existing titles, synopses and items through the existing store calls; no stored format, export or compatibility step changes.",
+      "note": "Planning beside the text edits existing titles, synopses and items through the existing store calls; no stored format, export or compatibility step changes.",
+      "source_sha256": "a30cb1c74cc608efc3c78b87261f8ae030ebdcae79f9dbbef5c130cadb52d2ac"
     },
     "encryption": {
       "breaking": "none",

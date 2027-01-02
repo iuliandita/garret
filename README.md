@@ -59,9 +59,9 @@ reads these nodes and edits surrounding prose; atom authoring stays on desktop.
 ### Keep the story straight
 
 Build a story bible for your world, notes, and continuity rules. Keep character
-profiles, aliases, pictures, and appearances alongside your manuscript. Write
-scene synopses, connect research files, and use the timeline to follow events
-across character and story tracks.
+profiles, aliases, pictures, and appearances alongside your manuscript. Plan
+chapters, scenes and synopses beside the text, connect research files, and use
+the timeline to follow events across character and story tracks.
 
 ![Story timeline in garret](docs/screenshots/timeline.png)
 
