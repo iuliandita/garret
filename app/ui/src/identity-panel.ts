@@ -161,6 +161,8 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
   /** One change to the library at a time: a second press would repeat it, and
    *  its answer would close a form opened since. */
   let busy = false;
+  /** That change, for a panel opened again before it is answered. */
+  let acting: Promise<void> = Promise.resolve();
   /** The form as it was opened, so typing in it can be told apart. */
   let opened = "";
   /** The form holds one pen name. What was typed in it stays until it is saved
@@ -428,7 +430,14 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     return next;
   }
 
-  async function act(
+  function act(
+    run: () => Promise<IdentitiesView>,
+    done: (view: IdentitiesView) => string | null,
+  ): void {
+    acting = actNow(run, done);
+  }
+
+  async function actNow(
     run: () => Promise<IdentitiesView>,
     done: (view: IdentitiesView) => string | null,
   ): Promise<void> {
@@ -444,7 +453,8 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       const message = done(answer);
       if (message !== null) deps.onDone(message);
     } catch (error: unknown) {
-      if (destroyed || mine !== generation) return;
+      if (destroyed) return;
+      // Said even once the panel is closed: nothing else would show it.
       // NOT A REPAINT FROM WHAT WE HOPED WE WROTE. A refused save changed
       // nothing, so the panel goes on showing what the file still holds.
       deps.onNotice(t("identity.error.save", { error: messageOf(error) }));
@@ -495,7 +505,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     if (action === "save") {
       const next = readForm();
       if (next === null) return;
-      void act(
+      act(
         () => deps.save(next),
         () => {
           editing = null;
@@ -506,7 +516,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       return;
     }
     if (action === "remove") {
-      void act(
+      act(
         () => deps.remove(id),
         () => {
           if (editing?.id === id) {
@@ -538,7 +548,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
     if (action === "confirm-pin") {
       const pending = pendingPin;
       if (pending === null) return;
-      void act(
+      act(
         () => deps.pin(pending.id, pending.preview.token),
         (view) => view.pinned === null ? null : t("identity.done.pinned", {
           name: view.pinned.public.name.trim() || t("identity.field.name"),
@@ -547,7 +557,7 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       return;
     }
     if (action === "unpin") {
-      void act(
+      act(
         () => deps.unpin(),
         () => t("identity.done.unpinned"),
       );
@@ -587,12 +597,16 @@ export function createIdentityPanel(deps: IdentityPanelDeps): IdentityPanel {
       const mine = generation;
       panel.hidden = false;
       panel.focus();
+      // A name begun now would be lost if the library cannot be read.
+      newButton.disabled = current === null;
       try {
+        await acting;
         const answer = await deps.read();
         if (destroyed || mine !== generation) return;
         current = answer;
+        newButton.disabled = false;
         paint();
-        paintForm();
+        if (editing === null) paintForm();
       } catch (error: unknown) {
         if (destroyed || mine !== generation) return;
         // NOT AN EMPTY PANEL. A catch that painted the no-identities state

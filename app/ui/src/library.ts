@@ -435,10 +435,7 @@ export function createLibrary(deps: LibraryDeps): Library {
       return created.id;
     },
     onNotice: (message) => deps.onNotice(message),
-    onCreated: (id) => {
-      penNameForm.close();
-      void selectIdentity(id);
-    },
+    onCreated: (id) => void selectIdentity(id),
     onCancel: () => penNameForm.close(),
   });
 

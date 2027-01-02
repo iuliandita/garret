@@ -322,13 +322,17 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
     reload: updated => { scenes = updated; drawScenes(); sceneChanged(); void renumber(); }, openScene,
     textSize: opts.textSize ?? 19, saveTextSize: opts.saveTextSize ?? (() => false),
   }) : undefined;
-  /** A moved scene changes how many notes come before the open one. */
+  let numbering = 0;
+  /** A moved scene changes how many notes come before the open one. Only the
+   *  latest answer counts. */
   async function renumber(): Promise<void> {
     const id = session.activeDocId();
+    const mine = ++numbering;
+    const wanted = (): boolean => !closed && mine === numbering;
     try {
       const { note_offset } = await opts.loadDoc(id);
-      if (!closed && session.activeDocId() === id) editor.setNoteOffset(note_offset);
-    } catch { if (!closed) showError(m.numberingFailed); }
+      if (wanted()) editor.setNoteOffset(note_offset);
+    } catch { if (wanted()) showError(m.numberingFailed); }
   }
   function sceneChanged() {
     const id = session.activeDocId();
@@ -362,6 +366,7 @@ export function createMobileWorkspace(mount: HTMLElement, opts: MobileWorkspaceO
       const loaded = loadedDocument();
       if (result === "switched" && loaded) {
         editor.setCommentAnchors(loaded.comments);
+        numbering += 1;
         editor.setNoteOffset(loaded.note_offset);
         page.scrollTop = 0;
       }

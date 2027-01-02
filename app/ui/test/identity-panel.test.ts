@@ -27,6 +27,8 @@ function view(over: Partial<IdentitiesView> = {}): IdentitiesView {
 }
 
 interface Rig {
+  /** What the next answers wait for. */
+  hold: Promise<void> | null;
   panel: IdentityPanel;
   container: HTMLElement;
   answer: IdentitiesView | "fail";
@@ -50,6 +52,7 @@ function mount(): Rig {
   document.body.append(container);
   const rig: Partial<Rig> & { container: HTMLElement } = {
     container,
+    hold: null,
     answer: view(),
     saved: [],
     pinned: [],
@@ -63,8 +66,10 @@ function mount(): Rig {
     dismissed: 0,
   };
   const answer = async (): Promise<IdentitiesView> => {
-    if (rig.answer === "fail") throw new Error("boom");
-    return rig.answer as IdentitiesView;
+    const mine = rig.answer;
+    if (rig.hold) await rig.hold;
+    if (mine === "fail") throw new Error("boom");
+    return mine as IdentitiesView;
   };
   rig.panel = createIdentityPanel({
     container,
@@ -362,6 +367,51 @@ describe("the pen names panel", () => {
     expect(live.container.querySelector<HTMLElement>("#identity-form")!.hidden).toBe(true);
     click(live, '[data-identity-action="new"]');
     expect([name().value, live.notices.length, live.saved.length]).toEqual(["", 2, 0]);
+  });
+
+  test("a save that fails after the panel is closed is still said, and a panel opened again waits for it", async () => {
+    live = mount();
+    await live.panel.open();
+    const settle = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 0));
+    let release = (): void => undefined;
+    const begin = (answer: IdentitiesView | "fail"): void => {
+      click(live!, '[data-identity-action="new"]');
+      live!.hold = new Promise((resolve) => { release = resolve; });
+      live!.answer = answer;
+      click(live!, "#identity-save");
+      live!.panel.close();
+      live!.hold = null;
+    };
+    begin("fail");
+    release(); await settle();
+    expect(live.notices).toEqual([EN["identity.error.save"]!.replace("{error}", "boom")]);
+
+    live.answer = view();
+    await live.panel.open();
+    begin(view());
+    live.answer = view({ identities: [] });
+    const opening = live.panel.open();
+    await settle();
+    expect(live.container.querySelector("#identity-empty")).toBeNull();
+    live.answer = view({ identities: [identity("i1", "Ada Vane"), identity("i2", "Jo Lane")] });
+    release(); await opening;
+    expect(live.container.querySelectorAll(".identity-row").length).toBe(2);
+  });
+
+  test("a new pen name cannot be begun before the library is read", async () => {
+    live = mount();
+    let release = (): void => undefined;
+    live.hold = new Promise((resolve) => { release = resolve; });
+    const button = live.container.querySelector<HTMLButtonElement>("#identity-new")!;
+    const opening = live.panel.open();
+    expect(button.disabled).toBe(true);
+    release(); await opening;
+    expect(button.disabled).toBe(false);
+    // Asked for again while open, the panel keeps what is being typed.
+    click(live, '[data-identity-action="new"]');
+    live.container.querySelector<HTMLInputElement>("#identity-field-name")!.value = "Half typed";
+    await live.panel.open();
+    expect(live.container.querySelector<HTMLInputElement>("#identity-field-name")!.value).toBe("Half typed");
   });
 
   test("typing into the form and dismissing sends nothing to the host", async () => {
