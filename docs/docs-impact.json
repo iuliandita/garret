@@ -24,9 +24,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "replace all, a timeline track rename and the goal forecast now behave as the docs already say",
-      "note": "replace all, a timeline track rename and the goal forecast now behave as the docs already say",
-      "source_sha256": "bc1dde35207475019607986b17b7c015b4532e442b6dd4b98719c317973ceac0"
+      "no_impact": "pen name, book design and phone numbering answers are handled in order; the docs describe no change",
+      "note": "pen name, book design and phone numbering answers are handled in order; the docs describe no change",
+      "source_sha256": "fddeb62c2ef17a9c2405d525423d5a57ed61e2bd1e30dfc45931f7e0d3993070"
     },
     "encryption": {
       "breaking": "none",
