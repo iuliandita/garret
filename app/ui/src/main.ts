@@ -42,7 +42,7 @@ import {
   type Start,
 } from "./preferences";
 import { createFocusToggle, createOutlineToggle, type FocusToggle } from "./chrome-toggles";
-import { createMenuBar } from "./menu-bar";
+import { createMenuBar, type MenuCommand } from "./menu-bar";
 import { createTooltip } from "./tooltip";
 import { createIcon } from "./icons";
 import { createQuit } from "./quit";
@@ -219,6 +219,10 @@ async function main(): Promise<void> {
   // (below, beside the menu bar): the mount hands it to every project.
   let addWordToDictionary: ((word: string) => Promise<string>) | undefined;
 
+  // The menu bar's items, for Go to. The bar is built after the first mount and
+  // outlives every project.
+  let menuCommands: () => readonly MenuCommand[] = () => [];
+
   const mountAt = async (generation: number): Promise<MountedProject> =>
     mountProject({
       mode,
@@ -228,6 +232,7 @@ async function main(): Promise<void> {
       projectPath,
       invoke,
       markCastNames: () => markCastNames,
+      menuCommands: () => menuCommands(),
       titleDraft: () => switcherHandle?.titleDraft,
       sidebarWordCounts: () => sidebarWordCounts,
       privacyLocked: () => privacyStatus.locked || privacyStatus.recovery,
@@ -883,7 +888,7 @@ async function main(): Promise<void> {
       // exists, the flag flips) and no gate could either; a screenshot found
       // it once. `help` is referenced by the callback below, not at construction
       // time, so declaring it after is safe.
-      createMenuBar({
+      const appMenu = createMenuBar({
         container: menuBar,
         projectPreset: () => current.preset ?? "novel",
         // New/Open route to the library screen while nothing is mounted --
@@ -998,6 +1003,7 @@ async function main(): Promise<void> {
         selectedTrashed: () => current.menuActions.selectedTrashed(),
         quit: () => quit.run(),
       });
+      menuCommands = appMenu.commands;
       // AFTER the menu bar, deliberately. See the note above.
       const help = createHelpPanel({ container: menuBar, privacyShortcut: () => privacyStatus.shortcut, onDismiss: restoreWorkspaceFocus });
       if (window.__appPendingProject !== undefined && window.__appPendingProject !== "") {

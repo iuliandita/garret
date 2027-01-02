@@ -47,6 +47,7 @@ import {
 import { createRenamePanel, type RenamePanel } from "./rename-panel";
 import { createSectionMovePrompt } from "./section-move-prompt";
 import { askUpgrade } from "./upgrade-prompt";
+import type { MenuCommand } from "./menu-bar";
 import { createQuickOpen, type QuickOpen } from "./quick-open";
 import { createNavHistory, historyChordOf } from "./nav-history";
 import { createHistory, type History, type SnapshotRow, type VersionRow } from "./history";
@@ -206,6 +207,8 @@ export interface MountDeps {
    *  panel and the host agree the moment the menu item runs. Absent in every
    *  test that does not care; the menu item then reports it cannot. */
   addToDictionary?: (word: string) => Promise<string>;
+  /** What the application menu can run, for Go to. */
+  menuCommands?: () => readonly MenuCommand[];
   privacyLocked?: () => boolean;
   /** Open the project panel, where the readable folder is turned on. Owned by
    *  the switcher in main.ts; the status dot offers it while the folder is off. */
@@ -2408,6 +2411,7 @@ export async function mountProject(deps: MountDeps): Promise<MountedProject> {
         else if (timelineMount !== null) timelineMount.focus();
         else editor.focus();
       },
+      commands: () => deps.menuCommands?.() ?? [],
       onDismiss: focusText,
     });
   }
