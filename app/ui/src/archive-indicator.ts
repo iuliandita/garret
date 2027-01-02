@@ -164,7 +164,11 @@ export function createArchiveIndicator(deps: ArchiveIndicatorDeps): ArchiveIndic
     if (last !== null) set(describe(last, clock()));
   };
 
+  /** Answers can arrive in another order than they were asked for. */
+  let asked = 0;
+  let shown = 0;
   const refresh = async (): Promise<void> => {
+    const mine = ++asked;
     let report: ArchiveReport;
     try {
       report = await deps.status();
@@ -174,6 +178,8 @@ export function createArchiveIndicator(deps: ArchiveIndicatorDeps): ArchiveIndic
       // would report a missing archive because a call failed.
       return;
     }
+    if (mine < shown) return;
+    shown = mine;
     last = report;
     repaint();
   };

@@ -678,3 +678,15 @@ describe("ages that follow the clock", () => {
     });
   }
 });
+
+test("an older answer that arrives last does not replace a newer one", async () => {
+  const el = container();
+  const answers: ((value: RecoveryReport) => void)[] = [];
+  const indicator = createRecoveryIndicator({ container: el, now: () => NOW,
+    status: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const first = indicator.refresh(), second = indicator.refresh();
+  answers[1]!(report()); await second;
+  answers[0]!(report({ newest_verified_ms: null, verified_points: 0 })); await first;
+  expect(el.querySelector<HTMLElement>("#recovery-indicator")!.dataset.state).toBe("protected");
+  indicator.destroy();
+});

@@ -547,11 +547,14 @@ async function main(): Promise<void> {
         currentPath: () => currentPath,
         currentName: () => currentName,
         renameProject: async (name) => {
+          const project = current;
+          const generation = currentGeneration;
           const renamed = (await invoke("project_rename", { name })) as ProjectSummary;
           // The module's own copy of the name, which every later `refresh` and
           // every project-switch fallback reads. Without this a failed switch
           // repaints the bar with the name the book had before the rename.
-          currentName = renamed.name;
+          // Another book may have been opened before the answer.
+          if (current === project && currentGeneration === generation) currentName = renamed.name;
           return renamed;
         },
         forgetProject: async (path) => {

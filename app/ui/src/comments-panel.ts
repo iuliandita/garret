@@ -483,6 +483,9 @@ export function createCommentsPanel(deps: CommentsDeps): CommentsPanel {
             editing = { ...edited, body };
           }
         }
+        // Until the list is read again, Edit starts from what was saved.
+        rows = rows.map((row) => row.id === edited.id ? { ...row, body } : row);
+        renderRows();
         await refresh();
         deps.onDone(t("comments.done.rewritten"));
       } catch (err) {

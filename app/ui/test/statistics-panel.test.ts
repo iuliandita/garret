@@ -743,3 +743,16 @@ describe("the two statistics files are the footer's actions", () => {
     teardown(bare);
   });
 });
+
+test("a time switch that cannot be saved says why", async () => {
+  const rig = mount({ setTracking: async () => { throw new Error("the disk is full"); } });
+  try {
+    await rig.panel.open();
+    rig.el().querySelector<HTMLButtonElement>("#stats-tracking")!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([...rig.el().querySelectorAll<HTMLElement>("*")].some((node) => node.children.length === 0 && !node.hidden
+      && node.textContent === t("stats.sources.error", { error: "the disk is full" }))).toBe(true);
+  } finally {
+    teardown(rig);
+  }
+});

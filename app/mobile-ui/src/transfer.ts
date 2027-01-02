@@ -85,12 +85,19 @@ export async function showTransfer(mount: HTMLElement, options: {
   function schedule() {
     if (!finished && timer === undefined) timer = setTimeout(() => { timer = undefined; void poll(); }, 400);
   }
+  // Two questions can be on their way, and the answers may change places.
+  let asked = 0;
+  let answered = 0;
   async function poll() {
     if (!status || finished) return;
+    const mine = ++asked;
     try {
-      status = await options.invoke<TransferStatus>("mobile_transfer_status", { token: status.token });
+      const answer = await options.invoke<TransferStatus>("mobile_transfer_status", { token: status.token });
+      if (finished || mine < answered) return;
+      answered = mine;
+      status = answer;
       render();
-    } catch (error) { report(error); schedule(); }
+    } catch (error) { if (!finished && mine >= answered) { report(error); schedule(); } }
   }
   async function cancel() {
     if (!status) { close(); return; }
@@ -122,10 +129,12 @@ export async function showTransfer(mount: HTMLElement, options: {
     if (!status) {
       state.textContent = "";
       const start = async (keyChoice: "existing" | "new") => {
+        // What was sent is what the export is made for.
+        recipient.disabled = true;
         status = await options.invoke<TransferStatus>("mobile_transfer_start", {
           direction: options.direction, generation: options.generation, keyChoice,
           ...(options.direction === "export" ? { recipient: recipient.value || null } : {}),
-        });
+        }).finally(() => { recipient.disabled = false; });
         render();
       };
       if (options.direction === "export") {

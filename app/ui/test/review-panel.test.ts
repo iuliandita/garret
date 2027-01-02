@@ -350,3 +350,12 @@ test("a pending change shows the words around it, a conflicted one has no place"
   const r = rig(); await r.panel.open("scene", "One"); await r.select();
   expect([...r.el.querySelectorAll(".review-passage")].map((line) => line.textContent)).toEqual([t("review.passage", { lead: "", tail: "ne" })]);
 });
+
+test("ticks stay when the same proposal is read again and nothing has changed", async () => {
+  const r = rig(); await r.panel.open("scene", "One"); await r.select(); r.author();
+  r.get<HTMLInputElement>('[data-hunk="10"]').click();
+  await r.select();
+  expect(r.get<HTMLInputElement>('[data-hunk="10"]').checked).toBe(true);
+  r.get<HTMLButtonElement>('[data-decision="accept"]').click(); await tick();
+  expect(r.calls.decisions).toEqual([["scene", 7, 2, 4, [10], "accept", 3]]);
+});

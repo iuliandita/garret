@@ -227,6 +227,23 @@ describe("revision planning", () => {
     } finally { teardown(p.rig); }
   });
 
+  test("a repaint during a change leaves its buttons unavailable", async () => {
+    const p = planningRig();
+    try {
+      p.rig.panel.open(); await settle();
+      const body = p.rig.el().querySelector<HTMLTextAreaElement>("#planning-task-body")!;
+      body.value = "Check the knife"; body.dispatchEvent(new Event("input"));
+      p.deferCreate(); press(p, "Save task"); await settle();
+      const open = (): number => [...p.rig.el().querySelectorAll<HTMLButtonElement>("#revision-planning button")].filter((b) => !b.disabled).length;
+      expect(open()).toBe(0);
+      const pass = p.rig.el().querySelector<HTMLSelectElement>("#planning-pass-filter")!;
+      pass.value = "7"; pass.dispatchEvent(new Event("change"));
+      expect(open()).toBe(0);
+      p.releaseCreate(); await settle(); await settle();
+      expect(open()).toBeGreaterThan(0);
+    } finally { teardown(p.rig); }
+  });
+
   test("New pass lists the tasks of every pass again", async () => {
     const p = planningRig();
     p.passes.push({ id: 9, name: "Voice", purpose: null, open_count: 1, done_count: 0 });

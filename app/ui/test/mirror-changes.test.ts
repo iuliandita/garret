@@ -748,3 +748,15 @@ describe("summaryLabel", () => {
     expect(summaryLabel(3, 2)).toBe("3 words only in the file, 2 words only in your book.");
   });
 });
+
+test("changes that could not be read again cannot be taken any more", async () => {
+  let fail = false;
+  const rig = mount(async () => { if (fail) throw new Error("the folder is gone"); return [row()]; });
+  await rig.unit.setOpen(true);
+  const all = rig.panel.querySelector<HTMLButtonElement>("#mirror-changes-accept-all")!;
+  expect(all.hidden).toBe(false);
+  fail = true;
+  await rig.unit.setOpen(false); await rig.unit.setOpen(true);
+  expect([all.hidden, items(rig).length]).toEqual([true, 0]);
+  rig.unit.destroy();
+});

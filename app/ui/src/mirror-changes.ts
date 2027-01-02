@@ -505,6 +505,8 @@ export function createMirrorChanges(deps: MirrorChangesDeps): MirrorChanges {
       if (destroyed || mine !== generation || !open) return;
       status.textContent = t("mirror.changes.error", { error: String(err) });
       list.replaceChildren();
+      currentRows = [];
+      acceptAll.hidden = true;
       return;
     }
     if (destroyed || mine !== generation || !open) return;

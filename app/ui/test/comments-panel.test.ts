@@ -598,3 +598,17 @@ test("the keyboard reaches a note's passage and stays in the list after a change
   expect([at.className, at.dataset.commentId]).toEqual(["comment-resolve", "3"]);
   rig.panel.destroy();
 });
+
+test("editing again before the list is read starts from the saved text", async () => {
+  const rig = rigFor({ rows: [row({ body: "first" })] });
+  await rig.panel.open();
+  const field = el("comments-compose") as HTMLTextAreaElement;
+  click(".comment-edit"); field.value = "second";
+  let listed = (): void => undefined;
+  rig.holdList = new Promise((resolve) => { listed = resolve; });
+  click("#comments-add");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  click(".comment-edit");
+  expect(field.value).toBe("second");
+  listed();
+});

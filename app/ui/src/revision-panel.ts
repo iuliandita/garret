@@ -450,6 +450,13 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
     removePass.disabled = chosen === undefined;
     const row = deps.selected();
     scope.querySelector<HTMLOptionElement>('option[value="selected"]')!.disabled = row === null || !linkable(row);
+    holdButtons();
+  }
+  /** A repaint while a change is on its way must not offer a press that would
+   *  be ignored. */
+  function holdButtons(): void {
+    if (!mutationPending) return;
+    for (const button of section.querySelectorAll<HTMLButtonElement>("button")) button.disabled = true;
   }
   function renderTasks(): void {
     const focused = document.activeElement instanceof HTMLElement && taskList.contains(document.activeElement)
@@ -562,6 +569,7 @@ function mountPlanning(panel: HTMLElement, deps: RevisionPanelDeps): {
         ?.querySelector<HTMLElement>(`[data-action="${focusAction ?? ""}"]`);
       (next ?? scope).focus();
     }
+    holdButtons();
   }
   async function refresh(): Promise<void> {
     const mine = ++loading;

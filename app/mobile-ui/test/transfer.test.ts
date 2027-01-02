@@ -245,3 +245,34 @@ test("an import does not show the choice of receiving app, which is for exports"
   style.remove(); mount.remove();
   expect(shown).toEqual(["none", "grid"]);
 });
+
+test("the receiving app cannot be changed while the export starts", async () => {
+  const mount = document.createElement("section"); document.body.append(mount);
+  let start!: (value: TransferStatus) => void;
+  const done = showTransfer(mount, { locale: "en", theme: "light", generation: 1, direction: "export",
+    invoke: async <T>(command: string) => command === "mobile_transfer_start"
+      ? await new Promise<TransferStatus>(resolve => { start = resolve; }) as T : undefined as T,
+  });
+  const recipient = mount.querySelector("select")!;
+  press(mount, mobileMessages("en").newKey);
+  expect(recipient.disabled).toBe(true);
+  start({ token: "job", phase: "failed", code: "transfer_storage" } as TransferStatus); await settled();
+  expect(recipient.disabled).toBe(false);
+  press(mount, "Close"); await done; mount.remove();
+});
+test("an older status answer does not take a finished import back", async () => {
+  const mount = document.createElement("section"); document.body.append(mount);
+  const m = mobileMessages("en"); const answers: ((value: TransferStatus) => void)[] = [];
+  const done = showTransfer(mount, { locale: "en", theme: "light", generation: 1, direction: "import", existing: { token: "job", phase: "reading" },
+    invoke: async <T>(command: string) => command === "mobile_transfer_status"
+      ? await new Promise<TransferStatus>(resolve => { answers.push(resolve); }) as T : undefined as T,
+  });
+  while (answers.length === 0) await new Promise(resolve => setTimeout(resolve, 20));
+  press(mount, m.cancel); await settled();
+  expect(answers.length).toBe(2);
+  answers[1]({ token: "job", phase: "cancelled" }); await settled();
+  const shown = mount.querySelector('[role="status"]')!.textContent;
+  answers[0]({ token: "job", phase: "reading" }); await settled();
+  expect(mount.querySelector('[role="status"]')!.textContent).toBe(shown);
+  press(mount, m.close); await done; mount.remove();
+});

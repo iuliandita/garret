@@ -239,3 +239,14 @@ suite("a failed archive is not a failed save", () => {
     indicator.destroy();
   });
 });
+
+test("an older answer that arrives last does not replace a newer one", async () => {
+  const answers: ((value: ArchiveReport) => void)[] = [];
+  const indicator = createArchiveIndicator({ container, now: () => NOW,
+    status: () => new Promise((resolve) => { answers.push(resolve); }) });
+  const first = indicator.refresh(), second = indicator.refresh();
+  answers[1]!(report({ newest_verified_ms: NOW - HOUR, archives: 1 })); await second;
+  answers[0]!(report()); await first;
+  expect(container.querySelector<HTMLElement>("#archive-indicator")!.dataset.state).toBe("taken");
+  indicator.destroy();
+});

@@ -707,8 +707,9 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         // intended.
         if (updated === null) return;
         deps.onDone(t("cast.done.picture-added", { name: updated.name }));
-        if (!(await reload(generation))) return;
-        if (editing === id) loadPicture(id, updated.name);
+        await reload(generation);
+        // Also when a save took over from that read: the picture is another one.
+        if (!destroyed && editing === id && mine === pictureGeneration) loadPicture(id, updated.name);
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
@@ -724,16 +725,19 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
    *  it up is exactly the picture the writer pressed this because they could not
    *  see. What crosses is still bounded -- `pictures::FULL_MAX` -- so the web
    *  process never holds an original. */
+  let viewPresses = 0;
   function onViewPicture(): void {
     const id = editing;
     if (id === null) return;
     disarm();
     const named = members.find((m) => m.id === id)?.name ?? "";
     const mine = pictureGeneration;
+    // One press, one viewer: an earlier answer must not open it again.
+    const press = ++viewPresses;
     void deps
       .fullPicture(id)
       .then((view) => {
-        if (destroyed || mine !== pictureGeneration) return;
+        if (destroyed || mine !== pictureGeneration || press !== viewPresses) return;
         if (view.data_uri === null) {
           // NAMED RATHER THAN SILENT: a full read can fail where the thumbnail
           // beside it succeeded, because the file can go between the two reads,
@@ -762,8 +766,9 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         if (destroyed || mine !== pictureGeneration) return;
         setPictureBusy(false);
         deps.onDone(t("cast.done.picture-removed", { name: updated.name }));
-        if (!(await reload(generation))) return;
-        if (editing === id) loadPicture(id, updated.name);
+        await reload(generation);
+        // Also when a save took over from that read: the picture is another one.
+        if (!destroyed && editing === id && mine === pictureGeneration) loadPicture(id, updated.name);
       })
       .catch((err: unknown) => {
         if (destroyed || mine !== pictureGeneration) return;
@@ -1203,13 +1208,18 @@ export function createCastPanel(deps: CastPanelDeps): CastPanel {
         saveEnded(id);
         if (destroyed) return;
         dropIfStored(id, members.find((m) => m.id === id));
-        if (mine !== generation) return;
+        const reason = aliasRefusal(err) ?? t("cast.error.save", { error: String(err) });
+        if (mine !== generation) {
+          // The writer is on another entry, or has closed the panel.
+          deps.onNotice([form.name, reason].join(": "));
+          return;
+        }
         // LEFT OPEN, with the writing still in the form. Closing would take the
         // writer's unsaved paragraphs off the screen at the moment they are told
         // the save did not land. `cast_set`'s three alias refusals get their
         // own sentence when the host's own text says which one this was;
-        // everything else falls through to the generic notice below.
-        deps.onNotice(aliasRefusal(err) ?? t("cast.error.save", { error: String(err) }));
+        // everything else falls through to the generic notice above.
+        deps.onNotice(reason);
       });
   }
 
