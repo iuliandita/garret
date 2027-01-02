@@ -1,7 +1,10 @@
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 if (typeof globalThis.document === "undefined") GlobalRegistrator.register();
 import { afterEach, describe, expect, test } from "bun:test";
-import { createQuickOpen, matchItems, type QuickOpen, type QuickOpenItem } from "../src/quick-open";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { MenuCommand } from "../src/menu-bar";
+import { createQuickOpen, matchCommands, matchItems, type QuickOpen, type QuickOpenItem } from "../src/quick-open";
 
 const ITEMS: QuickOpenItem[] = [
   { id: "p1", title: "Harbour Lights", type: "part" },
@@ -21,6 +24,7 @@ interface Rig {
   order: string[];
   dismissals: number;
   items: QuickOpenItem[];
+  commands: MenuCommand[];
   el<T extends Element>(selector: string): T;
   rows(): HTMLElement[];
   status(): string;
@@ -42,6 +46,7 @@ function mount(items: QuickOpenItem[] = ITEMS): Rig {
     order: [],
     dismissals: 0,
     items: [...items],
+    commands: [],
     el<T extends Element>(selector: string): T {
       const found = container.querySelector(selector);
       if (found === null) throw new Error(`no ${selector} in the panel`);
@@ -63,6 +68,7 @@ function mount(items: QuickOpenItem[] = ITEMS): Rig {
   rig.panel = createQuickOpen({
     container,
     items: () => rig.items,
+    commands: () => rig.commands,
     openItem: (id) => {
       rig.opened.push(id);
       rig.order.push(`open:${id}`);
@@ -431,3 +437,71 @@ for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
     r.press("Enter"); expect(r.selected).toEqual(["p1"]);
   });
 }
+
+describe("commands", () => {
+  const ran: string[] = [];
+  const command = (id: string, label: string, more: Partial<MenuCommand> = {}): MenuCommand => ({ id, label, path: ["File"], run: () => { ran.push(id); }, ...more });
+  const COMMANDS = [
+    command("menu-a", "Export as…", { path: ["File", "Publishing"] }),
+    command("menu-b", "Word export"),
+    command("menu-c", "Export", { shortcut: "Ctrl+E" }),
+    command("menu-d", "Lock the harbour", { unavailable: "Set a password first." }),
+  ];
+
+  test("a full name ranks first, then a beginning, a part, and the menu it is in", () => {
+    expect(matchCommands(COMMANDS, "export").map(({ id }) => id)).toEqual(["menu-c", "menu-a", "menu-b"]);
+    expect(matchCommands(COMMANDS, "publishing").map(({ id }) => id)).toEqual(["menu-a"]);
+    expect(matchCommands(COMMANDS, " ")).toEqual([]);
+  });
+
+  test("titles stand before commands, and one that cannot run says why and stays", () => {
+    ran.length = 0;
+    const r = mount(); r.commands = COMMANDS;
+    r.panel.open();
+    expect(r.rows()).toHaveLength(ITEMS.length);
+    r.type("harbour");
+    expect(r.rows().map((row) => row.dataset.itemId ?? row.dataset.commandId)).toEqual(["p1", "s2", "c1", "s3", "menu-d"]);
+    expect(r.status()).toBe("4 titles. 1 command.");
+    expect(r.rows()[4]!.getAttribute("aria-disabled")).toBe("true");
+    r.press("ArrowUp");
+    expect(r.query().getAttribute("aria-activedescendant")).toBe("quick-open-row-menu-d");
+    r.press("Enter");
+    expect(r.status()).toBe("Set a password first.");
+    expect(r.el<HTMLElement>("#quick-open-panel").hidden).toBe(false);
+    expect(ran).toEqual([]);
+  });
+
+  test("a command runs with the panel closed and the keyboard back where it was", () => {
+    ran.length = 0;
+    const from = document.createElement("button"); document.body.append(from); from.focus();
+    const r = mount(); r.commands = COMMANDS;
+    r.panel.open(); r.type("export");
+    expect(r.rows()[0]!.textContent).toBe("ExportFileCtrl+E");
+    r.rows()[1]!.click();
+    expect(ran).toEqual(["menu-a"]);
+    expect(r.el<HTMLElement>("#quick-open-panel").hidden).toBe(true);
+    expect(document.activeElement === from).toBe(true);
+    from.remove();
+    r.panel.open(); r.type("export"); r.press("Enter");
+    expect(ran).toEqual(["menu-a", "menu-c"]);
+    expect(r.dismissals).toBe(1);
+  });
+
+  for (const [locale, heading] of [["en", "Commands"], ["de", "Befehle"]] as const) {
+    test(`every menu command runs by its own name (${locale})`, () => {
+      const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "fixtures", "quick-open-commands.ts"), locale], { stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+      expect(result.stderr.toString()).toBe("");
+      const report = JSON.parse(result.stdout.toString()) as { locale: string; ids: string[]; wrong: string[] };
+      expect(report.wrong).toEqual([]);
+      expect(report.locale).toBe(heading);
+      // Every item in the menus but the titles, Go to itself, what only a
+      // nonfiction book shows, and the Word copy that stands
+      // in two of them.
+      const source = readFileSync(join(import.meta.dir, "..", "src", "menu-bar.ts"), "utf8");
+      const parents = [...source.matchAll(/id: "(menu-[a-z-]+)"(?:(?!id: ")[\s\S])*?children: (?:deps\.openCreation \? undefined : )?\[/g)].map((match) => match[1]!);
+      const leaves = [...source.matchAll(/id: "(menu-[a-z-]+)"/g)].map((match) => match[1]!).filter((id) => !parents.includes(id));
+      const missing = leaves.filter((id) => !report.ids.includes(id));
+      expect(missing.sort()).toEqual(["menu-edit", "menu-export-docx", "menu-file", "menu-fiction-appears", "menu-fiction-cast", "menu-fiction-map", "menu-go-to", "menu-help", "menu-outline", "menu-panel"].sort());
+    });
+  }
+});

@@ -600,6 +600,7 @@ export const EN = {
   "menu.analytics": "Analytics…",
   "privacy.settings": "Privacy lock…",
   "privacy.lock": "Lock application",
+  "privacy.lock.unavailable": "Set up Privacy lock in Preferences first.",
   "privacy.shortcut": "Ctrl+Alt+L",
   "privacy.shortcut.alternate": "Ctrl+Alt+P",
   "privacy.shortcut.off": "Off",
@@ -994,7 +995,7 @@ export const EN = {
   "help.underline": "Underline (not carried by the Markdown export)",
   "help.comment": "Comment on the selected passage",
   "help.cast-card": "Show the cast card for a marked name",
-  "help.quick-open": "Go to a part, chapter or scene by title",
+  "help.quick-open": "Go to a part, chapter or scene by title, or run a menu command by name",
   "help.find": "Find in the manuscript",
   "help.inspector": "Move between the prose and the open side panel",
   "help.nav-history": "Back and forward through the scenes you have opened",
@@ -1173,13 +1174,16 @@ export const EN = {
   "find.error.replace-book": "Could not replace throughout the manuscript: {error}",
 
   // ---- quick-open.ts ------------------------------------------------------
-  "quick-open.panel.label": "go to a part, chapter or scene",
-  "quick-open.query.label": "type part of a title",
-  "quick-open.results.label": "matching titles",
-  "quick-open.none": "No title contains \"{query}\".",
+  "quick-open.panel.label": "go to a title or a command",
+  "quick-open.query.label": "type part of a title or a command",
+  "quick-open.results.label": "matching titles and commands",
+  "quick-open.none": "No title or command contains \"{query}\".",
   "quick-open.truncated": "{total} titles match. Showing the first {shown}; type more to narrow it.",
   "quick-open.count.one": "{count} title.",
   "quick-open.count.other": "{count} titles.",
+  "quick-open.commands": "Commands",
+  "quick-open.command-count.one": "{count} command.",
+  "quick-open.command-count.other": "{count} commands.",
 
   // ---- rename-panel.ts ----------------------------------------------------
   "rename.title": "Rename",
