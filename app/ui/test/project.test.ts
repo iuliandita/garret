@@ -2585,6 +2585,55 @@ describe("mountProject failure surface", () => {
     mounted.destroy();
   });
 
+  test("a failed save can be tried again until it lands", async () => {
+    shell();
+    const h = host();
+    let refusal: string | null = "database is locked";
+    const mounted = await mountProject(deps({
+      invoke: (async (command: string, args?: Record<string, unknown>) => {
+        if (command === "doc_flush" && refusal !== null) throw new Error(refusal);
+        return h.invoke(command, args);
+      }) as typeof h.invoke,
+    }));
+    const button = () => document.querySelector<HTMLButtonElement>("#persist-error button");
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    mounted.flusher!.markDirty("scene-0", body("edited"));
+    await mounted.flusher!.drain();
+    expect(button()?.textContent).toBe("Try again");
+
+    button()!.click();
+    expect(button()?.textContent).toBe("Saving\u2026");
+    await settle();
+    expect(button()?.textContent).toBe("Try again");
+    expect(document.activeElement).toBe(button());
+    expect(mounted.persistError()).not.toBeNull();
+
+    refusal = null;
+    button()!.click();
+    await settle();
+    expect(document.getElementById("persist-error")).toBeNull();
+    expect(mounted.persistError()).toBeNull();
+    expect(h.flushed()).toEqual([{ item_id: "scene-0", body: body("edited"), base_rev: 7 }]);
+    expect(labelOf("open-error")).toBe("Saved. Automatic saving is on again.");
+    mounted.destroy();
+  });
+
+  test("a conflict offers no second try, which could only be refused again", async () => {
+    shell();
+    const h = host();
+    const mounted = await mountProject(deps({
+      invoke: (async (command: string, args?: Record<string, unknown>) => {
+        if (command === "doc_flush") throw new Error("conflict: scene-0 changed underneath this flush");
+        return h.invoke(command, args);
+      }) as typeof h.invoke,
+    }));
+    mounted.flusher!.markDirty("scene-0", body("edited"));
+    await mounted.flusher!.drain();
+    expect(document.getElementById("persist-error")).not.toBeNull();
+    expect(document.querySelector("#persist-error button")).toBeNull();
+    mounted.destroy();
+  });
+
   test("raiseNotice does not latch the persist error", async () => {
     // A failed OPEN is not a failed save. If it latched, the first unopenable
     // document would suppress the banner for a genuine autosave failure after
