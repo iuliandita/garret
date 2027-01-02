@@ -22,57 +22,63 @@
     },
     "editor": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "panels keep typed text and leaving waits for saves; no command, setting or file format changes",
-      "note": "panels keep typed text and leaving waits for saves; no command, setting or file format changes",
-      "source_sha256": "2b926722f39449c0b17c4bfdf2d0b760d00a89d5fd833fe8251e6af627d7e1ca"
+      "docs": {
+        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+      },
+      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "no_impact": "",
+      "note": "figure and caption placement and what older versions do with it",
+      "source_sha256": "3fa0a6633bc6b743d3b59f862ee4cfb8ff7911270ce5dd84883c6cf5d339af4e"
     },
     "encryption": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
+        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
       "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
+      "note": "figure and caption placement and what older versions do with it",
       "source_sha256": "be112eeb228e2dbc50c85fc7d89608e51b92d9ec86d121874cdaea9ead099eab"
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
-      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
-      "source_sha256": "50513f48a51d8920cd2d21d93fed4b3af999a7dee6cdcd74e43344de788c240e"
+      "docs": {
+        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+      },
+      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "no_impact": "",
+      "note": "figure and caption placement and what older versions do with it",
+      "source_sha256": "6b75f823f79ce04459ad1fe488dfad1796db5a2c8f182fe9f3f30a10a6d44278"
     },
     "native-packaging": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
+        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
       "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "0d30d5cabc8b887b877e90e13f99fa4c7c1b767cdcd72d7c241d249beb68751e"
+      "note": "figure and caption placement and what older versions do with it",
+      "source_sha256": "3bf70ac62ce4fd8b9575ce445564e4c47e87d64142f3db0132edb30b5578d722"
     },
     "project-format": {
       "breaking": "none",
-      "docs": {},
-      "migration": "",
-      "no_impact": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
-      "note": "internal corrections: questions before unsaved work is dropped, backup status and word import behave as the docs already say",
-      "source_sha256": "874e4eb9b3f891b70bb171b2262d475fcbcafd185e3cf7661f6a6e387cc159d5"
+      "docs": {
+        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
+      },
+      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
+      "no_impact": "",
+      "note": "figure and caption placement and what older versions do with it",
+      "source_sha256": "170e7460476056c4a353ddb736b58500cced40e7756a114d67f2a23210ab71cd"
     },
     "schema": {
       "breaking": "none",
       "docs": {
-        "docs/COMPATIBILITY.md": "b179d4f0d067065eafdf5dfefc9b2a13849c0e31d9cfab2db2d3337e7069159d"
+        "docs/COMPATIBILITY.md": "a5cb70fb73fbdec35a1b1f23681921c2b9abcde5777b38a4edd78adeb6795891"
       },
-      "migration": "no migration or conversion: books keep their format and stay compatible. keep a closed-book backup before upgrading; rollback needs no steps because an older version reads the same files",
+      "migration": "scenes with a figure placed left or right do not open in 0.0.12 or earlier; choose center for both first",
       "no_impact": "",
-      "note": "compatibility notes cover unsaved appearances and recovery points without every original",
-      "source_sha256": "b248f83249fe1ef74c9c739de65b81d1b96973db7e51fc6d693a3734bd428ee5"
+      "note": "figure and caption placement and what older versions do with it",
+      "source_sha256": "9d8da8d7a4b0bb55c99aa58b2cfc270f6c3df8ed526cf1c2ba2020295a50712f"
     }
   },
   "version": 1
