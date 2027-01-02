@@ -221,6 +221,18 @@ describe("arrow keys", () => {
     panel.destroy();
   });
 
+  test("Home and End stay in the menu", () => {
+    const panel = threeItems();
+    panel.focusItem(1);
+    for (const [key, at] of [["End", "c"], ["Home", "a"], ["PageDown", "c"], ["PageUp", "a"]] as const) {
+      const event = keydown(key);
+      expect(panel.handleArrowKey(event)).toBe(true);
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement?.id).toBe(at);
+    }
+    panel.destroy();
+  });
+
   test("it reports whether it consumed the key, and prevents the default", () => {
     const panel = threeItems();
     panel.focusItem(0);

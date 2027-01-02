@@ -76,6 +76,16 @@ export interface MenuPanel {
   destroy(): void;
 }
 
+/** The first item (0) or the last (-1) a key asks for, or null.
+ *
+ *  Left alone, WebKitGTK moves the caret in the prose behind the menu and the
+ *  keyboard goes with it, while the menu stays on screen. */
+export function menuEdge(event: KeyboardEvent): 0 | -1 | null {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return null;
+  if (event.key === "Home" || event.key === "PageUp") return 0;
+  return event.key === "End" || event.key === "PageDown" ? -1 : null;
+}
+
 /** Keep a menu of `width` x `height` opened at (`x`, `y`) inside the viewport.
  *
  *  Pure, and exported for its own tests, because in happy-dom every box is
@@ -186,6 +196,12 @@ export function createMenuPanel(opts: MenuPanelOptions): MenuPanel {
       event.preventDefault();
       const index = focusedIndex();
       focusItem(index < 0 ? -1 : index - 1);
+      return true;
+    }
+    const edge = menuEdge(event);
+    if (edge !== null) {
+      event.preventDefault();
+      focusItem(edge);
       return true;
     }
     return false;

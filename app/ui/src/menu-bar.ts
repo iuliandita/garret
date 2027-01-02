@@ -31,7 +31,7 @@ import { isCompositionKey } from "./composition-key";
 import { t } from "./i18n";
 import { isPrivacyChord, privacyShortcutLabel, type PrivacyShortcut } from "./privacy";
 import { createIcon } from "./icons";
-import { createMenuPanel, type MenuItemSpec } from "./menu-panel";
+import { createMenuPanel, menuEdge, type MenuItemSpec } from "./menu-panel";
 import type { MatterKind } from "./outline";
 import { createTooltip } from "./tooltip";
 
@@ -806,6 +806,12 @@ export function createMenuBar(deps: MenuBarDeps): MenuBar {
       const step = event.key === "ArrowDown" ? 1 : -1;
       const next = MENUS[(onTitle + step + MENUS.length) % MENUS.length];
       if (next !== undefined) titles.get(next.id)?.focus();
+      return;
+    }
+    const edge = menuEdge(event);
+    if (edge !== null) {
+      event.preventDefault();
+      titles.get(MENUS[edge === 0 ? 0 : MENUS.length - 1]!.id)?.focus();
       return;
     }
     if (event.key === "ArrowRight") {
