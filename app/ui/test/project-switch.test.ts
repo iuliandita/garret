@@ -29,7 +29,7 @@ interface Rig {
   closedFailures: boolean[];
   flushRejects: { value: boolean };
   currentProject(): FakeProject;
-  switchTo(path: string, name?: string): Promise<ProjectSwitchOutcome>;
+  switchTo(path: string, name?: string, again?: boolean): Promise<ProjectSwitchOutcome>;
 }
 
 function rig(opts: {
