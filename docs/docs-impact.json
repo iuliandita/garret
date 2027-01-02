@@ -26,9 +26,9 @@
       "breaking": "none",
       "docs": {},
       "migration": "",
-      "no_impact": "Go to also lists the existing menu commands; every command, step and stored file the guides describe is unchanged.",
-      "note": "Go to also lists the existing menu commands; every command, step and stored file the guides describe is unchanged.",
-      "source_sha256": "007ed3b60e56e7c4fbc41ccaed68683a0b1754c9cd65d9bc13767b97f8969bdd"
+      "no_impact": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
+      "note": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
+      "source_sha256": "c0a43d4fd33acdce009795846b8625122f0c30f48a186ec329d31325c982a169"
     },
     "encryption": {
       "breaking": "none",
@@ -42,13 +42,11 @@
     },
     "maintenance": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
-      },
+      "docs": {},
       "migration": "",
-      "no_impact": "",
-      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
-      "source_sha256": "c5dd7d0b6eaec69ffa35440bfe6da837906fc8ef010281cc25f3e1d3b5353b0f"
+      "no_impact": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
+      "note": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
+      "source_sha256": "ba32a387c7b60546855ebb26d27abb979610b1901901f72c64edce535565ba15"
     },
     "native-packaging": {
       "breaking": "none",
@@ -62,13 +60,11 @@
     },
     "project-format": {
       "breaking": "none",
-      "docs": {
-        "docs/COMPATIBILITY.md": "d4b98008930c0ff47788e907bfa44334e65233a97f696ec7856223fe1cd36f3e"
-      },
-      "migration": "Upgrade: no steps; the book schema stays 18 and existing recovery points and archives open as before. Limits: versions through 0.0.13 still refuse a whole book that has a damaged timeline or an unreadable older version, and ignore the new option. Rollback: reinstall the earlier version; a book restored without its damaged parts opens there like any other, and the archive or recovery point it came from is unchanged. Back up the closed book with its pictures and research folders first. See docs/COMPATIBILITY.md.",
-      "no_impact": "",
-      "note": "Quit from the Dock, logout and shutdown on macOS ask the same question as closing the window.",
-      "source_sha256": "d4ca30732b243a459b763e234b9e10d742a3782ec53aed46e2fcb344020433df"
+      "docs": {},
+      "migration": "",
+      "no_impact": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
+      "note": "Two more device preferences for how prose looks on screen; books, exports and every documented step are unchanged.",
+      "source_sha256": "369bd040f1aa6fb72d57884e9f7adba8ac80439a6017753046b42136f95d1c6b"
     },
     "schema": {
       "breaking": "none",
